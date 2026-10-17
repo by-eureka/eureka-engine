@@ -15,14 +15,14 @@ are when the row was last checked.
 4. **Reliable and safe to expose**: untrusted Lean code in sandboxes, predictable latency,
    survives reboots, cannot be monopolized.
 
-## Status and gaps (2026-10-17, evening)
+## Status and gaps (2026-10-17, night)
 
 | Area | Status | Gap / risk | Action |
 |---|---|---|---|
 | API compatibility | All 16 tools match AXLE's live output on probes; official client and CLI work unchanged | Edge semantics only verified on a few dozen inputs per tool | Grow `tests/test_worker.py` from real user runs (the run history is a corpus) |
-| Versions and libraries | 13 of 19 environments built and smoke-tested; 5 resident, others rotated out for disk | A non-resident environment answers "Unknown environment"; nothing tells the user it exists but is not built | Storage (300 GB) makes all 19 resident; meanwhile list non-resident ones in docs and on the Environments page as "available on request" |
-| Workbench | Built with editor, history, proofs, files, projects, docs, status, API | Verified by build, unit tests and SSR only; no real-browser run yet | Run Playwright from the local Playwright image against the live site after each deploy |
-| Cohesion | Unification of `/app/` (prover) and `/tools/` into one portal in progress | Two visual systems until it lands | Deploy the unified `/app/*`, redirect `/tools/*` |
+| Versions and libraries | 14 of 19 environments built and smoke-tested; 5 resident, others rotated out for disk | A non-resident environment answers "Unknown environment" to the API | `/v1/catalog` and the Environments page now show all 19 with availability; storage (300 GB) makes all resident |
+| Workbench | Live at /app/: editor, prove, runs, proofs, files, projects, environments, docs, status, API | Real-browser check (Playwright) passes on every route; sign-in round trips and realtime still only exercised by code review | `tests/browser/run.sh` after each deploy; add a signed-in scenario with a test account |
+| Cohesion | One portal at /app/* with one design; prover folded in as Prove; /tools/* redirects | Landing page and 404 page still use the older style | Restyle landing and 404 with the portal's system |
 | Collaboration | Projects: shareable read-only blueprints with dependency graphs, progress, snapshots | View-only: collaborators cannot edit, comment or claim declarations | Next: shared projects (members), per-declaration notes and claims, change feed |
 | Latency | Warm workers answer in 20 to 300 ms; one request per container | A burst beyond the warm pool waits ~8 s per replacement; a new image's first run waits for unpacking | Keep warm pools sized to usage (settings); pre-run each new image once after building |
 | Long requests | Gateway completes them and records the run | Cloudflare cuts the connection at 100 s; the client never sees the result | Clients may send `X-Request-Id`; the run is stored under it, and the workbench can recover the result from history by that id |
