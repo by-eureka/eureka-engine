@@ -25,6 +25,14 @@ environment are busy, the request waits for one to come back (`queue_time_ms` in
 new workers start in the background (a few seconds each). The first request after the
 gateway starts, or for a rarely used environment, pays that start-up.
 
+### Cloudflare error 524 or a dropped connection after 100 seconds
+
+by-eureka.org is served through a Cloudflare tunnel, which cuts off responses that take more
+than 100 seconds. A single Lean request rarely needs that long, but a long `timeout_seconds`,
+Comparator verification (`use_comparator`), or the first request to an environment that was
+just built (its image is unpacked on first use) can exceed it. Retry after a moment, or keep
+individual requests short and split large files.
+
 ### "Unknown environment"
 
 `GET /v1/environments` lists what this deployment serves. An environment in the catalog
