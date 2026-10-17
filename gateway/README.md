@@ -74,6 +74,7 @@ per IP, authenticated ones `AUTH_CONCURRENCY` (20) per key or user; beyond that 
 |---|---|
 | `POST /api/v1/<tool>` | the worker's JSON body plus an `info` object (below); fatal results are HTTP 200 with `{"user_error"}`, `{"internal_error"}` or `{"error", "error_type"?}`, as AXLE does |
 | `GET /v1/environments` | the public catalog fields, only for environments whose image is present locally (every environment with the subprocess backend), in catalog order |
+| `GET /v1/tools` | the contents of `tools.json`: every tool's inputs, outputs and examples (what the web interface and `docs/generate.py` are built from) |
 | `GET /v1/status` | `status`, `up_since`, `executors`, `queue`, `capacity`, `stats` (from the request log), `cache`, `environments` (`warm`, `busy`, `starting`, `queued`, `image_present` per environment) |
 | `GET /v1/docs/`, `pages.json`, `all.json`, `raw/<slug>.md`, `<slug>` | the markdown under `DOCS_DIR`; slug = path without `.md`, title = first `# ` heading |
 | unknown tool | `404 {"detail": "Not found"}`; non-POST on `/api/v1/*` is `405` with `Allow: POST, OPTIONS` |
@@ -95,6 +96,22 @@ arguments (without `timeout_seconds`); a hit is served with `info.cached_respons
 `execution_time_ms`, `cached_response`, `_executor_commit_sha` (the repo's HEAD, or null),
 `_executor_docker_image_id` (the environment's local image id, or null), `environment_pool_size`
 (the configured warm count).
+
+## Comparator verification (extension)
+
+`verify_proof` accepts `use_comparator: true`. After the worker's elaborator-level check passes,
+the gateway judges the proof again with Lean FRO's [Comparator](https://github.com/leanprover/comparator)
+on the host (`gateway/comparator.py`): a fresh copy of the harness's problem template gets the
+statement as `Challenge.lean` and the candidate as `Solution.lean`, the prebuilt packages are
+linked in, and `lake env comparator config.json` runs as a transient systemd user unit (landrun
+sandboxes inside), as the harness does. The worker lists the statement's theorems and sorried
+definitions in a private `_formal_declarations` field, which the gateway removes. The verdict is
+returned as `comparator: {okay, verdict, report}`; a rejection or failure also sets `okay: false`
+and adds a `tool_messages` error, and `timings.comparator_ms` records the cost (tens of seconds).
+Comparator is only run for the environment whose toolchain matches the host's Comparator build
+(`COMPARATOR_ENVIRONMENT`, default `lean-4.33.0`); elsewhere the field says `unavailable`.
+Settings: `COMPARATOR_ROOT` (default `~/eureka`), `COMPARATOR_PACKAGES`, `COMPARATOR_TEMPLATE`,
+`COMPARATOR_TIMEOUT`.
 
 ## Worker protocol
 
