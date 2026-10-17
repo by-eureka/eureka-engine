@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Build every environment that has not been validated yet, run the smoke test against it
+# through the running gateway, record the verdict, and drop the image again unless it is in
+# KEEP (so the whole catalog can be verified on a disk that cannot hold it all at once).
+#
+#   scripts/validate-catalog.sh            # all environments, in catalog order
+#   KEEP="lean-4.33.0 lean-4.35.0" scripts/validate-catalog.sh lean-4.31.0 lean-4.30.0
+#
+# Results: logs/catalog-validation.tsv (name, built-at, build status, smoke status, kept).
+set -uo pipefail
+cd "$(dirname "$0")/.."
+mkdir -p logs
+KEEP=${KEEP:-"lean-4.33.0 lean-4.35.0 cslib physlib primegapslib"}
+MIN_FREE_GB=${MIN_FREE_GB:-30}
+GATEWAY=${GATEWAY:-http://127.0.0.1:8420}
+TSV=logs/catalog-validation.tsv
+[ -f "$TSV" ] || printf 'environment\tbuilt_at\tbuild\tsmoke\tkept\n' > "$TSV"
+names=("$@")
+[ ${#names[@]} -gt 0 ] || names=($(python3 -c 'import json; print(" ".join(e["name"] for e in json.load(open("environments.json"))["environments"]))'))
+image_of() { python3 -c "import json,sys; print(next(e['image'] for e in json.load(open('environments.json'))['environments'] if e['name']==sys.argv[1]))" "$1"; }
+free_gb() { df -BG --output=avail / | tail -1 | tr -dc 0-9; }
+
+for name in "${names[@]}"; do
+    if grep -q "^$name	" "$TSV"; then echo "$(date -Is) $name: already validated"; continue; fi
+    image=$(image_of "$name")
+    while pgrep -f "docker build -f docker/Dockerfile[.]env" >/dev/null; do sleep 30; done
+    if ! docker image inspect "$image" >/dev/null 2>&1; then
+        if [ "$(free_gb)" -lt "$MIN_FREE_GB" ]; then
+            echo "$(date -Is) $name: only $(free_gb)G free; pruning first"; docker builder prune -af >/dev/null 2>&1
+        fi
+        echo "$(date -Is) $name: building ($(free_gb)G free)"
+        docker/build-env.sh "$name" > "logs/build-$name.out" 2>&1
+        docker builder prune -af >/dev/null 2>&1
+    fi
+    if ! docker image inspect "$image" >/dev/null 2>&1; then
+        printf '%s\t%s\tfailed\tskipped\tno\n' "$name" "$(date -Is)" >> "$TSV"
+        echo "$(date -Is) $name: BUILD FAILED (see logs/build-$name.log)"; continue
+    fi
+    # The gateway rechecks images every minute; wait until it lists the environment.
+    for _ in $(seq 40); do
+        curl -s "$GATEWAY/v1/environments" | grep -q "\"$name\"" && break; sleep 5
+    done
+    if tests/smoke.sh "$GATEWAY" "$name" > "logs/smoke-$name.log" 2>&1; then smoke=ok; else smoke=FAIL; fi
+    echo "$(date -Is) $name: smoke $smoke"
+    kept=no
+    if [[ " $KEEP " == *" $name "* ]]; then kept=yes
+    else
+        # Workers of a rotated environment are short-lived (warm count 0); wait for them to go.
+        for _ in $(seq 60); do
+            [ -z "$(docker ps -q --filter label=eureka-engine.worker --filter ancestor="$image")" ] && break; sleep 5
+        done
+        docker image rm "$image" >/dev/null 2>&1 && echo "$(date -Is) $name: image removed ($(free_gb)G free)" || kept=stuck
+    fi
+    printf '%s\t%s\tok\t%s\t%s\n' "$name" "$(date -Is)" "$smoke" "$kept" >> "$TSV"
+done
+echo "$(date -Is) catalog validation finished"
