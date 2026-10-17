@@ -39,7 +39,7 @@ from .store import Store, status_of
 log = logging.getLogger("gateway")
 access_log = logging.getLogger("access")
 
-CORS_HEADERS = "Authorization, Content-Type, X-Request-Source"
+CORS_HEADERS = "Authorization, Content-Type, X-Request-Source, X-Request-Id"
 # What each input type in tools.json accepts, and the wording of the worker's own validation.
 TYPE_CHECKS = {
     "text": (str, "String expected"),
@@ -87,8 +87,13 @@ class Gateway:
 
     # -- tools ------------------------------------------------------------------------------------
 
-    def run_tool(self, tool: str, body: dict, identity: Identity, content_bytes: int) -> dict:
-        """Validate, serve from cache or a worker, log, and add the info block."""
+    def run_tool(self, tool: str, body: dict, identity: Identity, content_bytes: int,
+                 client_request_id: str | None = None) -> dict:
+        """Validate, serve from cache or a worker, log, and add the info block.
+
+        `client_request_id` (the X-Request-Id header, a UUID the client made up) becomes the
+        run's `request_id`, so a client whose connection was cut (Cloudflare's 100 s limit) can
+        still find the result in its run history."""
         began = time.monotonic()
         environment = body.get("environment")
         env = self.settings.environment(environment) if isinstance(environment, str) else None
@@ -114,7 +119,7 @@ class Gateway:
                 if status_of(outcome.result) == "ok":
                     self.cache.put(key, outcome.result)
         total_ms = int((time.monotonic() - began) * 1000)
-        request_id = str(uuid.uuid4())
+        request_id = client_request_id or str(uuid.uuid4())
         status = status_of(outcome.result)
         okay = outcome.result.get("okay") if status == "ok" else None
         self.store.record(
@@ -287,12 +292,12 @@ class Handler(BaseHTTPRequestHandler):
             return
         gateway = self.gateway
         identity = gateway.auth.identify(self.bearer_token(), self.client_ip())
-        if not gateway.limiter.acquire(identity, gateway.auth.concurrency_limit(identity)):
+        if not gateway.limiter.acquire(identity, gateway.auth.concurrency_limit(identity), gateway.auth.rate_limit(identity)):
             self.respond_json(429, {"detail": "Too many active requests"})
             return
         try:
             try:
-                response = gateway.run_tool(tool, request, identity, len(body))
+                response = gateway.run_tool(tool, request, identity, len(body), self.client_request_id())
             except Exception:  # a gateway bug must still produce AXLE's envelope
                 log.exception("internal error handling %s", tool)
                 response = {"internal_error": "gateway error; see the gateway log"}
@@ -322,6 +327,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def route(self) -> str:
         return self.path.split("?", 1)[0]
+
+    def client_request_id(self) -> str | None:
+        """A UUID the client sent as X-Request-Id, if it is one."""
+        value = (self.headers.get("X-Request-Id") or "").strip()
+        try:
+            return str(uuid.UUID(value)) if value else None
+        except ValueError:
+            return None
 
     def bearer_token(self) -> str | None:
         scheme, _, token = self.headers.get("Authorization", "").strip().partition(" ")

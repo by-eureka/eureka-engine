@@ -41,6 +41,8 @@ Auth (all optional; without them every request is anonymous):
   ADMIN_TOKEN_FILE         a static bearer token with no limits (default gateway/.secrets/admin.token)
   ANON_CONCURRENCY         active requests per anonymous client IP (default 10)
   AUTH_CONCURRENCY         active requests per API key or user (default 20)
+  ANON_RATE_LIMIT          requests per minute per anonymous client IP (default 60)
+  AUTH_RATE_LIMIT          requests per minute per API key or user (default 600)
 """
 
 import json
@@ -108,7 +110,9 @@ class Settings:
     supabase_anon_key: str
     admin_token: str | None
     anon_concurrency: int
+    anon_rate_limit: int
     auth_concurrency: int
+    auth_rate_limit: int
     environments: list[Environment] = field(default_factory=list)
     tools: dict[str, dict] = field(default_factory=dict)
 
@@ -185,7 +189,9 @@ def load(env: dict = os.environ) -> Settings:
         supabase_anon_key=env.get("SUPABASE_ANON_KEY", "sb_publishable_j4JNxDDrMcRM0n7bqa2cdA_gKMV-uW5"),
         admin_token=_read_secret(Path(env.get("ADMIN_TOKEN_FILE", secrets / "admin.token"))),
         anon_concurrency=int(env.get("ANON_CONCURRENCY", "10")),
+        anon_rate_limit=int(env.get("ANON_RATE_LIMIT", "60")),
         auth_concurrency=int(env.get("AUTH_CONCURRENCY", "20")),
+        auth_rate_limit=int(env.get("AUTH_RATE_LIMIT", "600")),
     )
     settings.environments = load_environments(settings.environments_file)
     settings.tools = json.loads(settings.tools_file.read_text())

@@ -82,6 +82,12 @@ class Authenticator:
             return None
         return self.settings.auth_concurrency if identity.authenticated else self.settings.anon_concurrency
 
+    def rate_limit(self, identity: Identity) -> int | None:
+        """Requests per minute allowed for the identity; None for the admin token."""
+        if identity.kind == "admin":
+            return None
+        return self.settings.auth_rate_limit if identity.authenticated else self.settings.anon_rate_limit
+
     # -- Supabase ---------------------------------------------------------------------------------
 
     def _lookup(self, token: str, digest: str) -> Identity | None:
@@ -142,17 +148,30 @@ class Authenticator:
 
 
 class Limiter:
-    """Counts active requests per identity and refuses those over the limit."""
+    """Counts active requests per identity and refuses those over the limit; also caps the number
+    of requests per identity per minute (a sliding window), so a client cannot keep the pools busy
+    forever."""
 
     def __init__(self):
         self.lock = threading.Lock()
         self.active: dict[str, int] = {}
+        self.recent: dict[str, list[float]] = {}  # identity -> request times in the last minute
 
-    def acquire(self, identity: Identity, limit: int | None) -> bool:
+    def acquire(self, identity: Identity, limit: int | None, per_minute: int | None = None) -> bool:
+        now = time.monotonic()
         with self.lock:
             count = self.active.get(identity.label, 0)
             if limit is not None and count >= limit:
                 return False
+            if per_minute is not None:
+                times = [t for t in self.recent.get(identity.label, []) if now - t < 60]
+                if len(times) >= per_minute:
+                    self.recent[identity.label] = times
+                    return False
+                times.append(now)
+                self.recent[identity.label] = times
+                if len(self.recent) > 10000:  # forget idle identities
+                    self.recent = {k: v for k, v in self.recent.items() if v and now - v[-1] < 60}
             self.active[identity.label] = count + 1
             return True
 
