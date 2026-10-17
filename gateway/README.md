@@ -27,6 +27,9 @@ curl -s -X POST localhost:8420/api/v1/check -d '{"content": "theorem t : 1 = 1 :
 
 The official client needs nothing but the URL: `AXLE_API_URL=http://127.0.0.1:8420 axle environments`.
 
+`tests/smoke.sh [BASE_URL] [environment]` sends a request per tool family to a running gateway
+and checks the answers; `python3 -m unittest tests.test_worker` exercises the Lean worker directly.
+
 ## Configuration
 
 Every setting is an environment variable with a working default; `scripts/start.sh` exports
