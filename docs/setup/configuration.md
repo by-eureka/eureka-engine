@@ -4,7 +4,7 @@
 
 Requests may carry `Authorization: Bearer <token>`. Three kinds of token are accepted:
 
-- **API keys** (`ek_…`), created on the [tools page](https://by-eureka.org/tools/) after signing in.
+- **API keys** (`ek_…`), created on the [workbench](https://by-eureka.org/app/) after signing in.
   Keys are stored hashed; a key is shown once when created and can be revoked there.
 - **Sign-in tokens**: the Supabase session token of a signed-in user of by-eureka.org, which the
   web interface sends automatically.

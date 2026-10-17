@@ -93,5 +93,5 @@ need with `docker/build-env.sh <name>` and `docker builder prune` afterwards.
 ## Website
 
 The playground and API-key management live in the website repository (`~/eureka-web`, page
-`/tools/`); Caddy proxies `/api/*` and `/v1/*` to the gateway. `schema-engine.sql` there creates
+`/app/`); Caddy proxies `/api/*` and `/v1/*` to the gateway. `schema-engine.sql` there creates
 the `engine_api_keys` table the gateway reads.

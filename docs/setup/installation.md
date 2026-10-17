@@ -6,7 +6,7 @@ Python client and CLI, install Axiom's AXLE package and point it at this deploym
 ```bash
 pip install axiom-axle
 export AXLE_API_URL=https://by-eureka.org
-export AXLE_API_KEY=ek_...      # optional, from the tools page after signing in
+export AXLE_API_KEY=ek_...      # optional, from the workbench after signing in
 axle environments
 ```
 

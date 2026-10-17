@@ -170,6 +170,20 @@ class Gateway:
             messages.setdefault("errors", []).append(f"Comparator {verdict.verdict}: {last}")
         return result
 
+    def catalog(self) -> list[dict]:
+        """Every environment the deployment knows (AXLE's full catalog), with whether it can be
+        served right now (`available`: its image is present) and whether it has been built and
+        smoke-tested on this host before (`validated`, from logs/catalog-validation.tsv)."""
+        validated = set()
+        tsv = ROOT / "logs/catalog-validation.tsv"
+        if tsv.is_file():
+            for line in tsv.read_text().splitlines()[1:]:
+                parts = line.split("\t")
+                if len(parts) >= 4 and parts[2] == "ok" and parts[3] == "ok":
+                    validated.add(parts[0])
+        return [{**env.public(), "available": self.pool.enabled(env), "validated": env.name in validated}
+                for env in self.settings.environments]
+
     def _validate(self, tool: str, body: dict, env, identity: Identity) -> str | None:
         """The user_error text for a bad request, or None if it may be dispatched."""
         environment = body.get("environment")
@@ -247,6 +261,8 @@ class Handler(BaseHTTPRequestHandler):
             self.respond_json(200, [env.public() for env in self.gateway.pool.available()])
         elif path == "/v1/tools":
             self.respond_json(200, self.gateway.settings.tools)
+        elif path == "/v1/catalog":
+            self.respond_json(200, self.gateway.catalog())
         elif path == "/v1/status":
             self.respond_json(200, self.gateway.status())
         elif path in ("/v1/docs", "/v1/docs/"):

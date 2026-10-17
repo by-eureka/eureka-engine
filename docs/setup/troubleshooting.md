@@ -15,7 +15,7 @@ work with `names`/`indices`, or `permitted_sorries` on `verify_proof`.
 ### HTTP 429 "Too many active requests"
 
 You are over the concurrency limit (10 anonymous, 20 with an API key or sign-in). The
-official client retries with backoff. Create an API key on the tools page to raise the limit.
+official client retries with backoff. Create an API key on the workbench to raise the limit.
 
 ### Slow requests
 

@@ -77,6 +77,7 @@ per IP, authenticated ones `AUTH_CONCURRENCY` (20) per key or user; beyond that 
 |---|---|
 | `POST /api/v1/<tool>` | the worker's JSON body plus an `info` object (below); fatal results are HTTP 200 with `{"user_error"}`, `{"internal_error"}` or `{"error", "error_type"?}`, as AXLE does |
 | `GET /v1/environments` | the public catalog fields, only for environments whose image is present locally (every environment with the subprocess backend), in catalog order |
+| `GET /v1/catalog` | the whole environment catalog with `available` (image present now) and `validated` (built and smoke-tested on this host before, from `logs/catalog-validation.tsv`) |
 | `GET /v1/tools` | the contents of `tools.json`: every tool's inputs, outputs and examples (what the web interface and `docs/generate.py` are built from) |
 | `GET /v1/status` | `status`, `up_since`, `executors`, `queue`, `capacity`, `stats` (from the request log), `cache`, `environments` (`warm`, `busy`, `starting`, `queued`, `image_present` per environment) |
 | `GET /v1/docs/`, `pages.json`, `all.json`, `raw/<slug>.md`, `<slug>` | the markdown under `DOCS_DIR`; slug = path without `.md`, title = first `# ` heading |
@@ -162,7 +163,7 @@ provoke each failure path; see its docstring.
 Besides the local request log, every request made by a signed-in user (web, Supabase token) or
 with an API key is recorded for that account in Supabase's `engine_runs` table (`gateway/runs.py`),
 with the arguments and the response body (fields over 256 KB are cut down and `truncated` set).
-The workbench at `/tools/` reads it through row-level security; the gateway writes with the service
+The workbench at `/app/` reads it through row-level security; the gateway writes with the service
 key from a background thread, so recording never delays a response. Anonymous requests are not
 recorded there. Schema: `~/eureka-web/schema-workbench.sql`.
 

@@ -15,7 +15,7 @@ the Lean metaprograms, the Docker environments and the gateway, is open source.
 
 ## Usage Methods
 
-1. **Web interface**: the tools page at [https://by-eureka.org/tools/](https://by-eureka.org/tools/)
+1. **Web interface**: the workbench at [https://by-eureka.org/app/](https://by-eureka.org/app/)
 2. **Python API**: `pip install axiom-axle`, then `AxleClient(url="https://by-eureka.org")` ([Python API](setup/python-api.md))
 3. **CLI**: `AXLE_API_URL=https://by-eureka.org axle check file.lean --environment lean-4.33.0` ([CLI Reference](setup/cli-reference.md))
 4. **HTTP API**: `POST https://by-eureka.org/api/v1/<tool>` with a JSON body ([Quick Start](setup/quickstart.md))
