@@ -204,7 +204,7 @@ class GatewayTest(unittest.TestCase):
         self.assertEqual(status, 204)
         self.assertEqual(headers["Access-Control-Allow-Origin"], "*")
         self.assertEqual(headers["Access-Control-Allow-Methods"], "POST, OPTIONS")
-        self.assertEqual(headers["Access-Control-Allow-Headers"], "Authorization, Content-Type, X-Request-Source")
+        self.assertEqual(headers["Access-Control-Allow-Headers"], "Authorization, Content-Type, X-Request-Source, X-Request-Id")
         self.assertEqual(headers["Access-Control-Max-Age"], "86400")
         status, headers, _ = self.request("GET", "/v1/environments")
         self.assertEqual(headers["Access-Control-Allow-Methods"], "GET, OPTIONS")
