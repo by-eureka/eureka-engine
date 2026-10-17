@@ -4,7 +4,8 @@
     python3 docker/compat-variant.py 4.33.0   -> current
 
 `current` is the variant the sources in lean/EurekaEngine/ use (Lean 4.28 and later);
-`pre-raw` is for toolchains before `String.Pos.Raw` existed (Lean 4.21 … 4.25).
+`pre-raw-treemap` is for Lean 4.24 … 4.25 (`String.Pos` positions), `pre-raw` for Lean 4.21 … 4.23
+(`String.Pos` positions and `RBNode` JSON objects).
 """
 import re
 import sys
@@ -14,4 +15,9 @@ m = re.match(r"(\d+)\.(\d+)\.(\d+)", version)
 if not m:
     sys.exit(f"bad version {version}")
 major, minor, _ = (int(x) for x in m.groups())
-print("pre-raw" if (major, minor) < (4, 26) else "current")
+if (major, minor) < (4, 24):
+    print("pre-raw")
+elif (major, minor) < (4, 26):
+    print("pre-raw-treemap")
+else:
+    print("current")

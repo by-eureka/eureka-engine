@@ -57,10 +57,6 @@ def tryIO (x : IO α) : EngineM α := do
 
 /-! ## Argument readers -/
 
-/-- The entries of a JSON object, in key order (stable across toolchains). -/
-def objEntries (m : RBNode String (fun _ => Json)) : Array (String × Json) :=
-  m.fold (fun acc k v => acc.push (k, v)) #[]
-
 namespace Args
 
 def invalid (field : String) (expected : String) : EngineM α :=

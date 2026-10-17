@@ -110,6 +110,10 @@ def resolveGlobalNameCompat (env : Environment) (ns : Name) (openDecls : List Op
 def formatPosMessage (fileName : String) (pos : Position) (endPos? : Option Position) (kind : String) (msg : String) : String :=
   mkErrorStringWithPos fileName pos (kind ++ ": " ++ msg) endPos?
 
+/-- The entries of a JSON object (`Json.obj`'s map type changed across toolchains). -/
+def objEntries (m : RBNode String (fun _ => Json)) : Array (String × Json) :=
+  m.fold (fun acc k v => acc.push (k, v)) #[]
+
 /-- Set `Elab.async` off so each command elaborates synchronously. -/
 def disableAsync (opts : Options) : Options :=
   opts.setBool `Elab.async false
