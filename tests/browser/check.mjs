@@ -32,10 +32,20 @@ await page.keyboard.type("theorem t (a b : Nat) : a + b = b + a := by omega\n#ch
 const text = await editor.first().innerText();
 expect(text.includes("α"), `\\alpha became α (editor text: ${JSON.stringify(text.slice(-40))})`);
 await page.keyboard.press("Control+Enter");
-const result = page.locator("text=/okay|Lean messages|No goals|error/i").first();
-await result.waitFor({ timeout: 120000 }).catch(() => {});
+await page.locator("text=/Running check/").first().waitFor({ timeout: 10000 }).catch(() => {});
+await page.locator("text=/Running check/").first().waitFor({ state: "detached", timeout: 180000 }).catch(() => {});
+await page.waitForTimeout(500);
 await page.screenshot({ path: `${out}/workbench-after-check.png` });
-expect(await page.locator("text=/okay|✓|✗/").count() > 0, "a result status rendered after Check");
+const problems = await page.locator("text=/PROBLEMS/i").locator("..").innerText().catch(() => "");
+expect(/[1-9]/.test(problems), `Problems panel reports the unknown identifier (panel: ${JSON.stringify(problems.slice(0, 60))})`);
+expect(await page.locator(".cm-lintRange, .cm-lint-marker, .cm-gutter-lint").count() > 0 || /error/i.test(await page.locator("body").innerText()), "diagnostics rendered after Check");
+// Dark theme, for the visual review.
+await page.emulateMedia({ colorScheme: "dark" });
+await page.evaluate(() => { localStorage.setItem("theme", "dark"); document.documentElement.dataset.theme = "dark"; });
+await page.waitForTimeout(300);
+await page.screenshot({ path: `${out}/workbench-dark.png` });
+await page.emulateMedia({ colorScheme: "light" });
+await page.evaluate(() => { localStorage.setItem("theme", "light"); document.documentElement.dataset.theme = "light"; });
 
 // Every route renders without page errors.
 for (const route of ["prove", "runs", "proofs", "files", "projects", "environments", "docs", "docs/setup/quickstart", "status", "api", "signin"]) {
