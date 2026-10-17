@@ -32,6 +32,7 @@ TOUCH_INTERVAL = 60.0
 class Identity:
     kind: str  # admin, key, user or anon
     id: str  # key id, user id, "admin", or the client IP
+    user_id: str | None = None  # the account behind a user token or an API key
 
     @property
     def label(self) -> str:
@@ -89,12 +90,12 @@ class Authenticator:
                 rows = self._rest("GET", f"/rest/v1/engine_api_keys?key_hash=eq.{digest}"
                                          "&revoked=is.false&select=id,user_id&limit=1")
                 if rows:
-                    return Identity("key", rows[0]["id"])
+                    return Identity("key", rows[0]["id"], rows[0].get("user_id"))
             if token.startswith("eyJ"):
                 user = self._request("GET", "/auth/v1/user", headers={
                     "apikey": self.settings.supabase_anon_key, "Authorization": f"Bearer {token}"})
                 if user and user.get("id"):
-                    return Identity("user", user["id"])
+                    return Identity("user", user["id"], user["id"])
         except (urllib.error.URLError, OSError, ValueError, KeyError) as error:
             log.warning("token lookup failed, treating as anonymous: %s", error)
         return None

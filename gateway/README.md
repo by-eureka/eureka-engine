@@ -157,6 +157,15 @@ queue FIFO when all workers are busy.
 (`-- fake: sleep 5`, `crash`, `oom`, `garbage`, `user_error`, `internal_error`, `lean_error MSG`)
 provoke each failure path; see its docstring.
 
+## Run history (workbench)
+
+Besides the local request log, every request made by a signed-in user (web, Supabase token) or
+with an API key is recorded for that account in Supabase's `engine_runs` table (`gateway/runs.py`),
+with the arguments and the response body (fields over 256 KB are cut down and `truncated` set).
+The workbench at `/tools/` reads it through row-level security; the gateway writes with the service
+key from a background thread, so recording never delays a response. Anonymous requests are not
+recorded there. Schema: `~/eureka-web/schema-workbench.sql`.
+
 ## Request log
 
 Every tool request is a row in `DATA_DIR/requests.sqlite` (`requests`: id, time, tool,

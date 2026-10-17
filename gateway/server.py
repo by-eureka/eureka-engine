@@ -33,6 +33,7 @@ from .comparator import ComparatorConfig, run_comparator
 from .config import ROOT, Settings
 from .docs import Docs
 from .pool import Outcome, Pool
+from .runs import RunRecorder
 from .store import Store, status_of
 
 log = logging.getLogger("gateway")
@@ -75,6 +76,7 @@ class Gateway:
         self.store = Store(settings.data_dir)
         self.docs = Docs(settings.docs_dir, self.commit_sha or "dev")
         self.comparator = ComparatorConfig.from_env()
+        self.runs = RunRecorder(settings)
 
     def start(self) -> None:
         self.pool.start()
@@ -120,6 +122,8 @@ class Gateway:
             identity=identity.label, status=status, error_type=outcome.result.get("error_type"),
             okay=okay if isinstance(okay, bool) else None, queue_ms=outcome.queue_ms,
             exec_ms=outcome.exec_ms, total_ms=total_ms, content_bytes=content_bytes)
+        self.runs.record(identity, tool, env_name, body, outcome.result, status, okay, total_ms,
+                         outcome.queue_ms, request_id)
         info = {
             "request_id": request_id,
             "environment": env_name,

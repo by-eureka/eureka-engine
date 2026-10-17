@@ -36,7 +36,7 @@ Workers:
 
 Auth (all optional; without them every request is anonymous):
   SUPABASE_URL             default the project in eureka-web/site/src/lib/supabase.js
-  SUPABASE_SERVICE_KEY_FILE  service key for the engine_api_keys table (default gateway/.secrets/supabase-service.key)
+  SUPABASE_SERVICE_KEY_FILE  service key for the engine_api_keys and engine_runs tables (default gateway/.secrets/supabase-service.key)
   SUPABASE_ANON_KEY        publishable key used to validate user JWTs
   ADMIN_TOKEN_FILE         a static bearer token with no limits (default gateway/.secrets/admin.token)
   ANON_CONCURRENCY         active requests per anonymous client IP (default 10)
