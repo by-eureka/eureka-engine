@@ -1,0 +1,8 @@
+__pycache__/
+logs/
+gateway/data/
+gateway/.secrets/
+gateway.env
+lean/.lake/
+dev/project/.lake/
+*.pyc

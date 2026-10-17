@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+"""Prepare /project inside the environment image (run by docker/Dockerfile.env).
+
+For a plain Lean+Mathlib environment, writes a Lake project that requires Mathlib at the
+given revision, resolves it and downloads the prebuilt Mathlib (`lake exe cache get`).
+For a library environment (CSLib, Physlib, ...), clones the repository at the revision,
+downloads the Mathlib cache and builds the library's modules named in the default imports.
+Finally writes a smoke-test file importing the default header. Standard library only.
+"""
+
+import argparse
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+
+def run(cmd, **kw):
+    print("+", " ".join(cmd), flush=True)
+    subprocess.run(cmd, check=True, **kw)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--lean-version", required=True)
+    ap.add_argument("--mathlib-rev", default="")
+    ap.add_argument("--repo-url", default="")
+    ap.add_argument("--repo-rev", default="")
+    ap.add_argument("--imports", default="import Mathlib")
+    a = ap.parse_args()
+    project = Path.cwd()
+    toolchain = f"leanprover/lean4:v{a.lean_version}"
+    imports = [line.strip() for line in a.imports.split("\n") if line.strip()]
+    modules = [line.split(None, 1)[1] for line in imports if line.startswith("import ")]
+
+    if a.repo_url:
+        run(["git", "init", "-q", "."])
+        run(["git", "remote", "add", "origin", a.repo_url])
+        run(["git", "fetch", "-q", "--depth=1", "origin", a.repo_rev])
+        run(["git", "checkout", "-q", "--detach", "FETCH_HEAD"])
+        actual = (project / "lean-toolchain").read_text().strip()
+        if actual != toolchain:
+            sys.exit(f"repository toolchain {actual} does not match {toolchain}")
+    else:
+        if not a.mathlib_rev:
+            sys.exit("either --mathlib-rev or --repo-url is required")
+        (project / "lean-toolchain").write_text(toolchain + "\n")
+        (project / "lakefile.toml").write_text(
+            'name = "eureka_env"\ndefaultTargets = ["EurekaEnv"]\n\n'
+            '[[lean_lib]]\nname = "EurekaEnv"\n\n'
+            '[[require]]\nname = "mathlib"\n'
+            'git = "https://github.com/leanprover-community/mathlib4.git"\n'
+            f'rev = "{a.mathlib_rev}"\n')
+        (project / "EurekaEnv.lean").write_text("")
+        run(["lake", "update"])
+        mathlib_toolchain = (project / ".lake/packages/mathlib/lean-toolchain").read_text().strip()
+        if mathlib_toolchain != toolchain:
+            sys.exit(f"Mathlib {a.mathlib_rev} uses {mathlib_toolchain}, not {toolchain}")
+
+    # Prebuilt Mathlib (and dependencies). Older Mathlib uses `lake exe cache get`; recent Lake
+    # also has `lake cache get` for packages that enable the artifact cache.
+    env = {**os.environ}
+    try:
+        run(["lake", "exe", "cache", "get"], env=env)
+    except subprocess.CalledProcessError:
+        print("lake exe cache get failed; trying lake cache get", flush=True)
+        run(["lake", "cache", "get"], env=env)
+    if a.repo_url:
+        # Build the library's own modules (Mathlib comes from the cache).
+        targets = [m for m in modules if m != "Mathlib"]
+        if targets:
+            run(["lake", "build", *targets], env=env)
+    # Make sure every default import loads.
+    smoke = project / ".engine-smoke.lean"
+    smoke.write_text("\n".join(imports) + "\n#eval 1 + 1\n")
+    run(["lake", "env", "lean", str(smoke)], env=env)
+    # Drop Lake's own cache binary and git history to keep the image small.
+    for path in project.glob(".lake/packages/mathlib/.lake/build/bin/cache*"):
+        path.unlink()
+    for git_dir in list(project.glob(".lake/packages/*/.git")) + [project / ".git"]:
+        if git_dir.is_dir():
+            subprocess.run(["rm", "-rf", str(git_dir)], check=False)
+
+
+if __name__ == "__main__":
+    main()
