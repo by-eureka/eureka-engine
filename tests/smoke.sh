@@ -43,7 +43,7 @@ check "verify_proof rejects" "r['okay'] is False and 'does not match' in r['tool
 post extract_decls '{"content": "def d (n : Nat) : Nat := 2 * n\ntheorem p (n : Nat) : d n = 2 * n := rfl"}'
 check "extract_decls" "set(r['documents']) == {'d', 'p'} and r['documents']['p']['local_value_dependencies'] == ['d']"
 post extract_proof_states '{"content": "theorem t (n : Nat) : n + 0 = n := by\n  simp"}'
-check "extract_proof_states" "r['proof_states'][0]['line'] == 2"
+check "extract_proof_states" "r['proof_states'][0]['proof_state'].endswith('n + 0 = n') and r['proof_states'][-1]['proof_state'] == 'no goals'"
 post theorem2sorry '{"content": "theorem t : 1 = 1 := rfl"}'
 check "theorem2sorry" "r['content'].strip().endswith(':= sorry')"
 post rename '{"content": "theorem a : 1 = 1 := rfl\ntheorem b : 1 = 1 := a", "declarations": {"a": "c"}}'
