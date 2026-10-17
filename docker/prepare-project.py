@@ -74,7 +74,12 @@ def main():
     smoke = project / ".engine-smoke.lean"
     smoke.write_text("\n".join(imports) + "\n#eval 1 + 1\n")
     run(["lake", "env", "lean", str(smoke)], env=env)
-    # Drop Lake's own cache binary and git history to keep the image small.
+    # Record the module search path and default header for the worker, which never runs Lake.
+    lean_path = subprocess.run(["lake", "env", "printenv", "LEAN_PATH"], check=True, capture_output=True, text=True, env=env).stdout.strip()
+    (project / ".engine-lean-path").write_text(lean_path + "\n")
+    (project / ".engine-imports").write_text("\n".join(imports) + "\n")
+    # Drop Lake's own cache binary and the git history to keep the image small. Lake is not
+    # used after this point (it would want the git metadata back).
     for path in project.glob(".lake/packages/mathlib/.lake/build/bin/cache*"):
         path.unlink()
     for git_dir in list(project.glob(".lake/packages/*/.git")) + [project / ".git"]:
