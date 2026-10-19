@@ -3,9 +3,8 @@
 
     python3 docker/compat-variant.py 4.33.0   -> current
 
-`current` is the variant the sources in lean/EurekaEngine/ use (Lean 4.28 and later);
-`pre-raw-treemap-opts` is for Lean 4.25 (`String.Pos` positions, `resolveGlobalName` with options),
-`pre-raw-treemap` for Lean 4.23 … 4.24 (`String.Pos` positions), `pre-raw` for Lean 4.21 … 4.22
+`current` is the variant the sources in lean/EurekaEngine/ use (Lean 4.25 and later);
+`pre-raw-treemap` is for Lean 4.23 … 4.24 (`String.Pos` positions), `pre-raw` for Lean 4.21 … 4.22
 (`String.Pos` positions and `RBNode` JSON objects).
 """
 import re
@@ -20,7 +19,5 @@ if (major, minor) < (4, 23):
     print("pre-raw")
 elif (major, minor) < (4, 25):
     print("pre-raw-treemap")
-elif (major, minor) < (4, 26):
-    print("pre-raw-treemap-opts")
 else:
     print("current")

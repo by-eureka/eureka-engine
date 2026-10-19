@@ -5,6 +5,8 @@
 #
 #   scripts/validate-catalog.sh            # all environments, in catalog order
 #   KEEP="lean-4.33.0 lean-4.35.0" scripts/validate-catalog.sh lean-4.31.0 lean-4.30.0
+#   KEEP=all scripts/validate-catalog.sh         # enough disk: keep every image (the whole catalog resident)
+# Environments whose earlier attempt failed (build or smoke) are retried.
 #
 # Results: logs/catalog-validation.tsv (name, built-at, build status, smoke status, kept).
 set -uo pipefail
@@ -21,7 +23,9 @@ image_of() { python3 -c "import json,sys; print(next(e['image'] for e in json.lo
 free_gb() { df -BG --output=avail / | tail -1 | tr -dc 0-9; }
 
 for name in "${names[@]}"; do
-    if grep -q "^$name	" "$TSV"; then echo "$(date -Is) $name: already validated"; continue; fi
+    if grep -q "^$name	.*	ok	ok	" "$TSV"; then echo "$(date -Is) $name: already validated"; continue; fi
+    # A failed earlier attempt is retried: drop its row.
+    sed -i "/^$name	/d" "$TSV"
     image=$(image_of "$name")
     while pgrep -f "docker build -f docker/Dockerfile[.]env" >/dev/null; do sleep 30; done
     if ! docker image inspect "$image" >/dev/null 2>&1; then
@@ -43,7 +47,7 @@ for name in "${names[@]}"; do
     if tests/smoke.sh "$GATEWAY" "$name" > "logs/smoke-$name.log" 2>&1; then smoke=ok; else smoke=FAIL; fi
     echo "$(date -Is) $name: smoke $smoke"
     kept=no
-    if [[ " $KEEP " == *" $name "* ]]; then kept=yes
+    if [ "$KEEP" = all ] || [[ " $KEEP " == *" $name "* ]]; then kept=yes
     else
         # Workers of a rotated environment are short-lived (warm count 0); wait for them to go.
         for _ in $(seq 60); do
