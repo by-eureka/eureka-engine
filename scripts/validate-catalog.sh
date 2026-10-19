@@ -20,21 +20,23 @@ TSV=logs/catalog-validation.tsv
 names=("$@")
 [ ${#names[@]} -gt 0 ] || names=($(python3 -c 'import json; print(" ".join(e["name"] for e in json.load(open("environments.json"))["environments"]))'))
 image_of() { python3 -c "import json,sys; print(next(e['image'] for e in json.load(open('environments.json'))['environments'] if e['name']==sys.argv[1]))" "$1"; }
-free_gb() { df -BG --output=avail / | tail -1 | tr -dc 0-9; }
+# Free space where Docker keeps images (containerd's root when the containerd image store is used).
+docker_store() { grep -oE '^\s*root\s*=\s*"[^"]+"' /etc/containerd/config.toml 2>/dev/null | sed -E 's/.*"([^"]+)"/\1/' | grep . || docker info --format '{{.DockerRootDir}}'; }
+free_gb() { df -BG --output=avail "$(docker_store)" | tail -1 | tr -dc 0-9; }
 
 for name in "${names[@]}"; do
+    image=$(image_of "$name")
     if grep -q "^$name	.*	ok	ok	" "$TSV" && docker image inspect "$image" >/dev/null 2>&1; then echo "$(date -Is) $name: already validated and resident"; continue; fi
     # A failed earlier attempt is retried: drop its row.
     sed -i "/^$name	/d" "$TSV"
-    image=$(image_of "$name")
-    while pgrep -f "docker build -f docker/Dockerfile[.]env" >/dev/null; do sleep 30; done
+    # Never build the same image twice at once (other images may build in parallel).
+    while pgrep -f "docker build -f docker/Dockerfile[.]env -t $image " >/dev/null; do sleep 30; done
     if ! docker image inspect "$image" >/dev/null 2>&1; then
         if [ "$(free_gb)" -lt "$MIN_FREE_GB" ]; then
             echo "$(date -Is) $name: only $(free_gb)G free; pruning first"; docker builder prune -af >/dev/null 2>&1
         fi
         echo "$(date -Is) $name: building ($(free_gb)G free)"
         docker/build-env.sh "$name" > "logs/build-$name.out" 2>&1
-        docker builder prune -af >/dev/null 2>&1
     fi
     if ! docker image inspect "$image" >/dev/null 2>&1; then
         printf '%s\t%s\tfailed\tskipped\tno\n' "$name" "$(date -Is)" >> "$TSV"

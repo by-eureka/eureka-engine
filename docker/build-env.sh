@@ -36,7 +36,9 @@ else:
 PY
     )
     local version mathlib_rev repo_url repo_rev imports image subdir build_env
-    { read -r version; read -r mathlib_rev; read -r repo_url; read -r repo_rev; read -r imports; read -r image; read -r subdir; read -r build_env; } <<< "$spec"
+    # The last lines may be empty (no subdir / build env) and command substitution strips
+    # trailing newlines, so those reads may hit EOF.
+    { read -r version; read -r mathlib_rev; read -r repo_url; read -r repo_rev; read -r imports; read -r image; read -r subdir || true; read -r build_env || true; } <<< "$spec"
     imports=${imports//\\n/$'\n'}
     local compat
     compat=$(python3 docker/compat-variant.py "$version")
