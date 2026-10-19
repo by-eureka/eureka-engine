@@ -28,13 +28,15 @@ for env in json.load(open("environments.json"))["environments"]:
         print(env.get("revision") or "")
         print(env["imports"].replace("\n", "\\n"))
         print(env["image"])
+        print(env.get("subdir") or "")
+        print(" ".join(f"{k}={v}" for k, v in (env.get("build_env") or {}).items()))
         break
 else:
     sys.exit(f"unknown environment {name}")
 PY
     )
-    local version mathlib_rev repo_url repo_rev imports image
-    { read -r version; read -r mathlib_rev; read -r repo_url; read -r repo_rev; read -r imports; read -r image; } <<< "$spec"
+    local version mathlib_rev repo_url repo_rev imports image subdir build_env
+    { read -r version; read -r mathlib_rev; read -r repo_url; read -r repo_rev; read -r imports; read -r image; read -r subdir; read -r build_env; } <<< "$spec"
     imports=${imports//\\n/$'\n'}
     local compat
     compat=$(python3 docker/compat-variant.py "$version")
@@ -44,6 +46,7 @@ PY
         --build-arg REPO_URL="$repo_url" --build-arg REPO_REV="$repo_rev" \
         --build-arg IMPORTS="$imports" --build-arg ENV_NAME="$name" \
         --build-arg COMPAT="$compat" --build-arg PROJECT_BASE="${PROJECT_BASE:-project-build}" \
+        --build-arg SUBDIR="$subdir" --build-arg BUILD_ENV="$build_env" \
         . 2>&1 | tee "logs/build-$name.log" | grep -E "^#[0-9]+ (naming|DONE|ERROR)|error|Error|^\+ " || true
     docker image inspect "$image" --format "built {{.RepoTags}} ({{.Size}} bytes)"
 }

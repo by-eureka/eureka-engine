@@ -11,22 +11,28 @@ const out = new URL("./out/signed-in/", import.meta.url).pathname;
 fs.mkdirSync(out, { recursive: true });
 const failures = [];
 const expect = (cond, msg) => { if (!cond) { failures.push(msg); console.log("FAIL", msg); } else console.log("ok  ", msg); };
-const shot = (name) => page.screenshot({ path: `${out}/${name}.png` });
+let page;
+const shot = (name, p = page) => p.screenshot({ path: `${out}/${name}.png` });
 
-const r = await fetch(`${SB_URL}/auth/v1/token?grant_type=password`, { method: "POST",
-    headers: { apikey: SB_KEY, "Content-Type": "application/json" },
-    body: JSON.stringify({ email: process.env.TEST_EMAIL, password: process.env.TEST_PASSWORD }) });
-const session = await r.json();
-if (!session.access_token) { console.log("sign-in failed", session); process.exit(2); }
-
+async function signIn(email, password) {
+    const r = await fetch(`${SB_URL}/auth/v1/token?grant_type=password`, { method: "POST",
+        headers: { apikey: SB_KEY, "Content-Type": "application/json" }, body: JSON.stringify({ email, password }) });
+    const session = await r.json();
+    if (!session.access_token) { console.log("sign-in failed", session); process.exit(2); }
+    return session;
+}
 const browser = await chromium.launch();
-const ctx = await browser.newContext({ viewport: { width: 1400, height: 900 } });
-await ctx.addInitScript(([k, v]) => localStorage.setItem(k, v), [`sb-${SB_REF}-auth-token`, JSON.stringify(session)]);
-const page = await ctx.newPage();
 const pageErrors = [];
-page.on("pageerror", (e) => pageErrors.push(String(e)));
-page.on("console", (m) => { if (m.type() === "error") pageErrors.push(m.text()); });
-page.on("response", async (res) => { if (res.status() >= 400) pageErrors.push(`${res.status()} ${res.request().method()} ${res.url().slice(0, 160)} :: ${(await res.text().catch(() => "")).slice(0, 300)}`); });
+async function newPage(session) {
+    const ctx = await browser.newContext({ viewport: { width: 1400, height: 900 } });
+    await ctx.addInitScript(([k, v]) => localStorage.setItem(k, v), [`sb-${SB_REF}-auth-token`, JSON.stringify(session)]);
+    const p = await ctx.newPage();
+    p.on("pageerror", (e) => pageErrors.push(String(e)));
+    p.on("console", (m) => { if (m.type() === "error") pageErrors.push(m.text()); });
+    p.on("response", async (res) => { if (res.status() >= 400) pageErrors.push(`${res.status()} ${res.request().method()} ${res.url().slice(0, 160)} :: ${(await res.text().catch(() => "")).slice(0, 300)}`); });
+    return p;
+}
+page = await newPage(await signIn(process.env.TEST_EMAIL, process.env.TEST_PASSWORD));
 const stamp = Date.now().toString(36);
 
 // Workbench as a signed-in user: no "Sign in" button; run a check; save the file by name.
@@ -77,6 +83,59 @@ if (await newProject.count()) {
     expect((await page.locator("body").innerText()).includes(`Project ${stamp}`), "the project appears in the list");
 }
 
+// Collaboration: owner analyzes the project and invites a collaborator; the collaborator sees it,
+// claims the theorem and leaves a note; the owner sees both in the activity feed.
+const body = () => page.locator("body").innerText();
+if (process.env.TEST_EMAIL2 && (await body()).includes(`Project ${stamp}`)) {
+    await page.getByRole("link", { name: `Project ${stamp}` }).first().click();
+    await page.waitForTimeout(1200);
+    const analyze = page.getByRole("button", { name: /analy[sz]e/i }).first();
+    expect(await analyze.count() > 0, "project page offers Analyze");
+    await analyze.click();
+    await page.locator(`text=demo_${stamp}`).first().waitFor({ timeout: 180000 }).catch(() => {});
+    await shot("project-analyzed");
+    expect((await body()).includes(`demo_${stamp}`), "analysis lists the theorem");
+    await page.getByRole("tab", { name: /people/i }).or(page.getByRole("button", { name: /^people/i })).first().click().catch(() => {});
+    await page.waitForTimeout(500);
+    const inviteBox = page.getByPlaceholder(/email|@/i).first();
+    expect(await inviteBox.count() > 0, "People tab has an invite form");
+    await inviteBox.fill(process.env.TEST_EMAIL2);
+    await page.getByRole("button", { name: /invite/i }).first().click();
+    await page.waitForTimeout(1200);
+    await shot("project-people");
+    expect((await body()).includes(process.env.TEST_EMAIL2) && /pending/i.test(await body()), "invitation listed as pending");
+    const projectUrl = page.url();
+
+    const page2 = await newPage(await signIn(process.env.TEST_EMAIL2, process.env.TEST_PASSWORD2));
+    await page2.goto(`${base}/app/projects`, { waitUntil: "networkidle" });
+    await page2.waitForTimeout(2000);
+    await shot("collab-projects", page2);
+    const b2 = () => page2.locator("body").innerText();
+    expect(/shared with you/i.test(await b2()) && (await b2()).includes(`Project ${stamp}`), "collaborator sees the project under Shared with you");
+    await page2.goto(projectUrl, { waitUntil: "networkidle" });
+    await page2.waitForTimeout(1500);
+    await page2.locator(`text=demo_${stamp}`).first().click();
+    await page2.waitForTimeout(800);
+    await shot("collab-declaration", page2);
+    const claim = page2.getByRole("button", { name: /claim/i }).first();
+    expect(await claim.count() > 0, "collaborator can claim the declaration");
+    await claim.click();
+    await page2.waitForTimeout(1200);
+    const composer = page2.getByRole("textbox").last();
+    await composer.fill(`Working on demo_${stamp} tonight`);
+    await page2.getByRole("button", { name: /^(add|post|send|comment|note)/i }).first().click().catch(() => {});
+    await page2.waitForTimeout(1500);
+    await shot("collab-claimed", page2);
+    expect((await b2()).includes(process.env.TEST_EMAIL2), "claim shows the collaborator");
+
+    await page.reload({ waitUntil: "networkidle" });
+    await page.waitForTimeout(1500);
+    await page.getByRole("tab", { name: /activity/i }).or(page.getByRole("button", { name: /^activity/i })).first().click().catch(() => {});
+    await page.waitForTimeout(800);
+    await shot("owner-activity");
+    expect(/claim/i.test(await body()) && (await body()).includes(process.env.TEST_EMAIL2), "owner's activity feed shows the claim");
+    await page2.context().close();
+}
 await shot("end");
 await browser.close();
 if (pageErrors.length) console.log("page errors:\n" + pageErrors.join("\n"));

@@ -27,8 +27,11 @@ def main():
     ap.add_argument("--repo-url", default="")
     ap.add_argument("--repo-rev", default="")
     ap.add_argument("--imports", default="import Mathlib")
+    ap.add_argument("--subdir", default="", help="the Lake package's directory inside the repository (e.g. backends/lean for Aeneas)")
+    ap.add_argument("--build-env", default="", help="extra environment for the build, space-separated K=V (e.g. CI=1)")
     a = ap.parse_args()
-    project = Path.cwd()
+    root = Path.cwd()
+    project = root / a.subdir if a.subdir else root
     toolchain = f"leanprover/lean4:v{a.lean_version}"
     imports = [line.strip() for line in a.imports.split("\n") if line.strip()]
     modules = [line.split(None, 1)[1] for line in imports if line.startswith("import ")]
@@ -38,6 +41,8 @@ def main():
         run(["git", "remote", "add", "origin", a.repo_url])
         run(["git", "fetch", "-q", "--depth=1", "origin", a.repo_rev])
         run(["git", "checkout", "-q", "--detach", "FETCH_HEAD"])
+        if not project.is_dir():
+            sys.exit(f"no {a.subdir} in the repository")
         actual = (project / "lean-toolchain").read_text().strip()
         if actual != toolchain:
             sys.exit(f"repository toolchain {actual} does not match {toolchain}")
@@ -59,7 +64,8 @@ def main():
 
     # Prebuilt Mathlib (and dependencies). Older Mathlib uses `lake exe cache get`; recent Lake
     # also has `lake cache get` for packages that enable the artifact cache.
-    env = {**os.environ}
+    env = {**os.environ, **dict(kv.split("=", 1) for kv in a.build_env.split() if "=" in kv)}
+    os.chdir(project)
     try:
         run(["lake", "exe", "cache", "get"], env=env)
     except subprocess.CalledProcessError:
@@ -74,15 +80,16 @@ def main():
     smoke = project / ".engine-smoke.lean"
     smoke.write_text("\n".join(imports) + "\n#eval 1 + 1\n")
     run(["lake", "env", "lean", str(smoke)], env=env)
-    # Record the module search path and default header for the worker, which never runs Lake.
+    # Record the module search path and default header for the worker, which never runs Lake
+    # (at the image root, where the entrypoint looks).
     lean_path = subprocess.run(["lake", "env", "printenv", "LEAN_PATH"], check=True, capture_output=True, text=True, env=env).stdout.strip()
-    (project / ".engine-lean-path").write_text(lean_path + "\n")
-    (project / ".engine-imports").write_text("\n".join(imports) + "\n")
+    (root / ".engine-lean-path").write_text(lean_path + "\n")
+    (root / ".engine-imports").write_text("\n".join(imports) + "\n")
     # Drop Lake's own cache binary and the git history to keep the image small. Lake is not
     # used after this point (it would want the git metadata back).
     for path in project.glob(".lake/packages/mathlib/.lake/build/bin/cache*"):
         path.unlink()
-    for git_dir in list(project.glob(".lake/packages/*/.git")) + [project / ".git"]:
+    for git_dir in list(project.glob(".lake/packages/*/.git")) + [root / ".git"]:
         if git_dir.is_dir():
             subprocess.run(["rm", "-rf", str(git_dir)], check=False)
 
