@@ -6,3 +6,6 @@ gateway.env
 lean/.lake/
 dev/project/.lake/
 *.pyc
+
+# Private notes (never served, never committed)
+private/
