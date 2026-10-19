@@ -189,18 +189,24 @@ partial def exampleToDef (stx : Syntax) (name : Name) : Syntax :=
 private def prepare (base : BaseEnv) (cfg : ProcessConfig) (content : String) :
     IO (String × Parser.InputContext × Syntax × Parser.ModuleParserState × Array Message × Environment × Bool) := do
   let ictx := Parser.mkInputContext content "-"
+  trace "prepare: input context"
   let (header, ps, msgs) ← Parser.parseHeader ictx
+  trace "prepare: header parsed"
   let imports := headerToImports header
+  trace s!"prepare: {imports.size} imports"
   if base.matches imports then
+    trace "prepare: header matches"
     return (content, ictx, header, ps, allMessages msgs, base.env, false)
   if cfg.ignoreImports then
     -- Substitute the environment's default header, keeping the body as written.
     let headerText := cfg.headerText?.getD base.headerText
     let body := byteSlice content ps.pos.idx content.utf8ByteSize
+    trace "prepare: body sliced"
     let body := if body.startsWith "\n" then body else "\n" ++ body
     let content' := headerText ++ body
     let ictx' := Parser.mkInputContext content' "-"
     let (header', ps', msgs') ← Parser.parseHeader ictx'
+    trace "prepare: substituted header parsed"
     return (content', ictx', header', ps', allMessages msgs', base.env, true)
   -- Process the imports as written: slow, and the module may be missing.
   let opts := buildOptions cfg

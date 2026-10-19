@@ -89,12 +89,19 @@ def main (argv : List String) : IO UInt32 := do
     IO.eprintln (← m.toString)
   let imports := Elab.headerToImports header
   let env ← importModulesCompat imports {}
+  if (← IO.getEnv "ENGINE_TRACE").isSome then
+    let (_, _, _) ← Parser.parseHeader (Parser.mkInputContext "import Init\n" "<probe>")
+    trace "main: parseHeader after importModules ok"
   let base : BaseEnv := { name := wargs.name, headerText, imports, env }
   let t1 ← IO.monoMsNow
   out.putStrLn (Json.mkObj [("event", "ready"), ("environment", wargs.name),
     ("imports", toJson (imports.map (toString ·.module))), ("import_ms", t1 - t0)]).compress
   out.flush
   let _ ← IO.asTask (prio := .dedicated) runWatchdog
+  if (← IO.getEnv "ENGINE_TRACE").isSome then
+    IO.sleep 200
+    let (_, _, _) ← Parser.parseHeader (Parser.mkInputContext "import Init\n" "<probe>")
+    trace "main: parseHeader after watchdog start ok"
   repeat
     let line ← stdin.getLine
     if line.isEmpty then

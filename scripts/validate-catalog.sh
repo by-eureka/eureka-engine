@@ -23,7 +23,7 @@ image_of() { python3 -c "import json,sys; print(next(e['image'] for e in json.lo
 free_gb() { df -BG --output=avail / | tail -1 | tr -dc 0-9; }
 
 for name in "${names[@]}"; do
-    if grep -q "^$name	.*	ok	ok	" "$TSV"; then echo "$(date -Is) $name: already validated"; continue; fi
+    if grep -q "^$name	.*	ok	ok	" "$TSV" && docker image inspect "$image" >/dev/null 2>&1; then echo "$(date -Is) $name: already validated and resident"; continue; fi
     # A failed earlier attempt is retried: drop its row.
     sed -i "/^$name	/d" "$TSV"
     image=$(image_of "$name")
