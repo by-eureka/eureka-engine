@@ -23,7 +23,7 @@ browser / axle client ── HTTPS ── Cloudflare tunnel ── Caddy ──�
 | `lean/` | The engine: Lean metaprograms implementing the 16 tools, and the `engine-worker` executable that imports an environment once and answers JSON-line requests on stdin/stdout. Depends on Lean core only; Mathlib is loaded at run time. `lean/compat/` holds the per-toolchain variants of `Compat.lean`. |
 | `gateway/` | The HTTP API (Python 3.12, standard library only): routes, validation against `tools.json`, per-environment worker pools over Docker, API keys and limits, response cache, `/v1/status`, machine-readable docs, optional Comparator verification. See `gateway/README.md`. |
 | `docker/` | `Dockerfile.env` and `build-env.sh`: one image per environment (toolchain + prebuilt project + engine). |
-| `environments.json` | The environment catalog (Lean 4.21.0 … 4.35.0 with Mathlib, CSLib, Physlib, PrimeGapsLib), mirroring AXLE's. |
+| `environments.json` | The environment catalog (Lean 4.21.0 … 4.35.0 with Mathlib, CSLib, Physlib, PrimeGapsLib, Aeneas), mirroring and extending AXLE's. |
 | `docs/` | Documentation served under `/v1/docs`; `docs/generate.py` writes the tool pages from `gateway/tools.json`. |
 | `tests/` | `test_gateway.py` (unit tests with a fake worker), `worker_client.py` (talk to a worker directly). |
 | `scripts/` | `start.sh` / `stop.sh` for the gateway. |

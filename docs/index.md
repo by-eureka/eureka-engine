@@ -47,7 +47,7 @@ Each tool's page documents its parameters and response fields.
 
 Every request names an `environment`: a Lean toolchain with a prebuilt library, most often
 Mathlib at the matching release. `GET /v1/environments` lists the ones this deployment serves
-(Lean 4.21.0 through 4.35.0 with Mathlib, plus CSLib, Physlib and PrimeGapsLib), each built as
+(Lean 4.21.0 through 4.35.0 with Mathlib, plus CSLib, Physlib, PrimeGapsLib and Aeneas), each built as
 a Docker image by `docker/build-env.sh`. See [Configuration](setup/configuration.md).
 
 ## Links

@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-10-19
+
+- Added the `aeneas` environment: the Lean backend of [Aeneas](https://github.com/AeneasVerif/aeneas)
+  (verification of Rust programs) with Mathlib on Lean 4.35.0; default header `import Mathlib` +
+  `import Aeneas`.
+- Fixed a worker crash on Lean 4.21 to 4.24 (every request died with an internal panic): the
+  request deadline is now a per-request task instead of a shared polled reference.
+- `GET /v1/catalog` lists the whole catalog with `available` and `validated` flags.
+- Rate limits per identity, client-supplied `X-Request-Id`.
+
 ## 0.1.0 (October 2026)
 
 First release: all sixteen AXLE tools (`verify_proof`, `check`, `extract_decls`,
