@@ -3,7 +3,7 @@ Eureka Engine: compatibility layer.
 
 Everything here depends on APIs that changed across the supported Lean
 toolchains (4.21 … 4.35). The build picks the right variant of this file for
-the toolchain (see docker/build-env.sh); this is the variant for Lean 4.24 … 4.25,
+the toolchain (see docker/build-env.sh); this is the variant for Lean 4.23 … 4.24,
 where raw string positions are `String.Pos` but JSON objects are already tree maps.
 -/
 import Lean
