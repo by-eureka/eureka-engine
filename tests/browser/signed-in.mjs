@@ -74,8 +74,10 @@ if (await newProject.count()) {
     const d = page.getByRole("dialog");
     await d.waitFor({ timeout: 5000 }).catch(() => {});
     await d.getByRole("textbox").first().fill(`Project ${stamp}`);
-    const fileToggle = d.getByText(`Demo ${stamp}`).first();
-    if (await fileToggle.count()) await fileToggle.click();
+    const row = d.locator("label, li, div").filter({ hasText: `Demo ${stamp}` }).last();
+    const box = row.getByRole("checkbox").first();
+    if (await box.count()) await box.check(); else await d.getByText(`Demo ${stamp}`).first().click();
+    expect(/1 chosen/i.test(await d.innerText()), "the file is chosen in the project dialog");
     await shot("project-dialog");
     await d.getByRole("button", { name: /create|save/i }).first().click();
     await page.waitForTimeout(1500);
