@@ -113,7 +113,10 @@ if (process.env.TEST_EMAIL2 && (await body()).includes(`Project ${stamp}`)) {
     const b2 = () => page2.locator("body").innerText();
     expect(/shared with you/i.test(await b2()) && (await b2()).includes(`Project ${stamp}`), "collaborator sees the project under Shared with you");
     await page2.goto(projectUrl, { waitUntil: "networkidle" });
-    await page2.waitForTimeout(1500);
+    await page2.locator(`text=demo_${stamp}`).first().waitFor({ timeout: 20000 }).catch(() => {});
+    await shot("collab-project", page2);
+    expect((await b2()).includes(`demo_${stamp}`), "collaborator's project page lists the theorem");
+    if (!(await b2()).includes(`demo_${stamp}`)) { await page2.context().close(); throw new Error("stop: collaborator cannot see declarations"); }
     await page2.locator(`text=demo_${stamp}`).first().click();
     await page2.waitForTimeout(800);
     await shot("collab-declaration", page2);

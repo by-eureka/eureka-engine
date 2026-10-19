@@ -8,6 +8,7 @@ cd "$(dirname "$0")"
 IMAGE=${PLAYWRIGHT_IMAGE:-mcr.microsoft.com/playwright:v1.56.1-noble}
 read -r UID_ EMAIL PASSWORD < <(python3 test-account.py create)
 trap 'python3 test-account.py delete "$UID_" >/dev/null' EXIT
+sleep 3   # the admin API dislikes back-to-back creates
 read -r UID2 EMAIL2 PASSWORD2 < <(python3 test-account.py create)
 trap 'python3 test-account.py delete "$UID_" >/dev/null; python3 test-account.py delete "$UID2" >/dev/null' EXIT
 echo "test accounts $EMAIL (owner), $EMAIL2 (collaborator)"

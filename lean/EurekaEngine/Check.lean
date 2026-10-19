@@ -110,14 +110,19 @@ def check (base : BaseEnv) (args : Json) (cancelTk? : Option IO.CancelToken) : E
   let common ← CommonArgs.parse args
   let sel ← Selection.parse args
   let cfg := common.toConfig cancelTk?
+  tryIO (trace "check: args parsed")
   let (cfg, only?) ← applySelection base cfg content sel
+  tryIO (trace "check: selection applied")
   let p ← runProcess base cfg content common.timeoutSeconds
+  tryIO (trace "check: processed")
   let p := restrictToSelection p only?
   let decls ← tryIO (collectDecls p)
+  tryIO (trace "check: decls collected")
   let decls := match only? with
     | some only => decls.filter fun d => only.contains d.cmd.index
     | none => decls
   let reports ← tryIO (reportDecls p decls)
+  tryIO (trace "check: decls reported")
   let mut tool : Msgs := {}
   for w in validationMessages reports do
     tool := tool.warning w
@@ -128,7 +133,9 @@ def check (base : BaseEnv) (args : Json) (cancelTk? : Option IO.CancelToken) : E
   let failed := reports.filter (·.failed) |>.map (toString ·.decl.userName)
   let failed := if usesOpenPrivate p then reports.map (toString ·.decl.userName) else failed
   let t1 ← tryIO nowMs
+  tryIO (trace "check: goal infos done")
   let fields ← tryIO <| baseResponse p tool #[("parse_ms", p.elabMs), ("total_ms", t1 - t0)]
+  tryIO (trace "check: base response built")
   return Json.mkObj <| fields.toList ++ [
     ("okay", Json.bool (!p.hasErrors)),
     ("failed_declarations", toJson failed)]

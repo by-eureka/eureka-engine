@@ -227,10 +227,13 @@ def timeoutMarker := "__eureka_timeout__"
 
 /-- Process `content` on top of `base`. Throws an `IO.userError timeoutMarker` on cancellation. -/
 def process (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO Processed := do
+  trace "process: start"
   let (content, ictx, header, ps0, headerMsgs, env0, substituted) ← prepare base cfg content
+  trace "process: prepared"
   let opts := buildOptions cfg
   let t0 ← IO.monoMsNow
   let mut st := Command.mkState env0 {} opts
+  trace "process: state made"
   let mut ps := ps0
   let mut cmds : Array CmdInfo := #[]
   let mut idx := 0
@@ -241,6 +244,7 @@ def process (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO Proce
       { env := st.env, options := scope.opts, currNamespace := scope.currNamespace, openDecls := scope.openDecls }
     let cmdPos := ps.pos
     let (cmd, ps', pmsgs) := Parser.parseCommand ictx pmctx ps {}
+    trace s!"process: parsed command {idx} at {cmdPos.idx}"
     ps := ps'
     if Parser.isTerminalCommand cmd then
       done := true
@@ -283,6 +287,7 @@ def process (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO Proce
           endPos := some (ictx.fileMap.toPosition ps.pos), data := e.toMessageData, severity := .error }
     let w1 ← IO.monoMsNow
     let hb1 ← IO.getNumHeartbeats
+    trace s!"process: elaborated command {idx}"
     let mut exampleEnv? := none
     if cfg.elaborate && cfg.elaborateExamples then
       if let some decl := exampleDecl? cmd then
@@ -317,6 +322,7 @@ def process (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO Proce
     for m in msgs do
       let s ← m.data.toString
       lintMsgs := lintMsgs.push (if s.endsWith "\n" then s else s ++ "\n")
+  trace "process: done"
   return {
     content, inputCtx := ictx, header, headerMessages := headerMsgs, bodyPos := ps0.pos
     importEnv := env0, cmds, state := st, opts, elabMs := t1 - t0

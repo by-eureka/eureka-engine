@@ -11,6 +11,10 @@ open Lean
 
 namespace EurekaEngine
 
+/-- Debug tracing to stderr, on when `ENGINE_TRACE` is set (for narrowing down crashes). -/
+def trace (msg : String) : IO Unit := do
+  if (← IO.getEnv "ENGINE_TRACE").isSome then IO.eprintln s!"[engine] {msg}"
+
 /-- Messages in the three buckets of the API (`errors`, `warnings`, `infos`). -/
 structure Msgs where
   errors : Array String := #[]

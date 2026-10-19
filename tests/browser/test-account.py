@@ -26,9 +26,11 @@ def call(method, path, body=None):
             with urllib.request.urlopen(req, timeout=30) as r:
                 return json.loads(r.read() or b"{}")
         except urllib.error.HTTPError as e:
+            detail = e.read().decode(errors="replace")[:300]
+            print(f"admin API {e.code} on {method} {path}: {detail}", file=sys.stderr, flush=True)
             if e.code < 500 or attempt == 3:
-                raise
-            time.sleep(2 * (attempt + 1))
+                raise SystemExit(f"admin API {e.code}: {detail}")
+            time.sleep(3 * (attempt + 1))
 
 if sys.argv[1] == "create":
     email = f"playwright-{int(time.time())}-{secrets.token_hex(3)}@by-eureka.org"
