@@ -29,9 +29,6 @@ partial def parseArgs : List String → WorkerArgs → WorkerArgs
   | _ :: rest, a => parseArgs rest a
   | [], a => a
 
-/-- The current request's deadline (monotonic ms) and cancel token. -/
-initialize watchdog : IO.Ref (Option (Nat × IO.CancelToken)) ← IO.mkRef none
-
 def respond (out : IO.FS.Stream) (id : Json) (result : Json) : IO Unit := do
   out.putStrLn (Json.mkObj [("id", id), ("result", result)]).compress
   out.flush
@@ -52,10 +49,15 @@ def handle (base : BaseEnv) (line : String) (out : IO.FS.Stream) : IO Unit := do
     | .ok (.num n) => n.toFloat
     | _ => 120.0
   let tk ← IO.CancelToken.new
-  -- The watchdog thread sets the cancel token at the deadline; elaboration checks it at every
-  -- heartbeat check.
-  let ms := (timeout * 1000).toUInt64.toNat
-  watchdog.set (some ((← IO.monoMsNow) + ms, tk))
+  -- A deadline thread per request: it sleeps until the timeout and then sets the cancel token,
+  -- which elaboration checks at every heartbeat check. Nothing is shared between threads but the
+  -- token (which `IO.asTask` marks for multi-threaded use); a shared `IO.Ref` polled by a
+  -- long-lived thread corrupted memory on Lean 4.21 to 4.24. The thread lingers (asleep) after
+  -- an early answer, at no cost; the stale token is never read again.
+  let ms := (timeout * 1000).toUInt32
+  let _ ← IO.asTask (prio := .dedicated) do
+    IO.sleep ms
+    tk.set
   let result ← match Tools.find? tool with
     | none => pure (Fatal.toJson (.user s!"Unknown tool: {tool}"))
     | some run =>
@@ -63,17 +65,7 @@ def handle (base : BaseEnv) (line : String) (out : IO.FS.Stream) : IO Unit := do
       | .ok (.ok j) => pure j
       | .ok (.error f) => pure (Fatal.toJson f)
       | .error e => pure (Fatal.toJson (.internal (toString e)))
-  watchdog.set none
   respond out id result
-
-/-- Poll the deadline every 50 ms and fire the cancel token when it passes. -/
-partial def runWatchdog : IO Unit := do
-  repeat
-    IO.sleep 50
-    if let some (deadline, tk) ← watchdog.get then
-      if (← IO.monoMsNow) ≥ deadline then
-        tk.set
-        watchdog.set none
 
 def main (argv : List String) : IO UInt32 := do
   let wargs := parseArgs argv {}
@@ -89,23 +81,15 @@ def main (argv : List String) : IO UInt32 := do
     IO.eprintln (← m.toString)
   let imports := Elab.headerToImports header
   let env ← importModulesCompat imports {}
-  if (← IO.getEnv "ENGINE_TRACE").isSome then
-    let (_, _, _) ← Parser.parseHeader (Parser.mkInputContext "import Init\n" "<probe>")
-    trace "main: parseHeader after importModules ok"
   let base : BaseEnv := { name := wargs.name, headerText, imports, env }
   let t1 ← IO.monoMsNow
   out.putStrLn (Json.mkObj [("event", "ready"), ("environment", wargs.name),
     ("imports", toJson (imports.map (toString ·.module))), ("import_ms", t1 - t0)]).compress
   out.flush
-  let _ ← IO.asTask (prio := .dedicated) runWatchdog
-  if (← IO.getEnv "ENGINE_TRACE").isSome then
-    IO.sleep 200
-    let (_, _, _) ← Parser.parseHeader (Parser.mkInputContext "import Init\n" "<probe>")
-    trace "main: parseHeader after watchdog start ok"
   repeat
     let line ← stdin.getLine
     if line.isEmpty then
-      -- Stdin closed: leave at once rather than waiting for the watchdog thread.
+      -- Stdin closed: leave at once rather than waiting for sleeping deadline threads.
       IO.Process.exit 0
     let line := rtrim line
     if line.isEmpty then continue
