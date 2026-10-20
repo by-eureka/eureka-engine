@@ -85,6 +85,54 @@ if (await newProject.count()) {
     expect((await page.locator("body").innerText()).includes(`Project ${stamp}`), "the project appears in the list");
 }
 
+// Multi-file workbench: the Explorer shows the project; add a second file from the project's
+// menu, edit it, save, switch tabs; the first file keeps its own text.
+if ((await page.locator("body").innerText()).includes(`Project ${stamp}`)) {
+    const href = await page.getByRole("link", { name: `Project ${stamp}` }).first().getAttribute("href");
+    const pid = (href || "").split("/").pop();
+    await page.goto(`${base}/app/?project=${pid}`, { waitUntil: "networkidle" });
+    await page.waitForTimeout(2000);
+    const toggle = page.locator('button[aria-label="Toggle Explorer"]');
+    if ((await toggle.getAttribute("aria-pressed")) !== "true") await toggle.click();
+    await page.waitForTimeout(500);
+    await shot("workbench-project");
+    const explorer = page.locator('nav[aria-label="Explorer"]');
+    expect(await explorer.count() > 0, "Explorer panel is shown");
+    const projectRow = explorer.locator(`[role=treeitem][data-project-id="${pid}"]:not([data-file-id])`).first();
+    expect(await projectRow.count() > 0, "Explorer lists the project");
+    if ((await projectRow.getAttribute("aria-expanded")) !== "true") await projectRow.locator("> button").first().click();
+    await page.waitForTimeout(500);
+    expect((await explorer.innerText()).includes(`Demo ${stamp}`), "the project's file is in the tree");
+    expect((await page.locator('[role=tablist][aria-label="Open files"] [role=tab]').count()) >= 1, "the first file is open as a tab");
+    await projectRow.hover();
+    await page.locator(`button[aria-label="Actions for project Project ${stamp}"]`).first().click();
+    await page.getByRole("menuitem", { name: /new file in project/i }).click();
+    const d = page.getByRole("dialog", { name: /new file in/i });
+    await d.waitFor({ timeout: 5000 });
+    await d.getByRole("textbox").first().fill(`Lemmas/Second ${stamp}.lean`);
+    await d.getByRole("button", { name: "Create" }).click();
+    await page.waitForTimeout(2000);
+    const tabs = page.locator('[role=tablist][aria-label="Open files"] [role=tab]');
+    expect(await tabs.count() >= 2, `two tabs are open (found ${await tabs.count()})`);
+    await page.locator(".cm-content").first().click();
+    await page.keyboard.press("Control+End");
+    await page.keyboard.type(`\ntheorem second_${stamp} : 2 = 2 := rfl\n`);
+    await page.waitForTimeout(300);
+    expect(await page.locator('[role=tab][aria-selected="true"] [aria-label="unsaved"]').count() > 0, "the edited tab shows the unsaved dot");
+    await page.keyboard.press("Control+s");
+    await page.waitForTimeout(2000);
+    expect(await page.locator('[role=tab][aria-selected="true"] [aria-label="unsaved"]').count() === 0, "Ctrl+S saves the existing file (no unsaved dot)");
+    await shot("workbench-two-tabs");
+    await page.keyboard.press("Alt+ArrowLeft");
+    await page.waitForTimeout(600);
+    const editorText = await page.locator(".cm-content").first().innerText();
+    expect(editorText.includes(`demo_${stamp}`), "Alt+Left switches to the first file with its own text");
+    await shot("workbench-switched");
+    expect((await explorer.innerText()).includes(`Second ${stamp}.lean`), "Explorer lists the new file under its folder");
+    await page.goto(`${base}/app/projects`, { waitUntil: "networkidle" });
+    await page.waitForTimeout(1000);
+}
+
 // Collaboration: owner analyzes the project and invites a collaborator; the collaborator sees it,
 // claims the theorem and leaves a note; the owner sees both in the activity feed.
 const body = () => page.locator("body").innerText();
