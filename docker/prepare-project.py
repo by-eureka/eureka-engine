@@ -73,6 +73,24 @@ def main():
         mods = sorted(".".join(f.relative_to(project).with_suffix("").parts) for f in root_dir.rglob("*.lean"))
         (project / (a.umbrella.replace(".", "/") + ".lean")).write_text("".join(f"import {m}\n" for m in mods))
         print(f"umbrella {a.umbrella}: {len(mods)} modules", flush=True)
+        # Recent Lean rejects a module that imports the same module twice; large generated
+        # libraries occasionally contain one. Dropping the repeat changes nothing else.
+        fixed = 0
+        for f in root_dir.rglob("*.lean"):
+            lines = f.read_text().splitlines(keepends=True)
+            seen, out, changed = set(), [], False
+            for line in lines:
+                key = line.strip()
+                if key.startswith("import ") and key in seen:
+                    changed = True
+                    continue
+                if key.startswith("import "):
+                    seen.add(key)
+                out.append(line)
+            if changed:
+                f.write_text("".join(out)); fixed += 1
+        if fixed:
+            print(f"umbrella {a.umbrella}: removed duplicate imports in {fixed} file(s)", flush=True)
     try:
         run(["lake", "exe", "cache", "get"], env=env)
     except subprocess.CalledProcessError:
