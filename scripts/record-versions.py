@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Record what each resident environment image actually contains: the Lean toolchain and the
 Mathlib revision (from the project's Lake manifest inside the image), into environments.json
-(`lean_version`, `mathlib: {rev, input_rev}`), so the API and the website can show them.
+(`lean_version`, `mathlib: {rev, input_rev}`, `dependencies`, and for umbrella libraries the
+`excluded_modules` that clash with Mathlib), so the API and the website can show them.
 
     scripts/record-versions.py            # every environment whose image is present
     scripts/record-versions.py physlib    # just these
@@ -29,10 +30,10 @@ def main():
             continue
         if not image_present(env["image"]):
             continue
-        out = read_in_image(env["image"], 'f=$(find /project -maxdepth 3 -name lake-manifest.json | head -1); cat "$f"; echo "@@"; cat /project/lean-toolchain 2>/dev/null || cat "$(dirname "$f")/lean-toolchain"')
-        if "@@" not in out:
+        out = read_in_image(env["image"], 'f=$(find /project -maxdepth 3 -name lake-manifest.json | head -1); cat "$f"; echo "@@"; cat /project/lean-toolchain 2>/dev/null || cat "$(dirname "$f")/lean-toolchain"; echo "@@"; cat /project/.engine-umbrella-excluded 2>/dev/null')
+        if out.count("@@") != 2:
             print(f"{env['name']}: could not read the manifest", file=sys.stderr); continue
-        manifest, toolchain = out.split("@@", 1)
+        manifest, toolchain, excluded = out.split("@@", 2)
         try:
             packages = json.loads(manifest)["packages"]
         except Exception as e:
@@ -41,6 +42,8 @@ def main():
         env["lean_version"] = toolchain.strip().split(":v", 1)[-1]
         env["mathlib"] = {"rev": mathlib["rev"], "input_rev": mathlib.get("inputRev") or ""} if mathlib else None
         env["dependencies"] = [{"name": p["name"], "rev": p.get("rev", "")[:12], "input_rev": p.get("inputRev") or ""} for p in packages]
+        # Umbrella libraries: modules left out of the default header because they clash with Mathlib.
+        env["excluded_modules"] = json.loads(excluded) if excluded.strip() else None
         changed += 1
         ml = f"Mathlib {env['mathlib']['input_rev'] or env['mathlib']['rev'][:10]}" if mathlib else "no Mathlib"
         print(f"{env['name']:<16} Lean {env['lean_version']:<8} {ml}")

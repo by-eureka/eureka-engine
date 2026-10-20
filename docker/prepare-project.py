@@ -9,7 +9,9 @@ Finally writes a smoke-test file importing the default header. Standard library 
 """
 
 import argparse
+import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -67,18 +69,25 @@ def main():
     # also has `lake cache get` for packages that enable the artifact cache.
     env = {**os.environ, **dict(kv.split("=", 1) for kv in a.build_env.split() if "=" in kv)}
     os.chdir(project)
+    excluded = []
     if a.umbrella:
         # `import <umbrella>` then brings in the whole library, which is what a default header needs.
         root_dir = project / a.umbrella.replace(".", "/")
+        umbrella_file = project / (a.umbrella.replace(".", "/") + ".lean")
         mods = sorted(".".join(f.relative_to(project).with_suffix("").parts) for f in root_dir.rglob("*.lean"))
-        text = "".join(f"import {m}\n" for m in mods)
         # Mathlib's style linters run on the library's own files (`weak.linter.*` in the
         # lakefile, often with `warningAsError`); the `longFile` one rejects a root this big.
         # It is Mathlib's option, so set it only when Mathlib is a dependency.
         manifest = project / "lake-manifest.json"
-        if manifest.exists() and '"name": "mathlib"' in manifest.read_text():
-            text += "\nset_option linter.style.longFile 0\n"
-        (project / (a.umbrella.replace(".", "/") + ".lean")).write_text(text)
+        has_mathlib = manifest.exists() and '"name": "mathlib"' in manifest.read_text()
+
+        def write_umbrella(keep):
+            text = "".join(f"import {m}\n" for m in keep)
+            if has_mathlib:
+                text += "\nset_option linter.style.longFile 0\n"
+            umbrella_file.write_text(text)
+
+        write_umbrella(mods)
         print(f"umbrella {a.umbrella}: {len(mods)} modules", flush=True)
         # Recent Lean rejects a module that imports the same module twice; large generated
         # libraries occasionally contain one. Dropping the repeat changes nothing else.
@@ -111,6 +120,56 @@ def main():
             # the gateway's workers on the same machine.
             jobs = ["-j", env["LAKE_JOBS"]] if env.get("LAKE_JOBS") else []
             run(["lake", "build", *jobs, *targets], env=env)
+    if a.umbrella:
+        # A library downstream of Mathlib may define a name that Mathlib also defines in a module
+        # the library never imports (its own CI never loads both). The default header imports
+        # all of Mathlib, so such a module cannot be in the umbrella: probe the imports and drop
+        # each clashing module together with everything in the library that imports it.
+        dep_re = re.compile(r"^\s*(?:public\s+)?(?:meta\s+)?import\s+(\S+)", re.M)
+        importers = {m: set() for m in mods}
+        for m in mods:
+            src = (project / (m.replace(".", "/") + ".lean")).read_text()
+            for dep in dep_re.findall(src):
+                if dep in importers:
+                    importers[dep].add(m)
+
+        def dependents(m):
+            out, todo = set(), [m]
+            while todo:
+                x = todo.pop()
+                if x in out:
+                    continue
+                out.add(x)
+                todo.extend(importers.get(x, ()))
+            return out
+
+        others = [line for line in imports if line != f"import {a.umbrella}"]
+        keep = list(mods)
+        probe = project / ".engine-umbrella-probe.lean"
+        clash_re = re.compile(r"import (\S+) failed, environment already contains '([^']+)' from (\S+)")
+        for _ in range(500):
+            probe.write_text("\n".join(others + [f"import {m}" for m in keep]) + "\n")
+            r = subprocess.run(["lake", "env", "lean", str(probe)], capture_output=True, text=True, env=env)
+            if r.returncode == 0:
+                break
+            m = clash_re.search(r.stdout + r.stderr)
+            if not m:
+                print(r.stdout + r.stderr, flush=True)
+                sys.exit("the umbrella probe failed for a reason other than a name clash")
+            bad, decl, other = m.groups()
+            drop = dependents(bad) & set(keep)
+            excluded.append({"module": bad, "declaration": decl, "conflicts_with": other,
+                             "dependents": sorted(drop - {bad})})
+            keep = [k for k in keep if k not in drop]
+            print(f"umbrella {a.umbrella}: {bad} defines {decl}, already in {other}; "
+                  f"excluding it and {len(drop) - 1} dependent module(s)", flush=True)
+        else:
+            sys.exit("too many name clashes")
+        probe.unlink()
+        if excluded:
+            write_umbrella(keep)
+            run(["lake", "build", a.umbrella], env=env)
+            print(f"umbrella {a.umbrella}: {len(keep)} of {len(mods)} modules", flush=True)
     # Make sure every default import loads.
     smoke = project / ".engine-smoke.lean"
     smoke.write_text("\n".join(imports) + "\n#eval 1 + 1\n")
@@ -120,6 +179,8 @@ def main():
     lean_path = subprocess.run(["lake", "env", "printenv", "LEAN_PATH"], check=True, capture_output=True, text=True, env=env).stdout.strip()
     (root / ".engine-lean-path").write_text(lean_path + "\n")
     (root / ".engine-imports").write_text("\n".join(imports) + "\n")
+    if a.umbrella:
+        (root / ".engine-umbrella-excluded").write_text(json.dumps(excluded, indent=1) + "\n")
     # Drop Lake's own cache binary and the git history to keep the image small. Lake is not
     # used after this point (it would want the git metadata back).
     for path in project.glob(".lake/packages/mathlib/.lake/build/bin/cache*"):
