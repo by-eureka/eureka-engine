@@ -71,7 +71,14 @@ def main():
         # `import <umbrella>` then brings in the whole library, which is what a default header needs.
         root_dir = project / a.umbrella.replace(".", "/")
         mods = sorted(".".join(f.relative_to(project).with_suffix("").parts) for f in root_dir.rglob("*.lean"))
-        (project / (a.umbrella.replace(".", "/") + ".lean")).write_text("".join(f"import {m}\n" for m in mods))
+        text = "".join(f"import {m}\n" for m in mods)
+        # Mathlib's style linters run on the library's own files (`weak.linter.*` in the
+        # lakefile, often with `warningAsError`); the `longFile` one rejects a root this big.
+        # It is Mathlib's option, so set it only when Mathlib is a dependency.
+        manifest = project / "lake-manifest.json"
+        if manifest.exists() and '"name": "mathlib"' in manifest.read_text():
+            text += "\nset_option linter.style.longFile 0\n"
+        (project / (a.umbrella.replace(".", "/") + ".lean")).write_text(text)
         print(f"umbrella {a.umbrella}: {len(mods)} modules", flush=True)
         # Recent Lean rejects a module that imports the same module twice; large generated
         # libraries occasionally contain one. Dropping the repeat changes nothing else.
