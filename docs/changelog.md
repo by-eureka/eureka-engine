@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-10-20
+
+- Added the `tauceti` environment: [TauCeti](https://github.com/TauCetiProject/TauCeti), the
+  Lean FRO's AI-written library downstream of Mathlib (about 17,000 modules), with Mathlib on Lean
+  4.36.0-rc1; default header `import Mathlib` + `import TauCeti`. The root module is generated at
+  build time; the few modules whose names clash with Mathlib are left out and listed as
+  `excluded_modules` on `/v1/environments` and on the Environments page.
+
 ## 2026-10-19
 
 - Added the `aeneas` environment: the Lean backend of [Aeneas](https://github.com/AeneasVerif/aeneas)

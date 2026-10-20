@@ -40,7 +40,9 @@ curl -s https://by-eureka.org/v1/environments | jq
 Each entry has `name`, `lean_toolchain`, `repo_url`, `revision`, `subdir`, `umbrella` (a root
 module regenerated at build time to import the whole library, for libraries whose root module is
 empty, such as TauCeti), `build_env` (extra variables for the build, such as `CI=1`), and, once
-the image was built, `lean_version`, `mathlib` (`rev`, `input_rev`) and `dependencies` recorded
+the image was built, `lean_version`, `mathlib` (`rev`, `input_rev`), `dependencies` and, for
+umbrella libraries, `excluded_modules` (modules left out of the generated root because a name they
+define already exists in Mathlib, each with its dependents; TauCeti has a few) recorded
 from inside the image by `scripts/record-versions.py` (run by the validator after each smoke
 test), so the API and the website show the exact Mathlib each environment contains. It also has
 `imports` (the
