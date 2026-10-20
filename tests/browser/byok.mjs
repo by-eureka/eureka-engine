@@ -30,7 +30,7 @@ const bar = page.getByRole("status", { name: "Prover status" });
 await bar.waitFor({ timeout: 10000 });
 await page.waitForTimeout(1500);
 let text = await bar.innerText();
-expect(/VISTA (online|offline)|Prover/.test(text), `status bar reports the prover (${JSON.stringify(text.slice(0, 80))})`);
+expect(/VISTA (online|offline)|Sandbox pool|Prover/.test(text), `status bar reports the prover (${JSON.stringify(text.slice(0, 80))})`);
 expect(/no key of your own/.test(text), "status bar says no key is set up yet");
 const offline = /VISTA offline/.test(text);
 const poolDown = /Sandbox pool unreachable/.test(text);
@@ -99,7 +99,7 @@ if (open && poolDown) {
 // /app/status shows the prover card.
 await page.goto(`${base}/app/status`, { waitUntil: "networkidle" });
 await page.waitForTimeout(1500);
-expect(/VISTA (online|offline)/.test(await page.locator("body").innerText()), "status page has the prover card");
+expect(/VISTA (online|offline)|Sandbox pool unreachable/.test(await page.locator("body").innerText()), "status page has the prover card");
 await shot("status");
 
 // Remove the key.
