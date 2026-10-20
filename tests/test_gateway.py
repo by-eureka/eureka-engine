@@ -262,7 +262,7 @@ class GatewayTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(body, [{
             "name": ENV, "lean_toolchain": "leanprover/lean4:v4.33.0", "lean_version": None, "mathlib": None,
-            "dependencies": None, "repo_url": None, "revision": None, "subdir": None, "imports": "import Mathlib",
+            "dependencies": None, "excluded_modules": None, "repo_url": None, "revision": None, "subdir": None, "imports": "import Mathlib",
             "description": "Lean 4.33.0 with Mathlib (fake worker)"}])
 
     def test_status_shape(self):
