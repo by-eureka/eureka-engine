@@ -48,6 +48,8 @@ for name in "${names[@]}"; do
     done
     if tests/smoke.sh "$GATEWAY" "$name" > "logs/smoke-$name.log" 2>&1; then smoke=ok; else smoke=FAIL; fi
     echo "$(date -Is) $name: smoke $smoke"
+    # Record what the image contains (Lean toolchain, Mathlib revision) for the API and the website.
+    [ "$smoke" = ok ] && scripts/record-versions.py "$name" >/dev/null 2>&1 || true
     kept=no
     if [ "$KEEP" = all ] || [[ " $KEEP " == *" $name "* ]]; then kept=yes
     else

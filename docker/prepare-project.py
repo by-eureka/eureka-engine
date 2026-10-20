@@ -29,6 +29,7 @@ def main():
     ap.add_argument("--imports", default="import Mathlib")
     ap.add_argument("--subdir", default="", help="the Lake package's directory inside the repository (e.g. backends/lean for Aeneas)")
     ap.add_argument("--build-env", default="", help="extra environment for the build, space-separated K=V (e.g. CI=1)")
+    ap.add_argument("--umbrella", default="", help="a library root module to (re)generate as the import of every module beneath it (for libraries whose root is empty, e.g. TauCeti)")
     a = ap.parse_args()
     root = Path.cwd()
     project = root / a.subdir if a.subdir else root
@@ -66,6 +67,12 @@ def main():
     # also has `lake cache get` for packages that enable the artifact cache.
     env = {**os.environ, **dict(kv.split("=", 1) for kv in a.build_env.split() if "=" in kv)}
     os.chdir(project)
+    if a.umbrella:
+        # `import <umbrella>` then brings in the whole library, which is what a default header needs.
+        root_dir = project / a.umbrella.replace(".", "/")
+        mods = sorted(".".join(f.relative_to(project).with_suffix("").parts) for f in root_dir.rglob("*.lean"))
+        (project / (a.umbrella.replace(".", "/") + ".lean")).write_text("".join(f"import {m}\n" for m in mods))
+        print(f"umbrella {a.umbrella}: {len(mods)} modules", flush=True)
     try:
         run(["lake", "exe", "cache", "get"], env=env)
     except subprocess.CalledProcessError:

@@ -261,8 +261,9 @@ class GatewayTest(unittest.TestCase):
         status, _, body = self.request("GET", "/v1/environments")
         self.assertEqual(status, 200)
         self.assertEqual(body, [{
-            "name": ENV, "lean_toolchain": "leanprover/lean4:v4.33.0", "repo_url": None, "revision": None,
-            "subdir": None, "imports": "import Mathlib", "description": "Lean 4.33.0 with Mathlib (fake worker)"}])
+            "name": ENV, "lean_toolchain": "leanprover/lean4:v4.33.0", "lean_version": None, "mathlib": None,
+            "dependencies": None, "repo_url": None, "revision": None, "subdir": None, "imports": "import Mathlib",
+            "description": "Lean 4.33.0 with Mathlib (fake worker)"}])
 
     def test_status_shape(self):
         self.check("theorem status_test : 4 = 4 := rfl")

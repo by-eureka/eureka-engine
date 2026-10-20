@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+"""Record what each resident environment image actually contains: the Lean toolchain and the
+Mathlib revision (from the project's Lake manifest inside the image), into environments.json
+(`lean_version`, `mathlib: {rev, input_rev}`), so the API and the website can show them.
+
+    scripts/record-versions.py            # every environment whose image is present
+    scripts/record-versions.py physlib    # just these
+"""
+import json, subprocess, sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+CATALOG = ROOT / "environments.json"
+
+def image_present(image):
+    return subprocess.run(["docker", "image", "inspect", image], capture_output=True).returncode == 0
+
+def read_in_image(image, script):
+    r = subprocess.run(["docker", "run", "--rm", "--network", "none", "--entrypoint", "sh", image, "-c", script],
+                       capture_output=True, text=True, timeout=120)
+    return r.stdout if r.returncode == 0 else ""
+
+def main():
+    data = json.loads(CATALOG.read_text())
+    wanted = set(sys.argv[1:])
+    changed = 0
+    for env in data["environments"]:
+        if wanted and env["name"] not in wanted:
+            continue
+        if not image_present(env["image"]):
+            continue
+        out = read_in_image(env["image"], 'f=$(find /project -maxdepth 3 -name lake-manifest.json | head -1); cat "$f"; echo "@@"; cat /project/lean-toolchain 2>/dev/null || cat "$(dirname "$f")/lean-toolchain"')
+        if "@@" not in out:
+            print(f"{env['name']}: could not read the manifest", file=sys.stderr); continue
+        manifest, toolchain = out.split("@@", 1)
+        try:
+            packages = json.loads(manifest)["packages"]
+        except Exception as e:
+            print(f"{env['name']}: bad manifest ({e})", file=sys.stderr); continue
+        mathlib = next((p for p in packages if p.get("name") == "mathlib"), None)
+        env["lean_version"] = toolchain.strip().split(":v", 1)[-1]
+        env["mathlib"] = {"rev": mathlib["rev"], "input_rev": mathlib.get("inputRev") or ""} if mathlib else None
+        env["dependencies"] = [{"name": p["name"], "rev": p.get("rev", "")[:12], "input_rev": p.get("inputRev") or ""} for p in packages]
+        changed += 1
+        ml = f"Mathlib {env['mathlib']['input_rev'] or env['mathlib']['rev'][:10]}" if mathlib else "no Mathlib"
+        print(f"{env['name']:<16} Lean {env['lean_version']:<8} {ml}")
+    CATALOG.write_text(json.dumps(data, indent=1, ensure_ascii=False) + "\n")
+    print(f"{changed} environment(s) recorded")
+
+if __name__ == "__main__":
+    main()

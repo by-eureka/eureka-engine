@@ -37,7 +37,13 @@ the ones this deployment serves:
 curl -s https://by-eureka.org/v1/environments | jq
 ```
 
-Each entry has `name`, `lean_toolchain`, `repo_url`, `revision`, `subdir`, `imports` (the
+Each entry has `name`, `lean_toolchain`, `repo_url`, `revision`, `subdir`, `umbrella` (a root
+module regenerated at build time to import the whole library, for libraries whose root module is
+empty, such as TauCeti), `build_env` (extra variables for the build, such as `CI=1`), and, once
+the image was built, `lean_version`, `mathlib` (`rev`, `input_rev`) and `dependencies` recorded
+from inside the image by `scripts/record-versions.py` (run by the validator after each smoke
+test), so the API and the website show the exact Mathlib each environment contains. It also has
+`imports` (the
 default header, e.g. `import Mathlib`) and `description`. The catalog mirrors AXLE's:
 `lean-4.21.0` … `lean-4.35.0` with Mathlib at the matching release, and the library
 environments `cslib`, `physlib` and `primegapslib`. Only environments whose Docker image has

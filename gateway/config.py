@@ -54,7 +54,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 
-PUBLIC_ENV_FIELDS = ("name", "lean_toolchain", "repo_url", "revision", "subdir", "imports", "description")
+PUBLIC_ENV_FIELDS = ("name", "lean_toolchain", "lean_version", "mathlib", "dependencies", "repo_url", "revision", "subdir", "imports", "description")
 
 
 @dataclass(frozen=True)
@@ -69,6 +69,9 @@ class Environment:
     mathlib_rev: str | None
     image: str
     warm: int
+    lean_version: str | None = None       # recorded from the built image (scripts/record-versions.py)
+    mathlib: dict | None = None           # {"rev", "input_rev"} of the Mathlib inside the image
+    dependencies: list | None = None      # every Lake package in the image's manifest
 
     def public(self) -> dict:
         """The fields GET /v1/environments shows, in AXLE's order."""

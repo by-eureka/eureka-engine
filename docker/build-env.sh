@@ -30,15 +30,16 @@ for env in json.load(open("environments.json"))["environments"]:
         print(env["image"])
         print(env.get("subdir") or "")
         print(" ".join(f"{k}={v}" for k, v in (env.get("build_env") or {}).items()))
+        print(env.get("umbrella") or "")
         break
 else:
     sys.exit(f"unknown environment {name}")
 PY
     )
-    local version mathlib_rev repo_url repo_rev imports image subdir build_env
+    local version mathlib_rev repo_url repo_rev imports image subdir build_env umbrella
     # The last lines may be empty (no subdir / build env) and command substitution strips
     # trailing newlines, so those reads may hit EOF.
-    { read -r version; read -r mathlib_rev; read -r repo_url; read -r repo_rev; read -r imports; read -r image; read -r subdir || true; read -r build_env || true; } <<< "$spec"
+    { read -r version; read -r mathlib_rev; read -r repo_url; read -r repo_rev; read -r imports; read -r image; read -r subdir || true; read -r build_env || true; read -r umbrella || true; } <<< "$spec"
     imports=${imports//\\n/$'\n'}
     local compat
     compat=$(python3 docker/compat-variant.py "$version")
@@ -48,7 +49,7 @@ PY
         --build-arg REPO_URL="$repo_url" --build-arg REPO_REV="$repo_rev" \
         --build-arg IMPORTS="$imports" --build-arg ENV_NAME="$name" \
         --build-arg COMPAT="$compat" --build-arg PROJECT_BASE="${PROJECT_BASE:-project-build}" \
-        --build-arg SUBDIR="$subdir" --build-arg BUILD_ENV="$build_env" \
+        --build-arg SUBDIR="$subdir" --build-arg BUILD_ENV="$build_env" --build-arg UMBRELLA="$umbrella" \
         . 2>&1 | tee "logs/build-$name.log" | grep -E "^#[0-9]+ (naming|DONE|ERROR)|error|Error|^\+ " || true
     docker image inspect "$image" --format "built {{.RepoTags}} ({{.Size}} bytes)"
 }
