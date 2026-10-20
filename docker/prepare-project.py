@@ -82,7 +82,10 @@ def main():
         # Build the library's own modules (Mathlib comes from the cache).
         targets = [m for m in modules if m != "Mathlib"]
         if targets:
-            run(["lake", "build", *targets], env=env)
+            # LAKE_JOBS (from build_env) caps parallelism so a big library build does not starve
+            # the gateway's workers on the same machine.
+            jobs = ["-j", env["LAKE_JOBS"]] if env.get("LAKE_JOBS") else []
+            run(["lake", "build", *jobs, *targets], env=env)
     # Make sure every default import loads.
     smoke = project / ".engine-smoke.lean"
     smoke.write_text("\n".join(imports) + "\n#eval 1 + 1\n")

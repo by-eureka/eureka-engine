@@ -1023,7 +1023,10 @@
    "mathlib_rev": null,
    "image": "eureka-engine/tauceti",
    "warm": 1,
-   "umbrella": "TauCeti"
+   "umbrella": "TauCeti",
+   "build_env": {
+    "CI": "1"
+   }
   }
  ]
 }
