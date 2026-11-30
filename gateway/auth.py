@@ -7,6 +7,8 @@ Bearer tokens are optional. A token is checked in this order:
   3. a Supabase user JWT (starts with "eyJ"): validated by GET /auth/v1/user with the
      publishable key;
   4. otherwise the request is anonymous and identified by client IP.
+With REQUIRE_TACC=1 that is not enough to run a tool: the account behind the key or the session
+must be linked to a TACC identity (Authenticator.tacc), and anonymous requests are refused.
 Lookups are cached for 60 seconds, positive and negative alike. An API key's last_used_at is
 written back at most once a minute, from a background thread.
 """
@@ -50,6 +52,9 @@ class Authenticator:
         self.lock = threading.Lock()
         self.cache: dict[str, tuple[float, Identity | None]] = {}  # token hash -> (expires, identity)
         self.touched: dict[str, float] = {}  # key id -> last_used_at write time
+        self.linked: dict[str, tuple[float, bool]] = {}  # user id -> (expires, linked to a TACC identity)
+        if settings.require_tacc and settings.supabase_service_key is None:
+            log.warning("REQUIRE_TACC without SUPABASE_SERVICE_KEY_FILE: only the admin token can run tools")
         if settings.supabase_service_key is None:
             log.warning("no SUPABASE_SERVICE_KEY_FILE: API keys are not recognised")
 
@@ -73,6 +78,30 @@ class Authenticator:
         if identity.kind == "key":
             self._touch(identity.id)
         return identity
+
+    def tacc(self, identity: Identity) -> bool:
+        """Whether the identity may run tools under REQUIRE_TACC: the admin token, or an account
+        that signed in with TACC (a row in tapis_tokens). When Supabase cannot be asked, no."""
+        if identity.kind == "admin":
+            return True
+        user_id = identity.user_id
+        if not user_id or not self.settings.supabase_service_key:
+            return False
+        with self.lock:
+            cached = self.linked.get(user_id)
+        if cached and cached[0] > time.monotonic():
+            return cached[1]
+        try:
+            rows = self._rest("GET", f"/rest/v1/tapis_tokens?user_id=eq.{user_id}&select=username&limit=1")
+        except (urllib.error.URLError, OSError, ValueError) as error:
+            log.warning("TACC link lookup failed, refusing: %s", error)
+            return False
+        linked = bool(rows)
+        with self.lock:
+            if len(self.linked) > 10000:
+                self.linked.clear()
+            self.linked[user_id] = (time.monotonic() + CACHE_TTL, linked)
+        return linked
 
     def max_timeout(self, identity: Identity) -> float:
         return self.settings.admin_max_timeout if identity.kind == "admin" else self.settings.max_timeout

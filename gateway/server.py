@@ -308,6 +308,12 @@ class Handler(BaseHTTPRequestHandler):
             return
         gateway = self.gateway
         identity = gateway.auth.identify(self.bearer_token(), self.client_ip())
+        if gateway.settings.require_tacc and not gateway.auth.tacc(identity):
+            if identity.authenticated:
+                self.respond_json(403, {"detail": "This account is not linked to a TACC account. Sign in with TACC on the website."})
+            else:
+                self.respond_json(401, {"detail": "Sign in with your TACC account, or send an API key of your account as a Bearer token."})
+            return
         if not gateway.limiter.acquire(identity, gateway.auth.concurrency_limit(identity), gateway.auth.rate_limit(identity)):
             self.respond_json(429, {"detail": "Too many active requests"})
             return

@@ -35,6 +35,11 @@ Workers:
   WORKER_DOCKER_ARGS       extra `docker run` arguments, shell-split
 
 Auth (all optional; without them every request is anonymous):
+  REQUIRE_TACC             1: a tool runs only for the admin token or for an account linked to a
+                           TACC identity (a row in Supabase's tapis_tokens, written by the site's
+                           Sign in with TACC), by its session token or one of its API keys.
+                           Anonymous requests get 401, other accounts 403. Needs the service key.
+                           The catalog, status and docs (GET /v1/*) stay open. Default 0.
   SUPABASE_URL             default the project in eureka-web/site/src/lib/supabase.js
   SUPABASE_SERVICE_KEY_FILE  service key for the engine_api_keys and engine_runs tables (default gateway/.secrets/supabase-service.key)
   SUPABASE_ANON_KEY        publishable key used to validate user JWTs
@@ -113,6 +118,7 @@ class Settings:
     supabase_service_key: str | None
     supabase_anon_key: str
     admin_token: str | None
+    require_tacc: bool
     anon_concurrency: int
     anon_rate_limit: int
     auth_concurrency: int
@@ -192,6 +198,7 @@ def load(env: dict = os.environ) -> Settings:
         supabase_service_key=_read_secret(Path(env.get("SUPABASE_SERVICE_KEY_FILE", secrets / "supabase-service.key"))),
         supabase_anon_key=env.get("SUPABASE_ANON_KEY", "sb_publishable_j4JNxDDrMcRM0n7bqa2cdA_gKMV-uW5"),
         admin_token=_read_secret(Path(env.get("ADMIN_TOKEN_FILE", secrets / "admin.token"))),
+        require_tacc=env.get("REQUIRE_TACC", "") in ("1", "true", "yes"),
         anon_concurrency=int(env.get("ANON_CONCURRENCY", "10")),
         anon_rate_limit=int(env.get("ANON_RATE_LIMIT", "60")),
         auth_concurrency=int(env.get("AUTH_CONCURRENCY", "20")),

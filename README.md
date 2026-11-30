@@ -60,8 +60,9 @@ with `LEAN_PATH` and `LEAN_SYSROOT` from `lake env` in `dev/project`.
 Identical to AXLE's: `POST /api/v1/<tool>` with the tool's JSON arguments plus `environment`;
 `GET /v1/environments`, `GET /v1/status`, `GET /v1/tools`, `GET /v1/docs/...`. Fatal errors are
 200 responses with `user_error`, `internal_error` or `error` (+ `error_type`). Authentication is a
-`Bearer` API key (created on the website) or a signed-in user's token; anonymous requests work
-with lower limits. One extension: `verify_proof` accepts `use_comparator` to have Lean FRO's
+`Bearer` API key (created on the website) or a signed-in user's token. On by-eureka.org
+(`REQUIRE_TACC=1`) a tool runs only for an account that signed in with TACC: anonymous requests get
+401, other accounts 403. Without that setting anonymous requests work with lower limits. One extension: `verify_proof` accepts `use_comparator` to have Lean FRO's
 Comparator judge the proof as well.
 
 ```python
