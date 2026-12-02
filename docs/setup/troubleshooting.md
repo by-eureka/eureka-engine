@@ -27,7 +27,7 @@ Start with the HTTP status and the response body. The gateway can return HTTP 20
 Find the environments a gateway can run now:
 
 ```bash
-curl -fsS https://by-eureka.org/v1/environments | jq -r '.[].name'
+curl -fsS "$AXLE_API_URL/v1/environments" | jq -r '.[].name'
 ```
 
 The [version directory](../environments/index.md) describes each release and its local image. If Docker Hub denies a pull, sign in with a Docker Hub account that has read access to `debganguly/eureka-engine`. [Run a worker locally](docker.md)

@@ -1,18 +1,18 @@
 # Python API
 
-Use `AxleClient` to send Lean files to Eureka from Python. Install the client, point it at your gateway, and set `AXLE_API_KEY` to a key from your [Eureka account](configuration.md#authentication).
+Use `AxleClient` to send Lean files to the hosted API or to your own Docker-backed gateway. Install the client in a Python environment, then [set the URL and credential for your gateway](configuration.md#choose-your-gateway).
 
 ```bash
 pip install axiom-axle
-export AXLE_API_URL=https://by-eureka.org
 ```
 
 ```python
 import asyncio
+import os
 from axle import AxleClient
 
 async def main():
-    async with AxleClient() as client:
+    async with AxleClient(url=os.environ["AXLE_API_URL"]) as client:
         result = await client.check(
             environment="lean-4.35.0",
             content="import Mathlib\ntheorem eureka_add_zero (n : Nat) : n + 0 = n := by simp",

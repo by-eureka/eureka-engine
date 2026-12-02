@@ -57,8 +57,8 @@ class Docs:
         remaining = {p["slug"]:p for p in self.pages()}
         task_guides = sorted(k for k in remaining if k.startswith("guides/"))
         sections = [
-            ("Get started", ["index", "setup/quickstart", "setup/docker", "environments/index"]),
-            ("Guides", [*task_guides, "setup/python-api", "setup/cli-reference", "setup/configuration", "setup/installation"]),
+            ("Get started", ["index", "setup/quickstart", "setup/installation", "setup/docker", "environments/index"]),
+            ("Guides", [*task_guides, "setup/python-api", "setup/cli-reference", "setup/configuration"]),
             ("Troubleshooting", ["setup/troubleshooting", "tools/troubleshooting"]),
         ]
         sections.extend((label, sorted(k for k in remaining if k.startswith(prefix) and k != "environments/index"))

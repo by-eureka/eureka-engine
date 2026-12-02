@@ -34,10 +34,10 @@ With the [AXLE CLI configured](../setup/cli-reference.md), check the file:
 axle check Proof.lean --environment aeneas
 ```
 
-With a [hosted API key](../setup/configuration.md#authentication), send the same proof as JSON:
+With the [URL and credential for your gateway](../setup/configuration.md#choose-your-gateway) set, send the same proof as JSON.
 
 ```bash
-curl --fail-with-body -sS https://by-eureka.org/api/v1/check \
+curl --fail-with-body -sS "$AXLE_API_URL/api/v1/check" \
   -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" \
   -d '{"environment":"aeneas","content":"import Mathlib\nimport Aeneas\n\ntheorem eureka_byte_wrap : Byte.val (Byte.ofNat 256) = 0 := by\n  decide"}'
 ```

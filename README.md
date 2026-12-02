@@ -16,7 +16,7 @@ browser / axle client ── HTTPS ── Cloudflare tunnel ── Caddy ──�
                                                    Lean toolchain + prebuilt Mathlib/library, no network, 16 GB
 ```
 
-[Check your first proof](docs/setup/quickstart.md) · [Run locally with Docker](docs/setup/docker.md) · [Choose a version](docs/environments/index.md)
+[Check your first proof](docs/setup/quickstart.md) · [Self-host the API with Docker workers](docs/setup/installation.md) · [Run a worker directly](docs/setup/docker.md) · [Choose a version](docs/environments/index.md)
 
 ## Layout
 

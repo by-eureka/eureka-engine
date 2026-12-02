@@ -21,6 +21,8 @@ def export(destination):
     paths = {p["html_url"]: Path(p["slug"] + ".html") for p in pages["pages"]}
     paths[prefix] = Path("index.html")
     destination.mkdir(parents=True, exist_ok=True)
+    paths["/v1/tools"] = Path("tools.json")
+    (destination / "tools.json").write_bytes((ROOT / "gateway/tools.json").read_bytes())
     for filename, include_markdown in (("pages.json", False), ("all.json", True)):
         records = []
         for page in pages["pages"]:

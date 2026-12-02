@@ -84,7 +84,7 @@ def environment_page(env, release, envs):
         parts.extend(["", f"Explore [{subject}]({repo}/blob/{env['revision']}/{path}) in the library revision used by this environment."])
     if env.get("excluded_modules"):
         parts.extend(["", "The generated umbrella omits modules whose declarations collide with Mathlib, along with modules that import them. To see the exact names for this deployment:", "",
-                      "```bash", f"""curl -fsS https://by-eureka.org/v1/environments | jq '.[] | select(.name == "{name}") | .excluded_modules'""", "```"])
+                      "```bash", f"""curl -fsS "$AXLE_API_URL/v1/environments" | jq '.[] | select(.name == "{name}") | .excluded_modules'""", "```"])
     proof = env["imports"] + "\n\n" + PROOF
     parts.extend(["", "## Check a proof", ""])
     if library_example:
@@ -94,8 +94,8 @@ def environment_page(env, release, envs):
     parts.extend(["Save this as `Proof.lean`. The imports match the worker's preloaded header.", "",
                   "```lean", proof, "```", "", "With the [AXLE CLI configured](../setup/cli-reference.md), check the file:", "",
                   "```bash", f"axle check Proof.lean --environment {name}", "```",
-                  "", "With a [hosted API key](../setup/configuration.md#authentication), send the same proof as JSON:", "",
-                  "```bash", "curl --fail-with-body -sS https://by-eureka.org/api/v1/check \\",
+                  "", "With the [URL and credential for your gateway](../setup/configuration.md#choose-your-gateway) set, send the same proof as JSON.", "",
+                  "```bash", 'curl --fail-with-body -sS "$AXLE_API_URL/api/v1/check" \\',
                   '  -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" \\',
                   f"  -d {shlex.quote(args)}", "```", "",
                   "The response should have `okay: true`, an empty `failed_declarations` list, and "

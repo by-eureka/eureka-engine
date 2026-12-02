@@ -27,10 +27,10 @@ With the [AXLE CLI configured](../setup/cli-reference.md), check the file:
 axle check Proof.lean --environment lean-4.25.1
 ```
 
-With a [hosted API key](../setup/configuration.md#authentication), send the same proof as JSON:
+With the [URL and credential for your gateway](../setup/configuration.md#choose-your-gateway) set, send the same proof as JSON.
 
 ```bash
-curl --fail-with-body -sS https://by-eureka.org/api/v1/check \
+curl --fail-with-body -sS "$AXLE_API_URL/api/v1/check" \
   -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" \
   -d '{"environment":"lean-4.25.1","content":"import Mathlib\n\ntheorem eureka_add_zero (n : Nat) : n + 0 = n := by simp"}'
 ```

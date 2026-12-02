@@ -12,12 +12,12 @@ import Mathlib
 theorem eureka_add_zero (n : Nat) : n + 0 = n := by sorry
 ```
 
-Copy it to `Candidate.lean` and replace `by sorry` with `by simp`. In the same directory, send both files. Use the key from the [quickstart](../setup/quickstart.md#send-the-same-proof-over-http).
+Copy it to `Candidate.lean` and replace `by sorry` with `by simp`. In the same directory, send both files using [your gateway's URL and credential](../setup/configuration.md#choose-your-gateway).
 
 ```bash
 jq -n --rawfile statement Statement.lean --rawfile proof Candidate.lean \
   '{environment:"lean-4.35.0", formal_statement:$statement, content:$proof}' |
-  curl --fail-with-body -sS https://by-eureka.org/api/v1/verify_proof \
+  curl --fail-with-body -sS "$AXLE_API_URL/api/v1/verify_proof" \
     -H "Authorization: Bearer $AXLE_API_KEY" -H 'Content-Type: application/json' --data-binary @-
 ```
 

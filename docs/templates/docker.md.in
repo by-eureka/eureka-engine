@@ -2,6 +2,8 @@
 
 An Engine image contains the proof worker, compiler, and compiled libraries. Choose this route to keep source files on your own computer, run checks offline, or pin the exact worker used by a CI job. You need Docker and pull access to the private `debganguly/eureka-engine` repository. The hosted service and Docker Hub have separate credentials. If you only need the Lean compiler and Mathlib, you can [use the public Lean Beam image](#compile-a-file-with-the-public-lean-beam-image).
 
+To give a script, CI runner or team an HTTP endpoint backed by these same images, follow [Self-host Eureka Engine with Docker workers](installation.md). The gateway serves its own documentation and accepts credentials you manage.
+
 ## Pull the matching worker
 
 Sign in to Docker Hub with an account that has pull access:

@@ -1,6 +1,6 @@
 # Verify a proof in CI
 
-Make a CI job pass only when a candidate proves the statement you supplied. The hosted example uses Python and a [gateway API key](../setup/configuration.md#authentication). To keep the files on your runner, [use the Docker example](#run-on-an-offline-worker) with a pre-pulled worker and jq.
+Make a CI job pass only when a candidate proves the statement you supplied. Use a reachable [self-hosted or hosted gateway](../setup/configuration.md#choose-your-gateway). To keep both files on the runner, [use the offline Docker example](#run-on-an-offline-worker) with a pre-pulled worker and jq.
 
 ## Prepare the two inputs
 
@@ -8,12 +8,11 @@ Use the `Statement.lean` and `Candidate.lean` files from [Verify a proof against
 
 ## Run the check
 
-Set `AXLE_API_KEY` in the runner's secret store. From the directory containing the two files, run:
+Set `AXLE_API_URL` in the runner's environment and `AXLE_API_KEY` in its secret store. From the directory containing the two files, run:
 
 ```bash
 python3 -m venv .venv
 .venv/bin/python -m pip install 'axiom-axle==1.9.1'
-export AXLE_API_URL=https://by-eureka.org
 .venv/bin/axle verify-proof Statement.lean Candidate.lean \
   --environment lean-4.35.0 --strict
 ```
@@ -22,7 +21,7 @@ The final command exits 0 for the worked solution. Replace the candidate's `by s
 
 ## Use GitHub Actions
 
-Add `AXLE_API_KEY` as a repository Actions secret. Save this as `.github/workflows/verify-proof.yml` in the project that owns the proofs. It checks pushes to `main` and can also be run manually.
+Set the repository Actions variable `AXLE_API_URL` to your gateway's base URL and add its credential as the Actions secret `AXLE_API_KEY`. For the hosted service, use `https://by-eureka.org`. A private gateway needs a runner with network access to that address. Save this as `.github/workflows/verify-proof.yml` in the project that owns the proofs.
 
 ```yaml
 name: Verify Lean proof
@@ -45,9 +44,11 @@ jobs:
           .venv/bin/python -m pip install 'axiom-axle==1.9.1'
       - name: Verify the candidate
         env:
-          AXLE_API_URL: https://by-eureka.org
+          AXLE_API_URL: ${{ vars.AXLE_API_URL }}
           AXLE_API_KEY: ${{ secrets.AXLE_API_KEY }}
-        run: .venv/bin/axle verify-proof Statement.lean Candidate.lean --environment lean-4.35.0 --strict
+        run: |
+          : "${AXLE_API_URL:?Set the AXLE_API_URL repository variable}"
+          .venv/bin/axle verify-proof Statement.lean Candidate.lean --environment lean-4.35.0 --strict
 ```
 
 ## Run on an offline worker

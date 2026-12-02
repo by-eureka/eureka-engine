@@ -70,14 +70,12 @@ def outputs_section(tool: dict) -> str:
     return "\n".join(out)
 
 
-def http_section(name: str, tool: dict) -> str:
-    example = tool.get("http_example", "").replace("https://axle.axiommath.ai", BASE_URL)
-    example = re.sub(r"curl -s -X POST ", 'curl --fail-with-body -sS -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" -X POST ', example)
-    first, _, additional = example.partition("\n\n")
+def http_section(tool: dict) -> str:
+    first, _, additional = tool["http_example"].partition("\n\n")
     extra = ""
     if additional:
         extra = '\n??? "Another request"\n' + indent("```bash\n" + additional + "\n```") + "\n"
-    return ("## HTTP API\n\nSet `AXLE_API_KEY` to your [gateway key](../setup/configuration.md#authentication). "
+    return ("## HTTP API\n\n[Choose your gateway](../setup/configuration.md#choose-your-gateway) and set its credential in `AXLE_API_KEY`. "
             "Run the example with curl and jq, or use [Python](#python-api) or the [CLI](#cli).\n\n```bash\n"
             + first + "\n```\n" + extra)
 
@@ -101,7 +99,7 @@ def python_section(name: str, tool: dict) -> str:
     program = (
         "import asyncio\nimport os\nfrom axle import AxleClient\n\n"
         "async def main():\n"
-        f'    url = os.environ.get("AXLE_API_URL", "{BASE_URL}")\n'
+        '    url = os.environ["AXLE_API_URL"]\n'
         "    async with AxleClient(url=url) as client:\n"
         f"        result = await client.{name}(\n{call_args}\n        )\n"
         "        print(result)\n\nasyncio.run(main())"
@@ -112,7 +110,7 @@ def python_section(name: str, tool: dict) -> str:
         extra = '\n\n??? "Additional client options"\n' + indent(
             "Inside an async client context, `axle` is your AxleClient instance. "
             "Supply your own Lean source strings for file variables.\n\n```python\n" + examples + "\n```")
-    return ("## Python API\n\nInstall `axiom-axle` and set your [hosted API key](../setup/configuration.md#authentication)."
+    return ("## Python API\n\nInstall `axiom-axle` and set the [URL and credential for your gateway](../setup/configuration.md#choose-your-gateway)."
             "\n\n```python\n" + program + "\n```" + extra + "\n")
 
 
@@ -127,8 +125,8 @@ def cli_section(name: str, tool: dict) -> str:
     if not examples:
         return ""
     body = "\n".join(examples)
-    return (f"## CLI\n\nWith the `axle` CLI (`pip install axiom-axle`) pointed at this server "
-            f"(`export AXLE_API_URL={BASE_URL}`):\n\n```bash\n" + body + "\n```\n")
+    return ("## CLI\n\nInstall `axiom-axle` and [select the same gateway](../setup/configuration.md#choose-your-gateway) in your shell."
+            "\n\n```bash\n" + body + "\n```\n")
 
 
 def page(name: str, tool: dict) -> str:
@@ -136,7 +134,7 @@ def page(name: str, tool: dict) -> str:
     if tool.get("deprecated"):
         parts += ["!!! warning \"Deprecated\"", indent(tool["deprecated"]), ""]
     parts += [tool.get("details", tool.get("description", "")), ""]
-    parts.extend([http_section(name, tool), "", response_section(tool), ""])
+    parts.extend([http_section(tool), "", response_section(tool), ""])
     sections = tool.get("sections") or {}
     builtins = {
         "__inputs__": lambda: inputs_section(tool),

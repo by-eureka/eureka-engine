@@ -16,7 +16,7 @@ Explore [integrality and torsion in the circle group](https://github.com/TauCeti
 The generated umbrella omits modules whose declarations collide with Mathlib, along with modules that import them. To see the exact names for this deployment:
 
 ```bash
-curl -fsS https://by-eureka.org/v1/environments | jq '.[] | select(.name == "tauceti") | .excluded_modules'
+curl -fsS "$AXLE_API_URL/v1/environments" | jq '.[] | select(.name == "tauceti") | .excluded_modules'
 ```
 
 ## Check a proof
@@ -40,10 +40,10 @@ With the [AXLE CLI configured](../setup/cli-reference.md), check the file:
 axle check Proof.lean --environment tauceti
 ```
 
-With a [hosted API key](../setup/configuration.md#authentication), send the same proof as JSON:
+With the [URL and credential for your gateway](../setup/configuration.md#choose-your-gateway) set, send the same proof as JSON.
 
 ```bash
-curl --fail-with-body -sS https://by-eureka.org/api/v1/check \
+curl --fail-with-body -sS "$AXLE_API_URL/api/v1/check" \
   -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" \
   -d '{"environment":"tauceti","content":"import Mathlib\nimport TauCeti\n\ntheorem eureka_two_half_turns : (2 : ℤ) • ((1 / 2 : ℚ) : AddCircle (1 : ℚ)) = 0 := by\n  apply AddCircle.zsmul_coe_eq_zero (c := 1)\n  norm_num"}'
 ```

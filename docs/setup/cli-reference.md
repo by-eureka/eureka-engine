@@ -1,13 +1,12 @@
 # CLI Reference
 
-The `axle` CLI (from `pip install axiom-axle`) works against this deployment:
+Install `axiom-axle` in a Python environment and [choose your gateway](configuration.md#choose-your-gateway). Run `axle environments` to check which versions it serves.
 
 ```
-export AXLE_API_URL=https://by-eureka.org
 axle [--url URL] [--json] COMMAND [ARGS]
 ```
 
-Set `AXLE_API_KEY` as described in [authentication](configuration.md#authentication). Tool commands require `--environment` (for example `--environment lean-4.33.0`). Most take a
+Set `AXLE_API_KEY` to a credential issued for that gateway. Tool commands require `--environment` (for example `--environment lean-4.33.0`). Most take a
 file or `-` for stdin and many support `-o/--output`:
 
 ```bash

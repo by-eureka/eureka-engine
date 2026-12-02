@@ -9,6 +9,7 @@ The [quickstart](setup/quickstart.md) walks through one theorem in the browser a
 | What do you want to do? | Start here |
 | --- | --- |
 | Try Lean in a browser | [Open the workbench](https://by-eureka.org/app/) |
+| Serve the HTTP API from your own machine | [Self-host with Docker workers](setup/installation.md) · [Use your own authentication](setup/installation.md#use-your-own-authentication) |
 | Understand a type error | [Find the failing line and inspect its goal](guides/debug-a-proof.md) |
 | Call Engine from a script or CI | [HTTP quickstart](setup/quickstart.md#send-the-same-proof-over-http) · [Python](setup/python-api.md) · [CLI](setup/cli-reference.md) |
 | Compile a Lean file locally or inspect goals in an MCP client | [Run Lean Beam from its public Docker image](guides/lean-beam.md) |
@@ -17,7 +18,6 @@ The [quickstart](setup/quickstart.md) walks through one theorem in the browser a
 | Compare a candidate with a known statement | [Verify a proof](guides/verify-a-proof.md) |
 | Fail a CI job when a solution is incomplete | [Verify a proof in CI](guides/verify-in-ci.md) |
 | Inspect declarations, transform a file, or repair a proof | [Browse the tool reference](tools/index.md) |
-| Offer the HTTP API to your team | [Host the gateway](setup/installation.md#host-the-gateway) |
 
 ## Find the right environment
 
@@ -25,4 +25,4 @@ Start with the project's `lean-toolchain` file. Two projects on the same Lean ve
 
 ## Read the docs from code
 
-The [page manifest](https://by-eureka.org/v1/docs/pages.json) lists documentation pages. The [Markdown export](https://by-eureka.org/v1/docs/all.json) includes their contents. The offline bundle includes both JSON files alongside `index.html`. The [live tool catalog](https://by-eureka.org/v1/tools) describes request parameters and response fields for programs that generate clients.
+The [page manifest](/v1/docs/pages.json) lists documentation pages. The [Markdown export](/v1/docs/all.json) includes their contents. The [tool catalog](/v1/tools) describes request parameters and response fields. Each gateway serves these resources alongside its guides. The offline bundle includes all three as JSON files beside `index.html`.

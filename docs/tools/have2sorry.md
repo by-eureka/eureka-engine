@@ -4,10 +4,11 @@ Replace `have` statements in proofs with `sorry`. Useful for creating problem te
 
 ## HTTP API
 
-Set `AXLE_API_KEY` to your [gateway key](../setup/configuration.md#authentication). Run the example with curl and jq, or use [Python](#python-api) or the [CLI](#cli).
+[Choose your gateway](../setup/configuration.md#choose-your-gateway) and set its credential in `AXLE_API_KEY`. Run the example with curl and jq, or use [Python](#python-api) or the [CLI](#cli).
 
 ```bash
-curl --fail-with-body -sS -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" -X POST https://by-eureka.org/api/v1/have2sorry \
+curl --fail-with-body -sS "$AXLE_API_URL/api/v1/have2sorry" \
+  -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" \
     -d '{"content": "import Mathlib\ntheorem foo : 1 = 1 ∧ 2 = 2 := by\n  have h1 : 1 = 1 := by rfl\n  have h2 : 2 = 2 := by rfl\n  exact ⟨h1, h2⟩", "environment": "lean-4.28.0"}' | jq
 ```
 
@@ -106,7 +107,7 @@ Read the two local `have` statements in `content`. Their proofs now use `sorry`,
 
 ## Python API
 
-Install `axiom-axle` and set your [hosted API key](../setup/configuration.md#authentication).
+Install `axiom-axle` and set the [URL and credential for your gateway](../setup/configuration.md#choose-your-gateway).
 
 ```python
 import asyncio
@@ -114,7 +115,7 @@ import os
 from axle import AxleClient
 
 async def main():
-    url = os.environ.get("AXLE_API_URL", "https://by-eureka.org")
+    url = os.environ["AXLE_API_URL"]
     async with AxleClient(url=url) as client:
         result = await client.have2sorry(
             content=(
@@ -145,7 +146,7 @@ asyncio.run(main())
 
 ## CLI
 
-With the `axle` CLI (`pip install axiom-axle`) pointed at this server (`export AXLE_API_URL=https://by-eureka.org`):
+Install `axiom-axle` and [select the same gateway](../setup/configuration.md#choose-your-gateway) in your shell.
 
 ```bash
 # Replace all have statements
