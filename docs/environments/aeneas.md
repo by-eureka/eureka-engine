@@ -16,13 +16,22 @@ Explore [the eight-bit byte used in translated programs](https://github.com/Aene
 
 ## Check a proof
 
-Save this as `Proof.lean` for the Docker or CLI example. The imports match the worker's preloaded header.
+An Aeneas byte holds eight bits. Converting 256 to a byte wraps to zero. Lean can decide this equality by computing the byte's value.
+
+Save this as `Proof.lean`. The imports match the worker's preloaded header.
 
 ```lean
 import Mathlib
 import Aeneas
 
-theorem eureka_add_zero (n : Nat) : n + 0 = n := by simp
+theorem eureka_byte_wrap : Byte.val (Byte.ofNat 256) = 0 := by
+  decide
+```
+
+With the [AXLE CLI configured](../setup/cli-reference.md), check the file:
+
+```bash
+axle check Proof.lean --environment aeneas
 ```
 
 With a [hosted API key](../setup/configuration.md#authentication), send the same proof as JSON:
@@ -30,7 +39,7 @@ With a [hosted API key](../setup/configuration.md#authentication), send the same
 ```bash
 curl --fail-with-body -sS https://by-eureka.org/api/v1/check \
   -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" \
-  -d '{"environment":"aeneas","content":"import Mathlib\nimport Aeneas\n\ntheorem eureka_add_zero (n : Nat) : n + 0 = n := by simp"}'
+  -d '{"environment":"aeneas","content":"import Mathlib\nimport Aeneas\n\ntheorem eureka_byte_wrap : Byte.val (Byte.ofNat 256) = 0 := by\n  decide"}'
 ```
 
 The response should have `okay: true`, an empty `failed_declarations` list, and `info.environment` set to `aeneas`.

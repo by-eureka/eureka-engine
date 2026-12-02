@@ -21,13 +21,23 @@ curl -fsS https://by-eureka.org/v1/environments | jq '.[] | select(.name == "tau
 
 ## Check a proof
 
-Save this as `Proof.lean` for the Docker or CLI example. The imports match the worker's preloaded header.
+On the rational circle, taking two half-turns returns to zero. TauCeti reduces the group equation to rational arithmetic, which `norm_num` discharges.
+
+Save this as `Proof.lean`. The imports match the worker's preloaded header.
 
 ```lean
 import Mathlib
 import TauCeti
 
-theorem eureka_add_zero (n : Nat) : n + 0 = n := by simp
+theorem eureka_two_half_turns : (2 : ℤ) • ((1 / 2 : ℚ) : AddCircle (1 : ℚ)) = 0 := by
+  apply AddCircle.zsmul_coe_eq_zero (c := 1)
+  norm_num
+```
+
+With the [AXLE CLI configured](../setup/cli-reference.md), check the file:
+
+```bash
+axle check Proof.lean --environment tauceti
 ```
 
 With a [hosted API key](../setup/configuration.md#authentication), send the same proof as JSON:
@@ -35,7 +45,7 @@ With a [hosted API key](../setup/configuration.md#authentication), send the same
 ```bash
 curl --fail-with-body -sS https://by-eureka.org/api/v1/check \
   -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" \
-  -d '{"environment":"tauceti","content":"import Mathlib\nimport TauCeti\n\ntheorem eureka_add_zero (n : Nat) : n + 0 = n := by simp"}'
+  -d '{"environment":"tauceti","content":"import Mathlib\nimport TauCeti\n\ntheorem eureka_two_half_turns : (2 : ℤ) • ((1 / 2 : ℚ) : AddCircle (1 : ℚ)) = 0 := by\n  apply AddCircle.zsmul_coe_eq_zero (c := 1)\n  norm_num"}'
 ```
 
 The response should have `okay: true`, an empty `failed_declarations` list, and `info.environment` set to `tauceti`.

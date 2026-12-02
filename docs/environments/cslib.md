@@ -15,13 +15,25 @@ Explore [deterministic automata and their runs](https://github.com/leanprover/cs
 
 ## Check a proof
 
-Save this as `Proof.lean` for the Docker or CLI example. The imports match the worker's preloaded header.
+After one input symbol, a deterministic automaton is in the state reached by its first transition. The proof unfolds one step of the run and uses its initial state.
+
+Save this as `Proof.lean`. The imports match the worker's preloaded header.
 
 ```lean
 import Mathlib
 import Cslib
 
-theorem eureka_add_zero (n : Nat) : n + 0 = n := by simp
+theorem eureka_first_step (machine : Cslib.Automata.DA Bool Bool)
+    (input : Cslib.ωSequence Bool) :
+    machine.run input 1 = machine.tr machine.start (input 0) := by
+  change machine.run input (0 + 1) = _
+  rw [Cslib.Automata.DA.run_succ, Cslib.Automata.DA.run_zero]
+```
+
+With the [AXLE CLI configured](../setup/cli-reference.md), check the file:
+
+```bash
+axle check Proof.lean --environment cslib
 ```
 
 With a [hosted API key](../setup/configuration.md#authentication), send the same proof as JSON:
@@ -29,7 +41,7 @@ With a [hosted API key](../setup/configuration.md#authentication), send the same
 ```bash
 curl --fail-with-body -sS https://by-eureka.org/api/v1/check \
   -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" \
-  -d '{"environment":"cslib","content":"import Mathlib\nimport Cslib\n\ntheorem eureka_add_zero (n : Nat) : n + 0 = n := by simp"}'
+  -d '{"environment":"cslib","content":"import Mathlib\nimport Cslib\n\ntheorem eureka_first_step (machine : Cslib.Automata.DA Bool Bool)\n    (input : Cslib.ωSequence Bool) :\n    machine.run input 1 = machine.tr machine.start (input 0) := by\n  change machine.run input (0 + 1) = _\n  rw [Cslib.Automata.DA.run_succ, Cslib.Automata.DA.run_zero]"}'
 ```
 
 The response should have `okay: true`, an empty `failed_declarations` list, and `info.environment` set to `cslib`.

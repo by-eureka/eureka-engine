@@ -1,6 +1,8 @@
 """Generate reader-facing environment guides from the Engine catalog and pinned releases."""
 import json
+from pathlib import Path
 import re
+import shlex
 
 LIBRARIES = {
     "cslib": ("CSLib", "Use CSLib for proofs that import its computer-science library."),
@@ -10,11 +12,16 @@ LIBRARIES = {
     "tauceti": ("TauCeti", "Use this environment for proofs that import the TauCeti library alongside Mathlib."),
 }
 LIBRARY_EXAMPLES = {
-    "cslib": ("deterministic automata and their runs", "Cslib/Computability/Automata/DA/Basic.lean"),
-    "physlib": ("the classical harmonic oscillator", "Physlib/ClassicalMechanics/HarmonicOscillator/Basic.lean"),
-    "primegapslib": ("the prime-gap bound conditional on Bombieri–Vinogradov", "PrimeGaps/Bounded246.lean"),
-    "aeneas": ("the eight-bit byte used in translated programs", "backends/lean/Aeneas/Data/Byte.lean"),
-    "tauceti": ("integrality and torsion in the circle group", "TauCeti/Algebra/AddCircle.lean"),
+    "cslib": ("deterministic automata and their runs", "Cslib/Computability/Automata/DA/Basic.lean",
+              "After one input symbol, a deterministic automaton is in the state reached by its first transition. The proof unfolds one step of the run and uses its initial state."),
+    "physlib": ("the classical harmonic oscillator", "Physlib/ClassicalMechanics/HarmonicOscillator/Basic.lean",
+                "Physlib derives a positive angular frequency from the oscillator's mass and spring constant. Use that fact to show its square is positive."),
+    "primegapslib": ("the prime-gap bound conditional on Bombieri–Vinogradov", "PrimeGaps/Bounded246.lean",
+                     "Assuming Bombieri–Vinogradov, the library gives a pair of primes at distance at most 246 beyond any threshold. Apply the result at 100. The hypothesis stays explicit in the theorem."),
+    "aeneas": ("the eight-bit byte used in translated programs", "backends/lean/Aeneas/Data/Byte.lean",
+               "An Aeneas byte holds eight bits. Converting 256 to a byte wraps to zero. Lean can decide this equality by computing the byte's value."),
+    "tauceti": ("integrality and torsion in the circle group", "TauCeti/Algebra/AddCircle.lean",
+                "On the rational circle, taking two half-turns returns to zero. TauCeti reduces the group equation to rational arithmetic, which `norm_num` discharges."),
 }
 MATHLIB = "https://github.com/leanprover-community/mathlib4"
 PROOF = "theorem eureka_add_zero (n : Nat) : n + 0 = n := by simp"
@@ -26,19 +33,27 @@ def title(env):
     return "Lean " + env["lean_toolchain"].split(":v")[1] + " with Mathlib"
 
 
-def directory(envs):
+def directory(envs, releases):
     parts = ["# Choose an environment", "",
-             "Match the compiler in your project's `lean-toolchain` file, then match its library and Mathlib revision. For an existing Lake project, the Mathlib commit is the `rev` of the `mathlib` package in `lake-manifest.json`. A release candidate such as `4.33.0-rc1` has its own toolchain.", "",
-             "Each page gives you the import header, an HTTP example and a pinned Docker worker where a release is recorded. You can check the [live hosted environments](https://by-eureka.org/v1/environments) without signing in.", ""]
+             "Choose the Lean compiler your project uses, then compare its Mathlib commit and any specialist library. Each guide includes a proof, the imports it needs, and commands to run it locally or over HTTP.", "",
+             "## Match an existing project", "",
+             "Run these commands from the Lake project that imports Mathlib. The first prints the compiler toolchain. The second prints the resolved Mathlib commit from the lockfile.", "",
+             "```bash", "cat lean-toolchain", """jq -er '.packages[] | select(.name == "mathlib") | .rev' lake-manifest.json""", "```", "",
+             "Match the start of the commit to the Mathlib column below. Each link opens the full revision shipped in that worker. If you are working in the Mathlib repository itself, use `git rev-parse HEAD` for its checked-out revision. A release candidate such as `4.33.0-rc1` has its own compiler.", ""]
     for heading, library in [("Lean with Mathlib", False), ("Specialist libraries", True)]:
-        parts.extend([f"## {heading}", "", "| Environment | Lean compiler | Import header |", "| --- | --- | --- |"])
+        parts.extend([f"## {heading}", "", "| Environment | Lean compiler | Mathlib in image | Import header |", "| --- | --- | --- | --- |"])
         for e in envs:
             if bool(e["repo_url"]) == library:
                 imports = " · ".join(f"`{s}`" for s in e["imports"].splitlines())
-                parts.append(f"| [{title(e)}]({e['name']}.md) | `{e['lean_toolchain'].split(':v')[1]}` | {imports} |")
+                release = releases.get(e["name"])
+                mathlib = "Awaiting image"
+                if release:
+                    commit = release["mathlib_commit"]
+                    mathlib = f"[`{commit[:12]}`]({MATHLIB}/tree/{commit})"
+                parts.append(f"| [{title(e)}]({e['name']}.md) | `{e['lean_toolchain'].split(':v')[1]}` | {mathlib} | {imports} |")
         parts.append("")
     parts.extend(["## Start a proof", "",
-                  "Use the [quickstart](../setup/quickstart.md) for the hosted service or [run a worker offline](../setup/docker.md). The [tool reference](../tools/index.md) applies across these environments."])
+                  "Use the [quickstart](../setup/quickstart.md) for the hosted service or [run a worker offline](../setup/docker.md). The [live catalog](https://by-eureka.org/v1/environments) lists workers the hosted gateway currently serves. If your project pins another Mathlib commit, checking it in a listed worker tests compatibility with that worker's revision."])
     return "\n".join(parts) + "\n"
 
 
@@ -62,19 +77,26 @@ def environment_page(env, release, envs):
     if release:
         rev = release["mathlib_commit"]
         parts.append(f"| Mathlib in the pinned image | [{rev}]({MATHLIB}/tree/{rev}) |")
-    if name in LIBRARY_EXAMPLES:
-        subject, path = LIBRARY_EXAMPLES[name]
+    library_example = LIBRARY_EXAMPLES.get(name)
+    if library_example:
+        subject, path, explanation = library_example
         parts.extend(["", f"Explore [{subject}]({repo}/blob/{env['revision']}/{path}) in the library revision used by this environment."])
     if env.get("excluded_modules"):
         parts.extend(["", "The generated umbrella omits modules whose declarations collide with Mathlib, along with modules that import them. To see the exact names for this deployment:", "",
                       "```bash", f"""curl -fsS https://by-eureka.org/v1/environments | jq '.[] | select(.name == "{name}") | .excluded_modules'""", "```"])
     proof = env["imports"] + "\n\n" + PROOF
-    args = json.dumps({"environment":name,"content":proof},separators=(",",":"))
-    parts.extend(["", "## Check a proof", "", "Save this as `Proof.lean` for the Docker or CLI example. The imports match the worker's preloaded header.", "",
-                  "```lean", proof, "```", "", "With a [hosted API key](../setup/configuration.md#authentication), send the same proof as JSON:", "",
+    parts.extend(["", "## Check a proof", ""])
+    if library_example:
+        proof = (Path(__file__).parent / "examples" / f"{name}.lean").read_text().rstrip()
+        parts.extend([explanation, ""])
+    args = json.dumps({"environment": name, "content": proof}, ensure_ascii=False, separators=(",", ":"))
+    parts.extend(["Save this as `Proof.lean`. The imports match the worker's preloaded header.", "",
+                  "```lean", proof, "```", "", "With the [AXLE CLI configured](../setup/cli-reference.md), check the file:", "",
+                  "```bash", f"axle check Proof.lean --environment {name}", "```",
+                  "", "With a [hosted API key](../setup/configuration.md#authentication), send the same proof as JSON:", "",
                   "```bash", "curl --fail-with-body -sS https://by-eureka.org/api/v1/check \\",
                   '  -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" \\',
-                  f"  -d '{args}'", "```", "",
+                  f"  -d {shlex.quote(args)}", "```", "",
                   "The response should have `okay: true`, an empty `failed_declarations` list, and "
                   f"`info.environment` set to `{name}`."])
     if release:

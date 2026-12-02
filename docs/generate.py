@@ -179,7 +179,7 @@ def main():
     pages[ROOT / "docs/setup/docker.md"] = (docker_template.replace("{EXAMPLE_INDEX_DIGEST}", example["index_digest"])
                                             .replace("{EXAMPLE_PLATFORM_FLAG}", platform_flag))
     env_dir = ROOT / "docs/environments"
-    pages[env_dir / "index.md"] = directory(envs)
+    pages[env_dir / "index.md"] = directory(envs, releases)
     for env in envs:
         pages[env_dir / (env["name"] + ".md")] = environment_page(env, releases.get(env["name"]), envs)
     stale = sorted(set(env_dir.glob("*.md")) - pages.keys())

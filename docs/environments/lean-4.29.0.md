@@ -12,12 +12,18 @@ Use this environment for projects built with Lean 4.29.0 and the Mathlib revisio
 
 ## Check a proof
 
-Save this as `Proof.lean` for the Docker or CLI example. The imports match the worker's preloaded header.
+Save this as `Proof.lean`. The imports match the worker's preloaded header.
 
 ```lean
 import Mathlib
 
 theorem eureka_add_zero (n : Nat) : n + 0 = n := by simp
+```
+
+With the [AXLE CLI configured](../setup/cli-reference.md), check the file:
+
+```bash
+axle check Proof.lean --environment lean-4.29.0
 ```
 
 With a [hosted API key](../setup/configuration.md#authentication), send the same proof as JSON:

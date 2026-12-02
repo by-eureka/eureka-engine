@@ -15,14 +15,24 @@ Explore [the classical harmonic oscillator](https://github.com/leanprover-commun
 
 ## Check a proof
 
-Save this as `Proof.lean` for the Docker or CLI example. The imports match the worker's preloaded header.
+Physlib derives a positive angular frequency from the oscillator's mass and spring constant. Use that fact to show its square is positive.
+
+Save this as `Proof.lean`. The imports match the worker's preloaded header.
 
 ```lean
 import Mathlib
 import Physlib
 import QuantumInfo
 
-theorem eureka_add_zero (n : Nat) : n + 0 = n := by simp
+theorem eureka_frequency_sq_pos (osc : ClassicalMechanics.HarmonicOscillator) :
+    0 < osc.ω ^ 2 := by
+  exact pow_pos osc.ω_pos 2
+```
+
+With the [AXLE CLI configured](../setup/cli-reference.md), check the file:
+
+```bash
+axle check Proof.lean --environment physlib
 ```
 
 With a [hosted API key](../setup/configuration.md#authentication), send the same proof as JSON:
@@ -30,7 +40,7 @@ With a [hosted API key](../setup/configuration.md#authentication), send the same
 ```bash
 curl --fail-with-body -sS https://by-eureka.org/api/v1/check \
   -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" \
-  -d '{"environment":"physlib","content":"import Mathlib\nimport Physlib\nimport QuantumInfo\n\ntheorem eureka_add_zero (n : Nat) : n + 0 = n := by simp"}'
+  -d '{"environment":"physlib","content":"import Mathlib\nimport Physlib\nimport QuantumInfo\n\ntheorem eureka_frequency_sq_pos (osc : ClassicalMechanics.HarmonicOscillator) :\n    0 < osc.ω ^ 2 := by\n  exact pow_pos osc.ω_pos 2"}'
 ```
 
 The response should have `okay: true`, an empty `failed_declarations` list, and `info.environment` set to `physlib`.

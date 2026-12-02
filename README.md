@@ -109,4 +109,6 @@ python3 -m unittest tests.test_docs
 python3 docs/export.py /tmp/eureka-engine-guides
 ```
 
+The specialist-library guides use the complete Lean files in `docs/examples/`. Edit the corresponding file when a library changes, then run it with the worker pinned on that environment's page.
+
 Open `index.html` in the export directory to browse offline, or serve that directory from a static web server. Each page links to its Markdown source. The Documentation workflow checks generated pages and links and makes the HTML collection available as an artifact.

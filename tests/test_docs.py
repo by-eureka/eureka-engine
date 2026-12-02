@@ -4,6 +4,7 @@ import ast
 import json
 from pathlib import Path
 import re
+import shlex
 import unittest
 from urllib.parse import urljoin, urlsplit
 
@@ -69,9 +70,15 @@ class Documentation(unittest.TestCase):
             with self.subTest(environment=name):
                 self.assertIn(f"]({name}.md)", directory)
                 page = docs.markdown("environments/"+name)
-                request = json.loads(re.search(r"  -d '(.+)'", page)[1])
+                request = json.loads(shlex.split(re.search(r"^  -d (.+)$", page, re.M)[1])[0])
                 self.assertEqual(request["environment"], name)
                 self.assertEqual(re.search(r"```lean\n(.*?)\n```", page, re.S)[1], request["content"])
                 self.assertTrue(request["content"].startswith(env["imports"]+"\n\n"))
+                if env["repo_url"]:
+                    example = ROOT / "docs/examples" / f"{name}.lean"
+                    self.assertEqual(request["content"], example.read_text().rstrip())
                 if name in releases:
                     self.assertIn("debganguly/eureka-engine@"+releases[name]["index_digest"], page)
+                    commit = releases[name]["mathlib_commit"]
+                    row = next(line for line in directory.splitlines() if f"]({name}.md)" in line)
+                    self.assertIn(f"[`{commit[:12]}`](https://github.com/leanprover-community/mathlib4/tree/{commit})", row)

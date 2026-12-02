@@ -15,13 +15,23 @@ Explore [the prime-gap bound conditional on Bombieri–Vinogradov](https://githu
 
 ## Check a proof
 
-Save this as `Proof.lean` for the Docker or CLI example. The imports match the worker's preloaded header.
+Assuming Bombieri–Vinogradov, the library gives a pair of primes at distance at most 246 beyond any threshold. Apply the result at 100. The hypothesis stays explicit in the theorem.
+
+Save this as `Proof.lean`. The imports match the worker's preloaded header.
 
 ```lean
 import Mathlib
 import PrimeGaps
 
-theorem eureka_add_zero (n : Nat) : n + 0 = n := by simp
+theorem eureka_prime_pair_after_100 (hBV : BombieriVinogradov) :
+    ∃ p q : ℕ, 100 ≤ p ∧ p < q ∧ p.Prime ∧ q.Prime ∧ q ≤ p + 246 := by
+  exact bombieriVinogradov_implies_prime_gap_le_246 hBV 100
+```
+
+With the [AXLE CLI configured](../setup/cli-reference.md), check the file:
+
+```bash
+axle check Proof.lean --environment primegapslib
 ```
 
 With a [hosted API key](../setup/configuration.md#authentication), send the same proof as JSON:
@@ -29,7 +39,7 @@ With a [hosted API key](../setup/configuration.md#authentication), send the same
 ```bash
 curl --fail-with-body -sS https://by-eureka.org/api/v1/check \
   -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" \
-  -d '{"environment":"primegapslib","content":"import Mathlib\nimport PrimeGaps\n\ntheorem eureka_add_zero (n : Nat) : n + 0 = n := by simp"}'
+  -d '{"environment":"primegapslib","content":"import Mathlib\nimport PrimeGaps\n\ntheorem eureka_prime_pair_after_100 (hBV : BombieriVinogradov) :\n    ∃ p q : ℕ, 100 ≤ p ∧ p < q ∧ p.Prime ∧ q.Prime ∧ q ≤ p + 246 := by\n  exact bombieriVinogradov_implies_prime_gap_le_246 hBV 100"}'
 ```
 
 The response should have `okay: true`, an empty `failed_declarations` list, and `info.environment` set to `primegapslib`.
