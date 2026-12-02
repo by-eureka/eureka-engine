@@ -31,7 +31,16 @@ def main():
         if not image_present(env["image"]):
             continue
         project = str(Path("/project") / (env.get("subdir") or ""))
-        out = read_in_image(env["image"], 'cat "$1/lake-manifest.json" && echo "@@" && cat "$1/lean-toolchain" && echo "@@"; cat /project/.engine-umbrella-excluded 2>/dev/null || true', project)
+        out = read_in_image(env["image"], """
+            set -e
+            cat "$1/lake-manifest.json"
+            echo "@@"
+            cat "$1/lean-toolchain"
+            echo "@@"
+            if test -f /project/.engine-umbrella-excluded; then
+                cat /project/.engine-umbrella-excluded
+            fi
+        """, project)
         if out.count("@@") != 2:
             print(f"{env['name']}: could not read the manifest", file=sys.stderr); continue
         manifest, toolchain, excluded = out.split("@@", 2)

@@ -21,7 +21,7 @@ printf '%s\n' '{"id":"local-1","tool":"check","args":{"content":"import Mathlib\
 
 Look for the ready event followed by a reply with `id` equal to `local-1`, `result.okay` true and an empty `result.failed_declarations` list. To use another toolchain, copy the `IMAGE` assignment and pull command from [its environment page](../environments/index.md). A pull denied by Docker Hub usually means your signed-in account needs repository access. You can also run the same proof through the [hosted API](quickstart.md).
 
-The snapshots documented here contain Linux AMD64 workers. Intel Macs can run them with Docker Desktop. Apple Silicon Macs can run these snapshots with AMD64 emulation. The pull and run commands specify the platform. Check a newer image with `docker buildx imagetools inspect "$IMAGE"` before choosing a native ARM64 build.
+Each version page lists the platforms in its pinned image. With Docker Desktop, Intel Macs use Linux AMD64 and Apple Silicon Macs use Linux ARM64 when it is available. For an AMD64-only snapshot on Apple Silicon, use AMD64 emulation and keep `--platform linux/amd64` on both commands. Inspect any image with `docker buildx imagetools inspect "$IMAGE"`.
 
 ## Check a file offline
 

@@ -5,7 +5,7 @@ Open infrastructure for Lean 4 theorem proving: an HTTP service of proof utiliti
 metaprograms on pre-imported Mathlib environments. The API is wire-compatible with Axiom's
 [AXLE](https://axle.axiommath.ai), so the `axiom-axle` Python client, CLI and MCP server
 work against it by changing one URL. Built by the Eureka project for the NSF and hosted at
-TACC; everything here is open source (Apache-2.0).
+TACC. The Engine source is licensed under Apache-2.0. Pull access to the prebuilt worker images is managed separately on Docker Hub.
 
 ```
 browser / axle client ── HTTPS ── Cloudflare tunnel ── Caddy ──┬── site/dist (eureka-web)

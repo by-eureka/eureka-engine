@@ -157,7 +157,11 @@ def main():
     releases = json.loads((ROOT / "docs/image-releases.json").read_text())
     pages = {OUT / f"{name}.md": page(name, tool) for name, tool in TOOLS.items()}
     docker_template = (ROOT / "docs/templates/docker.md.in").read_text()
-    pages[ROOT / "docs/setup/docker.md"] = docker_template.replace("{EXAMPLE_INDEX_DIGEST}", releases["lean-4.35.0"]["index_digest"])
+    example = releases["lean-4.35.0"]
+    platforms = example["platforms"]
+    platform_flag = f" --platform {platforms[0]}" if len(platforms) == 1 else ""
+    pages[ROOT / "docs/setup/docker.md"] = (docker_template.replace("{EXAMPLE_INDEX_DIGEST}", example["index_digest"])
+                                            .replace("{EXAMPLE_PLATFORM_FLAG}", platform_flag))
     env_dir = ROOT / "docs/environments"
     pages[env_dir / "index.md"] = directory(envs)
     for env in envs:
