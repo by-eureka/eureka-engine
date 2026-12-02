@@ -2,6 +2,36 @@
 
 Rename declarations in Lean code.
 
+## HTTP API
+
+Set `AXLE_API_KEY` to your [gateway key](../setup/configuration.md#authentication). Run the example with curl and jq, or use [Python](#python-api) or the [CLI](#cli).
+
+```bash
+curl --fail-with-body -sS -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" -X POST https://by-eureka.org/api/v1/rename \
+    -d '{"content": "import Mathlib\ntheorem foo : 1 = 1 := rfl\ntheorem baz : 1 = 1 := foo", "declarations": {"foo": "bar"}, "environment": "lean-4.28.0"}' | jq
+```
+
+## Example Response
+
+Read `content` to see both changes. The declaration is now named `bar`, and the proof of `baz` uses the new name.
+
+??? "View JSON fields from this run"
+    ```json
+    {
+      "content": "import Mathlib\ntheorem bar : 1 = 1 := rfl\ntheorem baz : 1 = 1 := bar\n",
+      "lean_messages": {
+        "errors": [],
+        "infos": [],
+        "warnings": []
+      },
+      "tool_messages": {
+        "errors": [],
+        "infos": [],
+        "warnings": []
+      }
+    }
+    ```
+
 ## Input Parameters
 
 ??? "`content` · str · required · Lean source code"
@@ -115,35 +145,6 @@ axle rename theorem.lean --declarations-file mapping.json --environment lean-4.2
 axle rename theorem.lean --declarations foo=bar -o renamed.lean --environment lean-4.28.0
 # Pipeline usage
 cat theorem.lean | axle rename - --declarations foo=bar --environment lean-4.28.0 | axle check - --environment lean-4.28.0
-```
-
-## HTTP API
-
-```bash
-curl --fail-with-body -sS -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" -X POST https://by-eureka.org/api/v1/rename \
-    -d '{"content": "import Mathlib\ntheorem foo : 1 = 1 := rfl\ntheorem baz : 1 = 1 := foo", "declarations": {"foo": "bar"}, "environment": "lean-4.28.0"}' | jq
-```
-
-## Example Response
-
-```json
-{
-  "lean_messages": {
-    "errors": [],
-    "warnings": [],
-    "infos": []
-  },
-  "tool_messages": {
-    "errors": [],
-    "warnings": [],
-    "infos": []
-  },
-  "content": "import Mathlib\n\ntheorem bar : 1 = 1 := rfl\n\ntheorem baz : 1 = 1 := bar",
-  "timings": {
-    "total_ms": 94,
-    "parse_ms": 89
-  }
-}
 ```
 
 ## Examples

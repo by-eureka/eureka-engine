@@ -5,6 +5,93 @@
 
 Split a file containing one or more theorems into smaller units, each containing a single theorem along with any required dependencies.
 
+## HTTP API
+
+Set `AXLE_API_KEY` to your [gateway key](../setup/configuration.md#authentication). Run the example with curl and jq, or use [Python](#python-api) or the [CLI](#cli).
+
+```bash
+curl --fail-with-body -sS -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" -X POST https://by-eureka.org/api/v1/extract_theorems \
+    -d '{"content": "import Mathlib\ntheorem foo : 1 = 1 := rfl", "environment": "lean-4.28.0"}' | jq
+```
+
+## Example Response
+
+Look up `foo` in `documents`. Its `declaration` field is the theorem itself, and `content` also includes the import needed to check it. For a new integration, use [extract_decls](extract_decls.md) to inspect definitions as well as theorems.
+
+??? "View JSON fields from this run"
+    ```json
+    {
+      "content": "import Mathlib\ntheorem foo : 1 = 1 := rfl\n",
+      "documents": {
+        "foo": {
+          "content": "import Mathlib\n\ntheorem foo : 1 = 1 := rfl",
+          "declaration": "theorem foo : 1 = 1 := rfl",
+          "declaration_messages": {
+            "errors": [],
+            "infos": [],
+            "warnings": []
+          },
+          "end_line_pos": 2,
+          "external_syntactic_dependencies": [
+            "rfl"
+          ],
+          "external_type_dependencies": [
+            "Eq",
+            "Nat",
+            "OfNat.ofNat",
+            "instOfNatNat"
+          ],
+          "external_value_dependencies": [
+            "rfl",
+            "Nat",
+            "OfNat.ofNat",
+            "instOfNatNat"
+          ],
+          "index": 0,
+          "is_sorry": false,
+          "kind": "theorem",
+          "line_pos": 2,
+          "local_syntactic_dependencies": [],
+          "local_type_dependencies": [],
+          "local_value_dependencies": [],
+          "proof_length": 0,
+          "signature": "theorem foo : 1 = 1",
+          "tactic_counts": {},
+          "term_depth": 4,
+          "theorem_messages": {
+            "errors": [],
+            "infos": [],
+            "warnings": []
+          },
+          "tokens": [
+            "theorem",
+            "foo",
+            ":",
+            "1",
+            "=",
+            "1",
+            ":=",
+            "rfl"
+          ],
+          "type": "1 = 1",
+          "type_depth": 5,
+          "type_hash": 1326858781,
+          "unfolded_type_hash": 1326858781
+        }
+      },
+      "lean_messages": {
+        "errors": [],
+        "infos": [],
+        "warnings": []
+      },
+      "tool_messages": {
+        "errors": [],
+        "infos": [],
+        "warnings": []
+      }
+    }
+    ```
+
 ## Input Parameters
 
 ??? "`content` · str · required · Lean source code"
@@ -248,64 +335,6 @@ axle extract-theorems combined.lean -o my_theorems/ --environment lean-4.28.0
 axle extract-theorems combined.lean -o my_theorems/ -f --environment lean-4.28.0
 # Pipeline usage
 cat combined.lean | axle extract-theorems - -o output/ --environment lean-4.28.0
-```
-
-## HTTP API
-
-```bash
-curl --fail-with-body -sS -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" -X POST https://by-eureka.org/api/v1/extract_theorems \
-    -d '{"content": "import Mathlib\ntheorem foo : 1 = 1 := rfl", "environment": "lean-4.28.0"}' | jq
-```
-
-## Example Response
-
-```json
-{
-  "content": "import Mathlib\ntheorem foo : 1 = 1 := rfl",
-  "lean_messages": {
-    "errors": [],
-    "warnings": [],
-    "infos": []
-  },
-  "tool_messages": {
-    "errors": [],
-    "warnings": [],
-    "infos": []
-  },
-  "timings": {
-    "total_ms": 92,
-    "parse_ms": 87
-  },
-  "documents": {
-    "foo": {
-      "kind": "theorem",
-      "declaration": "theorem foo : 1 = 1 := rfl",
-      "content": "import Mathlib\n\ntheorem foo : 1 = 1 := rfl",
-      "tokens": ["theorem", "foo", ":", "1", "=", "1", ":=", "rfl"],
-      "signature": "theorem foo : 1 = 1",
-      "type": "1 = 1",
-      "type_hash": 1326858781,
-      "type_depth": 5,
-      "term_depth": 4,
-      "is_sorry": false,
-      "index": 0,
-      "line_pos": 2,
-      "end_line_pos": 2,
-      "proof_length": 1,
-      "tactic_counts": {},
-      "wall_ms": 1,
-      "heartbeats": 4,
-      "local_value_dependencies": [],
-      "local_type_dependencies": [],
-      "external_value_dependencies": ["rfl", "Nat", "OfNat.ofNat", "instOfNatNat"],
-      "external_type_dependencies": ["Eq", "Nat", "OfNat.ofNat", "instOfNatNat"],
-      "local_syntactic_dependencies": [],
-      "external_syntactic_dependencies": ["rfl"],
-      "theorem_messages": {"errors": [], "warnings": [], "infos": []},
-      "declaration_messages": {"errors": [], "warnings": [], "infos": []}
-    }
-  }
-}
 ```
 
 ## Related guides

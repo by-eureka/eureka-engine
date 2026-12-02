@@ -21,7 +21,16 @@ printf '%s\n' '{"id":"local-1","tool":"check","args":{"content":"import Mathlib\
 
 Look for the ready event followed by a reply with `id` equal to `local-1`, `result.okay` true and an empty `result.failed_declarations` list. To use another toolchain, copy the `IMAGE` assignment and pull command from [its environment page](../environments/index.md). A pull denied by Docker Hub usually means your signed-in account needs repository access. You can also run the same proof through the [hosted API](quickstart.md).
 
-Each version page lists the platforms in its pinned image. With Docker Desktop, Intel Macs use Linux AMD64 and Apple Silicon Macs use Linux ARM64 when it is available. For an AMD64-only snapshot on Apple Silicon, use AMD64 emulation and keep `--platform linux/amd64` on both commands. Inspect any image with `docker buildx imagetools inspect "$IMAGE"`.
+## Run on macOS
+
+Install [Docker Desktop for your Mac](https://docs.docker.com/desktop/setup/install/mac-install/). The worker runs Linux inside Docker Desktop. Use the platform recorded on your [environment page](../environments/index.md).
+
+| Mac processor | Running the pinned worker |
+| --- | --- |
+| Intel | Use the `linux/amd64` image. |
+| Apple Silicon | Use `linux/arm64` when the image includes it. For an AMD64-only snapshot such as the one above, keep `--platform linux/amd64` on both the pull and run commands so Docker Desktop uses emulation. |
+
+If Docker reports a missing platform, run `docker buildx imagetools inspect "$IMAGE"` to see which platforms that exact digest includes. [Docker multi-platform images](https://docs.docker.com/build/building/multi-platform/)
 
 ## Check a file offline
 

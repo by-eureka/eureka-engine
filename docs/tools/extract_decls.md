@@ -4,6 +4,146 @@ Split a file containing one or more declarations into smaller units, each contai
 
 To build a dependency graph over a file without paying for the pretty-printed types, hashes, and self-contained declaration sources, two inputs trade completeness for speed. `dependencies_only=true` computes only each declaration's kind, position, and dependency lists. `elaborate=false` skips elaboration entirely and reports only the constants named in the source text.
 
+## HTTP API
+
+Set `AXLE_API_KEY` to your [gateway key](../setup/configuration.md#authentication). Run the example with curl and jq, or use [Python](#python-api) or the [CLI](#cli).
+
+```bash
+curl --fail-with-body -sS -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" -X POST https://by-eureka.org/api/v1/extract_decls \
+    -d '{"content": "import Mathlib\ndef foo : Nat := 1\ntheorem bar : foo = 1 := rfl", "environment": "lean-4.28.0"}' | jq
+```
+
+## Example Response
+
+There are two entries in `documents`. The entry for `bar` lists `foo` in `local_type_dependencies` because its statement refers to `foo`. Read `documents.bar.content` for a Lean file containing both declarations.
+
+??? "View JSON fields from this run"
+    ```json
+    {
+      "content": "import Mathlib\ndef foo : Nat := 1\ntheorem bar : foo = 1 := rfl\n",
+      "documents": {
+        "bar": {
+          "content": "import Mathlib\n\ndef foo : Nat := 1\n\ntheorem bar : foo = 1 := rfl",
+          "declaration": "theorem bar : foo = 1 := rfl",
+          "declaration_messages": {
+            "errors": [],
+            "infos": [],
+            "warnings": []
+          },
+          "end_line_pos": 3,
+          "external_syntactic_dependencies": [
+            "rfl"
+          ],
+          "external_type_dependencies": [
+            "Eq",
+            "Nat",
+            "OfNat.ofNat",
+            "instOfNatNat"
+          ],
+          "external_value_dependencies": [
+            "rfl",
+            "Nat"
+          ],
+          "index": 1,
+          "is_sorry": false,
+          "kind": "theorem",
+          "line_pos": 3,
+          "local_syntactic_dependencies": [
+            "foo"
+          ],
+          "local_type_dependencies": [
+            "foo"
+          ],
+          "local_value_dependencies": [
+            "foo"
+          ],
+          "proof_length": 0,
+          "signature": "theorem bar : foo = 1",
+          "tactic_counts": {},
+          "term_depth": 2,
+          "theorem_messages": {
+            "errors": [],
+            "infos": [],
+            "warnings": []
+          },
+          "tokens": [
+            "theorem",
+            "bar",
+            ":",
+            "foo",
+            "=",
+            "1",
+            ":=",
+            "rfl"
+          ],
+          "type": "foo = 1",
+          "type_depth": 4,
+          "type_hash": 254164366,
+          "unfolded_type_hash": 254164366
+        },
+        "foo": {
+          "content": "import Mathlib\n\ndef foo : Nat := 1",
+          "declaration": "def foo : Nat := 1",
+          "declaration_messages": {
+            "errors": [],
+            "infos": [],
+            "warnings": []
+          },
+          "end_line_pos": 2,
+          "external_syntactic_dependencies": [
+            "Nat"
+          ],
+          "external_type_dependencies": [
+            "Nat"
+          ],
+          "external_value_dependencies": [
+            "OfNat.ofNat",
+            "Nat",
+            "instOfNatNat"
+          ],
+          "index": 0,
+          "is_sorry": false,
+          "kind": "def",
+          "line_pos": 2,
+          "local_syntactic_dependencies": [],
+          "local_type_dependencies": [],
+          "local_value_dependencies": [],
+          "proof_length": 0,
+          "signature": "def foo : Nat",
+          "tactic_counts": {},
+          "term_depth": 3,
+          "theorem_messages": {
+            "errors": [],
+            "infos": [],
+            "warnings": []
+          },
+          "tokens": [
+            "def",
+            "foo",
+            ":",
+            "Nat",
+            ":=",
+            "1"
+          ],
+          "type": "ℕ",
+          "type_depth": 0,
+          "type_hash": 421340980,
+          "unfolded_type_hash": 421340980
+        }
+      },
+      "lean_messages": {
+        "errors": [],
+        "infos": [],
+        "warnings": []
+      },
+      "tool_messages": {
+        "errors": [],
+        "infos": [],
+        "warnings": []
+      }
+    }
+    ```
+
 ## Input Parameters
 
 ??? "`content` · str · required · Lean source code"
@@ -279,91 +419,6 @@ axle extract-decls combined.lean -o my_decls/ --environment lean-4.28.0
 axle extract-decls combined.lean -o my_decls/ -f --environment lean-4.28.0
 # Pipeline usage
 cat combined.lean | axle extract-decls - -o output/ --environment lean-4.28.0
-```
-
-## HTTP API
-
-```bash
-curl --fail-with-body -sS -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" -X POST https://by-eureka.org/api/v1/extract_decls \
-    -d '{"content": "import Mathlib\ndef foo : Nat := 1\ntheorem bar : foo = 1 := rfl", "environment": "lean-4.28.0"}' | jq
-```
-
-## Example Response
-
-```json
-{
-  "content": "import Mathlib\ndef foo : Nat := 1\ntheorem bar : foo = 1 := rfl",
-  "lean_messages": {
-    "errors": [],
-    "warnings": [],
-    "infos": []
-  },
-  "tool_messages": {
-    "errors": [],
-    "warnings": [],
-    "infos": []
-  },
-  "timings": {
-    "total_ms": 92,
-    "parse_ms": 87
-  },
-  "documents": {
-    "foo": {
-      "kind": "def",
-      "declaration": "def foo : Nat := 1",
-      "content": "import Mathlib\n\ndef foo : Nat := 1",
-      "tokens": ["def", "foo", ":", "Nat", ":=", "1"],
-      "signature": "def foo : Nat",
-      "type": "ℕ",
-      "type_hash": 421340980,
-      "type_depth": 0,
-      "term_depth": 3,
-      "is_sorry": false,
-      "index": 0,
-      "line_pos": 2,
-      "end_line_pos": 2,
-      "proof_length": 1,
-      "tactic_counts": {},
-      "wall_ms": 1,
-      "heartbeats": 3,
-      "local_value_dependencies": [],
-      "local_type_dependencies": [],
-      "external_value_dependencies": ["OfNat.ofNat", "Nat", "instOfNatNat"],
-      "external_type_dependencies": ["Nat"],
-      "local_syntactic_dependencies": [],
-      "external_syntactic_dependencies": ["Nat"],
-      "theorem_messages": {"errors": [], "warnings": [], "infos": []},
-      "declaration_messages": {"errors": [], "warnings": [], "infos": []}
-    },
-    "bar": {
-      "kind": "theorem",
-      "declaration": "theorem bar : foo = 1 := rfl",
-      "content": "import Mathlib\n\ndef foo : Nat := 1\n\ntheorem bar : foo = 1 := rfl",
-      "tokens": ["theorem", "bar", ":", "foo", "=", "1", ":=", "rfl"],
-      "signature": "theorem bar : foo = 1",
-      "type": "foo = 1",
-      "type_hash": 254164366,
-      "type_depth": 4,
-      "term_depth": 4,
-      "is_sorry": false,
-      "index": 1,
-      "line_pos": 3,
-      "end_line_pos": 3,
-      "proof_length": 1,
-      "tactic_counts": {},
-      "wall_ms": 1,
-      "heartbeats": 5,
-      "local_value_dependencies": ["foo"],
-      "local_type_dependencies": ["foo"],
-      "external_value_dependencies": ["rfl", "Nat"],
-      "external_type_dependencies": ["Eq", "Nat", "OfNat.ofNat", "instOfNatNat"],
-      "local_syntactic_dependencies": ["foo"],
-      "external_syntactic_dependencies": ["rfl"],
-      "theorem_messages": {"errors": [], "warnings": [], "infos": []},
-      "declaration_messages": {"errors": [], "warnings": [], "infos": []}
-    }
-  }
-}
 ```
 
 ## Related guides

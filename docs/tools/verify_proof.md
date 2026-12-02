@@ -2,6 +2,38 @@
 
 Validate a candidate Lean theorem and check that it conforms to the given formal statement.
 
+## HTTP API
+
+Set `AXLE_API_KEY` to your [gateway key](../setup/configuration.md#authentication). Run the example with curl and jq, or use [Python](#python-api) or the [CLI](#cli).
+
+```bash
+curl --fail-with-body -sS -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" -X POST https://by-eureka.org/api/v1/verify_proof \
+    -d '{"content": "import Mathlib\ntheorem citation_needed : 1 = 1 := rfl", "formal_statement": "import Mathlib\ntheorem citation_needed : 1 = 1 := by sorry", "environment": "lean-4.28.0"}' | jq
+```
+
+## Example Response
+
+The candidate fills the reference theorem `citation_needed` with `rfl`. Verification returns `okay: true` and an empty `failed_declarations` list.
+
+??? "View JSON fields from this run"
+    ```json
+    {
+      "content": "import Mathlib\ntheorem citation_needed : 1 = 1 := rfl\n",
+      "failed_declarations": [],
+      "lean_messages": {
+        "errors": [],
+        "infos": [],
+        "warnings": []
+      },
+      "okay": true,
+      "tool_messages": {
+        "errors": [],
+        "infos": [],
+        "warnings": []
+      }
+    }
+    ```
+
 ## "Find the Answer" Problems
 
 The primary use case of `verify_proof` is simple: pass in a formal statement and a candidate solution, and check that the candidate is a valid proof of the formal statement.
@@ -313,41 +345,6 @@ if axle verify-proof statement.lean proof.lean --strict --environment lean-4.28.
 fi
 # Specify different environment
 axle verify-proof statement.lean proof.lean --environment lean-4.25.1
-```
-
-## HTTP API
-
-```bash
-curl --fail-with-body -sS -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" -X POST https://by-eureka.org/api/v1/verify_proof \
-    -d '{"content": "import Mathlib\ntheorem citation_needed : 1 = 1 := rfl", "formal_statement": "import Mathlib\ntheorem citation_needed : 1 = 1 := by sorry", "environment": "lean-4.28.0"}' | jq
-```
-
-## Example Response
-
-```json
-{
-  "okay": false,
-  "content": "import Mathlib\n\ntheorem foo : 1 = 1 := rfl\n",
-  "lean_messages": {
-    "errors": [],
-    "warnings": [],
-    "infos": []
-  },
-  "tool_messages": {
-    "errors": [
-      "Theorem 'foo' does not match expected signature: expected type 2 = 2, got 1 = 1"
-    ],
-    "warnings": [],
-    "infos": []
-  },
-  "timings": {
-    "total_ms": 160,
-    "formal_statement_ms": 3,
-    "declarations_ms": 0,
-    "candidate_ms": 28
-  },
-  "failed_declarations": ["foo"]
-}
 ```
 
 ## Related guides

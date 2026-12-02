@@ -2,6 +2,42 @@
 
 Extract `sorry` placeholders and unsolved goals at error locations from Lean code and lift them into standalone top-level lemmas.
 
+## HTTP API
+
+Set `AXLE_API_KEY` to your [gateway key](../setup/configuration.md#authentication). Run the example with curl and jq, or use [Python](#python-api) or the [CLI](#cli).
+
+```bash
+curl --fail-with-body -sS -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" -X POST https://by-eureka.org/api/v1/sorry2lemma \
+    -d '{"content": "import Mathlib\ntheorem foo (p q : Prop) : p → q := by\n  intro hp\n  sorry", "environment": "lean-4.28.0"}' | jq
+```
+
+## Example Response
+
+Engine creates `foo.sorried` with the local hypothesis `hp : p` as a parameter. Its goal is `q`. The returned `lemma_names` identifies the extracted obligation.
+
+??? "View JSON fields from this run"
+    ```json
+    {
+      "content": "import Mathlib\n\nlemma foo.sorried (p q : Prop) (hp : p) : q := sorry\n\ntheorem foo (p q : Prop) : p → q := by\n  intro hp\n  sorry\n",
+      "lean_messages": {
+        "errors": [],
+        "infos": [],
+        "warnings": [
+          "-:3:6-3:17: warning: declaration uses `sorry`\n",
+          "-:5:8-5:11: warning: declaration uses `sorry`\n"
+        ]
+      },
+      "lemma_names": [
+        "foo.sorried"
+      ],
+      "tool_messages": {
+        "errors": [],
+        "infos": [],
+        "warnings": []
+      }
+    }
+    ```
+
 ## See Also
 
 This tool is partially powered by [`extract_goal`](https://leanprover-community.github.io/mathlib4_docs/Mathlib/Tactic/ExtractGoal.html), a Mathlib tactic for extracting goals into standalone declarations.
@@ -179,36 +215,6 @@ axle sorry2lemma theorem.lean --environment lean-4.28.0
 axle sorry2lemma theorem.lean --names main_proof,helper --environment lean-4.28.0
 # Pipeline usage
 cat theorem.lean | axle sorry2lemma - --environment lean-4.28.0 | axle check - --environment lean-4.28.0
-```
-
-## HTTP API
-
-```bash
-curl --fail-with-body -sS -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" -X POST https://by-eureka.org/api/v1/sorry2lemma \
-    -d '{"content": "import Mathlib\ntheorem foo (p q : Prop) : p → q := by\n  intro hp\n  sorry", "environment": "lean-4.28.0"}' | jq
-```
-
-## Example Response
-
-```json
-{
-  "lean_messages": {
-    "errors": [],
-    "warnings": ["-:3:6-3:11: warning: declaration uses 'sorry'\n", "-:5:8-5:13: warning: declaration uses 'sorry'\n"],
-    "infos": []
-  },
-  "tool_messages": {
-    "errors": [],
-    "warnings": [],
-    "infos": []
-  },
-  "content": "import Mathlib\n\nlemma foo.sorried (p q : Prop) (hp : p) : q := sorry\n\ntheorem foo (p q : Prop) : p → q := by\n  intro hp\n  sorry",
-  "lemma_names": ["foo.sorried"],
-  "timings": {
-    "total_ms": 95,
-    "parse_ms": 88
-  }
-}
 ```
 
 ## Demo

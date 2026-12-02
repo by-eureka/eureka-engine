@@ -18,6 +18,10 @@ Look at `content` in the response when matching a diagnostic to a line. Engine m
 
 For the other tools, read their documented output fields. For example, [extract_proof_states](extract_proof_states.md) returns `proof_states` and `truncated`. A proof can still have a type error even when Engine can show the goals on other lines. [Walk through a failing tactic](../guides/debug-a-proof.md#inspect-the-goal-at-the-cursor)
 
+### Why a successful check can list `failed_declarations`
+
+Lean accepts `sorry` as a placeholder. When the [quickstart theorem](../setup/quickstart.md#see-what-an-unfinished-proof-looks-like) contains one, `check` returns `okay: true` and `failed_declarations: ["eureka_add_zero"]`. Read `tool_messages.warnings` for the reason Engine flagged each name. Restore the proof and run the same check again to see the list empty.
+
 ## Import mismatches
 
 Compare your `lean-toolchain` and Mathlib revision with the [environment guide](../environments/index.md). With the default `ignore_imports=true`, Engine uses that environment's preloaded header. Look at the returned `content` and `tool_messages.infos` to see a substitution. To check the written imports on tools that support it, set `ignore_imports=false`. Every imported module must be present in the worker.

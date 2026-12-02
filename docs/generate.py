@@ -73,7 +73,13 @@ def outputs_section(tool: dict) -> str:
 def http_section(name: str, tool: dict) -> str:
     example = tool.get("http_example", "").replace("https://axle.axiommath.ai", BASE_URL)
     example = re.sub(r"curl -s -X POST ", 'curl --fail-with-body -sS -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" -X POST ', example)
-    return "## HTTP API\n\n```bash\n" + example + "\n```\n"
+    first, _, additional = example.partition("\n\n")
+    extra = ""
+    if additional:
+        extra = '\n??? "Another request"\n' + indent("```bash\n" + additional + "\n```") + "\n"
+    return ("## HTTP API\n\nSet `AXLE_API_KEY` to your [gateway key](../setup/configuration.md#authentication). "
+            "Run the example with curl and jq, or use [Python](#python-api) or the [CLI](#cli).\n\n```bash\n"
+            + first + "\n```\n" + extra)
 
 
 def python_section(name: str, tool: dict) -> str:
@@ -111,7 +117,9 @@ def python_section(name: str, tool: dict) -> str:
 
 
 def response_section(tool: dict) -> str:
-    return "## Example Response\n\n```json\n" + tool.get("example_response", "{}") + "\n```\n"
+    sample = "```json\n" + tool["example_response"] + "\n```"
+    return ("## Example Response\n\n" + tool["example_summary"]
+            + '\n\n??? "View JSON fields from this run"\n' + indent(sample) + "\n")
 
 
 def cli_section(name: str, tool: dict) -> str:
@@ -128,27 +136,23 @@ def page(name: str, tool: dict) -> str:
     if tool.get("deprecated"):
         parts += ["!!! warning \"Deprecated\"", indent(tool["deprecated"]), ""]
     parts += [tool.get("details", tool.get("description", "")), ""]
+    parts.extend([http_section(name, tool), "", response_section(tool), ""])
     sections = tool.get("sections") or {}
     builtins = {
         "__inputs__": lambda: inputs_section(tool),
         "__outputs__": lambda: outputs_section(tool),
         "__python__": lambda: python_section(name, tool),
         "__cli__": lambda: cli_section(name, tool),
-        "__http__": lambda: http_section(name, tool),
-        "__response__": lambda: response_section(tool),
     }
-    has_builtin = any(key in builtins for key in sections)
-    if not has_builtin:
-        for title, text in sections.items():
-            parts += [f"## {title}", "", text, ""]
-        for key in ("__inputs__", "__outputs__", "__python__", "__cli__", "__http__", "__response__"):
+    if not any(key.startswith("__") for key in sections):
+        sections = {**sections, **dict.fromkeys(builtins)}
+    for key, section in sections.items():
+        if key in ("__http__", "__response__"):
+            continue
+        if key in builtins:
             parts += [builtins[key](), ""]
-    else:
-        for key, text in sections.items():
-            if key in builtins:
-                parts += [builtins[key](), ""]
-            else:
-                parts += [f"## {key}", "", text, ""]
+        else:
+            parts += [f"## {key}", "", section, ""]
     text = "\n".join(parts)
     text = text.replace("https://axle.axiommath.ai/v1/docs/tools/", "").replace("https://axle.axiommath.ai", BASE_URL)
     links = []

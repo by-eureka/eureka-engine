@@ -111,4 +111,6 @@ python3 docs/export.py /tmp/eureka-engine-guides
 
 The specialist-library guides use the complete Lean files in `docs/examples/`. Edit the corresponding file when a library changes, then run it with the worker pinned on that environment's page.
 
+Each tool's `example_summary` and `example_response` describe its HTTP example in `gateway/tools.json`. With Docker Hub pull access, run `python3 docs/verify_examples.py` to replay the requests in their pinned worker and compare every published JSON field. The snapshots omit timings, gateway metadata and per-declaration heartbeat counts.
+
 Open `index.html` in the export directory to browse offline, or serve that directory from a static web server. Each page links to its Markdown source. The Documentation workflow checks generated pages and links and makes the HTML collection available as an artifact.

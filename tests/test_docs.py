@@ -5,10 +5,12 @@ import json
 from pathlib import Path
 import re
 import shlex
+import tempfile
 import unittest
 from urllib.parse import urljoin, urlsplit
 
 from gateway.docs import Docs
+from docs.export import export
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -29,6 +31,23 @@ class Links(HTMLParser):
 
 
 class Documentation(unittest.TestCase):
+    def test_offline_manifest(self):
+        with tempfile.TemporaryDirectory() as temp:
+            destination = Path(temp)
+            export(destination)
+            manifest = json.loads((destination / "pages.json").read_text())["pages"]
+            collection = json.loads((destination / "all.json").read_text())["pages"]
+            metadata = [{key: value for key, value in page.items() if key != "markdown"} for page in collection]
+            self.assertEqual(manifest, metadata)
+            for page in collection:
+                self.assertTrue((destination / page["html_url"]).is_file())
+                raw = destination / "raw" / (page["slug"] + ".md")
+                self.assertEqual(raw.read_text(), page["markdown"])
+            links = Links((destination / "index.html").read_text()).links
+            self.assertIn("pages.json", links)
+            self.assertIn("all.json", links)
+            self.assertIn("https://by-eureka.org/v1/tools", links)
+
     def test_tool_client_examples_match_http(self):
         tools = json.loads((ROOT / "gateway/tools.json").read_text())
         for name in tools:

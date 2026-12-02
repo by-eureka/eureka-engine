@@ -2,6 +2,50 @@
 
 Attempt to disprove theorems by proving the negation.
 
+## HTTP API
+
+Set `AXLE_API_KEY` to your [gateway key](../setup/configuration.md#authentication). Run the example with curl and jq, or use [Python](#python-api) or the [CLI](#cli).
+
+```bash
+curl --fail-with-body -sS -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" -X POST https://by-eureka.org/api/v1/disprove \
+    -d '{"content": "import Mathlib\ntheorem solid_fact : 1 = 1 := rfl\ntheorem bold_claim : 2 = 3 := rfl", "environment": "lean-4.28.0"}' | jq
+```
+
+## Example Response
+
+Only `bold_claim` appears in `disproved_theorems`. The `results` entry for `solid_fact` says the tool failed to prove its negation. That outcome alone leaves its truth undecided by this check.
+
+??? "View JSON fields from this run"
+    ```json
+    {
+      "content": "import Mathlib\ntheorem solid_fact : 1 = 1 := rfl\ntheorem bold_claim : 2 = 3 := rfl\n",
+      "disproved_theorems": [
+        "bold_claim"
+      ],
+      "lean_messages": {
+        "errors": [
+          "-:3:30-3:33: error: Type mismatch\n  rfl\nhas type\n  ?m.8 = ?m.8\nbut is expected to have type\n  2 = 3\n",
+          "-:3:8-3:18: error: Not a definitional equality: the left-hand side\n  2\nis not definitionally equal to the right-hand side\n  3\n"
+        ],
+        "infos": [],
+        "warnings": []
+      },
+      "negated": {
+        "bold_claim": "¬2 = 3",
+        "solid_fact": "¬1 = 1"
+      },
+      "results": {
+        "bold_claim": "Disprove: goal is false! Proof of negation by plausible.\n\n===================\nFound a counter-example!\nissue: 2 = 3 does not hold\n(0 shrinks)\n-------------------",
+        "solid_fact": "Disprove: failed to prove negation."
+      },
+      "tool_messages": {
+        "errors": [],
+        "infos": [],
+        "warnings": []
+      }
+    }
+    ```
+
 ## See Also
 
 This tool is partially powered by [Plausible](https://github.com/leanprover-community/plausible), a Lean 4 library for property-based testing and counterexample generation.
@@ -167,44 +211,6 @@ axle disprove theorems.lean --names main_theorem,helper --environment lean-4.28.
 axle disprove theorems.lean --indices 0,-1 --environment lean-4.28.0
 # Pipeline usage
 cat theorems.lean | axle disprove - --environment lean-4.28.0
-```
-
-## HTTP API
-
-```bash
-curl --fail-with-body -sS -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" -X POST https://by-eureka.org/api/v1/disprove \
-    -d '{"content": "import Mathlib\ntheorem solid_fact : 1 = 1 := rfl\ntheorem bold_claim : 2 = 3 := rfl", "environment": "lean-4.28.0"}' | jq
-```
-
-## Example Response
-
-```json
-{
-  "content": "import Mathlib\n\ntheorem solid_fact : 1 = 1 := rfl\ntheorem bold_claim : 2 = 3 := rfl\n",
-  "lean_messages": {
-    "errors": [],
-    "warnings": [],
-    "infos": []
-  },
-  "tool_messages": {
-    "errors": [],
-    "warnings": [],
-    "infos": []
-  },
-  "results": {
-    "solid_fact": "Disprove: failed to prove negation.",
-    "bold_claim": "Disprove: goal is false! Proof of negation by plausible.\n\n===================\nFound a counter-example!\nissue: 2 = 3 does not hold\n(0 shrinks)\n-------------------\n"
-  },
-  "negated": {
-    "solid_fact": "¬1 = 1",
-    "bold_claim": "¬2 = 3"
-  },
-  "disproved_theorems": ["bold_claim"],
-  "timings": {
-    "total_ms": 97,
-    "parse_ms": 92
-  }
-}
 ```
 
 ## Related guides

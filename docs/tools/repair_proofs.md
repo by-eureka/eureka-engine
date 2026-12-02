@@ -14,6 +14,46 @@ If `repairs` is omitted, all of the above run. Pass an explicit list to limit wh
 
 **Note on malformed commands:** Lean's parser silently discards source it cannot parse as a command (e.g., a stray `#fake_command`). Such text is dropped during the initial parse and never reaches `repair_proofs`. The reprinted output will not contain it. This is a property of Lean's parser, not `repair_proofs`.
 
+## HTTP API
+
+Set `AXLE_API_KEY` to your [gateway key](../setup/configuration.md#authentication). Run the example with curl and jq, or use [Python](#python-api) or the [CLI](#cli).
+
+```bash
+curl --fail-with-body -sS -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" -X POST https://by-eureka.org/api/v1/repair_proofs \
+    -d '{"content": "import Mathlib\ntheorem foo : 1 = 1 := by\n  rfl\n  simp\n  omega", "environment": "lean-4.28.0", "names": ["foo"]}' | jq
+```
+
+## Example Response
+
+The first `rfl` closes the goal. Engine removes the remaining tactics and returns `okay: true`. The applied repair appears in `repair_stats.remove_extraneous_tactics`.
+
+??? "View JSON fields from this run"
+    ```json
+    {
+      "content": "import Mathlib\ntheorem foo : 1 = 1 := by\n  rfl\n",
+      "lean_messages": {
+        "errors": [],
+        "infos": [],
+        "warnings": []
+      },
+      "okay": true,
+      "repair_stats": {
+        "apply_terminal_tactics": 0,
+        "enable_autoImplicit": 0,
+        "insert_sorries": 0,
+        "relax_defeq_transparency": 0,
+        "remove_extraneous_tactics": 1,
+        "remove_unknown_options": 0,
+        "replace_unsafe_tactics": 0
+      },
+      "tool_messages": {
+        "errors": [],
+        "infos": [],
+        "warnings": []
+      }
+    }
+    ```
+
 ## Known Limitations
 
 - The repair tool does not guarantee that repaired proofs will be semantically correct or complete
@@ -340,43 +380,6 @@ axle repair-proofs broken.lean --names main_theorem,helper --environment lean-4.
 axle repair-proofs broken.lean --repairs remove_extraneous_tactics --environment lean-4.28.0
 # Pipeline usage
 cat broken.lean | axle repair-proofs - --environment lean-4.28.0 | axle check - --environment lean-4.28.0
-```
-
-## HTTP API
-
-```bash
-curl --fail-with-body -sS -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" -X POST https://by-eureka.org/api/v1/repair_proofs \
-    -d '{"content": "import Mathlib\ntheorem foo : 1 = 1 := by\n  rfl\n  simp\n  omega", "environment": "lean-4.28.0", "names": ["foo"]}' | jq
-```
-
-## Example Response
-
-```json
-{
-  "lean_messages": {
-    "errors": [],
-    "warnings": [],
-    "infos": []
-  },
-  "tool_messages": {
-    "errors": [],
-    "warnings": [],
-    "infos": []
-  },
-  "content": "import Mathlib\n\ntheorem foo : 1 = 1 := by\n  rfl",
-  "timings": {
-    "total_ms": 102,
-    "parse_ms": 95
-  },
-  "repair_stats": {
-    "remove_unknown_options": 0,
-    "enable_autoImplicit": 0,
-    "remove_extraneous_tactics": 2,
-    "apply_terminal_tactics": 0,
-    "replace_unsafe_tactics": 0
-  },
-  "okay": true
-}
 ```
 
 ## Related guides

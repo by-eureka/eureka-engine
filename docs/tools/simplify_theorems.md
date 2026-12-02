@@ -2,6 +2,45 @@
 
 Simplify theorem proofs by removing unnecessary tactics and cleaning up code.
 
+## HTTP API
+
+Set `AXLE_API_KEY` to your [gateway key](../setup/configuration.md#authentication). Run the example with curl and jq, or use [Python](#python-api) or the [CLI](#cli).
+
+```bash
+curl --fail-with-body -sS -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" -X POST https://by-eureka.org/api/v1/simplify_theorems \
+    -d '{"content": "import Mathlib\ntheorem foo : 1 = 1 := by rfl <;> rfl", "environment": "lean-4.28.0", "names": ["foo"]}' | jq
+```
+
+## Example Response
+
+The proof of `foo` becomes `by rfl`. In `simplification_stats`, `remove_unused_tactics` is 1.
+
+??? "View JSON fields from this run"
+    ```json
+    {
+      "content": "import Mathlib\ntheorem foo : 1 = 1 := by rfl\n",
+      "lean_messages": {
+        "errors": [],
+        "infos": [],
+        "warnings": []
+      },
+      "simplification_stats": {
+        "apply_linter_hints": 0,
+        "apply_try_this": 0,
+        "remove_unused_haves": 0,
+        "remove_unused_tactics": 1,
+        "rename_unused_vars": 0
+      },
+      "tool_messages": {
+        "errors": [],
+        "infos": [
+          "simplify_theorems completed in 2 iterations"
+        ],
+        "warnings": []
+      }
+    }
+    ```
+
 ## Input Parameters
 
 ??? "`content` · str · required · Lean source code"
@@ -223,40 +262,6 @@ axle simplify-theorems complex.lean --names main_theorem,helper --environment le
 axle simplify-theorems complex.lean --simplifications remove_unused_tactics --environment lean-4.28.0
 # Pipeline usage
 cat complex.lean | axle simplify-theorems - --environment lean-4.28.0 | axle check - --environment lean-4.28.0
-```
-
-## HTTP API
-
-```bash
-curl --fail-with-body -sS -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" -X POST https://by-eureka.org/api/v1/simplify_theorems \
-    -d '{"content": "import Mathlib\ntheorem foo : 1 = 1 := by rfl <;> rfl", "environment": "lean-4.28.0", "names": ["foo"]}' | jq
-```
-
-## Example Response
-
-```json
-{
-  "lean_messages": {
-    "errors": [],
-    "warnings": [],
-    "infos": []
-  },
-  "tool_messages": {
-    "errors": [],
-    "warnings": [],
-    "infos": ["simplify_theorems completed in 1 iterations"]
-  },
-  "content": "import Mathlib\n\ntheorem foo : 1 = 1 := by rfl",
-  "timings": {
-    "total_ms": 97,
-    "parse_ms": 92
-  },
-  "simplification_stats": {
-    "remove_unused_tactics": 1,
-    "rename_unused_vars": 0,
-    "remove_unused_haves": 0
-  }
-}
 ```
 
 ## Related guides

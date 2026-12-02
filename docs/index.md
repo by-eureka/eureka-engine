@@ -24,4 +24,4 @@ Start with the project's `lean-toolchain` file. Two projects on the same Lean ve
 
 ## Read the docs from code
 
-The [page manifest](https://by-eureka.org/v1/docs/pages.json) lists documentation pages. The [Markdown export](https://by-eureka.org/v1/docs/all.json) includes their contents. The [tool catalog](https://by-eureka.org/v1/tools) describes request parameters and response fields for programs that generate clients.
+The [page manifest](https://by-eureka.org/v1/docs/pages.json) lists documentation pages. The [Markdown export](https://by-eureka.org/v1/docs/all.json) includes their contents. The offline bundle includes both JSON files alongside `index.html`. The [live tool catalog](https://by-eureka.org/v1/tools) describes request parameters and response fields for programs that generate clients.

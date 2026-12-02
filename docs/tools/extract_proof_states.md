@@ -2,6 +2,55 @@
 
 Extract the tactic proof state at the end of each line of the given Lean code, as shown in a Lean editor's goal panel. Lines with no tactic proof state are omitted.
 
+## HTTP API
+
+Set `AXLE_API_KEY` to your [gateway key](../setup/configuration.md#authentication). Run the example with curl and jq, or use [Python](#python-api) or the [CLI](#cli).
+
+```bash
+curl --fail-with-body -sS -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" -X POST https://by-eureka.org/api/v1/extract_proof_states \
+    -d '{"content": "import Mathlib\ntheorem foo (n : Nat) : n + 0 = n := by\n  induction n with\n  | zero => rfl\n  | succ k ih => simp", "environment": "lean-4.28.0"}' | jq
+```
+
+## Example Response
+
+Look at `proof_states` for line 2 to see the goal `n + 0 = n`. Lines 4 and 5 each report `no goals` after the corresponding induction case closes.
+
+??? "View JSON fields from this run"
+    ```json
+    {
+      "content": "import Mathlib\ntheorem foo (n : Nat) : n + 0 = n := by\n  induction n with\n  | zero => rfl\n  | succ k ih => simp\n",
+      "lean_messages": {
+        "errors": [],
+        "infos": [],
+        "warnings": []
+      },
+      "proof_states": [
+        {
+          "line": 2,
+          "proof_state": "n : ℕ\n⊢ n + 0 = n"
+        },
+        {
+          "line": 3,
+          "proof_state": "n : ℕ\n⊢ n + 0 = n"
+        },
+        {
+          "line": 4,
+          "proof_state": "no goals"
+        },
+        {
+          "line": 5,
+          "proof_state": "no goals"
+        }
+      ],
+      "tool_messages": {
+        "errors": [],
+        "infos": [],
+        "warnings": []
+      },
+      "truncated": false
+    }
+    ```
+
 ## Input Parameters
 
 ??? "`content` · str · required · Lean source code"
@@ -111,42 +160,6 @@ With the `axle` CLI (`pip install axiom-axle`) pointed at this server (`export A
 axle extract-proof-states proof.lean --environment lean-4.28.0
 # Pipeline usage
 cat proof.lean | axle extract-proof-states - --environment lean-4.28.0
-```
-
-## HTTP API
-
-```bash
-curl --fail-with-body -sS -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" -X POST https://by-eureka.org/api/v1/extract_proof_states \
-    -d '{"content": "import Mathlib\ntheorem foo (n : Nat) : n + 0 = n := by\n  induction n with\n  | zero => rfl\n  | succ k ih => simp", "environment": "lean-4.28.0"}' | jq
-```
-
-## Example Response
-
-```json
-{
-  "proof_states": [
-    {"line": 2, "proof_state": "n : ℕ\n⊢ n + 0 = n"},
-    {"line": 3, "proof_state": "n : ℕ\n⊢ n + 0 = n"},
-    {"line": 4, "proof_state": "no goals"},
-    {"line": 5, "proof_state": "no goals"}
-  ],
-  "truncated": false,
-  "content": "import Mathlib\ntheorem foo (n : Nat) : n + 0 = n := by\n  induction n with\n  | zero => rfl\n  | succ k ih => simp",
-  "lean_messages": {
-    "errors": [],
-    "warnings": [],
-    "infos": []
-  },
-  "tool_messages": {
-    "errors": [],
-    "warnings": [],
-    "infos": []
-  },
-  "timings": {
-    "total_ms": 113,
-    "parse_ms": 112
-  }
-}
 ```
 
 ## Related guides

@@ -4,6 +4,40 @@ Evaluate Lean code and collect all messages (errors, warnings, and info). Use th
 
 > **Looking to confirm a proof?** `check` reports compilation only — its `okay` field stays `true` even when a declaration uses `sorry` or a disallowed axiom. If you want a single pass/fail for "is this a complete, valid proof of a given statement," use [`verify_proof`](verify_proof.md) instead, which folds those failures into `okay`.
 
+## HTTP API
+
+Set `AXLE_API_KEY` to your [gateway key](../setup/configuration.md#authentication). Run the example with curl and jq, or use [Python](#python-api) or the [CLI](#cli).
+
+```bash
+curl --fail-with-body -sS -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" -X POST https://by-eureka.org/api/v1/check \
+    -d '{"content": "import Mathlib\n#eval 2+2", "environment": "lean-4.28.0"}' | jq
+```
+
+## Example Response
+
+Lean evaluates `2+2` on line 2 and reports `4` in `lean_messages.infos`. The file compiles, so `okay` is true.
+
+??? "View JSON fields from this run"
+    ```json
+    {
+      "content": "import Mathlib\n#eval 2+2\n",
+      "failed_declarations": [],
+      "lean_messages": {
+        "errors": [],
+        "infos": [
+          "-:2:0-2:5: info: 4\n"
+        ],
+        "warnings": []
+      },
+      "okay": true,
+      "tool_messages": {
+        "errors": [],
+        "infos": [],
+        "warnings": []
+      }
+    }
+    ```
+
 ## See Also
 
 For interactive compilation feedback without an API, try the [Lean 4 Web Playground](https://live.lean-lang.org).
@@ -141,37 +175,6 @@ axle check theorem.lean --strict --environment lean-4.28.0
 if axle check theorem.lean --strict --environment lean-4.28.0 > /dev/null; then
     echo "Valid Lean code"
 fi
-```
-
-## HTTP API
-
-```bash
-curl --fail-with-body -sS -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" -X POST https://by-eureka.org/api/v1/check \
-    -d '{"content": "import Mathlib\n#eval 2+2", "environment": "lean-4.28.0"}' | jq
-```
-
-## Example Response
-
-```json
-{
-  "okay": true,
-  "content": "import Mathlib\n\n#eval 2+2\n",
-  "lean_messages": {
-    "errors": [],
-    "warnings": [],
-    "infos": ["4\n"]
-  },
-  "tool_messages": {
-    "errors": [],
-    "warnings": [],
-    "infos": []
-  },
-  "timings": {
-    "parse_ms": 30,
-    "total_ms": 62
-  },
-  "failed_declarations": []
-}
 ```
 
 ## Related guides

@@ -2,6 +2,43 @@
 
 Extract `have` statements from proofs and convert them into standalone lemmas.
 
+## HTTP API
+
+Set `AXLE_API_KEY` to your [gateway key](../setup/configuration.md#authentication). Run the example with curl and jq, or use [Python](#python-api) or the [CLI](#cli).
+
+```bash
+curl --fail-with-body -sS -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" -X POST https://by-eureka.org/api/v1/have2lemma \
+    -d '{"content": "import Mathlib\ntheorem foo : 1 = 1 ∧ 2 = 2 := by\n  have h1 : 1 = 1 := by rfl\n  have h2 : 2 = 2 := by rfl\n  exact ⟨h1, h2⟩", "environment": "lean-4.28.0"}' | jq
+```
+
+## Example Response
+
+The new top-level lemmas are `foo.h1` and `foo.h2`. Both have placeholders in this example. Their names are in `lemma_names`, and the original theorem's proof remains in `content`.
+
+??? "View JSON fields from this run"
+    ```json
+    {
+      "content": "import Mathlib\n\nlemma foo.h1 : 1 = 1 := sorry\n\nlemma foo.h2 (h1 : 1 = 1) : 2 = 2 := sorry\n\ntheorem foo : 1 = 1 ∧ 2 = 2 := by\n  have h1 : 1 = 1 := by rfl\n  have h2 : 2 = 2 := by rfl\n  exact ⟨h1, h2⟩\n",
+      "lean_messages": {
+        "errors": [],
+        "infos": [],
+        "warnings": [
+          "-:3:6-3:12: warning: declaration uses `sorry`\n",
+          "-:5:6-5:12: warning: declaration uses `sorry`\n"
+        ]
+      },
+      "lemma_names": [
+        "foo.h1",
+        "foo.h2"
+      ],
+      "tool_messages": {
+        "errors": [],
+        "infos": [],
+        "warnings": []
+      }
+    }
+    ```
+
 ## See Also
 
 This tool is partially powered by [`extract_goal`](https://leanprover-community.github.io/mathlib4_docs/Mathlib/Tactic/ExtractGoal.html), a Mathlib tactic for extracting goals into standalone declarations.
@@ -177,36 +214,6 @@ axle have2lemma theorem.lean --reconstruct-callsite --environment lean-4.28.0
 axle have2lemma theorem.lean --no-include-whole-context --environment lean-4.28.0
 # Pipeline usage
 cat theorem.lean | axle have2lemma - --environment lean-4.28.0 | axle check - --environment lean-4.28.0
-```
-
-## HTTP API
-
-```bash
-curl --fail-with-body -sS -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" -X POST https://by-eureka.org/api/v1/have2lemma \
-    -d '{"content": "import Mathlib\ntheorem foo : 1 = 1 ∧ 2 = 2 := by\n  have h1 : 1 = 1 := by rfl\n  have h2 : 2 = 2 := by rfl\n  exact ⟨h1, h2⟩", "environment": "lean-4.28.0"}' | jq
-```
-
-## Example Response
-
-```json
-{
-  "lean_messages": {
-    "errors": [],
-    "warnings": [],
-    "infos": []
-  },
-  "tool_messages": {
-    "errors": [],
-    "warnings": [],
-    "infos": []
-  },
-  "content": "import Mathlib\n\nlemma foo.h1 : 1 = 1 := sorry\n\nlemma foo.h2 (h1 : 1 = 1) : 2 = 2 := sorry\n\ntheorem foo : 1 = 1 ∧ 2 = 2 := by\n  have h1 : 1 = 1 := by rfl\n  have h2 : 2 = 2 := by rfl\n  exact ⟨h1, h2⟩",
-  "lemma_names": ["foo.h1", "foo.h2"],
-  "timings": {
-    "total_ms": 95,
-    "parse_ms": 88
-  }
-}
 ```
 
 ## Demo

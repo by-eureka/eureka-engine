@@ -2,6 +2,46 @@
 
 Strip proofs from theorems, replacing them with `sorry`.
 
+## HTTP API
+
+Set `AXLE_API_KEY` to your [gateway key](../setup/configuration.md#authentication). Run the example with curl and jq, or use [Python](#python-api) or the [CLI](#cli).
+
+```bash
+# Convert specific theorems by name
+curl --fail-with-body -sS -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" -X POST https://by-eureka.org/api/v1/theorem2sorry \
+    -d '{"content": "import Mathlib\ntheorem left_as_exercise : 1 = 1 := rfl\ntheorem the_tricky_one : 2 = 2 := rfl", "environment": "lean-4.28.0", "names": ["left_as_exercise"]}' | jq
+```
+
+??? "Another request"
+    ```bash
+    # Convert all theorems
+    curl --fail-with-body -sS -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" -X POST https://by-eureka.org/api/v1/theorem2sorry \
+        -d '{"content": "import Mathlib\ntheorem left_as_exercise : 1 = 1 := rfl\ntheorem the_tricky_one : 2 = 2 := rfl", "environment": "lean-4.28.0"}' | jq
+    ```
+
+## Example Response
+
+The returned `content` replaces the proof of `left_as_exercise` with `sorry` and keeps the proof of `the_tricky_one`. The Lean warning identifies the new exercise.
+
+??? "View JSON fields from this run"
+    ```json
+    {
+      "content": "import Mathlib\ntheorem left_as_exercise : 1 = 1 := sorry\ntheorem the_tricky_one : 2 = 2 := rfl\n",
+      "lean_messages": {
+        "errors": [],
+        "infos": [],
+        "warnings": [
+          "-:2:8-2:24: warning: declaration uses `sorry`\n"
+        ]
+      },
+      "tool_messages": {
+        "errors": [],
+        "infos": [],
+        "warnings": []
+      }
+    }
+    ```
+
 ## Input Parameters
 
 ??? "`content` · str · required · Lean source code"
@@ -131,40 +171,6 @@ axle theorem2sorry solution.lean -o problem.lean --environment lean-4.28.0
 axle theorem2sorry solution.lean --names main_theorem,helper --environment lean-4.28.0
 # Pipeline usage
 cat solution.lean | axle theorem2sorry - --names main_theorem --environment lean-4.28.0 > problem.lean
-```
-
-## HTTP API
-
-```bash
-# Convert specific theorems by name
-curl --fail-with-body -sS -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" -X POST https://by-eureka.org/api/v1/theorem2sorry \
-    -d '{"content": "import Mathlib\ntheorem left_as_exercise : 1 = 1 := rfl\ntheorem the_tricky_one : 2 = 2 := rfl", "environment": "lean-4.28.0", "names": ["left_as_exercise"]}' | jq
-
-# Convert all theorems
-curl --fail-with-body -sS -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" -X POST https://by-eureka.org/api/v1/theorem2sorry \
-    -d '{"content": "import Mathlib\ntheorem left_as_exercise : 1 = 1 := rfl\ntheorem the_tricky_one : 2 = 2 := rfl", "environment": "lean-4.28.0"}' | jq
-```
-
-## Example Response
-
-```json
-{
-  "lean_messages": {
-    "errors": [],
-    "warnings": [],
-    "infos": []
-  },
-  "tool_messages": {
-    "errors": [],
-    "warnings": [],
-    "infos": []
-  },
-  "content": "import Mathlib\n\ntheorem left_as_exercise : 1 = 1 := sorry\n\ntheorem the_tricky_one : 2 = 2 := rfl",
-  "timings": {
-    "total_ms": 97,
-    "parse_ms": 92
-  }
-}
 ```
 
 ## Related guides
