@@ -78,6 +78,11 @@ class Documentation(unittest.TestCase):
 
     def test_tool_client_examples_match_http(self):
         tools = json.loads((ROOT / "gateway/tools.json").read_text())
+        quickstart = (ROOT / "docs/setup/quickstart.md").read_text()
+        first_request = json.loads(shlex.split(re.search(r"^  -d (.+?) \|$", quickstart, re.M)[1])[0])
+        environment = first_request["environment"]
+        install = (ROOT / "docs/setup/installation.md").read_text()
+        self.assertIn(f'prepare_self_host.py --state-dir "$STATE" {environment}\n', install)
         for name in tools:
             with self.subTest(tool=name):
                 page = (ROOT / "docs/tools" / f"{name}.md").read_text()
@@ -86,6 +91,7 @@ class Documentation(unittest.TestCase):
                 self.assertIn(f'"$AXLE_API_URL/api/v1/{name}"', tools[name]["http_example"])
                 self.assertIn(tools[name]["http_example"].split("\n\n")[0], http)
                 payload = json.loads(re.search(r"-d '(.*?)'(?:\s*\||\s*$)", http, re.S)[1])
+                self.assertEqual(payload["environment"], environment)
                 calls = [n for n in ast.walk(ast.parse(python)) if isinstance(n, ast.Call)
                          and isinstance(n.func, ast.Attribute) and n.func.attr == name]
                 self.assertEqual(len(calls), 1)
@@ -131,3 +137,10 @@ class Documentation(unittest.TestCase):
                     commit = releases[name]["mathlib_commit"]
                     row = next(line for line in directory.splitlines() if f"]({name}.md)" in line)
                     self.assertIn(f"[`{commit[:12]}`](https://github.com/leanprover-community/mathlib4/tree/{commit})", row)
+                    sizes = releases[name].get("compressed_layer_bytes", {})
+                    for platform, size in sizes.items():
+                        self.assertIn(platform, releases[name]["platforms"])
+                        self.assertGreater(size, 0)
+                        value = f"{size / 1024**3:.1f} GiB (`{platform}`)"
+                        self.assertIn(value, row)
+                        self.assertIn(value, page)

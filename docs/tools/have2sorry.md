@@ -9,7 +9,7 @@ Replace `have` statements in proofs with `sorry`. Useful for creating problem te
 ```bash
 curl --fail-with-body -sS "$AXLE_API_URL/api/v1/have2sorry" \
   -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" \
-    -d '{"content": "import Mathlib\ntheorem foo : 1 = 1 ∧ 2 = 2 := by\n  have h1 : 1 = 1 := by rfl\n  have h2 : 2 = 2 := by rfl\n  exact ⟨h1, h2⟩", "environment": "lean-4.28.0"}' | jq
+    -d '{"content": "import Mathlib\ntheorem foo : 1 = 1 ∧ 2 = 2 := by\n  have h1 : 1 = 1 := by rfl\n  have h2 : 2 = 2 := by rfl\n  exact ⟨h1, h2⟩", "environment": "lean-4.35.0"}' | jq
 ```
 
 ## Example Response
@@ -125,7 +125,7 @@ async def main():
                 '  have h2 : 2 = 2 := by rfl\n'
                 '  exact ⟨h1, h2⟩'
             ),
-            environment='lean-4.28.0',
+            environment='lean-4.35.0',
         )
         print(result)
 
@@ -138,7 +138,7 @@ asyncio.run(main())
     ```python
     result = await axle.have2sorry(
         content=lean_code,
-        environment="lean-4.28.0",
+        environment="lean-4.35.0",
         names=["main_theorem"],  # Optional
     )
     print(result.content)
@@ -150,11 +150,11 @@ Install `axiom-axle` and [select the same gateway](../setup/configuration.md#cho
 
 ```bash
 # Replace all have statements
-axle have2sorry theorem.lean --environment lean-4.28.0
+axle have2sorry theorem.lean --environment lean-4.35.0
 # Replace from specific theorems
-axle have2sorry theorem.lean --names main_proof,helper --environment lean-4.28.0
+axle have2sorry theorem.lean --names main_proof,helper --environment lean-4.35.0
 # Pipeline usage
-cat theorem.lean | axle have2sorry - --environment lean-4.28.0 | axle check - --environment lean-4.28.0
+cat theorem.lean | axle have2sorry - --environment lean-4.35.0 | axle check - --environment lean-4.35.0
 ```
 
 ## Related guides

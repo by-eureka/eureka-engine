@@ -9,7 +9,7 @@ Extract `sorry` placeholders and unsolved goals at error locations from Lean cod
 ```bash
 curl --fail-with-body -sS "$AXLE_API_URL/api/v1/sorry2lemma" \
   -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" \
-    -d '{"content": "import Mathlib\ntheorem foo (p q : Prop) : p → q := by\n  intro hp\n  sorry", "environment": "lean-4.28.0"}' | jq
+    -d '{"content": "import Mathlib\ntheorem foo (p q : Prop) : p → q := by\n  intro hp\n  sorry", "environment": "lean-4.35.0"}' | jq
 ```
 
 ## Example Response
@@ -178,7 +178,7 @@ async def main():
                 '  intro hp\n'
                 '  sorry'
             ),
-            environment='lean-4.28.0',
+            environment='lean-4.35.0',
         )
         print(result)
 
@@ -191,7 +191,7 @@ asyncio.run(main())
     ```python
     result = await axle.sorry2lemma(
         content=lean_code,
-        environment="lean-4.28.0",
+        environment="lean-4.35.0",
         names=["main_theorem"],         # Optional
         extract_sorries=True,           # Optional
         extract_errors=True,            # Optional
@@ -211,11 +211,11 @@ Install `axiom-axle` and [select the same gateway](../setup/configuration.md#cho
 
 ```bash
 # Extract all sorries and errors
-axle sorry2lemma theorem.lean --environment lean-4.28.0
+axle sorry2lemma theorem.lean --environment lean-4.35.0
 # Extract from specific theorems
-axle sorry2lemma theorem.lean --names main_proof,helper --environment lean-4.28.0
+axle sorry2lemma theorem.lean --names main_proof,helper --environment lean-4.35.0
 # Pipeline usage
-cat theorem.lean | axle sorry2lemma - --environment lean-4.28.0 | axle check - --environment lean-4.28.0
+cat theorem.lean | axle sorry2lemma - --environment lean-4.35.0 | axle check - --environment lean-4.35.0
 ```
 
 ## Demo
@@ -228,13 +228,13 @@ You can control which types of goals are extracted:
 
 ```python
 # Only extract sorries
-result = await axle.sorry2lemma(content, environment="lean-4.28.0", extract_errors=False)
+result = await axle.sorry2lemma(content, environment="lean-4.35.0", extract_errors=False)
 
 # Only extract errors
-result = await axle.sorry2lemma(content, environment="lean-4.28.0", extract_sorries=False)
+result = await axle.sorry2lemma(content, environment="lean-4.35.0", extract_sorries=False)
 
 # Extract neither (effectively a no-op)
-result = await axle.sorry2lemma(content, environment="lean-4.28.0", extract_sorries=False, extract_errors=False)
+result = await axle.sorry2lemma(content, environment="lean-4.35.0", extract_sorries=False, extract_errors=False)
 ```
 
 ### `include_whole_context`, `reconstruct_callsite`

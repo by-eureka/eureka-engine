@@ -11,7 +11,7 @@ To build a dependency graph over a file without paying for the pretty-printed ty
 ```bash
 curl --fail-with-body -sS "$AXLE_API_URL/api/v1/extract_decls" \
   -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" \
-    -d '{"content": "import Mathlib\ndef foo : Nat := 1\ntheorem bar : foo = 1 := rfl", "environment": "lean-4.28.0"}' | jq
+    -d '{"content": "import Mathlib\ndef foo : Nat := 1\ntheorem bar : foo = 1 := rfl", "environment": "lean-4.35.0"}' | jq
 ```
 
 ## Example Response
@@ -384,7 +384,7 @@ async def main():
                 'def foo : Nat := 1\n'
                 'theorem bar : foo = 1 := rfl'
             ),
-            environment='lean-4.28.0',
+            environment='lean-4.35.0',
         )
         print(result)
 
@@ -397,7 +397,7 @@ asyncio.run(main())
     ```python
     result = await axle.extract_decls(
         content="import Mathlib\ndef foo : Nat := 1\ntheorem bar : foo = 1 := rfl",
-        environment="lean-4.28.0",
+        environment="lean-4.35.0",
         ignore_imports=True,  # Optional
         timeout_seconds=120,   # Optional
     )
@@ -413,13 +413,13 @@ Install `axiom-axle` and [select the same gateway](../setup/configuration.md#cho
 
 ```bash
 # Extract to default directory
-axle extract-decls combined.lean --environment lean-4.28.0
+axle extract-decls combined.lean --environment lean-4.35.0
 # Extract to custom directory
-axle extract-decls combined.lean -o my_decls/ --environment lean-4.28.0
+axle extract-decls combined.lean -o my_decls/ --environment lean-4.35.0
 # Force overwrite
-axle extract-decls combined.lean -o my_decls/ -f --environment lean-4.28.0
+axle extract-decls combined.lean -o my_decls/ -f --environment lean-4.35.0
 # Pipeline usage
-cat combined.lean | axle extract-decls - -o output/ --environment lean-4.28.0
+cat combined.lean | axle extract-decls - -o output/ --environment lean-4.35.0
 ```
 
 ## Related guides

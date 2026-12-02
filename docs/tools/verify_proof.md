@@ -9,7 +9,7 @@ Validate a candidate Lean theorem and check that it conforms to the given formal
 ```bash
 curl --fail-with-body -sS "$AXLE_API_URL/api/v1/verify_proof" \
   -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" \
-    -d '{"content": "import Mathlib\ntheorem citation_needed : 1 = 1 := rfl", "formal_statement": "import Mathlib\ntheorem citation_needed : 1 = 1 := by sorry", "environment": "lean-4.28.0"}' | jq
+    -d '{"content": "import Mathlib\ntheorem citation_needed : 1 = 1 := rfl", "formal_statement": "import Mathlib\ntheorem citation_needed : 1 = 1 := by sorry", "environment": "lean-4.35.0"}' | jq
 ```
 
 ## Example Response
@@ -302,7 +302,7 @@ async def main():
                 'import Mathlib\n'
                 'theorem citation_needed : 1 = 1 := by sorry'
             ),
-            environment='lean-4.28.0',
+            environment='lean-4.35.0',
         )
         print(result)
 
@@ -316,7 +316,7 @@ asyncio.run(main())
     result = await axle.verify_proof(
         formal_statement="import Mathlib\ntheorem citation_needed : 1 = 1 := by sorry",
         content="import Mathlib\ntheorem citation_needed : 1 = 1 := rfl",
-        environment="lean-4.28.0",
+        environment="lean-4.35.0",
         permitted_sorries=["helper"],  # Optional
         mathlib_options=False,          # Optional
         ignore_imports=True,          # Optional
@@ -333,15 +333,15 @@ Install `axiom-axle` and [select the same gateway](../setup/configuration.md#cho
 
 ```bash
 # Basic usage
-axle verify-proof statement.lean proof.lean --environment lean-4.28.0
+axle verify-proof statement.lean proof.lean --environment lean-4.35.0
 # With permitted sorries
-axle verify-proof statement.lean proof.lean --permitted-sorries helper1,helper2 --environment lean-4.28.0
+axle verify-proof statement.lean proof.lean --permitted-sorries helper1,helper2 --environment lean-4.35.0
 # Pipeline usage
-cat proof.lean | axle verify-proof statement.lean - --environment lean-4.28.0
+cat proof.lean | axle verify-proof statement.lean - --environment lean-4.35.0
 # Exit non-zero if proof is invalid
-axle verify-proof statement.lean proof.lean --strict --environment lean-4.28.0
+axle verify-proof statement.lean proof.lean --strict --environment lean-4.35.0
 # Use in shell conditionals
-if axle verify-proof statement.lean proof.lean --strict --environment lean-4.28.0 > /dev/null; then
+if axle verify-proof statement.lean proof.lean --strict --environment lean-4.35.0 > /dev/null; then
     echo "Proof valid"
 fi
 # Specify different environment

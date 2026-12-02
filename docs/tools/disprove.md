@@ -9,7 +9,7 @@ Attempt to disprove theorems by proving the negation.
 ```bash
 curl --fail-with-body -sS "$AXLE_API_URL/api/v1/disprove" \
   -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" \
-    -d '{"content": "import Mathlib\ntheorem solid_fact : 1 = 1 := rfl\ntheorem bold_claim : 2 = 3 := rfl", "environment": "lean-4.28.0"}' | jq
+    -d '{"content": "import Mathlib\ntheorem solid_fact : 1 = 1 := rfl\ntheorem bold_claim : 2 = 3 := rfl", "environment": "lean-4.35.0"}' | jq
 ```
 
 ## Example Response
@@ -176,7 +176,7 @@ async def main():
                 'theorem solid_fact : 1 = 1 := rfl\n'
                 'theorem bold_claim : 2 = 3 := rfl'
             ),
-            environment='lean-4.28.0',
+            environment='lean-4.35.0',
         )
         print(result)
 
@@ -189,7 +189,7 @@ asyncio.run(main())
     ```python
     result = await axle.disprove(
         content=lean_code,
-        environment="lean-4.28.0",
+        environment="lean-4.35.0",
         names=["conjecture1", "conjecture2"],  # Optional
         ignore_imports=True,                   # Optional
     )
@@ -205,13 +205,13 @@ Install `axiom-axle` and [select the same gateway](../setup/configuration.md#cho
 
 ```bash
 # Disprove all theorems
-axle disprove theorems.lean --environment lean-4.28.0
+axle disprove theorems.lean --environment lean-4.35.0
 # Disprove specific theorems by name
-axle disprove theorems.lean --names main_theorem,helper --environment lean-4.28.0
+axle disprove theorems.lean --names main_theorem,helper --environment lean-4.35.0
 # Disprove specific theorems by index
-axle disprove theorems.lean --indices 0,-1 --environment lean-4.28.0
+axle disprove theorems.lean --indices 0,-1 --environment lean-4.35.0
 # Pipeline usage
-cat theorems.lean | axle disprove - --environment lean-4.28.0
+cat theorems.lean | axle disprove - --environment lean-4.35.0
 ```
 
 ## Related guides

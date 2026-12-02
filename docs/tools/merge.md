@@ -9,7 +9,7 @@ Combine multiple Lean files into a single file.
 ```bash
 curl --fail-with-body -sS "$AXLE_API_URL/api/v1/merge" \
   -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" \
-    -d '{"documents": ["import Mathlib\ntheorem foo : 1 = 1 := rfl", "import Mathlib\ntheorem bar : 2 = 2 := rfl"], "environment": "lean-4.28.0"}' | jq
+    -d '{"documents": ["import Mathlib\ntheorem foo : 1 = 1 := rfl", "import Mathlib\ntheorem bar : 2 = 2 := rfl"], "environment": "lean-4.35.0"}' | jq
 ```
 
 ## Example Response
@@ -113,7 +113,7 @@ async def main():
         result = await client.merge(
             documents=['import Mathlib\ntheorem foo : 1 = 1 := rfl',
                        'import Mathlib\ntheorem bar : 2 = 2 := rfl'],
-            environment='lean-4.28.0',
+            environment='lean-4.35.0',
         )
         print(result)
 
@@ -126,7 +126,7 @@ asyncio.run(main())
     ```python
     result = await axle.merge(
         documents=[code1, code2, code3],
-        environment="lean-4.28.0",
+        environment="lean-4.35.0",
         use_def_eq=True,                  # Optional
         include_alts_as_comments=False,   # Optional
         timeout_seconds=120,              # Optional
@@ -140,11 +140,11 @@ Install `axiom-axle` and [select the same gateway](../setup/configuration.md#cho
 
 ```bash
 # Merge multiple files to stdout
-axle merge theorem1.lean theorem2.lean theorem3.lean --environment lean-4.28.0
+axle merge theorem1.lean theorem2.lean theorem3.lean --environment lean-4.35.0
 # Merge all .lean files in directory
-axle merge *.lean -o combined.lean --environment lean-4.28.0
+axle merge *.lean -o combined.lean --environment lean-4.35.0
 # Merge and check
-axle merge *.lean --environment lean-4.28.0 | axle check - --environment lean-4.28.0
+axle merge *.lean --environment lean-4.35.0 | axle check - --environment lean-4.35.0
 ```
 
 ## Demo

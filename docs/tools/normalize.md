@@ -9,7 +9,7 @@ Standardize Lean file formatting to prepare for other operations, especially `me
 ```bash
 curl --fail-with-body -sS "$AXLE_API_URL/api/v1/normalize" \
   -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" \
-    -d '{"content": "import Mathlib\nsection\ntheorem foo : 1 = 1 := rfl\nend", "environment": "lean-4.28.0"}' | jq
+    -d '{"content": "import Mathlib\nsection\ntheorem foo : 1 = 1 := rfl\nend", "environment": "lean-4.35.0"}' | jq
 ```
 
 ## Example Response
@@ -259,7 +259,7 @@ async def main():
                 'theorem foo : 1 = 1 := rfl\n'
                 'end'
             ),
-            environment='lean-4.28.0',
+            environment='lean-4.35.0',
         )
         print(result)
 
@@ -272,7 +272,7 @@ asyncio.run(main())
     ```python
     result = await axle.normalize(
         content=lean_code,
-        environment="lean-4.28.0",
+        environment="lean-4.35.0",
         normalizations=["remove_sections", "expand_decl_names"],  # Optional: specify which normalizations
         failsafe=True,  # Optional: return original if normalization fails
     )
@@ -286,15 +286,15 @@ Install `axiom-axle` and [select the same gateway](../setup/configuration.md#cho
 
 ```bash
 # Normalize a file
-axle normalize theorem.lean --environment lean-4.28.0
+axle normalize theorem.lean --environment lean-4.35.0
 # Normalize and save to file
-axle normalize theorem.lean -o normalized.lean --environment lean-4.28.0
+axle normalize theorem.lean -o normalized.lean --environment lean-4.35.0
 # Apply only specific normalizations
-axle normalize theorem.lean --normalizations remove_sections,expand_decl_names --environment lean-4.28.0
+axle normalize theorem.lean --normalizations remove_sections,expand_decl_names --environment lean-4.35.0
 # Pipeline usage
-cat theorem.lean | axle normalize - --environment lean-4.28.0 | axle merge - other.lean --environment lean-4.28.0
+cat theorem.lean | axle normalize - --environment lean-4.35.0 | axle merge - other.lean --environment lean-4.35.0
 # Disable failsafe to always return normalized output
-axle normalize theorem.lean --no-failsafe --environment lean-4.28.0
+axle normalize theorem.lean --no-failsafe --environment lean-4.35.0
 ```
 
 ## Related guides

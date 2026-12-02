@@ -1,6 +1,6 @@
 # Tool reference
 
-Every tool accepts a Lean environment. Pick [the version and library](../environments/index.md) that match the source you are working with. To send your first request, see the [quickstart](../setup/quickstart.md).
+The worked tool examples run on [Lean 4.35.0 with Mathlib](../environments/lean-4.35.0.md), the same worker used in the [quickstart](../setup/quickstart.md) and [self-hosting guide](../setup/installation.md). To use a different installed version, set `environment` in the HTTP body or Python call, or pass `--environment` to the CLI. Match the imports and Mathlib revision to [your project](../environments/index.md#match-an-existing-project).
 
 ## Check and verify
 

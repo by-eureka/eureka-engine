@@ -9,7 +9,7 @@ Simplify theorem proofs by removing unnecessary tactics and cleaning up code.
 ```bash
 curl --fail-with-body -sS "$AXLE_API_URL/api/v1/simplify_theorems" \
   -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" \
-    -d '{"content": "import Mathlib\ntheorem foo : 1 = 1 := by rfl <;> rfl", "environment": "lean-4.28.0", "names": ["foo"]}' | jq
+    -d '{"content": "import Mathlib\ntheorem foo : 1 = 1 := by rfl <;> rfl", "environment": "lean-4.35.0", "names": ["foo"]}' | jq
 ```
 
 ## Example Response
@@ -217,7 +217,7 @@ async def main():
                 'import Mathlib\n'
                 'theorem foo : 1 = 1 := by rfl <;> rfl'
             ),
-            environment='lean-4.28.0',
+            environment='lean-4.35.0',
             names=['foo'],
         )
         print(result)
@@ -230,19 +230,19 @@ asyncio.run(main())
 
     ```python
     # Simplify all theorems with all simplifications
-    result = await axle.simplify_theorems(content=lean_code, environment="lean-4.28.0")
+    result = await axle.simplify_theorems(content=lean_code, environment="lean-4.35.0")
 
     # Simplify specific theorems
     result = await axle.simplify_theorems(
         content=lean_code,
-        environment="lean-4.28.0",
+        environment="lean-4.35.0",
         names=["complex_theorem"],
     )
 
     # Apply only specific simplifications
     result = await axle.simplify_theorems(
         content=lean_code,
-        environment="lean-4.28.0",
+        environment="lean-4.35.0",
         simplifications=["remove_unused_tactics"],
     )
 
@@ -256,13 +256,13 @@ Install `axiom-axle` and [select the same gateway](../setup/configuration.md#cho
 
 ```bash
 # Simplify all theorems
-axle simplify-theorems complex.lean --environment lean-4.28.0
+axle simplify-theorems complex.lean --environment lean-4.35.0
 # Simplify specific theorems
-axle simplify-theorems complex.lean --names main_theorem,helper --environment lean-4.28.0
+axle simplify-theorems complex.lean --names main_theorem,helper --environment lean-4.35.0
 # Apply only specific simplifications
-axle simplify-theorems complex.lean --simplifications remove_unused_tactics --environment lean-4.28.0
+axle simplify-theorems complex.lean --simplifications remove_unused_tactics --environment lean-4.35.0
 # Pipeline usage
-cat complex.lean | axle simplify-theorems - --environment lean-4.28.0 | axle check - --environment lean-4.28.0
+cat complex.lean | axle simplify-theorems - --environment lean-4.35.0 | axle check - --environment lean-4.35.0
 ```
 
 ## Related guides

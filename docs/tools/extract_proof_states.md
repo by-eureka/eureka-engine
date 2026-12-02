@@ -9,7 +9,7 @@ Extract the tactic proof state at the end of each line of the given Lean code, a
 ```bash
 curl --fail-with-body -sS "$AXLE_API_URL/api/v1/extract_proof_states" \
   -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" \
-    -d '{"content": "import Mathlib\ntheorem foo (n : Nat) : n + 0 = n := by\n  induction n with\n  | zero => rfl\n  | succ k ih => simp", "environment": "lean-4.28.0"}' | jq
+    -d '{"content": "import Mathlib\ntheorem foo (n : Nat) : n + 0 = n := by\n  induction n with\n  | zero => rfl\n  | succ k ih => simp", "environment": "lean-4.35.0"}' | jq
 ```
 
 ## Example Response
@@ -130,7 +130,7 @@ async def main():
                 '  | zero => rfl\n'
                 '  | succ k ih => simp'
             ),
-            environment='lean-4.28.0',
+            environment='lean-4.35.0',
         )
         print(result)
 
@@ -143,7 +143,7 @@ asyncio.run(main())
     ```python
     result = await axle.extract_proof_states(
         content="import Mathlib\ntheorem foo (n : Nat) : n + 0 = n := by\n  induction n with\n  | zero => rfl\n  | succ k ih => simp",
-        environment="lean-4.28.0",
+        environment="lean-4.35.0",
         ignore_imports=True,  # Optional
         timeout_seconds=120,   # Optional
     )
@@ -158,9 +158,9 @@ Install `axiom-axle` and [select the same gateway](../setup/configuration.md#cho
 
 ```bash
 # Basic usage
-axle extract-proof-states proof.lean --environment lean-4.28.0
+axle extract-proof-states proof.lean --environment lean-4.35.0
 # Pipeline usage
-cat proof.lean | axle extract-proof-states - --environment lean-4.28.0
+cat proof.lean | axle extract-proof-states - --environment lean-4.35.0
 ```
 
 ## Related guides

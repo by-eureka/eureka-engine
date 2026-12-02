@@ -11,7 +11,7 @@ Evaluate Lean code and collect all messages (errors, warnings, and info). Use th
 ```bash
 curl --fail-with-body -sS "$AXLE_API_URL/api/v1/check" \
   -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" \
-    -d '{"content": "import Mathlib\n#eval 2+2", "environment": "lean-4.28.0"}' | jq
+    -d '{"content": "import Mathlib\n#eval 2+2", "environment": "lean-4.35.0"}' | jq
 ```
 
 ## Example Response
@@ -136,7 +136,7 @@ async def main():
                 'import Mathlib\n'
                 '#eval 2+2'
             ),
-            environment='lean-4.28.0',
+            environment='lean-4.35.0',
         )
         print(result)
 
@@ -149,7 +149,7 @@ asyncio.run(main())
     ```python
     result = await axle.check(
         content="import Mathlib\n#eval 2+2",
-        environment="lean-4.28.0",
+        environment="lean-4.35.0",
         mathlib_options=False,     # Optional
         ignore_imports=True,     # Optional
         timeout_seconds=120,      # Optional
@@ -167,13 +167,13 @@ Install `axiom-axle` and [select the same gateway](../setup/configuration.md#cho
 
 ```bash
 # Basic usage
-axle check theorem.lean --environment lean-4.28.0
+axle check theorem.lean --environment lean-4.35.0
 # Pipeline usage
-cat theorem.lean | axle check - --environment lean-4.28.0
+cat theorem.lean | axle check - --environment lean-4.35.0
 # Exit non-zero if code is invalid
-axle check theorem.lean --strict --environment lean-4.28.0
+axle check theorem.lean --strict --environment lean-4.35.0
 # Use in shell conditionals
-if axle check theorem.lean --strict --environment lean-4.28.0 > /dev/null; then
+if axle check theorem.lean --strict --environment lean-4.35.0 > /dev/null; then
     echo "Valid Lean code"
 fi
 ```

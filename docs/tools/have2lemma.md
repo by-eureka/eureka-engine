@@ -9,7 +9,7 @@ Extract `have` statements from proofs and convert them into standalone lemmas.
 ```bash
 curl --fail-with-body -sS "$AXLE_API_URL/api/v1/have2lemma" \
   -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" \
-    -d '{"content": "import Mathlib\ntheorem foo : 1 = 1 ∧ 2 = 2 := by\n  have h1 : 1 = 1 := by rfl\n  have h2 : 2 = 2 := by rfl\n  exact ⟨h1, h2⟩", "environment": "lean-4.28.0"}' | jq
+    -d '{"content": "import Mathlib\ntheorem foo : 1 = 1 ∧ 2 = 2 := by\n  have h1 : 1 = 1 := by rfl\n  have h2 : 2 = 2 := by rfl\n  exact ⟨h1, h2⟩", "environment": "lean-4.35.0"}' | jq
 ```
 
 ## Example Response
@@ -174,7 +174,7 @@ async def main():
                 '  have h2 : 2 = 2 := by rfl\n'
                 '  exact ⟨h1, h2⟩'
             ),
-            environment='lean-4.28.0',
+            environment='lean-4.35.0',
         )
         print(result)
 
@@ -187,7 +187,7 @@ asyncio.run(main())
     ```python
     result = await axle.have2lemma(
         content=lean_code,
-        environment="lean-4.28.0",
+        environment="lean-4.35.0",
         names=["main_theorem"],         # Optional
         include_have_body=False,        # Optional: use sorry instead
         include_whole_context=True,     # Optional
@@ -204,17 +204,17 @@ Install `axiom-axle` and [select the same gateway](../setup/configuration.md#cho
 
 ```bash
 # Extract all have statements
-axle have2lemma theorem.lean --environment lean-4.28.0
+axle have2lemma theorem.lean --environment lean-4.35.0
 # Extract from specific theorems
-axle have2lemma theorem.lean --names main_proof,helper --environment lean-4.28.0
+axle have2lemma theorem.lean --names main_proof,helper --environment lean-4.35.0
 # Include proof bodies in extracted lemmas
-axle have2lemma theorem.lean --include-have-body --environment lean-4.28.0
+axle have2lemma theorem.lean --include-have-body --environment lean-4.35.0
 # Reconstruct callsites (replace have with lemma call)
-axle have2lemma theorem.lean --reconstruct-callsite --environment lean-4.28.0
+axle have2lemma theorem.lean --reconstruct-callsite --environment lean-4.35.0
 # Skip context cleanup
-axle have2lemma theorem.lean --no-include-whole-context --environment lean-4.28.0
+axle have2lemma theorem.lean --no-include-whole-context --environment lean-4.35.0
 # Pipeline usage
-cat theorem.lean | axle have2lemma - --environment lean-4.28.0 | axle check - --environment lean-4.28.0
+cat theorem.lean | axle have2lemma - --environment lean-4.35.0 | axle check - --environment lean-4.35.0
 ```
 
 ## Demo

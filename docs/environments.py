@@ -33,15 +33,23 @@ def title(env):
     return "Lean " + env["lean_toolchain"].split(":v")[1] + " with Mathlib"
 
 
+def download_size(release):
+    return " · ".join(
+        f"{size / 1024**3:.1f} GiB (`{platform}`)"
+        for platform, size in release.get("compressed_layer_bytes", {}).items()
+    )
+
+
 def directory(envs, releases):
     parts = ["# Choose an environment", "",
              "Choose the Lean compiler your project uses, then compare its Mathlib commit and any specialist library. Each guide includes a proof, the imports it needs, and commands to run it locally or over HTTP.", "",
              "## Match an existing project", "",
              "Run these commands from the Lake project that imports Mathlib. The first prints the compiler toolchain. The second prints the resolved Mathlib commit from the lockfile.", "",
              "```bash", "cat lean-toolchain", """jq -er '.packages[] | select(.name == "mathlib") | .rev' lake-manifest.json""", "```", "",
-             "Match the start of the commit to the Mathlib column below. Each link opens the full revision shipped in that worker. If you are working in the Mathlib repository itself, use `git rev-parse HEAD` for its checked-out revision. A release candidate such as `4.33.0-rc1` has its own compiler.", ""]
+             "Match the start of the commit to the Mathlib column below. Each link opens the full revision shipped in that worker. If you are working in the Mathlib repository itself, use `git rev-parse HEAD` for its checked-out revision. A release candidate such as `4.33.0-rc1` has its own compiler.", "",
+             "The download column shows the compressed image layers for an empty Docker cache. Docker can reuse layers you already have. [Plan for the download](../setup/docker.md#plan-for-the-download).", ""]
     for heading, library in [("Lean with Mathlib", False), ("Specialist libraries", True)]:
-        parts.extend([f"## {heading}", "", "| Environment | Lean compiler | Mathlib in image | Import header |", "| --- | --- | --- | --- |"])
+        parts.extend([f"## {heading}", "", "| Environment | Lean compiler | Mathlib in image | Import header | Download |", "| --- | --- | --- | --- | --- |"])
         for e in envs:
             if bool(e["repo_url"]) == library:
                 imports = " · ".join(f"`{s}`" for s in e["imports"].splitlines())
@@ -50,7 +58,8 @@ def directory(envs, releases):
                 if release:
                     commit = release["mathlib_commit"]
                     mathlib = f"[`{commit[:12]}`]({MATHLIB}/tree/{commit})"
-                parts.append(f"| [{title(e)}]({e['name']}.md) | `{e['lean_toolchain'].split(':v')[1]}` | {mathlib} | {imports} |")
+                size = download_size(release or {}) or "Pending"
+                parts.append(f"| [{title(e)}]({e['name']}.md) | `{e['lean_toolchain'].split(':v')[1]}` | {mathlib} | {imports} | {size} |")
         parts.append("")
     parts.extend(["## Start a proof", "",
                   "Use the [quickstart](../setup/quickstart.md) for the hosted service or [run a worker offline](../setup/docker.md). The [live catalog](https://by-eureka.org/v1/environments) lists workers the hosted gateway currently serves. If your project pins another Mathlib commit, checking it in a listed worker tests compatibility with that worker's revision.", "",
@@ -108,7 +117,11 @@ def environment_page(env, release, envs):
         flags = f" --platform {platforms[0]}" if len(platforms) == 1 else ""
         parts.extend(["", "## Pull the worker", "",
                       "Sign in with a Docker Hub account that can pull `debganguly/eureka-engine`. "
-                      f"This pinned release contains {', '.join(platforms)}.", "",
+                      f"This pinned release supports {', '.join(platforms)}.", ""])
+        size = download_size(release)
+        if size:
+            parts.extend([f"With an empty cache, the compressed layers total {size}. [Download and disk usage](../setup/docker.md#plan-for-the-download).", ""])
+        parts.extend([
                       "```bash", f"IMAGE=debganguly/eureka-engine@{digest}",
                       f'docker pull{flags} "$IMAGE"',
                       """jq -nc --rawfile proof Proof.lean '{id:"local-1",tool:"check",args:{content:$proof}}' |""",

@@ -23,6 +23,12 @@ printf '%s\n' '{"id":"local-1","tool":"check","args":{"content":"import Mathlib\
 
 Look for the ready event followed by a reply with `id` equal to `local-1`, `result.okay` true and an empty `result.failed_declarations` list. To use another toolchain, copy the `IMAGE` assignment and pull command from [its environment page](../environments/index.md). A pull denied by Docker Hub usually means your signed-in account needs repository access. You can also run the same proof through the [hosted API](quickstart.md).
 
+## Plan for the download
+
+Find your compiler or library in the [environment directory](../environments/index.md). Its download size is the sum of the compressed layers for the listed platform and pinned digest. Docker reuses layers it already has, so a second pull can transfer less. The image also needs space for its unpacked filesystem.
+
+After pulling, run `docker system df -v` to see what your Docker installation stores. The image table reports shared and unique space. If you use Docker Desktop, allow enough room in its Linux disk image for the worker you choose. [Docker disk usage](https://docs.docker.com/reference/cli/docker/system/df/) · [Docker image pulls](https://docs.docker.com/reference/cli/docker/image/pull/)
+
 ## Run on macOS
 
 Install [Docker Desktop for your Mac](https://docs.docker.com/desktop/setup/install/mac-install/). The worker runs Linux inside Docker Desktop. Use the platform recorded on your [environment page](../environments/index.md).

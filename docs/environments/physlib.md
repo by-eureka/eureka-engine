@@ -47,7 +47,9 @@ The response should have `okay: true`, an empty `failed_declarations` list, and 
 
 ## Pull the worker
 
-Sign in with a Docker Hub account that can pull `debganguly/eureka-engine`. This pinned release contains linux/amd64.
+Sign in with a Docker Hub account that can pull `debganguly/eureka-engine`. This pinned release supports linux/amd64.
+
+With an empty cache, the compressed layers total 3.0 GiB (`linux/amd64`). [Download and disk usage](../setup/docker.md#plan-for-the-download).
 
 ```bash
 IMAGE=debganguly/eureka-engine@sha256:fdddf5434bd30f3b5a1588f14af95dc87c20af547c60725dae39485c75a1d6d9

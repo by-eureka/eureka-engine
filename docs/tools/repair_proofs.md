@@ -21,7 +21,7 @@ If `repairs` is omitted, all of the above run. Pass an explicit list to limit wh
 ```bash
 curl --fail-with-body -sS "$AXLE_API_URL/api/v1/repair_proofs" \
   -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" \
-    -d '{"content": "import Mathlib\ntheorem foo : 1 = 1 := by\n  rfl\n  simp\n  omega", "environment": "lean-4.28.0", "names": ["foo"]}' | jq
+    -d '{"content": "import Mathlib\ntheorem foo : 1 = 1 := by\n  rfl\n  simp\n  omega", "environment": "lean-4.35.0", "names": ["foo"]}' | jq
 ```
 
 ## Example Response
@@ -327,7 +327,7 @@ async def main():
                 '  simp\n'
                 '  omega'
             ),
-            environment='lean-4.28.0',
+            environment='lean-4.35.0',
             names=['foo'],
         )
         print(result)
@@ -340,26 +340,26 @@ asyncio.run(main())
 
     ```python
     # Repair all theorems with all repairs
-    result = await axle.repair_proofs(content=broken_code, environment="lean-4.28.0")
+    result = await axle.repair_proofs(content=broken_code, environment="lean-4.35.0")
 
     # Repair specific theorems
     result = await axle.repair_proofs(
         content=broken_code,
-        environment="lean-4.28.0",
+        environment="lean-4.35.0",
         names=["broken_theorem"],
     )
 
     # Apply only specific repairs
     result = await axle.repair_proofs(
         content=broken_code,
-        environment="lean-4.28.0",
+        environment="lean-4.35.0",
         repairs=["remove_extraneous_tactics"],
     )
 
     # Use custom terminal tactics
     result = await axle.repair_proofs(
         content=broken_code,
-        environment="lean-4.28.0",
+        environment="lean-4.35.0",
         repairs=["apply_terminal_tactics"],
         terminal_tactics=["aesop", "simp", "rfl"],
     )
@@ -374,13 +374,13 @@ Install `axiom-axle` and [select the same gateway](../setup/configuration.md#cho
 
 ```bash
 # Repair all theorems
-axle repair-proofs broken.lean --environment lean-4.28.0
+axle repair-proofs broken.lean --environment lean-4.35.0
 # Repair specific theorems
-axle repair-proofs broken.lean --names main_theorem,helper --environment lean-4.28.0
+axle repair-proofs broken.lean --names main_theorem,helper --environment lean-4.35.0
 # Apply only specific repairs
-axle repair-proofs broken.lean --repairs remove_extraneous_tactics --environment lean-4.28.0
+axle repair-proofs broken.lean --repairs remove_extraneous_tactics --environment lean-4.35.0
 # Pipeline usage
-cat broken.lean | axle repair-proofs - --environment lean-4.28.0 | axle check - --environment lean-4.28.0
+cat broken.lean | axle repair-proofs - --environment lean-4.35.0 | axle check - --environment lean-4.35.0
 ```
 
 ## Related guides

@@ -9,7 +9,7 @@ Rename declarations in Lean code.
 ```bash
 curl --fail-with-body -sS "$AXLE_API_URL/api/v1/rename" \
   -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" \
-    -d '{"content": "import Mathlib\ntheorem foo : 1 = 1 := rfl\ntheorem baz : 1 = 1 := foo", "declarations": {"foo": "bar"}, "environment": "lean-4.28.0"}' | jq
+    -d '{"content": "import Mathlib\ntheorem foo : 1 = 1 := rfl\ntheorem baz : 1 = 1 := foo", "declarations": {"foo": "bar"}, "environment": "lean-4.35.0"}' | jq
 ```
 
 ## Example Response
@@ -113,7 +113,7 @@ async def main():
                 'theorem baz : 1 = 1 := foo'
             ),
             declarations={'foo': 'bar'},
-            environment='lean-4.28.0',
+            environment='lean-4.35.0',
         )
         print(result)
 
@@ -127,7 +127,7 @@ asyncio.run(main())
     result = await axle.rename(
         content="import Mathlib\ntheorem foo : 1 = 1 := rfl\ntheorem baz : 1 = 1 := foo",
         declarations={"foo": "bar"},
-        environment="lean-4.28.0",
+        environment="lean-4.35.0",
         timeout_seconds=120,  # Optional
     )
     print(result.content)  # theorem bar : 1 = 1 := rfl
@@ -139,13 +139,13 @@ Install `axiom-axle` and [select the same gateway](../setup/configuration.md#cho
 
 ```bash
 # Rename using command-line mapping
-axle rename theorem.lean --declarations foo=bar,helper=main_helper --environment lean-4.28.0
+axle rename theorem.lean --declarations foo=bar,helper=main_helper --environment lean-4.35.0
 # Rename using JSON file
-axle rename theorem.lean --declarations-file mapping.json --environment lean-4.28.0
+axle rename theorem.lean --declarations-file mapping.json --environment lean-4.35.0
 # Save to file
-axle rename theorem.lean --declarations foo=bar -o renamed.lean --environment lean-4.28.0
+axle rename theorem.lean --declarations foo=bar -o renamed.lean --environment lean-4.35.0
 # Pipeline usage
-cat theorem.lean | axle rename - --declarations foo=bar --environment lean-4.28.0 | axle check - --environment lean-4.28.0
+cat theorem.lean | axle rename - --declarations foo=bar --environment lean-4.35.0 | axle check - --environment lean-4.35.0
 ```
 
 ## Examples

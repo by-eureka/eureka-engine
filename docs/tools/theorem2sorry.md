@@ -10,7 +10,7 @@ Strip proofs from theorems, replacing them with `sorry`.
 # Convert specific theorems by name
 curl --fail-with-body -sS "$AXLE_API_URL/api/v1/theorem2sorry" \
   -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" \
-    -d '{"content": "import Mathlib\ntheorem left_as_exercise : 1 = 1 := rfl\ntheorem the_tricky_one : 2 = 2 := rfl", "environment": "lean-4.28.0", "names": ["left_as_exercise"]}' | jq
+    -d '{"content": "import Mathlib\ntheorem left_as_exercise : 1 = 1 := rfl\ntheorem the_tricky_one : 2 = 2 := rfl", "environment": "lean-4.35.0", "names": ["left_as_exercise"]}' | jq
 ```
 
 ??? "Another request"
@@ -18,7 +18,7 @@ curl --fail-with-body -sS "$AXLE_API_URL/api/v1/theorem2sorry" \
     # Convert all theorems
     curl --fail-with-body -sS "$AXLE_API_URL/api/v1/theorem2sorry" \
       -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" \
-        -d '{"content": "import Mathlib\ntheorem left_as_exercise : 1 = 1 := rfl\ntheorem the_tricky_one : 2 = 2 := rfl", "environment": "lean-4.28.0"}' | jq
+        -d '{"content": "import Mathlib\ntheorem left_as_exercise : 1 = 1 := rfl\ntheorem the_tricky_one : 2 = 2 := rfl", "environment": "lean-4.35.0"}' | jq
     ```
 
 ## Example Response
@@ -132,7 +132,7 @@ async def main():
                 'theorem left_as_exercise : 1 = 1 := rfl\n'
                 'theorem the_tricky_one : 2 = 2 := rfl'
             ),
-            environment='lean-4.28.0',
+            environment='lean-4.35.0',
             names=['left_as_exercise'],
         )
         print(result)
@@ -145,19 +145,19 @@ asyncio.run(main())
 
     ```python
     # Convert all theorems
-    result = await axle.theorem2sorry(content=lean_code, environment="lean-4.28.0")
+    result = await axle.theorem2sorry(content=lean_code, environment="lean-4.35.0")
 
     # Convert specific theorems by name
     result = await axle.theorem2sorry(
         content=lean_code,
-        environment="lean-4.28.0",
+        environment="lean-4.35.0",
         names=["foo"],
     )
 
     # Convert by index (supports negative indices)
     result = await axle.theorem2sorry(
         content=lean_code,
-        environment="lean-4.28.0",
+        environment="lean-4.35.0",
         indices=[0, -1],  # first and last
     )
     ```
@@ -168,11 +168,11 @@ Install `axiom-axle` and [select the same gateway](../setup/configuration.md#cho
 
 ```bash
 # Convert all theorems to sorry
-axle theorem2sorry solution.lean -o problem.lean --environment lean-4.28.0
+axle theorem2sorry solution.lean -o problem.lean --environment lean-4.35.0
 # Convert specific theorems by name
-axle theorem2sorry solution.lean --names main_theorem,helper --environment lean-4.28.0
+axle theorem2sorry solution.lean --names main_theorem,helper --environment lean-4.35.0
 # Pipeline usage
-cat solution.lean | axle theorem2sorry - --names main_theorem --environment lean-4.28.0 > problem.lean
+cat solution.lean | axle theorem2sorry - --names main_theorem --environment lean-4.35.0 > problem.lean
 ```
 
 ## Related guides

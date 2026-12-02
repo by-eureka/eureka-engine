@@ -44,7 +44,7 @@ python3 tests/worker_client.py --tool check --content 'theorem foo : 1 = 1 := rf
 Build an environment image and start the gateway (settings in `gateway.env`, see `gateway/config.py`):
 
 ```bash
-docker/build-env.sh lean-4.35.0            # or --all; ~6.5 GB per Mathlib environment
+docker/build-env.sh lean-4.35.0            # build the environment you need
 PROJECT_BASE=beam-pool:local docker/build-env.sh lean-4.33.0   # reuse the harness's prebuilt project
 scripts/start.sh                           # logs/gateway.log, 127.0.0.1:8420
 curl -s localhost:8420/v1/environments | jq
@@ -89,9 +89,8 @@ at the gateway (`docker kill` at `timeout_seconds` + grace). Memory is capped by
 
 ## Environments and disk
 
-Every environment is a Docker image; `GET /v1/environments` lists the ones built on the server.
-A prebuilt Mathlib is about 6.5 GB, so the full catalog needs roughly 120 GB. Build the ones you
-need with `docker/build-env.sh <name>` and `docker builder prune` afterwards.
+Every environment is a Docker image. `GET /v1/environments` lists the workers installed on that gateway.
+Consult the [environment directory](docs/environments/index.md) for compressed layer sizes by platform. Docker also needs space to unpack those layers. Use `docker system df -v` to inspect shared layers and local usage before installing additional workers.
 
 ## Website
 
@@ -101,7 +100,7 @@ the `engine_api_keys` table the gateway reads.
 
 ## Build the documentation
 
-The gateway and workbench serve the guides from `docs/`. Edit the source catalog in `environments.json`, tool schemas in `gateway/tools.json`, and the Docker quickstart template in `docs/templates/docker.md.in`. The other setup and task guides are Markdown. The pinned releases in `docs/image-releases.json` record the registry index digest, platforms, toolchain, library revision and Mathlib commit from each shipped image. Add a release there after inspecting its published index and in-image Lake manifest.
+The gateway and workbench serve the guides from `docs/`. Edit the source catalog in `environments.json`, tool schemas in `gateway/tools.json`, and the Docker quickstart template in `docs/templates/docker.md.in`. The other setup and task guides are Markdown. The pinned releases in `docs/image-releases.json` record the registry index digest, platforms, toolchain, library revision and Mathlib commit from each shipped image. Add a release there after inspecting its published index and in-image Lake manifest. For each runnable platform, store the sum of its manifest's `layers[].size` as `compressed_layer_bytes`. The release index also references attestations, which are separate from the worker filesystem.
 
 ```sh
 python3 docs/generate.py
@@ -109,7 +108,7 @@ python3 -m unittest tests.test_docs
 python3 docs/export.py /tmp/eureka-engine-guides
 ```
 
-The specialist-library guides use the complete Lean files in `docs/examples/`. Edit the corresponding file when a library changes, then run it with the worker pinned on that environment's page.
+The specialist-library guides use the complete Lean files in `docs/examples/`. After editing a proof, run `python3 docs/generate.py` and `python3 docs/verify_examples.py --version-guides cslib` (substitute its environment ID). This checks the published proof, verifies it against its statement, and rejects a placeholder in the same worker. Omit the IDs after `--version-guides` to check every pinned environment. Docker pulls any missing images.
 
 Each tool's `example_summary` and `example_response` describe its HTTP example in `gateway/tools.json`. With Docker Hub pull access, run `python3 docs/verify_examples.py` to replay the requests in their pinned worker and compare every published JSON field. The snapshots omit timings, gateway metadata and per-declaration heartbeat counts.
 

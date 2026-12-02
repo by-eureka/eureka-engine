@@ -1,21 +1,38 @@
 # CLI Reference
 
-Install `axiom-axle` in a Python environment and [choose your gateway](configuration.md#choose-your-gateway). Run `axle environments` to check which versions it serves.
+Install `axiom-axle` in a Python environment and [choose your gateway](configuration.md#choose-your-gateway). Use a hosted API key or the credential issued for your own deployment. Run `axle environments` to see which workers it serves.
 
+## Check a file
+
+Save the [quickstart theorem](quickstart.md#try-it-in-the-workbench) as `Proof.lean`. From the same directory, check it on Lean 4.35.0 and print the two fields that tell you whether Lean compiled the file and found an incomplete declaration. The output filter uses jq.
+
+```bash
+axle --json check Proof.lean --environment lean-4.35.0 |
+  jq '{okay, failed_declarations}'
 ```
+
+```json
+{"okay":true,"failed_declarations":[]}
+```
+
+## Make a practice problem and verify its solution
+
+Use the same file to create a statement with its proof replaced by `sorry`. Pick a fresh output filename for the exercise. Then verify the original solution against that statement.
+
+```bash
+axle theorem2sorry Proof.lean --environment lean-4.35.0 -o Statement.lean
+axle verify-proof Statement.lean Proof.lean --environment lean-4.35.0 --strict
+```
+
+The first command writes `theorem eureka_add_zero (n : Nat) : n + 0 = n := sorry` in `Statement.lean`. The second exits 0 for the original proof. Verify `Statement.lean` against itself to see the placeholder rejected with exit code 3. For grading independently supplied candidates, keep a trusted copy of the original statement. [Verify a proof in CI](../guides/verify-in-ci.md)
+
+## Command syntax
+
+```text
 axle [--url URL] [--json] COMMAND [ARGS]
 ```
 
-Set `AXLE_API_KEY` to a credential issued for that gateway. Tool commands require `--environment` (for example `--environment lean-4.33.0`). Most take a
-file or `-` for stdin and many support `-o/--output`:
-
-```bash
-axle check file.lean --environment lean-4.33.0
-cat file.lean | axle check - --environment lean-4.33.0
-axle theorem2sorry solution.lean -o problem.lean --environment lean-4.33.0
-axle verify-proof statement.lean proof.lean --strict --environment lean-4.33.0
-axle environments
-```
+Tool commands take an environment ID. Most accept a filename or `-` for stdin, and many accept `-o/--output`. To pipe Lean source into the checker, run `axle check - --environment lean-4.35.0 < Proof.lean`.
 
 List parameters are comma-separated (`--names foo,bar`), dict parameters `key=value` pairs or
 JSON (`--declarations foo=bar` or `--declarations-file mapping.json`), and boolean flags that

@@ -10,7 +10,7 @@ Convert between `theorem` and `lemma` declaration keywords.
 # Convert all to lemmas
 curl --fail-with-body -sS "$AXLE_API_URL/api/v1/theorem2lemma" \
   -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" \
-    -d '{"content": "import Mathlib\ntheorem foo : 1 = 1 := rfl\ntheorem bar : 2 = 2 := rfl", "environment": "lean-4.28.0"}' | jq
+    -d '{"content": "import Mathlib\ntheorem foo : 1 = 1 := rfl\ntheorem bar : 2 = 2 := rfl", "environment": "lean-4.35.0"}' | jq
 ```
 
 ??? "Another request"
@@ -18,7 +18,7 @@ curl --fail-with-body -sS "$AXLE_API_URL/api/v1/theorem2lemma" \
     # Convert specific theorems by index to theorems
     curl --fail-with-body -sS "$AXLE_API_URL/api/v1/theorem2lemma" \
       -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" \
-        -d '{"content": "import Mathlib\nlemma foo : 1 = 1 := rfl\nlemma bar : 2 = 2 := rfl", "environment": "lean-4.28.0", "indices": [0], "target": "theorem"}' | jq
+        -d '{"content": "import Mathlib\nlemma foo : 1 = 1 := rfl\nlemma bar : 2 = 2 := rfl", "environment": "lean-4.35.0", "indices": [0], "target": "theorem"}' | jq
     ```
 
 ## Example Response
@@ -135,7 +135,7 @@ async def main():
                 'theorem foo : 1 = 1 := rfl\n'
                 'theorem bar : 2 = 2 := rfl'
             ),
-            environment='lean-4.28.0',
+            environment='lean-4.35.0',
         )
         print(result)
 
@@ -147,26 +147,26 @@ asyncio.run(main())
 
     ```python
     # Convert all theorems to lemmas
-    result = await axle.theorem2lemma(content=lean_code, environment="lean-4.28.0")
+    result = await axle.theorem2lemma(content=lean_code, environment="lean-4.35.0")
 
     # Convert specific theorems by name
     result = await axle.theorem2lemma(
         content=lean_code,
-        environment="lean-4.28.0",
+        environment="lean-4.35.0",
         names=["foo", "bar"],
     )
 
     # Convert by index
     result = await axle.theorem2lemma(
         content=lean_code,
-        environment="lean-4.28.0",
+        environment="lean-4.35.0",
         indices=[0, -1],  # first and last
     )
 
     # Convert to theorem instead
     result = await axle.theorem2lemma(
         content=lean_code,
-        environment="lean-4.28.0",
+        environment="lean-4.35.0",
         target="theorem",
     )
     ```
@@ -177,15 +177,15 @@ Install `axiom-axle` and [select the same gateway](../setup/configuration.md#cho
 
 ```bash
 # Convert all theorems to lemmas
-axle theorem2lemma theorems.lean --environment lean-4.28.0
+axle theorem2lemma theorems.lean --environment lean-4.35.0
 # Convert specific theorems by name
-axle theorem2lemma theorems.lean --names foo,bar --environment lean-4.28.0
+axle theorem2lemma theorems.lean --names foo,bar --environment lean-4.35.0
 # Convert to theorem instead
-axle theorem2lemma lemmas.lean --target theorem --environment lean-4.28.0
+axle theorem2lemma lemmas.lean --target theorem --environment lean-4.35.0
 # Convert first and last theorems
-axle theorem2lemma theorems.lean --indices 0,-1 --environment lean-4.28.0
+axle theorem2lemma theorems.lean --indices 0,-1 --environment lean-4.35.0
 # Pipeline usage
-cat theorems.lean | axle theorem2lemma - --environment lean-4.28.0 | axle check - --environment lean-4.28.0
+cat theorems.lean | axle theorem2lemma - --environment lean-4.35.0 | axle check - --environment lean-4.35.0
 ```
 
 ## Related guides

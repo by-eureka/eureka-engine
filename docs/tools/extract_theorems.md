@@ -12,7 +12,7 @@ Split a file containing one or more theorems into smaller units, each containing
 ```bash
 curl --fail-with-body -sS "$AXLE_API_URL/api/v1/extract_theorems" \
   -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" \
-    -d '{"content": "import Mathlib\ntheorem foo : 1 = 1 := rfl", "environment": "lean-4.28.0"}' | jq
+    -d '{"content": "import Mathlib\ntheorem foo : 1 = 1 := rfl", "environment": "lean-4.35.0"}' | jq
 ```
 
 ## Example Response
@@ -299,7 +299,7 @@ async def main():
                 'import Mathlib\n'
                 'theorem foo : 1 = 1 := rfl'
             ),
-            environment='lean-4.28.0',
+            environment='lean-4.35.0',
         )
         print(result)
 
@@ -312,7 +312,7 @@ asyncio.run(main())
     ```python
     result = await axle.extract_theorems(
         content="import Mathlib\ntheorem foo : 1 = 1 := rfl\ntheorem bar : 2 = 2 := rfl",
-        environment="lean-4.28.0",
+        environment="lean-4.35.0",
         ignore_imports=True,  # Optional
         timeout_seconds=120,   # Optional
     )
@@ -329,13 +329,13 @@ Install `axiom-axle` and [select the same gateway](../setup/configuration.md#cho
 
 ```bash
 # Extract to default directory
-axle extract-theorems combined.lean --environment lean-4.28.0
+axle extract-theorems combined.lean --environment lean-4.35.0
 # Extract to custom directory
-axle extract-theorems combined.lean -o my_theorems/ --environment lean-4.28.0
+axle extract-theorems combined.lean -o my_theorems/ --environment lean-4.35.0
 # Force overwrite
-axle extract-theorems combined.lean -o my_theorems/ -f --environment lean-4.28.0
+axle extract-theorems combined.lean -o my_theorems/ -f --environment lean-4.35.0
 # Pipeline usage
-cat combined.lean | axle extract-theorems - -o output/ --environment lean-4.28.0
+cat combined.lean | axle extract-theorems - -o output/ --environment lean-4.35.0
 ```
 
 ## Related guides
