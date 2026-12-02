@@ -89,22 +89,42 @@ For interactive compilation feedback without an API, try the [Lean 4 Web Playgro
 
 ## Python API
 
-The official `axiom-axle` Python client works unchanged against this deployment: set `AXLE_API_URL=https://by-eureka.org` (or `AxleClient(url="https://by-eureka.org")`).
+Install `axiom-axle` and set your [hosted API key](../setup/configuration.md#authentication).
 
 ```python
-result = await axle.check(
-    content="import Mathlib\n#eval 2+2",
-    environment="lean-4.28.0",
-    mathlib_options=False,     # Optional
-    ignore_imports=True,     # Optional
-    timeout_seconds=120,      # Optional
-)
+import asyncio
+import os
+from axle import AxleClient
 
-print(result.okay)  # True if code compiles
-print(result.okay and not result.failed_declarations)  # True if code compiles AND contains only complete, valid proofs
-print(result.content)  # The processed Lean code
-print(result.lean_messages.infos)  # ["4\n"]
+async def main():
+    url = os.environ.get("AXLE_API_URL", "https://by-eureka.org")
+    async with AxleClient(url=url) as client:
+        result = await client.check(
+            content='import Mathlib\n#eval 2+2',
+            environment='lean-4.28.0',
+        )
+        print(result)
+
+asyncio.run(main())
 ```
+
+??? "Additional client options"
+    Inside an async client context, `axle` is your AxleClient instance. Supply your own Lean source strings for file variables.
+
+    ```python
+    result = await axle.check(
+        content="import Mathlib\n#eval 2+2",
+        environment="lean-4.28.0",
+        mathlib_options=False,     # Optional
+        ignore_imports=True,     # Optional
+        timeout_seconds=120,      # Optional
+    )
+
+    print(result.okay)  # True if code compiles
+    print(result.okay and not result.failed_declarations)  # True if code compiles AND contains only complete, valid proofs
+    print(result.content)  # The processed Lean code
+    print(result.lean_messages.infos)  # ["4\n"]
+    ```
 
 ## CLI
 
@@ -112,13 +132,13 @@ With the `axle` CLI (`pip install axiom-axle`) pointed at this server (`export A
 
 ```bash
 # Basic usage
-axle check theorem.lean --environment lean-4.33.0
+axle check theorem.lean --environment lean-4.28.0
 # Pipeline usage
-cat theorem.lean | axle check - --environment lean-4.33.0
+cat theorem.lean | axle check - --environment lean-4.28.0
 # Exit non-zero if code is invalid
-axle check theorem.lean --strict --environment lean-4.33.0
+axle check theorem.lean --strict --environment lean-4.28.0
 # Use in shell conditionals
-if axle check theorem.lean --strict --environment lean-4.33.0 > /dev/null; then
+if axle check theorem.lean --strict --environment lean-4.28.0 > /dev/null; then
     echo "Valid Lean code"
 fi
 ```
@@ -126,7 +146,7 @@ fi
 ## HTTP API
 
 ```bash
-curl -s -X POST https://by-eureka.org/api/v1/check \
+curl --fail-with-body -sS -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" -X POST https://by-eureka.org/api/v1/check \
     -d '{"content": "import Mathlib\n#eval 2+2", "environment": "lean-4.28.0"}' | jq
 ```
 
@@ -153,3 +173,7 @@ curl -s -X POST https://by-eureka.org/api/v1/check \
   "failed_declarations": []
 }
 ```
+
+## Related guides
+
+[Verify a candidate against a statement](../guides/verify-a-proof.md) · [Choose an environment](../environments/index.md) · [All tools](index.md) · [Run a worker locally](../setup/docker.md)

@@ -271,37 +271,58 @@ If `repairs` is omitted, all of the above run. Pass an explicit list to limit wh
 
 ## Python API
 
-The official `axiom-axle` Python client works unchanged against this deployment: set `AXLE_API_URL=https://by-eureka.org` (or `AxleClient(url="https://by-eureka.org")`).
+Install `axiom-axle` and set your [hosted API key](../setup/configuration.md#authentication).
 
 ```python
-# Repair all theorems with all repairs
-result = await axle.repair_proofs(content=broken_code, environment="lean-4.28.0")
+import asyncio
+import os
+from axle import AxleClient
 
-# Repair specific theorems
-result = await axle.repair_proofs(
-    content=broken_code,
-    environment="lean-4.28.0",
-    names=["broken_theorem"],
-)
+async def main():
+    url = os.environ.get("AXLE_API_URL", "https://by-eureka.org")
+    async with AxleClient(url=url) as client:
+        result = await client.repair_proofs(
+            content='import Mathlib\ntheorem foo : 1 = 1 := by\n  rfl\n  simp\n  omega',
+            environment='lean-4.28.0',
+            names=['foo'],
+        )
+        print(result)
 
-# Apply only specific repairs
-result = await axle.repair_proofs(
-    content=broken_code,
-    environment="lean-4.28.0",
-    repairs=["remove_extraneous_tactics"],
-)
-
-# Use custom terminal tactics
-result = await axle.repair_proofs(
-    content=broken_code,
-    environment="lean-4.28.0",
-    repairs=["apply_terminal_tactics"],
-    terminal_tactics=["aesop", "simp", "rfl"],
-)
-
-print(result.content)
-print(result.repair_stats)
+asyncio.run(main())
 ```
+
+??? "Additional client options"
+    Inside an async client context, `axle` is your AxleClient instance. Supply your own Lean source strings for file variables.
+
+    ```python
+    # Repair all theorems with all repairs
+    result = await axle.repair_proofs(content=broken_code, environment="lean-4.28.0")
+
+    # Repair specific theorems
+    result = await axle.repair_proofs(
+        content=broken_code,
+        environment="lean-4.28.0",
+        names=["broken_theorem"],
+    )
+
+    # Apply only specific repairs
+    result = await axle.repair_proofs(
+        content=broken_code,
+        environment="lean-4.28.0",
+        repairs=["remove_extraneous_tactics"],
+    )
+
+    # Use custom terminal tactics
+    result = await axle.repair_proofs(
+        content=broken_code,
+        environment="lean-4.28.0",
+        repairs=["apply_terminal_tactics"],
+        terminal_tactics=["aesop", "simp", "rfl"],
+    )
+
+    print(result.content)
+    print(result.repair_stats)
+    ```
 
 ## CLI
 
@@ -309,19 +330,19 @@ With the `axle` CLI (`pip install axiom-axle`) pointed at this server (`export A
 
 ```bash
 # Repair all theorems
-axle repair-proofs broken.lean --environment lean-4.33.0
+axle repair-proofs broken.lean --environment lean-4.28.0
 # Repair specific theorems
-axle repair-proofs broken.lean --names main_theorem,helper --environment lean-4.33.0
+axle repair-proofs broken.lean --names main_theorem,helper --environment lean-4.28.0
 # Apply only specific repairs
-axle repair-proofs broken.lean --repairs remove_extraneous_tactics --environment lean-4.33.0
+axle repair-proofs broken.lean --repairs remove_extraneous_tactics --environment lean-4.28.0
 # Pipeline usage
-cat broken.lean | axle repair-proofs - --environment lean-4.33.0 | axle check - --environment lean-4.33.0
+cat broken.lean | axle repair-proofs - --environment lean-4.28.0 | axle check - --environment lean-4.28.0
 ```
 
 ## HTTP API
 
 ```bash
-curl -s -X POST https://by-eureka.org/api/v1/repair_proofs \
+curl --fail-with-body -sS -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" -X POST https://by-eureka.org/api/v1/repair_proofs \
     -d '{"content": "import Mathlib\ntheorem foo : 1 = 1 := by\n  rfl\n  simp\n  omega", "environment": "lean-4.28.0", "names": ["foo"]}' | jq
 ```
 
@@ -354,3 +375,7 @@ curl -s -X POST https://by-eureka.org/api/v1/repair_proofs \
   "okay": true
 }
 ```
+
+## Related guides
+
+[Choose an environment](../environments/index.md) · [All tools](index.md) · [Run a worker locally](../setup/docker.md)

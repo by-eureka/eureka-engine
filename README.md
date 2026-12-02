@@ -16,6 +16,8 @@ browser / axle client ── HTTPS ── Cloudflare tunnel ── Caddy ──�
                                                    Lean toolchain + prebuilt Mathlib/library, no network, 16 GB
 ```
 
+[Check your first proof](docs/setup/quickstart.md) · [Run locally with Docker](docs/setup/docker.md) · [Choose a version](docs/environments/index.md)
+
 ## Layout
 
 | Path | What it is |
@@ -23,8 +25,8 @@ browser / axle client ── HTTPS ── Cloudflare tunnel ── Caddy ──�
 | `lean/` | The engine: Lean metaprograms implementing the 16 tools, and the `engine-worker` executable that imports an environment once and answers JSON-line requests on stdin/stdout. Depends on Lean core only; Mathlib is loaded at run time. `lean/compat/` holds the per-toolchain variants of `Compat.lean`. |
 | `gateway/` | The HTTP API (Python 3.12, standard library only): routes, validation against `tools.json`, per-environment worker pools over Docker, API keys and limits, response cache, `/v1/status`, machine-readable docs, optional Comparator verification. See `gateway/README.md`. |
 | `docker/` | `Dockerfile.env` and `build-env.sh`: one image per environment (toolchain + prebuilt project + engine). |
-| `environments.json` | The environment catalog (Lean 4.21.0 … 4.35.0 with Mathlib, CSLib, Physlib, PrimeGapsLib, Aeneas), mirroring and extending AXLE's. |
-| `docs/` | Documentation served under `/v1/docs`; `docs/generate.py` writes the tool pages from `gateway/tools.json`. |
+| `environments.json` | Compiler, library, and imports for every [documented environment](docs/environments/index.md). |
+| `docs/` | Documentation served under `/v1/docs`; `docs/generate.py` generates tool and environment guides. Run `python3 docs/generate.py --check` to check them. |
 | `tests/` | `test_gateway.py` (unit tests with a fake worker), `worker_client.py` (talk to a worker directly). |
 | `scripts/` | `start.sh` / `stop.sh` for the gateway. |
 | `dev/` | A Lake project whose `.lake/packages` points at the prebuilt Mathlib on this machine, for running the worker without Docker. |
@@ -96,3 +98,15 @@ need with `docker/build-env.sh <name>` and `docker builder prune` afterwards.
 The playground and API-key management live in the website repository (`~/eureka-web`, page
 `/app/`); Caddy proxies `/api/*` and `/v1/*` to the gateway. `schema-engine.sql` there creates
 the `engine_api_keys` table the gateway reads.
+
+## Build the documentation
+
+The gateway and workbench serve the guides from `docs/`. Edit the source catalog in `environments.json`, tool schemas in `gateway/tools.json`, and the Docker quickstart template in `docs/templates/docker.md.in`. The other setup and task guides are Markdown. The pinned releases in `docs/image-releases.json` record the registry index digest, platforms, toolchain, library revision and Mathlib commit from each shipped image. Add a release there after inspecting its published index and in-image Lake manifest.
+
+```sh
+python3 docs/generate.py
+python3 -m unittest tests.test_docs
+python3 docs/export.py /tmp/eureka-engine-guides
+```
+
+Open `index.html` in the export directory to browse offline, or serve that directory from a static web server. Each page links to its Markdown source. The Documentation workflow checks generated pages and links and makes the HTML collection available as an artifact.

@@ -1029,84 +1029,54 @@
    },
    "lean_version": "4.36.0-rc1",
    "mathlib": {
-    "rev": "79d0395a1825a6264ad5d269e35e60537518955e",
-    "input_rev": "79d0395a1825a6264ad5d269e35e60537518955e"
+    "rev": "e3e75e86143b43849829fdcd44a39a6b0fe35234",
+    "input_rev": "master"
    },
    "dependencies": [
     {
-     "name": "TauCeti",
-     "rev": "",
-     "input_rev": ""
-    },
-    {
-     "name": "«doc-gen4»",
-     "rev": "d25c28427ff9",
-     "input_rev": "d25c28427ff9693ea711584a7037da22cdeee1c8"
-    },
-    {
      "name": "mathlib",
-     "rev": "79d0395a1825",
-     "input_rev": "79d0395a1825a6264ad5d269e35e60537518955e"
-    },
-    {
-     "name": "leansqlite",
-     "rev": "8fbbeb74fadc",
-     "input_rev": "main"
-    },
-    {
-     "name": "Cli",
-     "rev": "da07ca808b67",
-     "input_rev": "v4.33.0-rc1"
-    },
-    {
-     "name": "UnicodeBasic",
-     "rev": "e121ce8ad4ee",
-     "input_rev": "main"
-    },
-    {
-     "name": "BibtexQuery",
-     "rev": "f6ec38a849cd",
+     "rev": "e3e75e86143b",
      "input_rev": "master"
     },
     {
-     "name": "MD4Lean",
-     "rev": "31907cc18f48",
-     "input_rev": "main"
-    },
-    {
      "name": "plausible",
-     "rev": "b1c4a69a7e24",
+     "rev": "c2d7840c6567",
      "input_rev": "main"
     },
     {
      "name": "LeanSearchClient",
-     "rev": "c5d5b8fe6e51",
+     "rev": "9d39f9bb0c30",
      "input_rev": "main"
     },
     {
      "name": "importGraph",
-     "rev": "18a90119a5d3",
+     "rev": "b3cc36c295aa",
      "input_rev": "main"
     },
     {
      "name": "proofwidgets",
-     "rev": "b1436dc749e7",
+     "rev": "17137fad38a2",
      "input_rev": "main"
     },
     {
      "name": "aesop",
-     "rev": "57d3325be72a",
+     "rev": "cbdde3aa2665",
      "input_rev": "master"
     },
     {
      "name": "Qq",
-     "rev": "ee41917ae11d",
+     "rev": "6d26f8bb4b2b",
      "input_rev": "master"
     },
     {
      "name": "batteries",
-     "rev": "31a49105f960",
+     "rev": "4453b52d2468",
      "input_rev": "main"
+    },
+    {
+     "name": "Cli",
+     "rev": "34d2efffcb6d",
+     "input_rev": "v4.36.0-rc1"
     }
    ],
    "excluded_modules": [

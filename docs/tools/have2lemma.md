@@ -121,21 +121,45 @@ This tool is partially powered by [`extract_goal`](https://leanprover-community.
 
 ## Python API
 
-The official `axiom-axle` Python client works unchanged against this deployment: set `AXLE_API_URL=https://by-eureka.org` (or `AxleClient(url="https://by-eureka.org")`).
+Install `axiom-axle` and set your [hosted API key](../setup/configuration.md#authentication).
 
 ```python
-result = await axle.have2lemma(
-    content=lean_code,
-    environment="lean-4.28.0",
-    names=["main_theorem"],         # Optional
-    include_have_body=False,        # Optional: use sorry instead
-    include_whole_context=True,     # Optional
-    reconstruct_callsite=False,     # Optional
-    verbosity=0,                    # Optional: 0-2
-)
-print(result.content)
-print(result.lemma_names)  # ["main_theorem.h1", "main_theorem.h2"]
+import asyncio
+import os
+from axle import AxleClient
+
+async def main():
+    url = os.environ.get("AXLE_API_URL", "https://by-eureka.org")
+    async with AxleClient(url=url) as client:
+        result = await client.have2lemma(
+            content=('import Mathlib\n'
+ 'theorem foo : 1 = 1 ∧ 2 = 2 := by\n'
+ '  have h1 : 1 = 1 := by rfl\n'
+ '  have h2 : 2 = 2 := by rfl\n'
+ '  exact ⟨h1, h2⟩'),
+            environment='lean-4.28.0',
+        )
+        print(result)
+
+asyncio.run(main())
 ```
+
+??? "Additional client options"
+    Inside an async client context, `axle` is your AxleClient instance. Supply your own Lean source strings for file variables.
+
+    ```python
+    result = await axle.have2lemma(
+        content=lean_code,
+        environment="lean-4.28.0",
+        names=["main_theorem"],         # Optional
+        include_have_body=False,        # Optional: use sorry instead
+        include_whole_context=True,     # Optional
+        reconstruct_callsite=False,     # Optional
+        verbosity=0,                    # Optional: 0-2
+    )
+    print(result.content)
+    print(result.lemma_names)  # ["main_theorem.h1", "main_theorem.h2"]
+    ```
 
 ## CLI
 
@@ -143,23 +167,23 @@ With the `axle` CLI (`pip install axiom-axle`) pointed at this server (`export A
 
 ```bash
 # Extract all have statements
-axle have2lemma theorem.lean --environment lean-4.33.0
+axle have2lemma theorem.lean --environment lean-4.28.0
 # Extract from specific theorems
-axle have2lemma theorem.lean --names main_proof,helper --environment lean-4.33.0
+axle have2lemma theorem.lean --names main_proof,helper --environment lean-4.28.0
 # Include proof bodies in extracted lemmas
-axle have2lemma theorem.lean --include-have-body --environment lean-4.33.0
+axle have2lemma theorem.lean --include-have-body --environment lean-4.28.0
 # Reconstruct callsites (replace have with lemma call)
-axle have2lemma theorem.lean --reconstruct-callsite --environment lean-4.33.0
+axle have2lemma theorem.lean --reconstruct-callsite --environment lean-4.28.0
 # Skip context cleanup
-axle have2lemma theorem.lean --no-include-whole-context --environment lean-4.33.0
+axle have2lemma theorem.lean --no-include-whole-context --environment lean-4.28.0
 # Pipeline usage
-cat theorem.lean | axle have2lemma - --environment lean-4.33.0 | axle check - --environment lean-4.33.0
+cat theorem.lean | axle have2lemma - --environment lean-4.28.0 | axle check - --environment lean-4.28.0
 ```
 
 ## HTTP API
 
 ```bash
-curl -s -X POST https://by-eureka.org/api/v1/have2lemma \
+curl --fail-with-body -sS -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" -X POST https://by-eureka.org/api/v1/have2lemma \
     -d '{"content": "import Mathlib\ntheorem foo : 1 = 1 ∧ 2 = 2 := by\n  have h1 : 1 = 1 := by rfl\n  have h2 : 2 = 2 := by rfl\n  exact ⟨h1, h2⟩", "environment": "lean-4.28.0"}' | jq
 ```
 
@@ -335,3 +359,7 @@ Uh oh. What happened? Notice that when we run `intros`, we introduce a new hypot
 ### Summary
 
 These configuration options provide some flexibility around usage, at the cost of correctness in some cases. Try to keep this in mind when generating bug reports -- some of these errors aren't fixable without significant effort.
+
+## Related guides
+
+[Choose an environment](../environments/index.md) · [All tools](index.md) · [Run a worker locally](../setup/docker.md)

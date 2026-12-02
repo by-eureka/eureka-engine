@@ -65,19 +65,43 @@ Extract the tactic proof state at the end of each line of the given Lean code, a
 
 ## Python API
 
-The official `axiom-axle` Python client works unchanged against this deployment: set `AXLE_API_URL=https://by-eureka.org` (or `AxleClient(url="https://by-eureka.org")`).
+Install `axiom-axle` and set your [hosted API key](../setup/configuration.md#authentication).
 
 ```python
-result = await axle.extract_proof_states(
-    content="import Mathlib\ntheorem foo (n : Nat) : n + 0 = n := by\n  induction n with\n  | zero => rfl\n  | succ k ih => simp",
-    environment="lean-4.28.0",
-    ignore_imports=True,  # Optional
-    timeout_seconds=120,   # Optional
-)
+import asyncio
+import os
+from axle import AxleClient
 
-for state in result.proof_states:
-    print(f"line {state.line}:\n{state.proof_state}")
+async def main():
+    url = os.environ.get("AXLE_API_URL", "https://by-eureka.org")
+    async with AxleClient(url=url) as client:
+        result = await client.extract_proof_states(
+            content=('import Mathlib\n'
+ 'theorem foo (n : Nat) : n + 0 = n := by\n'
+ '  induction n with\n'
+ '  | zero => rfl\n'
+ '  | succ k ih => simp'),
+            environment='lean-4.28.0',
+        )
+        print(result)
+
+asyncio.run(main())
 ```
+
+??? "Additional client options"
+    Inside an async client context, `axle` is your AxleClient instance. Supply your own Lean source strings for file variables.
+
+    ```python
+    result = await axle.extract_proof_states(
+        content="import Mathlib\ntheorem foo (n : Nat) : n + 0 = n := by\n  induction n with\n  | zero => rfl\n  | succ k ih => simp",
+        environment="lean-4.28.0",
+        ignore_imports=True,  # Optional
+        timeout_seconds=120,   # Optional
+    )
+
+    for state in result.proof_states:
+        print(f"line {state.line}:\n{state.proof_state}")
+    ```
 
 ## CLI
 
@@ -85,15 +109,15 @@ With the `axle` CLI (`pip install axiom-axle`) pointed at this server (`export A
 
 ```bash
 # Basic usage
-axle extract-proof-states proof.lean --environment lean-4.33.0
+axle extract-proof-states proof.lean --environment lean-4.28.0
 # Pipeline usage
-cat proof.lean | axle extract-proof-states - --environment lean-4.33.0
+cat proof.lean | axle extract-proof-states - --environment lean-4.28.0
 ```
 
 ## HTTP API
 
 ```bash
-curl -s -X POST https://by-eureka.org/api/v1/extract_proof_states \
+curl --fail-with-body -sS -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" -X POST https://by-eureka.org/api/v1/extract_proof_states \
     -d '{"content": "import Mathlib\ntheorem foo (n : Nat) : n + 0 = n := by\n  induction n with\n  | zero => rfl\n  | succ k ih => simp", "environment": "lean-4.28.0"}' | jq
 ```
 
@@ -125,3 +149,7 @@ curl -s -X POST https://by-eureka.org/api/v1/extract_proof_states \
   }
 }
 ```
+
+## Related guides
+
+[Choose an environment](../environments/index.md) · [All tools](index.md) · [Run a worker locally](../setup/docker.md)

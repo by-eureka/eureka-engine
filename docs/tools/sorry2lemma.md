@@ -127,24 +127,44 @@ This tool is partially powered by [`extract_goal`](https://leanprover-community.
 
 ## Python API
 
-The official `axiom-axle` Python client works unchanged against this deployment: set `AXLE_API_URL=https://by-eureka.org` (or `AxleClient(url="https://by-eureka.org")`).
+Install `axiom-axle` and set your [hosted API key](../setup/configuration.md#authentication).
 
 ```python
-result = await axle.sorry2lemma(
-    content=lean_code,
-    environment="lean-4.28.0",
-    names=["main_theorem"],         # Optional
-    extract_sorries=True,           # Optional
-    extract_errors=True,            # Optional
-    include_whole_context=True,     # Optional
-    reconstruct_callsite=False,     # Optional
-    merge_duplicates=False,         # Optional
-    theorems_only=True,             # Optional
-    verbosity=0,                    # Optional: 0-2
-)
-print(result.content)
-print(result.lemma_names)  # ["main_theorem.sorried", "main_theorem.unsolved"]
+import asyncio
+import os
+from axle import AxleClient
+
+async def main():
+    url = os.environ.get("AXLE_API_URL", "https://by-eureka.org")
+    async with AxleClient(url=url) as client:
+        result = await client.sorry2lemma(
+            content='import Mathlib\ntheorem foo (p q : Prop) : p → q := by\n  intro hp\n  sorry',
+            environment='lean-4.28.0',
+        )
+        print(result)
+
+asyncio.run(main())
 ```
+
+??? "Additional client options"
+    Inside an async client context, `axle` is your AxleClient instance. Supply your own Lean source strings for file variables.
+
+    ```python
+    result = await axle.sorry2lemma(
+        content=lean_code,
+        environment="lean-4.28.0",
+        names=["main_theorem"],         # Optional
+        extract_sorries=True,           # Optional
+        extract_errors=True,            # Optional
+        include_whole_context=True,     # Optional
+        reconstruct_callsite=False,     # Optional
+        merge_duplicates=False,         # Optional
+        theorems_only=True,             # Optional
+        verbosity=0,                    # Optional: 0-2
+    )
+    print(result.content)
+    print(result.lemma_names)  # ["main_theorem.sorried", "main_theorem.unsolved"]
+    ```
 
 ## CLI
 
@@ -152,17 +172,17 @@ With the `axle` CLI (`pip install axiom-axle`) pointed at this server (`export A
 
 ```bash
 # Extract all sorries and errors
-axle sorry2lemma theorem.lean --environment lean-4.33.0
+axle sorry2lemma theorem.lean --environment lean-4.28.0
 # Extract from specific theorems
-axle sorry2lemma theorem.lean --names main_proof,helper --environment lean-4.33.0
+axle sorry2lemma theorem.lean --names main_proof,helper --environment lean-4.28.0
 # Pipeline usage
-cat theorem.lean | axle sorry2lemma - --environment lean-4.33.0 | axle check - --environment lean-4.33.0
+cat theorem.lean | axle sorry2lemma - --environment lean-4.28.0 | axle check - --environment lean-4.28.0
 ```
 
 ## HTTP API
 
 ```bash
-curl -s -X POST https://by-eureka.org/api/v1/sorry2lemma \
+curl --fail-with-body -sS -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" -X POST https://by-eureka.org/api/v1/sorry2lemma \
     -d '{"content": "import Mathlib\ntheorem foo (p q : Prop) : p → q := by\n  intro hp\n  sorry", "environment": "lean-4.28.0"}' | jq
 ```
 
@@ -219,3 +239,7 @@ theorem multiple (n : Nat) : 1 = 1 ∧ 2 = 2 := by constructor <;> sorry
 -- Output with reconstruct_callsite=true
 theorem multiple (n : Nat) : 1 = 1 ∧ 2 = 2 := by constructor <;> (first | exact multiple.sorried n | exact multiple.sorried_1 n)
 ```
+
+## Related guides
+
+[Choose an environment](../environments/index.md) · [All tools](index.md) · [Run a worker locally](../setup/docker.md)

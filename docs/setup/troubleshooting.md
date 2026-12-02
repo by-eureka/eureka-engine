@@ -14,15 +14,13 @@ work with `names`/`indices`, or `permitted_sorries` on `verify_proof`.
 
 ### HTTP 429 "Too many active requests"
 
-You are over the concurrency limit (10 anonymous, 20 with an API key or sign-in). The
-official client retries with backoff. Create an API key on the workbench to raise the limit.
+Reduce outstanding requests or slow the request rate. The hosted service requires a TACC-linked account to run tools. See [authentication and limits](configuration.md#authentication).
 
 ### Slow requests
 
-Every environment keeps warm workers with Mathlib already imported, so a request normally
-runs in well under a second plus the Lean work itself. When all warm workers of an
+A warm worker already has its library imports loaded. Some environments start workers only when requested. When all warm workers of an
 environment are busy, the request waits for one to come back (`queue_time_ms` in `info`);
-new workers start in the background (a few seconds each). The first request after the
+new workers can take minutes to import large libraries. The first request after the
 gateway starts, or for a rarely used environment, pays that start-up.
 
 ### Cloudflare error 524 or a dropped connection after 100 seconds
@@ -37,3 +35,7 @@ individual requests short and split large files.
 
 `GET /v1/environments` lists what this deployment serves. An environment in the catalog
 without a built image is not listed; build it with `docker/build-env.sh <name>`.
+
+### Docker Hub denies the pull
+
+Sign in to Docker Hub with an account that has pull permission on `debganguly/eureka-engine`. A hosted Eureka API key authorizes HTTP requests. [Local Docker guide](docker.md)

@@ -77,16 +77,40 @@ Replace `have` statements in proofs with `sorry`. Useful for creating problem te
 
 ## Python API
 
-The official `axiom-axle` Python client works unchanged against this deployment: set `AXLE_API_URL=https://by-eureka.org` (or `AxleClient(url="https://by-eureka.org")`).
+Install `axiom-axle` and set your [hosted API key](../setup/configuration.md#authentication).
 
 ```python
-result = await axle.have2sorry(
-    content=lean_code,
-    environment="lean-4.28.0",
-    names=["main_theorem"],  # Optional
-)
-print(result.content)
+import asyncio
+import os
+from axle import AxleClient
+
+async def main():
+    url = os.environ.get("AXLE_API_URL", "https://by-eureka.org")
+    async with AxleClient(url=url) as client:
+        result = await client.have2sorry(
+            content=('import Mathlib\n'
+ 'theorem foo : 1 = 1 ∧ 2 = 2 := by\n'
+ '  have h1 : 1 = 1 := by rfl\n'
+ '  have h2 : 2 = 2 := by rfl\n'
+ '  exact ⟨h1, h2⟩'),
+            environment='lean-4.28.0',
+        )
+        print(result)
+
+asyncio.run(main())
 ```
+
+??? "Additional client options"
+    Inside an async client context, `axle` is your AxleClient instance. Supply your own Lean source strings for file variables.
+
+    ```python
+    result = await axle.have2sorry(
+        content=lean_code,
+        environment="lean-4.28.0",
+        names=["main_theorem"],  # Optional
+    )
+    print(result.content)
+    ```
 
 ## CLI
 
@@ -94,17 +118,17 @@ With the `axle` CLI (`pip install axiom-axle`) pointed at this server (`export A
 
 ```bash
 # Replace all have statements
-axle have2sorry theorem.lean --environment lean-4.33.0
+axle have2sorry theorem.lean --environment lean-4.28.0
 # Replace from specific theorems
-axle have2sorry theorem.lean --names main_proof,helper --environment lean-4.33.0
+axle have2sorry theorem.lean --names main_proof,helper --environment lean-4.28.0
 # Pipeline usage
-cat theorem.lean | axle have2sorry - --environment lean-4.33.0 | axle check - --environment lean-4.33.0
+cat theorem.lean | axle have2sorry - --environment lean-4.28.0 | axle check - --environment lean-4.28.0
 ```
 
 ## HTTP API
 
 ```bash
-curl -s -X POST https://by-eureka.org/api/v1/have2sorry \
+curl --fail-with-body -sS -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" -X POST https://by-eureka.org/api/v1/have2sorry \
     -d '{"content": "import Mathlib\ntheorem foo : 1 = 1 ∧ 2 = 2 := by\n  have h1 : 1 = 1 := by rfl\n  have h2 : 2 = 2 := by rfl\n  exact ⟨h1, h2⟩", "environment": "lean-4.28.0"}' | jq
 ```
 
@@ -129,3 +153,7 @@ curl -s -X POST https://by-eureka.org/api/v1/have2sorry \
   }
 }
 ```
+
+## Related guides
+
+[Choose an environment](../environments/index.md) · [All tools](index.md) · [Run a worker locally](../setup/docker.md)

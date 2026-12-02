@@ -199,21 +199,41 @@ Each document in the `documents` dictionary contains:
 
 ## Python API
 
-The official `axiom-axle` Python client works unchanged against this deployment: set `AXLE_API_URL=https://by-eureka.org` (or `AxleClient(url="https://by-eureka.org")`).
+Install `axiom-axle` and set your [hosted API key](../setup/configuration.md#authentication).
 
 ```python
-result = await axle.extract_theorems(
-    content="import Mathlib\ntheorem foo : 1 = 1 := rfl\ntheorem bar : 2 = 2 := rfl",
-    environment="lean-4.28.0",
-    ignore_imports=True,  # Optional
-    timeout_seconds=120,   # Optional
-)
+import asyncio
+import os
+from axle import AxleClient
 
-print(result.content)  # The processed Lean code
-for name, doc in result.documents.items():
-    print(f"{name}: {doc.signature}")
-    print(f"  Dependencies: {doc.local_value_dependencies}")
+async def main():
+    url = os.environ.get("AXLE_API_URL", "https://by-eureka.org")
+    async with AxleClient(url=url) as client:
+        result = await client.extract_theorems(
+            content='import Mathlib\ntheorem foo : 1 = 1 := rfl',
+            environment='lean-4.28.0',
+        )
+        print(result)
+
+asyncio.run(main())
 ```
+
+??? "Additional client options"
+    Inside an async client context, `axle` is your AxleClient instance. Supply your own Lean source strings for file variables.
+
+    ```python
+    result = await axle.extract_theorems(
+        content="import Mathlib\ntheorem foo : 1 = 1 := rfl\ntheorem bar : 2 = 2 := rfl",
+        environment="lean-4.28.0",
+        ignore_imports=True,  # Optional
+        timeout_seconds=120,   # Optional
+    )
+
+    print(result.content)  # The processed Lean code
+    for name, doc in result.documents.items():
+        print(f"{name}: {doc.signature}")
+        print(f"  Dependencies: {doc.local_value_dependencies}")
+    ```
 
 ## CLI
 
@@ -221,19 +241,19 @@ With the `axle` CLI (`pip install axiom-axle`) pointed at this server (`export A
 
 ```bash
 # Extract to default directory
-axle extract-theorems combined.lean --environment lean-4.33.0
+axle extract-theorems combined.lean --environment lean-4.28.0
 # Extract to custom directory
-axle extract-theorems combined.lean -o my_theorems/ --environment lean-4.33.0
+axle extract-theorems combined.lean -o my_theorems/ --environment lean-4.28.0
 # Force overwrite
-axle extract-theorems combined.lean -o my_theorems/ -f --environment lean-4.33.0
+axle extract-theorems combined.lean -o my_theorems/ -f --environment lean-4.28.0
 # Pipeline usage
-cat combined.lean | axle extract-theorems - -o output/ --environment lean-4.33.0
+cat combined.lean | axle extract-theorems - -o output/ --environment lean-4.28.0
 ```
 
 ## HTTP API
 
 ```bash
-curl -s -X POST https://by-eureka.org/api/v1/extract_theorems \
+curl --fail-with-body -sS -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" -X POST https://by-eureka.org/api/v1/extract_theorems \
     -d '{"content": "import Mathlib\ntheorem foo : 1 = 1 := rfl", "environment": "lean-4.28.0"}' | jq
 ```
 
@@ -287,3 +307,7 @@ curl -s -X POST https://by-eureka.org/api/v1/extract_theorems \
   }
 }
 ```
+
+## Related guides
+
+[Choose an environment](../environments/index.md) · [All tools](index.md) · [Run a worker locally](../setup/docker.md)

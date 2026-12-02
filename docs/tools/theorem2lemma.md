@@ -82,33 +82,53 @@ Convert between `theorem` and `lemma` declaration keywords.
 
 ## Python API
 
-The official `axiom-axle` Python client works unchanged against this deployment: set `AXLE_API_URL=https://by-eureka.org` (or `AxleClient(url="https://by-eureka.org")`).
+Install `axiom-axle` and set your [hosted API key](../setup/configuration.md#authentication).
 
 ```python
-# Convert all theorems to lemmas
-result = await axle.theorem2lemma(content=lean_code, environment="lean-4.28.0")
+import asyncio
+import os
+from axle import AxleClient
 
-# Convert specific theorems by name
-result = await axle.theorem2lemma(
-    content=lean_code,
-    environment="lean-4.28.0",
-    names=["foo", "bar"],
-)
+async def main():
+    url = os.environ.get("AXLE_API_URL", "https://by-eureka.org")
+    async with AxleClient(url=url) as client:
+        result = await client.theorem2lemma(
+            content='import Mathlib\ntheorem foo : 1 = 1 := rfl\ntheorem bar : 2 = 2 := rfl',
+            environment='lean-4.28.0',
+        )
+        print(result)
 
-# Convert by index
-result = await axle.theorem2lemma(
-    content=lean_code,
-    environment="lean-4.28.0",
-    indices=[0, -1],  # first and last
-)
-
-# Convert to theorem instead
-result = await axle.theorem2lemma(
-    content=lean_code,
-    environment="lean-4.28.0",
-    target="theorem",
-)
+asyncio.run(main())
 ```
+
+??? "Additional client options"
+    Inside an async client context, `axle` is your AxleClient instance. Supply your own Lean source strings for file variables.
+
+    ```python
+    # Convert all theorems to lemmas
+    result = await axle.theorem2lemma(content=lean_code, environment="lean-4.28.0")
+
+    # Convert specific theorems by name
+    result = await axle.theorem2lemma(
+        content=lean_code,
+        environment="lean-4.28.0",
+        names=["foo", "bar"],
+    )
+
+    # Convert by index
+    result = await axle.theorem2lemma(
+        content=lean_code,
+        environment="lean-4.28.0",
+        indices=[0, -1],  # first and last
+    )
+
+    # Convert to theorem instead
+    result = await axle.theorem2lemma(
+        content=lean_code,
+        environment="lean-4.28.0",
+        target="theorem",
+    )
+    ```
 
 ## CLI
 
@@ -116,26 +136,26 @@ With the `axle` CLI (`pip install axiom-axle`) pointed at this server (`export A
 
 ```bash
 # Convert all theorems to lemmas
-axle theorem2lemma theorems.lean --environment lean-4.33.0
+axle theorem2lemma theorems.lean --environment lean-4.28.0
 # Convert specific theorems by name
-axle theorem2lemma theorems.lean --names foo,bar --environment lean-4.33.0
+axle theorem2lemma theorems.lean --names foo,bar --environment lean-4.28.0
 # Convert to theorem instead
-axle theorem2lemma lemmas.lean --target theorem --environment lean-4.33.0
+axle theorem2lemma lemmas.lean --target theorem --environment lean-4.28.0
 # Convert first and last theorems
-axle theorem2lemma theorems.lean --indices 0,-1 --environment lean-4.33.0
+axle theorem2lemma theorems.lean --indices 0,-1 --environment lean-4.28.0
 # Pipeline usage
-cat theorems.lean | axle theorem2lemma - --environment lean-4.33.0 | axle check - --environment lean-4.33.0
+cat theorems.lean | axle theorem2lemma - --environment lean-4.28.0 | axle check - --environment lean-4.28.0
 ```
 
 ## HTTP API
 
 ```bash
 # Convert all to lemmas
-curl -s -X POST https://by-eureka.org/api/v1/theorem2lemma \
+curl --fail-with-body -sS -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" -X POST https://by-eureka.org/api/v1/theorem2lemma \
     -d '{"content": "import Mathlib\ntheorem foo : 1 = 1 := rfl\ntheorem bar : 2 = 2 := rfl", "environment": "lean-4.28.0"}' | jq
 
 # Convert specific theorems by index to theorems
-curl -s -X POST https://by-eureka.org/api/v1/theorem2lemma \
+curl --fail-with-body -sS -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" -X POST https://by-eureka.org/api/v1/theorem2lemma \
     -d '{"content": "import Mathlib\nlemma foo : 1 = 1 := rfl\nlemma bar : 2 = 2 := rfl", "environment": "lean-4.28.0", "indices": [0], "target": "theorem"}' | jq
 ```
 
@@ -160,3 +180,7 @@ curl -s -X POST https://by-eureka.org/api/v1/theorem2lemma \
   }
 }
 ```
+
+## Related guides
+
+[Choose an environment](../environments/index.md) · [All tools](index.md) · [Run a worker locally](../setup/docker.md)

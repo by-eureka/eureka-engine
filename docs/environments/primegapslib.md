@@ -1,0 +1,53 @@
+# PrimeGapsLib
+
+Choose PrimeGapsLib for results in the PrimeGaps namespace. Its compiler is a release candidate.
+
+## Environment
+
+| Setting | Value |
+| --- | --- |
+| Environment ID | `primegapslib` |
+| Lean toolchain | `leanprover/lean4:v4.33.0-rc1` |
+| Library source | [1faa7b14e82ddebc2772dfb9153922f01b106477](https://github.com/AxiomMath/PrimeGapsLib/tree/1faa7b14e82ddebc2772dfb9153922f01b106477) |
+| Mathlib in the pinned image | [288f16d9a07189233a9bc5e1c143c38d1f3f4d37](https://github.com/leanprover-community/mathlib4/tree/288f16d9a07189233a9bc5e1c143c38d1f3f4d37) |
+
+Explore [the prime-gap bound conditional on Bombieri–Vinogradov](https://github.com/AxiomMath/PrimeGapsLib/blob/1faa7b14e82ddebc2772dfb9153922f01b106477/PrimeGaps/Bounded246.lean) in the library revision used by this environment.
+
+## Check a proof
+
+Save this as `Proof.lean` for the Docker or CLI example. The imports match the worker's preloaded header.
+
+```lean
+import Mathlib
+import PrimeGaps
+
+theorem eureka_add_zero (n : Nat) : n + 0 = n := by simp
+```
+
+With a [hosted API key](../setup/configuration.md#authentication), send the same proof as JSON:
+
+```bash
+curl --fail-with-body -sS https://by-eureka.org/api/v1/check \
+  -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" \
+  -d '{"environment":"primegapslib","content":"import Mathlib\nimport PrimeGaps\n\ntheorem eureka_add_zero (n : Nat) : n + 0 = n := by simp"}'
+```
+
+The response should have `okay: true`, an empty `failed_declarations` list, and `info.environment` set to `primegapslib`.
+
+## Pull the worker
+
+Sign in with a Docker Hub account that can pull `debganguly/eureka-engine`. This pinned release contains linux/amd64.
+
+```bash
+IMAGE=debganguly/eureka-engine@sha256:cac41e48671a4f19fef333925baf8b7e05d9cacf8c41afb219e2dac0422de4d9
+docker pull --platform linux/amd64 "$IMAGE"
+jq -nc --rawfile proof Proof.lean '{id:"local-1",tool:"check",args:{content:$proof}}' |
+  docker run --rm -i --network none --pull never --platform linux/amd64 "$IMAGE"
+```
+
+After the ready event, look for `result.okay` in the reply to `local-1`. [Worker protocol and Mac instructions](../setup/docker.md)
+
+## Related guides
+
+- [Choose another environment](index.md)
+- [Verify a candidate against a statement](../guides/verify-a-proof.md)

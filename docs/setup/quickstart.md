@@ -1,67 +1,41 @@
-# Quick Start
+# Check your first proof
 
-## Check Lean code
+You’ll check the same theorem in the workbench or with one HTTP request. The example uses Lean 4.35.0 and Mathlib. If you want to keep the proof on your machine, follow [Run locally with Docker](docker.md).
 
-The simplest operation is checking whether Lean code compiles.
+## Try it in the workbench
 
-### HTTP API
+[Sign in with TACC](https://by-eureka.org/app/signin), then open the [workbench](https://by-eureka.org/app/). Choose the `check` tool and the [lean-4.35.0 environment](../environments/lean-4.35.0.md). Paste this into the content field and run the check.
+
+```lean
+import Mathlib
+
+theorem eureka_add_zero (n : Nat) : n + 0 = n := by simp
+```
+
+Lean simplifies the left side to `n`. A successful check reports `okay: true` and an empty `failed_declarations` list.
+
+## Send the same proof over HTTP
+
+Create a key on the [API keys page](https://by-eureka.org/app/api) after signing in. Set the shell variable `AXLE_API_KEY` to that key. This example uses curl and jq.
 
 ```bash
-curl -s -X POST https://by-eureka.org/api/v1/check \
-    -H "Content-Type: application/json" \
-    -d '{"content": "import Mathlib\ntheorem citation_needed : 1 + 1 = 2 := by decide", "environment": "lean-4.33.0"}' | jq
+curl --fail-with-body -sS https://by-eureka.org/api/v1/check \
+  -H "Authorization: Bearer $AXLE_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{"environment":"lean-4.35.0","content":"import Mathlib\n\ntheorem eureka_add_zero (n : Nat) : n + 0 = n := by simp"}' |
+  jq '{okay, failed_declarations, errors: .lean_messages.errors, environment: .info.environment}'
 ```
 
-Add `-H "Authorization: Bearer $EUREKA_API_KEY"` to use an API key (higher concurrency; see
-[Configuration](configuration.md#authentication)).
-
-### Python
-
-```python
-import asyncio
-from axle import AxleClient  # pip install axiom-axle
-
-async def main():
-    async with AxleClient(url="https://by-eureka.org") as client:
-        result = await client.check(
-            content="import Mathlib\ntheorem citation_needed : 1 + 1 = 2 := by decide",
-            environment="lean-4.33.0",
-        )
-        # okay means it compiled; failed_declarations catches sorry, disallowed axioms, etc.
-        print(f"Compiles: {result.okay}")
-        print(f"Valid proof: {result.okay and not result.failed_declarations}")
-        print("Errors:", result.lean_messages.errors)
-
-asyncio.run(main())
+```json
+{"okay":true,"failed_declarations":[],"errors":[],"environment":"lean-4.35.0"}
 ```
 
-### CLI
+If the request returns HTTP 401 or 403, check the [authentication guide](configuration.md#authentication). To use your own file or automate checks, see the [CLI](cli-reference.md) and [Python client](python-api.md).
 
-```bash
-export AXLE_API_URL=https://by-eureka.org
-axle check mytheorem.lean --environment lean-4.33.0
-echo "def meaning_of_life := 42\n#print meaning_of_life" | axle check - --environment lean-4.33.0
-```
+## See what an unfinished proof looks like
 
-## Verify a proof against a statement
+Replace `by simp` with `by sorry` and run the same request. Lean accepts a placeholder, so `okay` can still be true. This time `failed_declarations` contains `eureka_add_zero`. If you are grading a solution or checking an AI-generated proof, keep the original statement in a separate input and [verify the candidate against it](../guides/verify-a-proof.md).
 
-```bash
-curl -s -X POST https://by-eureka.org/api/v1/verify_proof \
-    -H "Content-Type: application/json" \
-    -d '{"formal_statement": "import Mathlib\ntheorem add_comm_example (a b : Nat) : a + b = b + a := by sorry",
-         "content": "import Mathlib\ntheorem add_comm_example (a b : Nat) : a + b = b + a := Nat.add_comm a b",
-         "environment": "lean-4.33.0"}' | jq .okay
-```
+## Use another version
 
-Set `"use_comparator": true` to have Lean FRO's Comparator judge the proof as well
-(see the [verify_proof](../tools/verify_proof.md) page).
-
-## MCP
-
-The `axiom-axle-mcp` package wraps the API as a Model Context Protocol server; point it at this
-deployment with `AXLE_API_URL=https://by-eureka.org`.
-
-## Next Steps
-
-- [Configuration](configuration.md): environments, authentication, limits
-- [Python API](python-api.md), [CLI Reference](cli-reference.md)
+Find the exact compiler and library in the [environment directory](../environments/index.md). Each page has a ready-to-run request with that environment's import header. The [live catalog](https://by-eureka.org/v1/environments) lists the environments currently available on the hosted service.

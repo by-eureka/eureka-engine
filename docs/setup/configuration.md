@@ -2,65 +2,31 @@
 
 ## Authentication
 
-Requests may carry `Authorization: Bearer <token>`. Three kinds of token are accepted:
+Read the [environment catalog](https://by-eureka.org/v1/environments) and documentation without signing in. To run a tool on the hosted service, [sign in with TACC](https://by-eureka.org/app/signin). The workbench sends your session automatically. For curl, the CLI, or Python, create a key on the [API keys page](https://by-eureka.org/app/api). Copy it when it is shown and store it as the environment variable `AXLE_API_KEY`. Revoke a key on the same page.
 
-- **API keys** (`ek_…`), created on the [workbench](https://by-eureka.org/app/) after signing in.
-  Keys are stored hashed; a key is shown once when created and can be revoked there.
-- **Sign-in tokens**: the Supabase session token of a signed-in user of by-eureka.org, which the
-  web interface sends automatically.
-- **No token**: anonymous requests work with a lower concurrency limit.
+Send the key as `Authorization: Bearer $AXLE_API_KEY`. HTTP 401 means the gateway did not recognize a signed-in identity. HTTP 403 means the identity lacks the required TACC link. Docker Hub controls access to [private worker images](docker.md) separately. If you operate a gateway, see [Use your own authentication](installation.md#use-your-own-authentication).
 
-| | Active requests at once |
-|---|---|
-| Anonymous (per client address) | 10 |
-| API key or signed-in user | 20 |
+## Client settings
 
-Over the limit the server answers HTTP 429; the official client retries with backoff.
+| Variable | When to set it |
+| --- | --- |
+| `AXLE_API_URL` | Set to `https://by-eureka.org` for the hosted API or to your own gateway URL. |
+| `AXLE_API_KEY` | The bearer credential for the selected gateway. |
+| `AXLE_TIMEOUT_SECONDS` | Adjust the AXLE client's wait time. Its default is 1800 seconds. |
+| `AXLE_MAX_CONCURRENCY` | Limit simultaneous calls from one client. The client default is 20. |
 
-## Environment Variables (clients)
+## Lean environments
 
-The AXLE client and CLI read:
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `AXLE_API_KEY` | — | API key |
-| `AXLE_API_URL` | `https://axle.axiommath.ai` | Set to `https://by-eureka.org` for this deployment |
-| `AXLE_TIMEOUT_SECONDS` | `1800` | Base client timeout |
-| `AXLE_MAX_CONCURRENCY` | `20` | Max concurrent requests |
-
-## Lean Environments
-
-Every request requires an `environment`: a Lean toolchain with a prebuilt library. Discover
-the ones this deployment serves:
+Each tool request includes an `environment` ID. Match your compiler, Mathlib revision, and library imports using the [version directory](../environments/index.md). To see which images a deployment can run now, ask its gateway:
 
 ```bash
-curl -s https://by-eureka.org/v1/environments | jq
+curl -fsS https://by-eureka.org/v1/environments | jq -r '.[].name'
 ```
 
-Each entry has `name`, `lean_toolchain`, `repo_url`, `revision`, `subdir`, `umbrella` (a root
-module regenerated at build time to import the whole library, for libraries whose root module is
-empty, such as TauCeti), `build_env` (extra variables for the build, such as `CI=1`), and, once
-the image was built, `lean_version`, `mathlib` (`rev`, `input_rev`), `dependencies` and, for
-umbrella libraries, `excluded_modules` (modules left out of the generated root because a name they
-define already exists in Mathlib, each with its dependents; TauCeti has a few) recorded
-from inside the image by `scripts/record-versions.py` (run by the validator after each smoke
-test), so the API and the website show the exact Mathlib each environment contains. It also has
-`imports` (the
-default header, e.g. `import Mathlib`) and `description`. The catalog mirrors AXLE's:
-`lean-4.21.0` … `lean-4.35.0` with Mathlib at the matching release, and the library
-environments `cslib`, `physlib` and `primegapslib`. Only environments whose Docker image has
-been built on the server are listed; the catalog itself is `environments.json` in the
-repository, and `docker/build-env.sh <name>` builds an image.
+The full [deployment catalog](https://by-eureka.org/v1/catalog) also includes environments without a resident image. A release in the documentation can still be used locally with the pinned Docker image.
 
-## Limits
+## Request limits
 
-- `timeout_seconds` defaults to 120 and is capped at 900 (15 minutes).
-- Each request runs in its own container with 16 GB of memory and no network; exceeding the
-  memory returns a `LeanResourceExceeded` error, exceeding the time a `LeanTimeout` error.
-- Request bodies are limited to 10 MB.
+The gateway's default worker timeout is 120 seconds. Authenticated clients can request up to 900 seconds with `timeout_seconds` under the default configuration. Worker containers default to 16 GB of memory and run without network access. The default maximum HTTP request body is 10 MB.
 
-## Server settings
-
-The gateway (`python3 -m gateway.server`) is configured by environment variables documented
-at the top of `gateway/config.py`: listen address, warm workers per environment, container
-limits, authentication sources and the Comparator location.
+HTTP 429 means you hit an active-request or request-rate limit. Reduce parallelism and retry with backoff. Check `info.queue_time_ms` and `info.execution_time_ms` to distinguish waiting for a worker from elaborating Lean. [Troubleshooting](troubleshooting.md)

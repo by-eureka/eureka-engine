@@ -253,22 +253,43 @@ See the corresponding [Github issue](https://github.com/AxiomMath/axiom-lean-eng
 
 ## Python API
 
-The official `axiom-axle` Python client works unchanged against this deployment: set `AXLE_API_URL=https://by-eureka.org` (or `AxleClient(url="https://by-eureka.org")`).
+Install `axiom-axle` and set your [hosted API key](../setup/configuration.md#authentication).
 
 ```python
-result = await axle.verify_proof(
-    formal_statement="import Mathlib\ntheorem citation_needed : 1 = 1 := by sorry",
-    content="import Mathlib\ntheorem citation_needed : 1 = 1 := rfl",
-    environment="lean-4.28.0",
-    permitted_sorries=["helper"],  # Optional
-    mathlib_options=False,          # Optional
-    ignore_imports=True,          # Optional
-    timeout_seconds=120,           # Optional
-)
+import asyncio
+import os
+from axle import AxleClient
 
-print(result.okay)  # True if proof is valid
-print(result.content)  # The processed Lean code
+async def main():
+    url = os.environ.get("AXLE_API_URL", "https://by-eureka.org")
+    async with AxleClient(url=url) as client:
+        result = await client.verify_proof(
+            content='import Mathlib\ntheorem citation_needed : 1 = 1 := rfl',
+            formal_statement='import Mathlib\ntheorem citation_needed : 1 = 1 := by sorry',
+            environment='lean-4.28.0',
+        )
+        print(result)
+
+asyncio.run(main())
 ```
+
+??? "Additional client options"
+    Inside an async client context, `axle` is your AxleClient instance. Supply your own Lean source strings for file variables.
+
+    ```python
+    result = await axle.verify_proof(
+        formal_statement="import Mathlib\ntheorem citation_needed : 1 = 1 := by sorry",
+        content="import Mathlib\ntheorem citation_needed : 1 = 1 := rfl",
+        environment="lean-4.28.0",
+        permitted_sorries=["helper"],  # Optional
+        mathlib_options=False,          # Optional
+        ignore_imports=True,          # Optional
+        timeout_seconds=120,           # Optional
+    )
+
+    print(result.okay)  # True if proof is valid
+    print(result.content)  # The processed Lean code
+    ```
 
 ## CLI
 
@@ -276,25 +297,25 @@ With the `axle` CLI (`pip install axiom-axle`) pointed at this server (`export A
 
 ```bash
 # Basic usage
-axle verify-proof statement.lean proof.lean --environment lean-4.33.0
+axle verify-proof statement.lean proof.lean --environment lean-4.28.0
 # With permitted sorries
-axle verify-proof statement.lean proof.lean --permitted-sorries helper1,helper2 --environment lean-4.33.0
+axle verify-proof statement.lean proof.lean --permitted-sorries helper1,helper2 --environment lean-4.28.0
 # Pipeline usage
-cat proof.lean | axle verify-proof statement.lean - --environment lean-4.33.0
+cat proof.lean | axle verify-proof statement.lean - --environment lean-4.28.0
 # Exit non-zero if proof is invalid
-axle verify-proof statement.lean proof.lean --strict --environment lean-4.33.0
+axle verify-proof statement.lean proof.lean --strict --environment lean-4.28.0
 # Use in shell conditionals
-if axle verify-proof statement.lean proof.lean --strict --environment lean-4.33.0 > /dev/null; then
+if axle verify-proof statement.lean proof.lean --strict --environment lean-4.28.0 > /dev/null; then
     echo "Proof valid"
 fi
 # Specify different environment
-axle verify-proof statement.lean proof.lean --environment lean-4.33.0
+axle verify-proof statement.lean proof.lean --environment lean-4.25.1
 ```
 
 ## HTTP API
 
 ```bash
-curl -s -X POST https://by-eureka.org/api/v1/verify_proof \
+curl --fail-with-body -sS -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" -X POST https://by-eureka.org/api/v1/verify_proof \
     -d '{"content": "import Mathlib\ntheorem citation_needed : 1 = 1 := rfl", "formal_statement": "import Mathlib\ntheorem citation_needed : 1 = 1 := by sorry", "environment": "lean-4.28.0"}' | jq
 ```
 
@@ -325,3 +346,7 @@ curl -s -X POST https://by-eureka.org/api/v1/verify_proof \
   "failed_declarations": ["foo"]
 }
 ```
+
+## Related guides
+
+[Verify a candidate against a statement](../guides/verify-a-proof.md) · [Choose an environment](../environments/index.md) · [All tools](index.md) · [Run a worker locally](../setup/docker.md)

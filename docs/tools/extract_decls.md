@@ -230,20 +230,40 @@ Each document in the `documents` dictionary contains:
 
 ## Python API
 
-The official `axiom-axle` Python client works unchanged against this deployment: set `AXLE_API_URL=https://by-eureka.org` (or `AxleClient(url="https://by-eureka.org")`).
+Install `axiom-axle` and set your [hosted API key](../setup/configuration.md#authentication).
 
 ```python
-result = await axle.extract_decls(
-    content="import Mathlib\ndef foo : Nat := 1\ntheorem bar : foo = 1 := rfl",
-    environment="lean-4.28.0",
-    ignore_imports=True,  # Optional
-    timeout_seconds=120,   # Optional
-)
+import asyncio
+import os
+from axle import AxleClient
 
-print(result.content)  # The processed Lean code
-for name, doc in result.documents.items():
-    print(f"{name}: {doc.declaration}")
+async def main():
+    url = os.environ.get("AXLE_API_URL", "https://by-eureka.org")
+    async with AxleClient(url=url) as client:
+        result = await client.extract_decls(
+            content='import Mathlib\ndef foo : Nat := 1\ntheorem bar : foo = 1 := rfl',
+            environment='lean-4.28.0',
+        )
+        print(result)
+
+asyncio.run(main())
 ```
+
+??? "Additional client options"
+    Inside an async client context, `axle` is your AxleClient instance. Supply your own Lean source strings for file variables.
+
+    ```python
+    result = await axle.extract_decls(
+        content="import Mathlib\ndef foo : Nat := 1\ntheorem bar : foo = 1 := rfl",
+        environment="lean-4.28.0",
+        ignore_imports=True,  # Optional
+        timeout_seconds=120,   # Optional
+    )
+
+    print(result.content)  # The processed Lean code
+    for name, doc in result.documents.items():
+        print(f"{name}: {doc.declaration}")
+    ```
 
 ## CLI
 
@@ -251,19 +271,19 @@ With the `axle` CLI (`pip install axiom-axle`) pointed at this server (`export A
 
 ```bash
 # Extract to default directory
-axle extract-decls combined.lean --environment lean-4.33.0
+axle extract-decls combined.lean --environment lean-4.28.0
 # Extract to custom directory
-axle extract-decls combined.lean -o my_decls/ --environment lean-4.33.0
+axle extract-decls combined.lean -o my_decls/ --environment lean-4.28.0
 # Force overwrite
-axle extract-decls combined.lean -o my_decls/ -f --environment lean-4.33.0
+axle extract-decls combined.lean -o my_decls/ -f --environment lean-4.28.0
 # Pipeline usage
-cat combined.lean | axle extract-decls - -o output/ --environment lean-4.33.0
+cat combined.lean | axle extract-decls - -o output/ --environment lean-4.28.0
 ```
 
 ## HTTP API
 
 ```bash
-curl -s -X POST https://by-eureka.org/api/v1/extract_decls \
+curl --fail-with-body -sS -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" -X POST https://by-eureka.org/api/v1/extract_decls \
     -d '{"content": "import Mathlib\ndef foo : Nat := 1\ntheorem bar : foo = 1 := rfl", "environment": "lean-4.28.0"}' | jq
 ```
 
@@ -344,3 +364,7 @@ curl -s -X POST https://by-eureka.org/api/v1/extract_decls \
   }
 }
 ```
+
+## Related guides
+
+[Choose an environment](../environments/index.md) · [All tools](index.md) · [Run a worker locally](../setup/docker.md)

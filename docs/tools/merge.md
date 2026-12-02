@@ -72,18 +72,38 @@ Combine multiple Lean files into a single file.
 
 ## Python API
 
-The official `axiom-axle` Python client works unchanged against this deployment: set `AXLE_API_URL=https://by-eureka.org` (or `AxleClient(url="https://by-eureka.org")`).
+Install `axiom-axle` and set your [hosted API key](../setup/configuration.md#authentication).
 
 ```python
-result = await axle.merge(
-    documents=[code1, code2, code3],
-    environment="lean-4.28.0",
-    use_def_eq=True,                  # Optional
-    include_alts_as_comments=False,   # Optional
-    timeout_seconds=120,              # Optional
-)
-print(result.content)
+import asyncio
+import os
+from axle import AxleClient
+
+async def main():
+    url = os.environ.get("AXLE_API_URL", "https://by-eureka.org")
+    async with AxleClient(url=url) as client:
+        result = await client.merge(
+            documents=['import Mathlib\ntheorem foo : 1 = 1 := rfl', 'import Mathlib\ntheorem bar : 2 = 2 := rfl'],
+            environment='lean-4.28.0',
+        )
+        print(result)
+
+asyncio.run(main())
 ```
+
+??? "Additional client options"
+    Inside an async client context, `axle` is your AxleClient instance. Supply your own Lean source strings for file variables.
+
+    ```python
+    result = await axle.merge(
+        documents=[code1, code2, code3],
+        environment="lean-4.28.0",
+        use_def_eq=True,                  # Optional
+        include_alts_as_comments=False,   # Optional
+        timeout_seconds=120,              # Optional
+    )
+    print(result.content)
+    ```
 
 ## CLI
 
@@ -91,17 +111,17 @@ With the `axle` CLI (`pip install axiom-axle`) pointed at this server (`export A
 
 ```bash
 # Merge multiple files to stdout
-axle merge theorem1.lean theorem2.lean theorem3.lean --environment lean-4.33.0
+axle merge theorem1.lean theorem2.lean theorem3.lean --environment lean-4.28.0
 # Merge all .lean files in directory
-axle merge *.lean -o combined.lean --environment lean-4.33.0
+axle merge *.lean -o combined.lean --environment lean-4.28.0
 # Merge and check
-axle merge *.lean --environment lean-4.33.0 | axle check - --environment lean-4.33.0
+axle merge *.lean --environment lean-4.28.0 | axle check - --environment lean-4.28.0
 ```
 
 ## HTTP API
 
 ```bash
-curl -s -X POST https://by-eureka.org/api/v1/merge \
+curl --fail-with-body -sS -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" -X POST https://by-eureka.org/api/v1/merge \
     -d '{"documents": ["import Mathlib\ntheorem foo : 1 = 1 := rfl", "import Mathlib\ntheorem bar : 2 = 2 := rfl"], "environment": "lean-4.28.0"}' | jq
 ```
 
@@ -271,3 +291,7 @@ theorem E : x = 5 := sorry
 -/
 ```
 Note that you may get slightly different results due to the possibility of multiple topological orderings of the declarations.
+
+## Related guides
+
+[Choose an environment](../environments/index.md) · [All tools](index.md) · [Run a worker locally](../setup/docker.md)

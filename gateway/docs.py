@@ -7,6 +7,7 @@ pages can be edited while the gateway runs.
 
 import html
 import re
+from urllib.parse import urlsplit
 from pathlib import Path
 
 
@@ -41,19 +42,42 @@ class Docs:
         items = "".join(f'<li><a href="{html.escape(p["html_url"])}">{html.escape(p["title"])}</a>'
                         f' <small>(<a href="/v1/docs/raw/{html.escape(p["slug"])}.md">markdown</a>)</small></li>\n'
                         for p in self.pages())
-        return _page("Eureka Engine documentation",
-                     f"<h1>Eureka Engine documentation</h1>\n<p>Version {html.escape(self.version)}. "
-                     f'Machine-readable: <a href="/v1/docs/pages.json">pages.json</a>, '
-                     f'<a href="/v1/docs/all.json">all.json</a>.</p>\n<ul>\n{items}</ul>')
+        home = self.markdown("index")
+        intro = render_markdown(home) if home else "<h1>Eureka Engine documentation</h1>"
+        return _page("Eureka Engine documentation", intro + '<details><summary>All documentation pages</summary><ul>'
+                     + items + '</ul></details><p><a href="/v1/docs/pages.json">Page manifest</a> · '
+                     '<a href="/v1/docs/all.json">All pages as Markdown in JSON</a></p>')
 
     def page_html(self, slug: str) -> str | None:
         markdown = self.markdown(slug)
         if markdown is None:
             return None
-        depth = slug.count("/")
-        return _page(_title(markdown, slug), f'<p><a href="/v1/docs/">All pages</a> · '
-                                             f'<a href="/v1/docs/raw/{html.escape(slug)}.md">markdown</a></p>\n'
-                                             + render_markdown(markdown, depth))
+        title = _title(markdown, slug)
+        links = []
+        sections = [
+            ("Get started", ["index", "setup/quickstart", "setup/docker", "environments/index"]),
+            ("Guides", ["guides/verify-a-proof", "setup/python-api", "setup/cli-reference", "setup/configuration", "setup/installation"]),
+        ]
+        remaining = {p["slug"]:p for p in self.pages()}
+        sections.extend((label, sorted(k for k in remaining if k.startswith(prefix) and k != "environments/index"))
+                        for label, prefix in [("Version guides", "environments/"), ("Tool reference", "tools/")])
+        for label, slugs in sections:
+            group = [remaining.pop(k) for k in slugs if k in remaining]
+            if group:
+                current = any(p["slug"] == slug for p in group)
+                items = "".join(_nav_link(p, slug) for p in group)
+                opened = current or label in ("Get started", "Guides")
+                links.append(f'<details{" open" if opened else ""}><summary>{label}</summary>{items}</details>')
+        links.extend(_nav_link(p, slug) for p in remaining.values())
+        raw = f'/v1/docs/raw/{html.escape(slug, quote=True)}.md'
+        body = (f'<div class="layout"><nav aria-label="Documentation pages">{"".join(links)}</nav>'
+                f'<main>{render_markdown(markdown)}<footer><a href="{raw}">View Markdown</a></footer></main></div>')
+        return _page(title, body)
+
+
+def _nav_link(page: dict, slug: str) -> str:
+    current = ' aria-current="page"' if page["slug"] == slug else ""
+    return f'<a href="{html.escape(page["html_url"], quote=True)}"{current}>{html.escape(page["title"])}</a>'
 
 
 def render_markdown(text: str, depth: int = 0) -> str:
@@ -104,7 +128,9 @@ def render_markdown(text: str, depth: int = 0) -> str:
         if stripped.startswith("#"):
             flush()
             level = len(stripped) - len(stripped.lstrip("#"))
-            out.append(f"<h{level}>{_inline(stripped[level:].strip())}</h{level}>")
+            heading = stripped[level:].strip()
+            anchor = re.sub(r"[\s_]+", "-", re.sub(r"[^\w\s-]", "", heading.lower()).strip())
+            out.append(f'<h{level} id="{html.escape(anchor)}">{_inline(heading)}</h{level}>')
             i += 1
             continue
         if stripped.startswith("|") and i + 1 < len(lines) and re.match(r"^\|?\s*:?-+", lines[i + 1].strip()):
@@ -151,26 +177,29 @@ def render_markdown(text: str, depth: int = 0) -> str:
 
 
 def _inline(text: str) -> str:
-    """Escape, then inline code, bold, italic and links."""
-    parts = re.split(r"(`[^`]*`)", text)
-    rendered = []
-    for part in parts:
-        if part.startswith("`") and part.endswith("`") and len(part) >= 2:
-            rendered.append(f"<code>{html.escape(part[1:-1])}</code>")
-            continue
-        piece = html.escape(part)
-        piece = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", piece)
-        piece = re.sub(r"(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?![\w*])", r"<em>\1</em>", piece)
-        piece = re.sub(r"\[([^\]]+)\]\(([^)\s]+)\)", _link, piece)
-        rendered.append(piece)
-    return "".join(rendered)
+    output = []
+    end = 0
+    for match in re.finditer(r"`([^`]*)`|\[([^\]]+)\]\(([^)\s]+)\)", text):
+        output.append(_emphasis(text[end:match.start()]))
+        code, label, target = match.groups()
+        if code is not None:
+            output.append(f"<code>{html.escape(code)}</code>")
+        else:
+            scheme = urlsplit(target).scheme.lower()
+            if scheme in ("https", "http", "mailto") or (not scheme and not target.startswith("//")):
+                if not scheme:
+                    target = re.sub(r"\.md(?=#|$)", "", target)
+                output.append(f'<a href="{html.escape(target, quote=True)}">{_inline(label)}</a>')
+            else:
+                output.append(_inline(label))
+        end = match.end()
+    output.append(_emphasis(text[end:]))
+    return "".join(output)
 
 
-def _link(m: "re.Match[str]") -> str:
-    label, target = m.group(1), m.group(2)
-    if target.endswith(".md") or ".md#" in target:
-        target = target.replace(".md", "")
-    return f'<a href="{target}">{label}</a>'
+def _emphasis(text: str) -> str:
+    text = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", html.escape(text))
+    return re.sub(r"(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?![\w*])", r"<em>\1</em>", text)
 
 
 def _title(markdown: str, fallback: str) -> str:
@@ -181,15 +210,30 @@ def _title(markdown: str, fallback: str) -> str:
 
 
 def _page(title: str, body: str) -> str:
-    return ("<!doctype html>\n<html><head><meta charset=\"utf-8\">"
-            f"<title>{html.escape(title)}</title>"
-            "<style>body{font:16px/1.5 system-ui,sans-serif;max-width:50em;margin:2em auto;padding:0 1em;color:#222}"
-            "pre{white-space:pre-wrap;word-wrap:break-word;background:#f4f4f6;padding:.75em;border-radius:6px}"
-            "code{background:#f4f4f6;padding:0 .2em;border-radius:3px}pre code{background:none;padding:0}"
-            "table{border-collapse:collapse}td,th{border:1px solid #ccc;padding:.3em .6em;text-align:left}"
-            "details{border:1px solid #ddd;border-radius:6px;padding:.4em .8em;margin:.5em 0}summary{cursor:pointer}"
-            "aside.note{border-left:4px solid #c9a227;padding:.2em .8em;margin:.5em 0;background:#fbf7e8}"
-            "a{color:#1a5fb4}@media(prefers-color-scheme:dark){body{background:#17171a;color:#ddd}"
-            "pre,code{background:#26262b}td,th{border-color:#444}details{border-color:#444}aside.note{background:#2b2715}a{color:#8ab4f8}}"
-            "</style></head>\n"
-            f"<body>\n{body}\n</body></html>\n")
+    return (f'<!doctype html><html lang="en"><head><meta charset="utf-8">'
+            f'<meta name="viewport" content="width=device-width,initial-scale=1">'
+            f'<title>{html.escape(title)} · Eureka Engine</title><style>{STYLE}</style></head>'
+            f'<body><header><a href="/v1/docs/index">Eureka Engine</a><span>Documentation</span></header>'
+            f'{body}</body></html>')
+
+
+STYLE = """
+:root {color-scheme:light dark;--paper:#fff;--ink:#19252a;--muted:#455b62;--line:#dce4e6;--panel:#f3f7f7;--link:#076371}
+@media(prefers-color-scheme:dark){:root{--paper:#11191c;--ink:#eaf2f3;--muted:#b2c3c6;--line:#324246;--panel:#1c292d;--link:#8bd4db}}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.65 Inter,system-ui,sans-serif}
+body>header{display:flex;align-items:center;gap:1.25rem;padding:.85rem clamp(1rem,4vw,4rem);border-bottom:1px solid var(--line);font-size:.88rem}
+header a{font-weight:700;text-decoration:none;color:var(--ink)}header span,summary,footer{color:var(--muted)}
+.layout{display:grid;grid-template-columns:minmax(12rem,16rem) minmax(0,50rem);gap:clamp(1.5rem,5vw,5rem);max-width:82rem;margin:auto;padding:2rem clamp(1rem,4vw,4rem)}
+body>h1,body>p,body>ul,body>h2,body>table,body>details{max-width:54rem;margin-inline:auto;padding-inline:1rem}
+nav{align-self:start;position:sticky;top:1rem;max-height:calc(100vh - 2rem);overflow:auto;font-size:.88rem}
+nav details{padding:0;border:0;background:none}nav summary{font-weight:650;padding:.3rem 0}nav a{display:block;text-decoration:none;color:var(--muted);padding:.15rem .75rem}
+nav a[aria-current],nav a:hover{color:var(--link);background:var(--panel)}a{color:var(--link);text-underline-offset:3px;overflow-wrap:anywhere}
+main{min-width:0}h1{font-size:clamp(1.9rem,4vw,2.7rem);line-height:1.13;letter-spacing:-.035em;margin:.3rem 0 1.25rem}
+h2{font-size:1.35rem;margin:2rem 0 .65rem;border-top:1px solid var(--line);padding-top:1rem}h3{font-size:1.1rem}
+code,pre{font-family:ui-monospace,monospace}code{font-size:.88em;background:var(--panel);padding:.1em .25em;border-radius:.2em}
+pre{background:var(--panel);padding:1rem;border:1px solid var(--line);border-radius:.5rem;overflow:auto}pre code{padding:0}
+table{width:100%;border-collapse:collapse;font-size:.9rem}th,td{padding:.45rem .65rem;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+td code{overflow-wrap:anywhere}main details,aside.note{border:1px solid var(--line);border-radius:.4rem;padding:.4rem .8rem;margin:.6rem 0}
+summary{cursor:pointer}footer{margin:2rem 0;border-top:1px solid var(--line);padding:1rem 0;font-size:.85rem}
+@media(max-width:760px){.layout{display:flex;flex-direction:column-reverse;padding-top:1rem}nav{width:100%;position:static;max-height:none}body>header{position:static}table{display:block;overflow:auto}}
+"""

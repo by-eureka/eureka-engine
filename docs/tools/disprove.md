@@ -118,20 +118,40 @@ This tool is partially powered by [Plausible](https://github.com/leanprover-comm
 
 ## Python API
 
-The official `axiom-axle` Python client works unchanged against this deployment: set `AXLE_API_URL=https://by-eureka.org` (or `AxleClient(url="https://by-eureka.org")`).
+Install `axiom-axle` and set your [hosted API key](../setup/configuration.md#authentication).
 
 ```python
-result = await axle.disprove(
-    content=lean_code,
-    environment="lean-4.28.0",
-    names=["conjecture1", "conjecture2"],  # Optional
-    ignore_imports=True,                   # Optional
-)
-print(result.disproved_theorems)  # ["conjecture2"]
-print(result.results)  # Per-theorem results
-print(result.negated)  # Per-theorem negated goals
-print(result.content)  # The processed Lean code
+import asyncio
+import os
+from axle import AxleClient
+
+async def main():
+    url = os.environ.get("AXLE_API_URL", "https://by-eureka.org")
+    async with AxleClient(url=url) as client:
+        result = await client.disprove(
+            content='import Mathlib\ntheorem solid_fact : 1 = 1 := rfl\ntheorem bold_claim : 2 = 3 := rfl',
+            environment='lean-4.28.0',
+        )
+        print(result)
+
+asyncio.run(main())
 ```
+
+??? "Additional client options"
+    Inside an async client context, `axle` is your AxleClient instance. Supply your own Lean source strings for file variables.
+
+    ```python
+    result = await axle.disprove(
+        content=lean_code,
+        environment="lean-4.28.0",
+        names=["conjecture1", "conjecture2"],  # Optional
+        ignore_imports=True,                   # Optional
+    )
+    print(result.disproved_theorems)  # ["conjecture2"]
+    print(result.results)  # Per-theorem results
+    print(result.negated)  # Per-theorem negated goals
+    print(result.content)  # The processed Lean code
+    ```
 
 ## CLI
 
@@ -139,19 +159,19 @@ With the `axle` CLI (`pip install axiom-axle`) pointed at this server (`export A
 
 ```bash
 # Disprove all theorems
-axle disprove theorems.lean --environment lean-4.33.0
+axle disprove theorems.lean --environment lean-4.28.0
 # Disprove specific theorems by name
-axle disprove theorems.lean --names main_theorem,helper --environment lean-4.33.0
+axle disprove theorems.lean --names main_theorem,helper --environment lean-4.28.0
 # Disprove specific theorems by index
-axle disprove theorems.lean --indices 0,-1 --environment lean-4.33.0
+axle disprove theorems.lean --indices 0,-1 --environment lean-4.28.0
 # Pipeline usage
-cat theorems.lean | axle disprove - --environment lean-4.33.0
+cat theorems.lean | axle disprove - --environment lean-4.28.0
 ```
 
 ## HTTP API
 
 ```bash
-curl -s -X POST https://by-eureka.org/api/v1/disprove \
+curl --fail-with-body -sS -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" -X POST https://by-eureka.org/api/v1/disprove \
     -d '{"content": "import Mathlib\ntheorem solid_fact : 1 = 1 := rfl\ntheorem bold_claim : 2 = 3 := rfl", "environment": "lean-4.28.0"}' | jq
 ```
 
@@ -185,3 +205,7 @@ curl -s -X POST https://by-eureka.org/api/v1/disprove \
   }
 }
 ```
+
+## Related guides
+
+[Choose an environment](../environments/index.md) · [All tools](index.md) · [Run a worker locally](../setup/docker.md)

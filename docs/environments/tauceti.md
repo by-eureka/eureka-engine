@@ -1,0 +1,59 @@
+# TauCeti
+
+Use this environment for proofs that import the TauCeti library alongside Mathlib.
+
+## Environment
+
+| Setting | Value |
+| --- | --- |
+| Environment ID | `tauceti` |
+| Lean toolchain | `leanprover/lean4:v4.36.0-rc1` |
+| Library source | [469cd8e08a918e133b260bcad0b60b8a1daf591a](https://github.com/TauCetiProject/TauCeti/tree/469cd8e08a918e133b260bcad0b60b8a1daf591a) |
+| Mathlib in the pinned image | [e3e75e86143b43849829fdcd44a39a6b0fe35234](https://github.com/leanprover-community/mathlib4/tree/e3e75e86143b43849829fdcd44a39a6b0fe35234) |
+
+Explore [integrality and torsion in the circle group](https://github.com/TauCetiProject/TauCeti/blob/469cd8e08a918e133b260bcad0b60b8a1daf591a/TauCeti/Algebra/AddCircle.lean) in the library revision used by this environment.
+
+The generated umbrella omits modules whose declarations collide with Mathlib, along with modules that import them. To see the exact names for this deployment:
+
+```bash
+curl -fsS https://by-eureka.org/v1/environments | jq '.[] | select(.name == "tauceti") | .excluded_modules'
+```
+
+## Check a proof
+
+Save this as `Proof.lean` for the Docker or CLI example. The imports match the worker's preloaded header.
+
+```lean
+import Mathlib
+import TauCeti
+
+theorem eureka_add_zero (n : Nat) : n + 0 = n := by simp
+```
+
+With a [hosted API key](../setup/configuration.md#authentication), send the same proof as JSON:
+
+```bash
+curl --fail-with-body -sS https://by-eureka.org/api/v1/check \
+  -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" \
+  -d '{"environment":"tauceti","content":"import Mathlib\nimport TauCeti\n\ntheorem eureka_add_zero (n : Nat) : n + 0 = n := by simp"}'
+```
+
+The response should have `okay: true`, an empty `failed_declarations` list, and `info.environment` set to `tauceti`.
+
+## Pull the worker
+
+Sign in with a Docker Hub account that can pull `debganguly/eureka-engine`. This pinned release contains linux/amd64.
+
+```bash
+IMAGE=debganguly/eureka-engine@sha256:fd294fddaeaab49c6fa4266918f697c7d684d87b8e69412c024ed0b32e27672c
+docker pull --platform linux/amd64 "$IMAGE"
+jq -nc --rawfile proof Proof.lean '{id:"local-1",tool:"check",args:{content:$proof}}' |
+  docker run --rm -i --network none --pull never --platform linux/amd64 "$IMAGE"
+```
+
+After the ready event, look for `result.okay` in the reply to `local-1`. [Worker protocol and Mac instructions](../setup/docker.md)
+
+## Related guides
+
+- [Choose another environment](index.md)
+- [Verify a candidate against a statement](../guides/verify-a-proof.md)

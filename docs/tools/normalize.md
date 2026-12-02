@@ -211,18 +211,38 @@ Standardize Lean file formatting to prepare for other operations, especially `me
 
 ## Python API
 
-The official `axiom-axle` Python client works unchanged against this deployment: set `AXLE_API_URL=https://by-eureka.org` (or `AxleClient(url="https://by-eureka.org")`).
+Install `axiom-axle` and set your [hosted API key](../setup/configuration.md#authentication).
 
 ```python
-result = await axle.normalize(
-    content=lean_code,
-    environment="lean-4.28.0",
-    normalizations=["remove_sections", "expand_decl_names"],  # Optional: specify which normalizations
-    failsafe=True,  # Optional: return original if normalization fails
-)
-print(result.content)
-print(result.normalize_stats)
+import asyncio
+import os
+from axle import AxleClient
+
+async def main():
+    url = os.environ.get("AXLE_API_URL", "https://by-eureka.org")
+    async with AxleClient(url=url) as client:
+        result = await client.normalize(
+            content='import Mathlib\nsection\ntheorem foo : 1 = 1 := rfl\nend',
+            environment='lean-4.28.0',
+        )
+        print(result)
+
+asyncio.run(main())
 ```
+
+??? "Additional client options"
+    Inside an async client context, `axle` is your AxleClient instance. Supply your own Lean source strings for file variables.
+
+    ```python
+    result = await axle.normalize(
+        content=lean_code,
+        environment="lean-4.28.0",
+        normalizations=["remove_sections", "expand_decl_names"],  # Optional: specify which normalizations
+        failsafe=True,  # Optional: return original if normalization fails
+    )
+    print(result.content)
+    print(result.normalize_stats)
+    ```
 
 ## CLI
 
@@ -230,21 +250,21 @@ With the `axle` CLI (`pip install axiom-axle`) pointed at this server (`export A
 
 ```bash
 # Normalize a file
-axle normalize theorem.lean --environment lean-4.33.0
+axle normalize theorem.lean --environment lean-4.28.0
 # Normalize and save to file
-axle normalize theorem.lean -o normalized.lean --environment lean-4.33.0
+axle normalize theorem.lean -o normalized.lean --environment lean-4.28.0
 # Apply only specific normalizations
-axle normalize theorem.lean --normalizations remove_sections,expand_decl_names --environment lean-4.33.0
+axle normalize theorem.lean --normalizations remove_sections,expand_decl_names --environment lean-4.28.0
 # Pipeline usage
-cat theorem.lean | axle normalize - --environment lean-4.33.0 | axle merge - other.lean --environment lean-4.33.0
+cat theorem.lean | axle normalize - --environment lean-4.28.0 | axle merge - other.lean --environment lean-4.28.0
 # Disable failsafe to always return normalized output
-axle normalize theorem.lean --no-failsafe --environment lean-4.33.0
+axle normalize theorem.lean --no-failsafe --environment lean-4.28.0
 ```
 
 ## HTTP API
 
 ```bash
-curl -s -X POST https://by-eureka.org/api/v1/normalize \
+curl --fail-with-body -sS -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" -X POST https://by-eureka.org/api/v1/normalize \
     -d '{"content": "import Mathlib\nsection\ntheorem foo : 1 = 1 := rfl\nend", "environment": "lean-4.28.0"}' | jq
 ```
 
@@ -272,3 +292,7 @@ curl -s -X POST https://by-eureka.org/api/v1/normalize \
   }
 }
 ```
+
+## Related guides
+
+[Choose an environment](../environments/index.md) · [All tools](index.md) · [Run a worker locally](../setup/docker.md)

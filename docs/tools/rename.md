@@ -68,17 +68,38 @@ Rename declarations in Lean code.
 
 ## Python API
 
-The official `axiom-axle` Python client works unchanged against this deployment: set `AXLE_API_URL=https://by-eureka.org` (or `AxleClient(url="https://by-eureka.org")`).
+Install `axiom-axle` and set your [hosted API key](../setup/configuration.md#authentication).
 
 ```python
-result = await axle.rename(
-    content="import Mathlib\ntheorem foo : 1 = 1 := rfl\ntheorem baz : 1 = 1 := foo",
-    declarations={"foo": "bar"},
-    environment="lean-4.28.0",
-    timeout_seconds=120,  # Optional
-)
-print(result.content)  # theorem bar : 1 = 1 := rfl
+import asyncio
+import os
+from axle import AxleClient
+
+async def main():
+    url = os.environ.get("AXLE_API_URL", "https://by-eureka.org")
+    async with AxleClient(url=url) as client:
+        result = await client.rename(
+            content='import Mathlib\ntheorem foo : 1 = 1 := rfl\ntheorem baz : 1 = 1 := foo',
+            declarations={'foo': 'bar'},
+            environment='lean-4.28.0',
+        )
+        print(result)
+
+asyncio.run(main())
 ```
+
+??? "Additional client options"
+    Inside an async client context, `axle` is your AxleClient instance. Supply your own Lean source strings for file variables.
+
+    ```python
+    result = await axle.rename(
+        content="import Mathlib\ntheorem foo : 1 = 1 := rfl\ntheorem baz : 1 = 1 := foo",
+        declarations={"foo": "bar"},
+        environment="lean-4.28.0",
+        timeout_seconds=120,  # Optional
+    )
+    print(result.content)  # theorem bar : 1 = 1 := rfl
+    ```
 
 ## CLI
 
@@ -86,19 +107,19 @@ With the `axle` CLI (`pip install axiom-axle`) pointed at this server (`export A
 
 ```bash
 # Rename using command-line mapping
-axle rename theorem.lean --declarations foo=bar,helper=main_helper --environment lean-4.33.0
+axle rename theorem.lean --declarations foo=bar,helper=main_helper --environment lean-4.28.0
 # Rename using JSON file
-axle rename theorem.lean --declarations-file mapping.json --environment lean-4.33.0
+axle rename theorem.lean --declarations-file mapping.json --environment lean-4.28.0
 # Save to file
-axle rename theorem.lean --declarations foo=bar -o renamed.lean --environment lean-4.33.0
+axle rename theorem.lean --declarations foo=bar -o renamed.lean --environment lean-4.28.0
 # Pipeline usage
-cat theorem.lean | axle rename - --declarations foo=bar --environment lean-4.33.0 | axle check - --environment lean-4.33.0
+cat theorem.lean | axle rename - --declarations foo=bar --environment lean-4.28.0 | axle check - --environment lean-4.28.0
 ```
 
 ## HTTP API
 
 ```bash
-curl -s -X POST https://by-eureka.org/api/v1/rename \
+curl --fail-with-body -sS -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" -X POST https://by-eureka.org/api/v1/rename \
     -d '{"content": "import Mathlib\ntheorem foo : 1 = 1 := rfl\ntheorem baz : 1 = 1 := foo", "declarations": {"foo": "bar"}, "environment": "lean-4.28.0"}' | jq
 ```
 
@@ -184,3 +205,7 @@ curl -s -X POST https://by-eureka.org/api/v1/rename \
 
     example : caseEnum := caseEnum.caseA
     ```
+
+## Related guides
+
+[Choose an environment](../environments/index.md) · [All tools](index.md) · [Run a worker locally](../setup/docker.md)

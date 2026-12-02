@@ -1,0 +1,41 @@
+# Run locally with Docker
+
+An Engine image contains the proof worker, compiler, and compiled libraries. Choose this route to keep source files on your own computer, run checks offline, or pin the exact worker used by a CI job. You need Docker and pull access to the private `debganguly/eureka-engine` repository. The hosted service and Docker Hub have separate credentials.
+
+## Pull the matching worker
+
+Sign in to Docker Hub with an account that has pull access:
+
+```bash
+docker login
+```
+
+Run this first check from a terminal. It downloads the pinned Lean 4.35.0 + Mathlib image, then sends a proof to the worker over stdin. You can run it again without a network connection after the pull completes.
+
+```bash
+IMAGE=debganguly/eureka-engine@sha256:4c841d0e0d5a478708aef0ab889f2bedf00b3468bfb626a1cc352349e349902f
+docker pull --platform linux/amd64 "$IMAGE"
+printf '%s\n' '{"id":"local-1","tool":"check","args":{"content":"import Mathlib\nexample : 2 + 2 = 4 := by decide"}}' |
+  docker run --rm -i --network none --pull never --platform linux/amd64 "$IMAGE"
+```
+
+Look for the ready event followed by a reply with `id` equal to `local-1`, `result.okay` true and an empty `result.failed_declarations` list. To use another toolchain, copy the `IMAGE` assignment and pull command from [its environment page](../environments/index.md). A pull denied by Docker Hub usually means your signed-in account needs repository access. You can also run the same proof through the [hosted API](quickstart.md).
+
+The snapshots documented here contain Linux AMD64 workers. Intel Macs can run them with Docker Desktop. Apple Silicon Macs can run these snapshots with AMD64 emulation. The pull and run commands specify the platform. Check a newer image with `docker buildx imagetools inspect "$IMAGE"` before choosing a native ARM64 build.
+
+## Check a file offline
+
+Save the example on the environment page as `Proof.lean`. In the shell where you set `IMAGE`, use jq to quote the file as JSON and send it on standard input:
+
+```bash
+jq -nc --rawfile proof Proof.lean '{id:"local-1",tool:"check",args:{content:$proof}}' |
+  docker run --rm -i --pull never --network none --platform linux/amd64 "$IMAGE"
+```
+
+The worker first emits a JSON line with `"event":"ready"` and its environment name. The next line has `"id":"local-1"` and a `result` object. A complete proof in this example has `result.okay` true and `result.failed_declarations` empty. Large libraries can take time to load before the ready event.
+
+## Check several files
+
+Keep one worker running and write one compact JSON object per line to its stdin. Give each request its own `id` and read the reply with that ID. The worker imports the libraries once and exits when stdin closes. The image selects the environment. With the [HTTP API](quickstart.md), send `environment` and the tool arguments in the request body instead.
+
+To expose an authenticated HTTP endpoint for a team, see [Host the gateway](installation.md#host-the-gateway). For API options that run inside the gateway, including the optional Comparator, use the gateway interface.

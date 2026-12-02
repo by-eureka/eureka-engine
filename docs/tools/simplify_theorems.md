@@ -165,29 +165,50 @@ In this theorem, `h'` is obvious -- it's the exact same as `h`, so we should rem
 
 ## Python API
 
-The official `axiom-axle` Python client works unchanged against this deployment: set `AXLE_API_URL=https://by-eureka.org` (or `AxleClient(url="https://by-eureka.org")`).
+Install `axiom-axle` and set your [hosted API key](../setup/configuration.md#authentication).
 
 ```python
-# Simplify all theorems with all simplifications
-result = await axle.simplify_theorems(content=lean_code, environment="lean-4.28.0")
+import asyncio
+import os
+from axle import AxleClient
 
-# Simplify specific theorems
-result = await axle.simplify_theorems(
-    content=lean_code,
-    environment="lean-4.28.0",
-    names=["complex_theorem"],
-)
+async def main():
+    url = os.environ.get("AXLE_API_URL", "https://by-eureka.org")
+    async with AxleClient(url=url) as client:
+        result = await client.simplify_theorems(
+            content='import Mathlib\ntheorem foo : 1 = 1 := by rfl <;> rfl',
+            environment='lean-4.28.0',
+            names=['foo'],
+        )
+        print(result)
 
-# Apply only specific simplifications
-result = await axle.simplify_theorems(
-    content=lean_code,
-    environment="lean-4.28.0",
-    simplifications=["remove_unused_tactics"],
-)
-
-print(result.content)
-print(result.simplification_stats)
+asyncio.run(main())
 ```
+
+??? "Additional client options"
+    Inside an async client context, `axle` is your AxleClient instance. Supply your own Lean source strings for file variables.
+
+    ```python
+    # Simplify all theorems with all simplifications
+    result = await axle.simplify_theorems(content=lean_code, environment="lean-4.28.0")
+
+    # Simplify specific theorems
+    result = await axle.simplify_theorems(
+        content=lean_code,
+        environment="lean-4.28.0",
+        names=["complex_theorem"],
+    )
+
+    # Apply only specific simplifications
+    result = await axle.simplify_theorems(
+        content=lean_code,
+        environment="lean-4.28.0",
+        simplifications=["remove_unused_tactics"],
+    )
+
+    print(result.content)
+    print(result.simplification_stats)
+    ```
 
 ## CLI
 
@@ -195,19 +216,19 @@ With the `axle` CLI (`pip install axiom-axle`) pointed at this server (`export A
 
 ```bash
 # Simplify all theorems
-axle simplify-theorems complex.lean --environment lean-4.33.0
+axle simplify-theorems complex.lean --environment lean-4.28.0
 # Simplify specific theorems
-axle simplify-theorems complex.lean --names main_theorem,helper --environment lean-4.33.0
+axle simplify-theorems complex.lean --names main_theorem,helper --environment lean-4.28.0
 # Apply only specific simplifications
-axle simplify-theorems complex.lean --simplifications remove_unused_tactics --environment lean-4.33.0
+axle simplify-theorems complex.lean --simplifications remove_unused_tactics --environment lean-4.28.0
 # Pipeline usage
-cat complex.lean | axle simplify-theorems - --environment lean-4.33.0 | axle check - --environment lean-4.33.0
+cat complex.lean | axle simplify-theorems - --environment lean-4.28.0 | axle check - --environment lean-4.28.0
 ```
 
 ## HTTP API
 
 ```bash
-curl -s -X POST https://by-eureka.org/api/v1/simplify_theorems \
+curl --fail-with-body -sS -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" -X POST https://by-eureka.org/api/v1/simplify_theorems \
     -d '{"content": "import Mathlib\ntheorem foo : 1 = 1 := by rfl <;> rfl", "environment": "lean-4.28.0", "names": ["foo"]}' | jq
 ```
 
@@ -237,3 +258,7 @@ curl -s -X POST https://by-eureka.org/api/v1/simplify_theorems \
   }
 }
 ```
+
+## Related guides
+
+[Choose an environment](../environments/index.md) · [All tools](index.md) · [Run a worker locally](../setup/docker.md)

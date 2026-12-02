@@ -5,7 +5,7 @@ Eureka Engine speaks AXLE's protocol, so the official client is the Python API:
 ```bash
 pip install axiom-axle
 export AXLE_API_URL=https://by-eureka.org
-export AXLE_API_KEY=ek_...   # optional
+# Set AXLE_API_KEY to the key from your Eureka account.
 ```
 
 ```python
@@ -20,6 +20,8 @@ async def main():
 
 asyncio.run(main())
 ```
+
+For hosted access, first [create an API key](configuration.md#authentication). To reproduce a project, choose its [environment](../environments/index.md) explicitly.
 
 Every tool has a method with the parameters listed on its page (`verify_proof`, `check`,
 `extract_decls`, `extract_theorems`, `extract_proof_states`, `rename`, `theorem2lemma`,
