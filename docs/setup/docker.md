@@ -62,4 +62,4 @@ docker run --rm -i --pull never --network none --platform linux/amd64 \
 
 The quickstart theorem exits successfully with no output. A type error prints the Lean diagnostic and exits nonzero. Lean accepts `sorry` with a warning. If the job must verify a candidate against a fixed statement, use [Engine's verification guide](../guides/verify-in-ci.md).
 
-This pinned Beam image has a Linux AMD64 build. For another release, check its Lean version and available platforms in the [public Beam tags](https://hub.docker.com/r/debganguly/lean-beam/tags).
+This pinned Beam image has a Linux AMD64 build. To choose a stable, release-candidate or nightly image, see [Run Lean Beam from Docker Hub](../guides/lean-beam.md#choose-your-toolchain). You can also [inspect goals with an MCP client](../guides/lean-beam.md#inspect-goals-with-an-mcp-client) using the same image.

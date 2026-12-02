@@ -53,7 +53,8 @@ def directory(envs, releases):
                 parts.append(f"| [{title(e)}]({e['name']}.md) | `{e['lean_toolchain'].split(':v')[1]}` | {mathlib} | {imports} |")
         parts.append("")
     parts.extend(["## Start a proof", "",
-                  "Use the [quickstart](../setup/quickstart.md) for the hosted service or [run a worker offline](../setup/docker.md). The [live catalog](https://by-eureka.org/v1/environments) lists workers the hosted gateway currently serves. If your project pins another Mathlib commit, checking it in a listed worker tests compatibility with that worker's revision."])
+                  "Use the [quickstart](../setup/quickstart.md) for the hosted service or [run a worker offline](../setup/docker.md). The [live catalog](https://by-eureka.org/v1/environments) lists workers the hosted gateway currently serves. If your project pins another Mathlib commit, checking it in a listed worker tests compatibility with that worker's revision.", "",
+                  "For the Lean compiler and Beam's interactive tools, [choose a public Beam image](../guides/lean-beam.md#choose-your-toolchain). Its release tags follow the toolchains Beam builds upstream."])
     return "\n".join(parts) + "\n"
 
 
