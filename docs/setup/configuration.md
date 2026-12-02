@@ -12,7 +12,7 @@ Send the key as `Authorization: Bearer $AXLE_API_KEY`. HTTP 401 means the gatewa
 | --- | --- |
 | `AXLE_API_URL` | Set to `https://by-eureka.org` for the hosted API or to your own gateway URL. |
 | `AXLE_API_KEY` | The bearer credential for the selected gateway. |
-| `AXLE_TIMEOUT_SECONDS` | Adjust the AXLE client's wait time. Its default is 1800 seconds. |
+| `AXLE_TIMEOUT_SECONDS` | Base wait time for the AXLE client, 1800 seconds by default. The client adds any explicit `timeout_seconds` for the call. |
 | `AXLE_MAX_CONCURRENCY` | Limit simultaneous calls from one client. The client default is 20. |
 
 ## Lean environments

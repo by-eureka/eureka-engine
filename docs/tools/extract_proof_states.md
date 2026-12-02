@@ -27,13 +27,10 @@ Extract the tactic proof state at the end of each line of the given Lean code, a
     - `false`: Process the imports in `content` exactly as written. This is significantly slower (the cached environment cannot be reused) and may produce inconsistent or incorrect results if a required dependency such as `Mathlib.Tactic` is missing. A warning is returned in these cases. See the troubleshooting page for more details.
 
 ??? "`environment` · str · required · Lean environment or version"
-    The Lean environment to use for evaluation. Each environment includes a specific
-    Lean version and pre-built dependencies (typically Mathlib).
-
-    Available environments: `lean-4.28.0`, `lean-4.27.0`, `lean-4.26.0`, etc.
+    Choose the environment whose compiler and libraries match the project. Use the exact ID returned by `GET /v1/environments` on the gateway that will run the proof.
 
 ??? "`timeout_seconds` · number · default: `120` · Max execution time in seconds"
-    Maximum execution time in seconds. Requests exceeding this limit return a timeout error. Note that end-to-end request latency may exceed this timeout due to queue time and other overhead. Additionally, all non-admin requests are subject to an absolute maximum timeout of 900 seconds (15 minutes).
+    Worker execution budget in seconds. Queueing can extend the total wait. The gateway defaults to 120 seconds and caps ordinary requests at 900 seconds unless the operator configures different limits.
 
 ## Output Fields
 
@@ -76,11 +73,13 @@ async def main():
     url = os.environ.get("AXLE_API_URL", "https://by-eureka.org")
     async with AxleClient(url=url) as client:
         result = await client.extract_proof_states(
-            content=('import Mathlib\n'
- 'theorem foo (n : Nat) : n + 0 = n := by\n'
- '  induction n with\n'
- '  | zero => rfl\n'
- '  | succ k ih => simp'),
+            content=(
+                'import Mathlib\n'
+                'theorem foo (n : Nat) : n + 0 = n := by\n'
+                '  induction n with\n'
+                '  | zero => rfl\n'
+                '  | succ k ih => simp'
+            ),
             environment='lean-4.28.0',
         )
         print(result)
@@ -152,4 +151,7 @@ curl --fail-with-body -sS -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-T
 
 ## Related guides
 
-[Choose an environment](../environments/index.md) · [All tools](index.md) · [Run a worker locally](../setup/docker.md)
+- [Find the failing line in a proof](../guides/debug-a-proof.md)
+- [Choose an environment](../environments/index.md)
+- [All tools](index.md)
+- [Run a worker locally](../setup/docker.md)

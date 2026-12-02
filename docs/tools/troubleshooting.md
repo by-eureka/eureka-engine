@@ -1,61 +1,29 @@
-# Tool Troubleshooting
+# Read a tool result
 
-## Reading Error Messages
+When a tool processes a file, it returns diagnostics alongside its output. For HTTP failures or a top-level `user_error`, `internal_error` or `error`, use [Troubleshoot a request](../setup/troubleshooting.md).
 
-### Fatal errors
+## Reading error messages
 
-When a request fails entirely, the response has an error at the top level:
+`lean_messages.errors` contains compiler diagnostics. Each message can include a line and column followed by Lean's explanation. `tool_messages.errors` contains findings from the requested operation, such as a candidate whose statement differs from the reference. Both message objects also have `warnings` and `infos` lists.
 
-| Error | Meaning | Action |
-|-------|---------|--------|
-| `user_error` | Invalid request (missing parameters, bad arguments, unknown environment or name) | Fix the request |
-| `internal_error` | A bug in the engine | Report it |
-| `error` | Runtime failure after the internal retries (worker crash) | Rarely worth retrying |
-| `error` + `error_type: LeanResourceExceeded` | The worker hit its memory cap (16 GB) | Reduce the problem |
-| `error` + `error_type: LeanTimeout` | The worker exceeded its time budget | Simplify the input or raise `timeout_seconds` |
-
-### Non-fatal messages
-
-Responses carry two message fields, each with `errors`, `warnings` and `infos`:
-
-| Field | Contents |
-|-------|----------|
-| `lean_messages` | Output from Lean itself, as `-:line:col-line:col: severity: text`; an empty `errors` list means the code compiles |
-| `tool_messages` | The tool's own findings: verification failures, failed repairs, goals at sorries and errors, notes |
+Look at `content` in the response when matching a diagnostic to a line. Engine may have substituted the environment's import header before processing the file. [See a real type error and its goal](../guides/debug-a-proof.md)
 
 ## Interpreting the `okay` field
 
-For every tool, `okay` is `true` exactly when `lean_messages.errors` is empty and
-`tool_messages.errors` is empty. What counts as a tool error differs:
+| Tool | How to read the result |
+| --- | --- |
+| [check](check.md) | `okay` reports compilation. For a whole-file check with the default selection, also inspect `failed_declarations` for incomplete or disallowed declarations. |
+| [verify_proof](verify_proof.md) | `okay` is the verdict against the supplied formal statement under the requested verification options. Read `tool_messages.errors` when the candidate compiles but is rejected. |
+| [repair_proofs](repair_proofs.md) | `okay` reports whether the repaired file compiles and the requested repairs succeeded. Verify the returned candidate against the original statement before accepting it as a solution. |
 
-- **`check`**: compilation only. A declaration that uses `sorry`, a disallowed axiom or
-  unsafe code is reported as a `tool_messages` warning and in `failed_declarations`; it
-  does not move `okay`. For a pass/fail on a real proof, require `okay and not failed_declarations`,
-  or use `verify_proof`.
-- **`verify_proof`**: compilation plus strict verification: a missing declaration, a changed
-  statement, a sorry, a disallowed axiom or unsafe code sets `okay: false`. With
-  `use_comparator`, a Comparator rejection does too.
-- **`repair_proofs`**: compilation plus no failed repairs.
+For the other tools, read their documented output fields. For example, [extract_proof_states](extract_proof_states.md) returns `proof_states` and `truncated`. A proof can still have a type error even when Engine can show the goals on other lines. [Walk through a failing tactic](../guides/debug-a-proof.md#inspect-the-goal-at-the-cursor)
 
 ## Import mismatches
 
-Each environment has a default header (its `imports`, usually `import Mathlib`) that is
-already loaded in the workers. With `ignore_imports=true` (the default) the imports in your
-code are replaced by it, a note is added to `tool_messages.infos`, and the substituted code is
-returned in `content`. With `ignore_imports=false` your imports are processed as written: much
-slower, and missing modules produce errors.
-
-## Unsupported constructs
-
-The tools are designed around files of imports, definitions and theorems that compile. Files
-with parse errors, unknown identifiers outside proofs, `open … in` chains, `section`s and
-heavy macros may be transformed imperfectly. Use `normalize` first, and prefer code that
-compiles: if the input compiles, the output should compile.
+Compare your `lean-toolchain` and Mathlib revision with the [environment guide](../environments/index.md). With the default `ignore_imports=true`, Engine uses that environment's preloaded header. Look at the returned `content` and `tool_messages.infos` to see a substitution. To check the written imports on tools that support it, set `ignore_imports=false`. Every imported module must be present in the worker.
 
 ## Slow Lean execution
 
-1. Use the default header (it is cached).
-2. Set `reparse=false` on transformation tools when you do not need fresh Lean messages.
-3. Use `names` / `indices` to skip the proofs of other declarations.
-4. On `verify_proof`, `permitted_sorries` skips the proofs of trusted helpers.
-5. On `extract_decls`, `elaborate_proofs=false`, `dependencies_only=true` or `elaborate=false` trade completeness for speed.
+To investigate one declaration, use `names` or `indices` on a tool that supports selection. Its diagnostics then cover the selected work. Use the full file again for the final check. On transformation tools, `reparse=false` skips the second elaboration when you only need the edited source. Consult the tool's input list before using either option.
+
+For CI that requires a proof of a fixed statement, keep the reference and candidate as separate inputs. [Verify a proof in CI](../guides/verify-in-ci.md)

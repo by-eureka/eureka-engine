@@ -25,4 +25,4 @@ jq -n --rawfile statement Statement.lean --rawfile proof Candidate.lean \
 
 For this example, `okay` is true. Try replacing `n + 0 = n` with `0 = 0` in the candidate only. The candidate still compiles with `by simp`, but verification rejects the changed statement. Read `tool_messages.errors` for verification findings and `lean_messages.errors` for compiler diagnostics.
 
-For permitted placeholders, declaration matching, and the optional Comparator check, see the [verify_proof reference](../tools/verify_proof.md). To inspect a failing tactic in context, use [extract_proof_states](../tools/extract_proof_states.md).
+To run these two files on every push or on an offline runner, follow [Verify a proof in CI](verify-in-ci.md). For a type error, [inspect the goal at the failing line](debug-a-proof.md#inspect-the-goal-at-the-cursor). The [verify_proof reference](../tools/verify_proof.md) covers permitted placeholders, declaration matching, and the optional Comparator.

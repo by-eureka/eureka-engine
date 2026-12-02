@@ -4,7 +4,7 @@ You’ll check the same theorem in the workbench or with one HTTP request. The e
 
 ## Try it in the workbench
 
-[Sign in with TACC](https://by-eureka.org/app/signin), then open the [workbench](https://by-eureka.org/app/). Choose the `check` tool and the [lean-4.35.0 environment](../environments/lean-4.35.0.md). Paste this into the content field and run the check.
+[Sign in with TACC](https://by-eureka.org/app/signin), then open the [workbench](https://by-eureka.org/app/). If the welcome screen appears, choose **Just show me the editor**. Select [lean-4.35.0](../environments/lean-4.35.0.md) in **Environment**, paste this theorem into the Lean editor, and choose **Check**.
 
 ```lean
 import Mathlib
@@ -12,7 +12,7 @@ import Mathlib
 theorem eureka_add_zero (n : Nat) : n + 0 = n := by simp
 ```
 
-Lean simplifies the left side to `n`. A successful check reports `okay: true` and an empty `failed_declarations` list.
+Lean simplifies the left side to `n`. A successful check reports `okay: true` and an empty `failed_declarations` list. If the editor highlights an error, the [proof debugging guide](../guides/debug-a-proof.md) shows how to inspect the goal at that line.
 
 ## Send the same proof over HTTP
 
@@ -23,7 +23,7 @@ curl --fail-with-body -sS https://by-eureka.org/api/v1/check \
   -H "Authorization: Bearer $AXLE_API_KEY" \
   -H 'Content-Type: application/json' \
   -d '{"environment":"lean-4.35.0","content":"import Mathlib\n\ntheorem eureka_add_zero (n : Nat) : n + 0 = n := by simp"}' |
-  jq '{okay, failed_declarations, errors: .lean_messages.errors, environment: .info.environment}'
+  jq 'if has("okay") then {okay, failed_declarations, errors: .lean_messages.errors, environment: .info.environment} else . end'
 ```
 
 ```json

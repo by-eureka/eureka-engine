@@ -1,41 +1,45 @@
-# Service Troubleshooting
+# Troubleshoot a request
 
-### "All executors failed after N attempt(s)"
+Start with the HTTP status and the response body. The gateway can return HTTP 200 with a rejected proof or an invalid tool argument. If Lean points to a line of source, go straight to [Find the failing line in a proof](../guides/debug-a-proof.md).
 
-The worker crashed while handling the request, most likely out of memory, and fresh workers
-failed the same way. Simplify the input or split it; very large files, deeply nested
-expressions and tactics that build huge proof terms are the usual causes.
+## The request did not reach a tool
 
-### "lean worker timeout after Ns" (`LeanTimeout`)
+| What you see | What to check |
+| --- | --- |
+| HTTP 400, `Invalid JSON body` | Send one JSON object. When reading a Lean file, `jq --rawfile` handles quotes and newlines. See the [two-file example](../guides/verify-a-proof.md#give-engine-both-files). |
+| HTTP 401 | Sign in again in the workbench, or check that the script sends your key in the `Authorization: Bearer` header. [Hosted authentication](configuration.md#authentication) |
+| HTTP 403 | The account is recognized but lacks the required TACC link. Sign in with TACC and use a key from that account. |
+| HTTP 404 or 405 | Read catalogs with `GET /v1/environments` and `GET /v1/tools`. Run a tool with `POST /api/v1/<tool>`, using its exact name, such as `verify_proof`. |
+| HTTP 413 | The JSON body exceeds the gateway's configured limit. The default is 10 MB. Send only the files required to check the statement. |
+| HTTP 429 | The account has too many simultaneous calls or has reached its request-rate limit. Reduce concurrency and space out retries. [Client settings](configuration.md#client-settings) |
 
-The request exceeded `timeout_seconds` (default 120, maximum 900). Raise it, or make the
-input cheaper: use the default header, set `reparse=false` on transformation tools, restrict
-work with `names`/`indices`, or `permitted_sorries` on `verify_proof`.
+## Engine returned a JSON error
 
-### HTTP 429 "Too many active requests"
+| Field in the body | Next step |
+| --- | --- |
+| `user_error` with `Unknown environment` | Read the available IDs below. Send the complete ID, including any `lean-` prefix. |
+| Another `user_error` | Read the named parameter and its expected type in the [tool reference](../tools/index.md). Keep the Lean source unchanged while fixing the request. |
+| `error_type: LeanTimeout` | The worker ran out of execution time. Check the timing guidance below. |
+| `error_type: LeanResourceExceeded` | The worker hit its memory limit. Reduce the input or isolate the expensive declaration together with its dependencies. |
+| `error` with `No executor became available` | The request waited for a worker. Reduce competing requests for the same environment and retry when one is free. |
+| `error` with `All executors failed`, or `internal_error` | Keep `info.request_id` if present, along with the tool, environment and smallest input that reproduces the failure. The operator can use these to inspect the gateway and worker logs. |
 
-Reduce outstanding requests or slow the request rate. The hosted service requires a TACC-linked account to run tools. See [authentication and limits](configuration.md#authentication).
+Find the environments a gateway can run now:
 
-### Slow requests
+```bash
+curl -fsS https://by-eureka.org/v1/environments | jq -r '.[].name'
+```
 
-A warm worker already has its library imports loaded. Some environments start workers only when requested. When all warm workers of an
-environment are busy, the request waits for one to come back (`queue_time_ms` in `info`);
-new workers can take minutes to import large libraries. The first request after the
-gateway starts, or for a rarely used environment, pays that start-up.
+The [version directory](../environments/index.md) describes each release and its local image. If Docker Hub denies a pull, sign in with a Docker Hub account that has read access to `debganguly/eureka-engine`. [Run a worker locally](docker.md)
 
-### Cloudflare error 524 or a dropped connection after 100 seconds
+## The request is slow or the connection closed
 
-by-eureka.org is served through a Cloudflare tunnel, which cuts off responses that take more
-than 100 seconds. A single Lean request rarely needs that long, but a long `timeout_seconds`,
-Comparator verification (`use_comparator`), or the first request to an environment that was
-just built (its image is unpacked on first use) can exceed it. Retry after a moment, or keep
-individual requests short and split large files.
+Read `info` on a completed request. `queue_time_ms` covers waiting for an available worker, which can include loading a library on a new worker. `execution_time_ms` covers work dispatched to the worker. When `cached_response` is true, the gateway served a prior result and both measurements are zero.
 
-### "Unknown environment"
+If execution dominates, isolate the slow declaration. You can raise `timeout_seconds` within the gateway's configured limit. If queue time dominates, issuing more copies of the same request can add to the wait. [Request limits](configuration.md#request-limits)
 
-`GET /v1/environments` lists what this deployment serves. An environment in the catalog
-without a built image is not listed; build it with `docker/build-env.sh <name>`.
+A proxy may close the HTTP connection before the worker finishes. On the hosted service, check [your run history](https://by-eureka.org/app/runs) before resubmitting. To correlate a run across a disconnect, create a UUID before sending the request and pass it as `X-Request-Id`. A completed gateway response echoes it in `info.request_id`. The ID tracks a submission and does not deduplicate retries. [Cloudflare's guide to HTTP 524](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-5xx-errors/error-524/)
 
-### Docker Hub denies the pull
+## Lean returned a verdict
 
-Sign in to Docker Hub with an account that has pull permission on `debganguly/eureka-engine`. A hosted Eureka API key authorizes HTTP requests. [Local Docker guide](docker.md)
+If the response has `lean_messages` or `tool_messages`, the worker processed the source. To interpret an incomplete proof, a changed statement or a transformation result, see [Read a tool result](../tools/troubleshooting.md).

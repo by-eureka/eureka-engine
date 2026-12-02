@@ -11,7 +11,7 @@ Every tool accepts a Lean environment. Pick [the version and library](../environ
 ## Understand a proof
 
 - [extract_decls](extract_decls.md) splits a file into declarations and records their dependencies.
-- [extract_proof_states](extract_proof_states.md) reports the goals at positions in a proof.
+- [extract_proof_states](extract_proof_states.md) reports goals by line. [Trace a type error in a six-line proof](../guides/debug-a-proof.md).
 - [extract_theorems](extract_theorems.md) is the older theorem-only interface. Use `extract_decls` for new integrations.
 
 ## Edit a file

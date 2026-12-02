@@ -1,5 +1,6 @@
 """Verify the generated guide collection as a reader following its links."""
 from html.parser import HTMLParser
+import ast
 import json
 from pathlib import Path
 import re
@@ -27,6 +28,19 @@ class Links(HTMLParser):
 
 
 class Documentation(unittest.TestCase):
+    def test_tool_client_examples_match_http(self):
+        tools = json.loads((ROOT / "gateway/tools.json").read_text())
+        for name in tools:
+            with self.subTest(tool=name):
+                page = (ROOT / "docs/tools" / f"{name}.md").read_text()
+                python = re.search(r"^```python\n(.*?)^```", page, re.M | re.S)[1]
+                http = page.split("## HTTP API\n", 1)[1]
+                payload = json.loads(re.search(r"-d '(.*?)'(?:\s*\||\s*$)", http, re.S)[1])
+                calls = [n for n in ast.walk(ast.parse(python)) if isinstance(n, ast.Call)
+                         and isinstance(n.func, ast.Attribute) and n.func.attr == name]
+                self.assertEqual(len(calls), 1)
+                self.assertEqual({kw.arg: ast.literal_eval(kw.value) for kw in calls[0].keywords}, payload)
+
     def test_links(self):
         docs = Docs(ROOT / "docs", "test")
         parsed = {p["html_url"]:Links(docs.page_html(p["slug"])) for p in docs.pages()}

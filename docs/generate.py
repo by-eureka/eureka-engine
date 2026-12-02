@@ -82,13 +82,22 @@ def python_section(name: str, tool: dict) -> str:
     if not match:
         raise ValueError(f"Missing JSON example for {name}")
     request = json.loads(match[1])
-    args = "".join(f"            {key}={pformat(value, width=95, compact=True)},\n" for key, value in request.items())
+    args = []
+    for key, value in request.items():
+        if isinstance(value, str) and "\n" in value:
+            lines = "\n".join("    " + repr(line) for line in value.splitlines(keepends=True))
+            args.append(f"{key}=(\n{lines}\n),")
+        else:
+            literal = pformat(value, width=74 - len(key), compact=True)
+            literal = literal.replace("\n", "\n" + " " * (len(key) + 1))
+            args.append(f"{key}={literal},")
+    call_args = indent("\n".join(args), prefix="            ")
     program = (
         "import asyncio\nimport os\nfrom axle import AxleClient\n\n"
         "async def main():\n"
         f'    url = os.environ.get("AXLE_API_URL", "{BASE_URL}")\n'
         "    async with AxleClient(url=url) as client:\n"
-        f"        result = await client.{name}(\n{args}        )\n"
+        f"        result = await client.{name}(\n{call_args}\n        )\n"
         "        print(result)\n\nasyncio.run(main())"
     )
     examples = tool.get("python_example", "")
@@ -142,9 +151,16 @@ def page(name: str, tool: dict) -> str:
                 parts += [f"## {key}", "", text, ""]
     text = "\n".join(parts)
     text = text.replace("https://axle.axiommath.ai/v1/docs/tools/", "").replace("https://axle.axiommath.ai", BASE_URL)
-    text += "\n## Related guides\n\n" + (
-        "[Verify a candidate against a statement](../guides/verify-a-proof.md) · " if name in ("verify_proof", "check") else ""
-    ) + "[Choose an environment](../environments/index.md) · [All tools](index.md) · [Run a worker locally](../setup/docker.md)\n"
+    links = []
+    if name in ("check", "extract_proof_states"):
+        links.append("[Find the failing line in a proof](../guides/debug-a-proof.md)")
+    if name in ("verify_proof", "check", "repair_proofs"):
+        links.append("[Verify a candidate against a statement](../guides/verify-a-proof.md)")
+    if name == "verify_proof":
+        links.append("[Verify a proof in CI](../guides/verify-in-ci.md)")
+    links.extend(["[Choose an environment](../environments/index.md)", "[All tools](index.md)",
+                  "[Run a worker locally](../setup/docker.md)"])
+    text += "\n## Related guides\n\n" + "\n".join("- " + link for link in links) + "\n"
     # Links such as (verify_proof.md) stay relative; collapse runs of blank lines.
     return re.sub(r"\n{3,}", "\n\n", text).strip() + "\n"
 

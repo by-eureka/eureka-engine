@@ -22,6 +22,15 @@ List parameters are comma-separated (`--names foo,bar`), dict parameters `key=va
 JSON (`--declarations foo=bar` or `--declarations-file mapping.json`), and boolean flags that
 default to true are disabled with `--no-` (`--no-use-def-eq`).
 
-Exit codes: 0 success, 1 failure, 2 output file exists (use `-f`), 3 validation failed with `--strict`.
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command completed. With `--strict` on `verify-proof`, the candidate passed verification. |
+| 1 | The client reported an error, such as a rejected credential or invalid tool arguments. |
+| 2 | A multi-file export would overwrite existing output, or the CLI could not parse its arguments. |
+| 3 | The tool returned `okay: false` and `--strict` was set. |
+
+`check --strict` follows the compilation verdict. A theorem containing `sorry` can compile and exit 0. To require a solution to the original statement, use [verify-proof in CI](../guides/verify-in-ci.md).
 
 Choose the matching [environment](../environments/index.md), or try the [proof verification walkthrough](../guides/verify-a-proof.md).

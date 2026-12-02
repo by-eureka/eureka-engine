@@ -129,7 +129,7 @@
     "name": "environment",
     "type": "text",
     "description": "Lean environment or version",
-    "details": "The Lean environment to use for evaluation. Each environment includes a specific\nLean version and pre-built dependencies (typically Mathlib).\n\nAvailable environments: `lean-4.28.0`, `lean-4.27.0`, `lean-4.26.0`, etc.",
+    "details": "Choose the environment whose compiler and libraries match the project. Use the exact ID returned by `GET /v1/environments` on the gateway that will run the proof.",
     "required": true,
     "placeholder": "lean-4.31.0"
    },
@@ -137,7 +137,7 @@
     "name": "timeout_seconds",
     "type": "number",
     "description": "Max execution time in seconds",
-    "details": "Maximum execution time in seconds. Requests exceeding this limit return a timeout error. Note that end-to-end request latency may exceed this timeout due to queue time and other overhead. Additionally, all non-admin requests are subject to an absolute maximum timeout of 900 seconds (15 minutes).",
+    "details": "Worker execution budget in seconds. Queueing can extend the total wait. The gateway defaults to 120 seconds and caps ordinary requests at 900 seconds unless the operator configures different limits.",
     "required": false,
     "default": 120,
     "placeholder": "120"
@@ -287,7 +287,7 @@
     "name": "environment",
     "type": "text",
     "description": "Lean environment or version",
-    "details": "The Lean environment to use for evaluation. Each environment includes a specific\nLean version and pre-built dependencies (typically Mathlib).\n\nAvailable environments: `lean-4.28.0`, `lean-4.27.0`, `lean-4.26.0`, etc.",
+    "details": "Choose the environment whose compiler and libraries match the project. Use the exact ID returned by `GET /v1/environments` on the gateway that will run the proof.",
     "required": true,
     "placeholder": "lean-4.31.0"
    },
@@ -295,7 +295,7 @@
     "name": "timeout_seconds",
     "type": "number",
     "description": "Max execution time in seconds",
-    "details": "Maximum execution time in seconds. Requests exceeding this limit return a timeout error. Note that end-to-end request latency may exceed this timeout due to queue time and other overhead. Additionally, all non-admin requests are subject to an absolute maximum timeout of 900 seconds (15 minutes).",
+    "details": "Worker execution budget in seconds. Queueing can extend the total wait. The gateway defaults to 120 seconds and caps ordinary requests at 900 seconds unless the operator configures different limits.",
     "required": false,
     "default": 120,
     "placeholder": "120"
@@ -445,7 +445,7 @@
     "name": "environment",
     "type": "text",
     "description": "Lean environment or version",
-    "details": "The Lean environment to use for evaluation. Each environment includes a specific\nLean version and pre-built dependencies (typically Mathlib).\n\nAvailable environments: `lean-4.28.0`, `lean-4.27.0`, `lean-4.26.0`, etc.",
+    "details": "Choose the environment whose compiler and libraries match the project. Use the exact ID returned by `GET /v1/environments` on the gateway that will run the proof.",
     "required": true,
     "placeholder": "lean-4.31.0"
    },
@@ -453,7 +453,7 @@
     "name": "timeout_seconds",
     "type": "number",
     "description": "Max execution time in seconds",
-    "details": "Maximum execution time in seconds. Requests exceeding this limit return a timeout error. Note that end-to-end request latency may exceed this timeout due to queue time and other overhead. Additionally, all non-admin requests are subject to an absolute maximum timeout of 900 seconds (15 minutes).",
+    "details": "Worker execution budget in seconds. Queueing can extend the total wait. The gateway defaults to 120 seconds and caps ordinary requests at 900 seconds unless the operator configures different limits.",
     "required": false,
     "default": 120,
     "placeholder": "120"
@@ -626,7 +626,7 @@
     "name": "environment",
     "type": "text",
     "description": "Lean environment or version",
-    "details": "The Lean environment to use for evaluation. Each environment includes a specific\nLean version and pre-built dependencies (typically Mathlib).\n\nAvailable environments: `lean-4.28.0`, `lean-4.27.0`, `lean-4.26.0`, etc.",
+    "details": "Choose the environment whose compiler and libraries match the project. Use the exact ID returned by `GET /v1/environments` on the gateway that will run the proof.",
     "required": true,
     "placeholder": "lean-4.31.0"
    },
@@ -634,7 +634,7 @@
     "name": "timeout_seconds",
     "type": "number",
     "description": "Max execution time in seconds",
-    "details": "Maximum execution time in seconds. Requests exceeding this limit return a timeout error. Note that end-to-end request latency may exceed this timeout due to queue time and other overhead. Additionally, all non-admin requests are subject to an absolute maximum timeout of 900 seconds (15 minutes).",
+    "details": "Worker execution budget in seconds. Queueing can extend the total wait. The gateway defaults to 120 seconds and caps ordinary requests at 900 seconds unless the operator configures different limits.",
     "required": false,
     "default": 120,
     "placeholder": "120"
@@ -735,7 +735,7 @@
     "name": "environment",
     "type": "text",
     "description": "Lean environment or version",
-    "details": "The Lean environment to use for evaluation. Each environment includes a specific\nLean version and pre-built dependencies (typically Mathlib).\n\nAvailable environments: `lean-4.28.0`, `lean-4.27.0`, `lean-4.26.0`, etc.",
+    "details": "Choose the environment whose compiler and libraries match the project. Use the exact ID returned by `GET /v1/environments` on the gateway that will run the proof.",
     "required": true,
     "placeholder": "lean-4.31.0"
    },
@@ -743,7 +743,7 @@
     "name": "timeout_seconds",
     "type": "number",
     "description": "Max execution time in seconds",
-    "details": "Maximum execution time in seconds. Requests exceeding this limit return a timeout error. Note that end-to-end request latency may exceed this timeout due to queue time and other overhead. Additionally, all non-admin requests are subject to an absolute maximum timeout of 900 seconds (15 minutes).",
+    "details": "Worker execution budget in seconds. Queueing can extend the total wait. The gateway defaults to 120 seconds and caps ordinary requests at 900 seconds unless the operator configures different limits.",
     "required": false,
     "default": 120,
     "placeholder": "120"
@@ -879,7 +879,7 @@
     "name": "environment",
     "type": "text",
     "description": "Lean environment or version",
-    "details": "The Lean environment to use for evaluation. Each environment includes a specific\nLean version and pre-built dependencies (typically Mathlib).\n\nAvailable environments: `lean-4.28.0`, `lean-4.27.0`, `lean-4.26.0`, etc.",
+    "details": "Choose the environment whose compiler and libraries match the project. Use the exact ID returned by `GET /v1/environments` on the gateway that will run the proof.",
     "required": true,
     "placeholder": "lean-4.31.0"
    },
@@ -887,7 +887,7 @@
     "name": "timeout_seconds",
     "type": "number",
     "description": "Max execution time in seconds",
-    "details": "Maximum execution time in seconds. Requests exceeding this limit return a timeout error. Note that end-to-end request latency may exceed this timeout due to queue time and other overhead. Additionally, all non-admin requests are subject to an absolute maximum timeout of 900 seconds (15 minutes).",
+    "details": "Worker execution budget in seconds. Queueing can extend the total wait. The gateway defaults to 120 seconds and caps ordinary requests at 900 seconds unless the operator configures different limits.",
     "required": false,
     "default": 120,
     "placeholder": "120"
@@ -1026,7 +1026,7 @@
     "name": "environment",
     "type": "text",
     "description": "Lean environment or version",
-    "details": "The Lean environment to use for evaluation. Each environment includes a specific\nLean version and pre-built dependencies (typically Mathlib).\n\nAvailable environments: `lean-4.28.0`, `lean-4.27.0`, `lean-4.26.0`, etc.",
+    "details": "Choose the environment whose compiler and libraries match the project. Use the exact ID returned by `GET /v1/environments` on the gateway that will run the proof.",
     "required": true,
     "placeholder": "lean-4.31.0"
    },
@@ -1034,7 +1034,7 @@
     "name": "timeout_seconds",
     "type": "number",
     "description": "Max execution time in seconds",
-    "details": "Maximum execution time in seconds. Requests exceeding this limit return a timeout error. Note that end-to-end request latency may exceed this timeout due to queue time and other overhead. Additionally, all non-admin requests are subject to an absolute maximum timeout of 900 seconds (15 minutes).",
+    "details": "Worker execution budget in seconds. Queueing can extend the total wait. The gateway defaults to 120 seconds and caps ordinary requests at 900 seconds unless the operator configures different limits.",
     "required": false,
     "default": 120,
     "placeholder": "120"
@@ -1162,7 +1162,7 @@
     "name": "environment",
     "type": "text",
     "description": "Lean environment or version",
-    "details": "The Lean environment to use for evaluation. Each environment includes a specific\nLean version and pre-built dependencies (typically Mathlib).\n\nAvailable environments: `lean-4.28.0`, `lean-4.27.0`, `lean-4.26.0`, etc.",
+    "details": "Choose the environment whose compiler and libraries match the project. Use the exact ID returned by `GET /v1/environments` on the gateway that will run the proof.",
     "required": true,
     "placeholder": "lean-4.31.0"
    },
@@ -1170,7 +1170,7 @@
     "name": "timeout_seconds",
     "type": "number",
     "description": "Max execution time in seconds",
-    "details": "Maximum execution time in seconds. Requests exceeding this limit return a timeout error. Note that end-to-end request latency may exceed this timeout due to queue time and other overhead. Additionally, all non-admin requests are subject to an absolute maximum timeout of 900 seconds (15 minutes).",
+    "details": "Worker execution budget in seconds. Queueing can extend the total wait. The gateway defaults to 120 seconds and caps ordinary requests at 900 seconds unless the operator configures different limits.",
     "required": false,
     "default": 120,
     "placeholder": "120"
@@ -1297,7 +1297,7 @@
     "name": "environment",
     "type": "text",
     "description": "Lean environment or version",
-    "details": "The Lean environment to use for evaluation. Each environment includes a specific\nLean version and pre-built dependencies (typically Mathlib).\n\nAvailable environments: `lean-4.28.0`, `lean-4.27.0`, `lean-4.26.0`, etc.",
+    "details": "Choose the environment whose compiler and libraries match the project. Use the exact ID returned by `GET /v1/environments` on the gateway that will run the proof.",
     "required": true,
     "placeholder": "lean-4.31.0"
    },
@@ -1305,7 +1305,7 @@
     "name": "timeout_seconds",
     "type": "number",
     "description": "Max execution time in seconds",
-    "details": "Maximum execution time in seconds. Requests exceeding this limit return a timeout error. Note that end-to-end request latency may exceed this timeout due to queue time and other overhead. Additionally, all non-admin requests are subject to an absolute maximum timeout of 900 seconds (15 minutes).",
+    "details": "Worker execution budget in seconds. Queueing can extend the total wait. The gateway defaults to 120 seconds and caps ordinary requests at 900 seconds unless the operator configures different limits.",
     "required": false,
     "default": 120,
     "placeholder": "120"
@@ -1444,7 +1444,7 @@
     "name": "environment",
     "type": "text",
     "description": "Lean environment or version",
-    "details": "The Lean environment to use for evaluation. Each environment includes a specific\nLean version and pre-built dependencies (typically Mathlib).\n\nAvailable environments: `lean-4.28.0`, `lean-4.27.0`, `lean-4.26.0`, etc.",
+    "details": "Choose the environment whose compiler and libraries match the project. Use the exact ID returned by `GET /v1/environments` on the gateway that will run the proof.",
     "required": true,
     "placeholder": "lean-4.31.0"
    },
@@ -1452,7 +1452,7 @@
     "name": "timeout_seconds",
     "type": "number",
     "description": "Max execution time in seconds",
-    "details": "Maximum execution time in seconds. Requests exceeding this limit return a timeout error. Note that end-to-end request latency may exceed this timeout due to queue time and other overhead. Additionally, all non-admin requests are subject to an absolute maximum timeout of 900 seconds (15 minutes).",
+    "details": "Worker execution budget in seconds. Queueing can extend the total wait. The gateway defaults to 120 seconds and caps ordinary requests at 900 seconds unless the operator configures different limits.",
     "required": false,
     "default": 120,
     "placeholder": "120"
@@ -1618,7 +1618,7 @@
     "name": "environment",
     "type": "text",
     "description": "Lean environment or version",
-    "details": "The Lean environment to use for evaluation. Each environment includes a specific\nLean version and pre-built dependencies (typically Mathlib).\n\nAvailable environments: `lean-4.28.0`, `lean-4.27.0`, `lean-4.26.0`, etc.",
+    "details": "Choose the environment whose compiler and libraries match the project. Use the exact ID returned by `GET /v1/environments` on the gateway that will run the proof.",
     "required": true,
     "placeholder": "lean-4.31.0"
    },
@@ -1626,7 +1626,7 @@
     "name": "timeout_seconds",
     "type": "number",
     "description": "Max execution time in seconds",
-    "details": "Maximum execution time in seconds. Requests exceeding this limit return a timeout error. Note that end-to-end request latency may exceed this timeout due to queue time and other overhead. Additionally, all non-admin requests are subject to an absolute maximum timeout of 900 seconds (15 minutes).",
+    "details": "Worker execution budget in seconds. Queueing can extend the total wait. The gateway defaults to 120 seconds and caps ordinary requests at 900 seconds unless the operator configures different limits.",
     "required": false,
     "default": 120,
     "placeholder": "120"
@@ -1819,7 +1819,7 @@
     "name": "environment",
     "type": "text",
     "description": "Lean environment or version",
-    "details": "The Lean environment to use for evaluation. Each environment includes a specific\nLean version and pre-built dependencies (typically Mathlib).\n\nAvailable environments: `lean-4.28.0`, `lean-4.27.0`, `lean-4.26.0`, etc.",
+    "details": "Choose the environment whose compiler and libraries match the project. Use the exact ID returned by `GET /v1/environments` on the gateway that will run the proof.",
     "required": true,
     "placeholder": "lean-4.31.0"
    },
@@ -1827,7 +1827,7 @@
     "name": "timeout_seconds",
     "type": "number",
     "description": "Max execution time in seconds",
-    "details": "Maximum execution time in seconds. Requests exceeding this limit return a timeout error. Note that end-to-end request latency may exceed this timeout due to queue time and other overhead. Additionally, all non-admin requests are subject to an absolute maximum timeout of 900 seconds (15 minutes).",
+    "details": "Worker execution budget in seconds. Queueing can extend the total wait. The gateway defaults to 120 seconds and caps ordinary requests at 900 seconds unless the operator configures different limits.",
     "required": false,
     "default": 120,
     "placeholder": "120"
@@ -1961,7 +1961,7 @@
     "name": "environment",
     "type": "text",
     "description": "Lean environment or version",
-    "details": "The Lean environment to use for evaluation. Each environment includes a specific\nLean version and pre-built dependencies (typically Mathlib).\n\nAvailable environments: `lean-4.28.0`, `lean-4.27.0`, `lean-4.26.0`, etc.",
+    "details": "Choose the environment whose compiler and libraries match the project. Use the exact ID returned by `GET /v1/environments` on the gateway that will run the proof.",
     "required": true,
     "placeholder": "lean-4.31.0"
    },
@@ -1969,7 +1969,7 @@
     "name": "timeout_seconds",
     "type": "number",
     "description": "Max execution time in seconds",
-    "details": "Maximum execution time in seconds. Requests exceeding this limit return a timeout error. Note that end-to-end request latency may exceed this timeout due to queue time and other overhead. Additionally, all non-admin requests are subject to an absolute maximum timeout of 900 seconds (15 minutes).",
+    "details": "Worker execution budget in seconds. Queueing can extend the total wait. The gateway defaults to 120 seconds and caps ordinary requests at 900 seconds unless the operator configures different limits.",
     "required": false,
     "default": 120,
     "placeholder": "120"
@@ -2161,7 +2161,7 @@
     "name": "environment",
     "type": "text",
     "description": "Lean environment or version",
-    "details": "The Lean environment to use for evaluation. Each environment includes a specific\nLean version and pre-built dependencies (typically Mathlib).\n\nAvailable environments: `lean-4.28.0`, `lean-4.27.0`, `lean-4.26.0`, etc.",
+    "details": "Choose the environment whose compiler and libraries match the project. Use the exact ID returned by `GET /v1/environments` on the gateway that will run the proof.",
     "required": true,
     "placeholder": "lean-4.31.0"
    },
@@ -2169,7 +2169,7 @@
     "name": "timeout_seconds",
     "type": "number",
     "description": "Max execution time in seconds",
-    "details": "Maximum execution time in seconds. Requests exceeding this limit return a timeout error. Note that end-to-end request latency may exceed this timeout due to queue time and other overhead. Additionally, all non-admin requests are subject to an absolute maximum timeout of 900 seconds (15 minutes).",
+    "details": "Worker execution budget in seconds. Queueing can extend the total wait. The gateway defaults to 120 seconds and caps ordinary requests at 900 seconds unless the operator configures different limits.",
     "required": false,
     "default": 120,
     "placeholder": "120"
@@ -2329,7 +2329,7 @@
     "name": "environment",
     "type": "text",
     "description": "Lean environment or version",
-    "details": "The Lean environment to use for evaluation. Each environment includes a specific\nLean version and pre-built dependencies (typically Mathlib).\n\nAvailable environments: `lean-4.28.0`, `lean-4.27.0`, `lean-4.26.0`, etc.",
+    "details": "Choose the environment whose compiler and libraries match the project. Use the exact ID returned by `GET /v1/environments` on the gateway that will run the proof.",
     "required": true,
     "placeholder": "lean-4.31.0"
    },
@@ -2337,7 +2337,7 @@
     "name": "timeout_seconds",
     "type": "number",
     "description": "Max execution time in seconds",
-    "details": "Maximum execution time in seconds. Requests exceeding this limit return a timeout error. Note that end-to-end request latency may exceed this timeout due to queue time and other overhead. Additionally, all non-admin requests are subject to an absolute maximum timeout of 900 seconds (15 minutes).",
+    "details": "Worker execution budget in seconds. Queueing can extend the total wait. The gateway defaults to 120 seconds and caps ordinary requests at 900 seconds unless the operator configures different limits.",
     "required": false,
     "default": 120,
     "placeholder": "120"
@@ -2487,7 +2487,7 @@
     "name": "environment",
     "type": "text",
     "description": "Lean environment or version",
-    "details": "The Lean environment to use for evaluation. Each environment includes a specific\nLean version and pre-built dependencies (typically Mathlib).\n\nAvailable environments: `lean-4.28.0`, `lean-4.27.0`, `lean-4.26.0`, etc.",
+    "details": "Choose the environment whose compiler and libraries match the project. Use the exact ID returned by `GET /v1/environments` on the gateway that will run the proof.",
     "required": true,
     "placeholder": "lean-4.31.0"
    },
@@ -2495,7 +2495,7 @@
     "name": "timeout_seconds",
     "type": "number",
     "description": "Max execution time in seconds",
-    "details": "Maximum execution time in seconds. Requests exceeding this limit return a timeout error. Note that end-to-end request latency may exceed this timeout due to queue time and other overhead. Additionally, all non-admin requests are subject to an absolute maximum timeout of 900 seconds (15 minutes).",
+    "details": "Worker execution budget in seconds. Queueing can extend the total wait. The gateway defaults to 120 seconds and caps ordinary requests at 900 seconds unless the operator configures different limits.",
     "required": false,
     "default": 120,
     "placeholder": "120"

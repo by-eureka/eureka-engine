@@ -54,11 +54,13 @@ class Docs:
             return None
         title = _title(markdown, slug)
         links = []
+        remaining = {p["slug"]:p for p in self.pages()}
+        task_guides = sorted(k for k in remaining if k.startswith("guides/"))
         sections = [
             ("Get started", ["index", "setup/quickstart", "setup/docker", "environments/index"]),
-            ("Guides", ["guides/verify-a-proof", "setup/python-api", "setup/cli-reference", "setup/configuration", "setup/installation"]),
+            ("Guides", [*task_guides, "setup/python-api", "setup/cli-reference", "setup/configuration", "setup/installation"]),
+            ("Troubleshooting", ["setup/troubleshooting", "tools/troubleshooting"]),
         ]
-        remaining = {p["slug"]:p for p in self.pages()}
         sections.extend((label, sorted(k for k in remaining if k.startswith(prefix) and k != "environments/index"))
                         for label, prefix in [("Version guides", "environments/"), ("Tool reference", "tools/")])
         for label, slugs in sections:

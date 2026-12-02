@@ -9,10 +9,12 @@ The [quickstart](setup/quickstart.md) walks through one theorem in the browser a
 | What do you want to do? | Start here |
 | --- | --- |
 | Try Lean in a browser | [Open the workbench](https://by-eureka.org/app/) |
+| Understand a type error | [Find the failing line and inspect its goal](guides/debug-a-proof.md) |
 | Call Engine from a script or CI | [HTTP quickstart](setup/quickstart.md#send-the-same-proof-over-http) · [Python](setup/python-api.md) · [CLI](setup/cli-reference.md) |
 | Run a proof on your own machine | [Pull a worker and run it offline](setup/docker.md) |
 | Match an existing Lean project | [Choose a version and library](environments/index.md) |
 | Compare a candidate with a known statement | [Verify a proof](guides/verify-a-proof.md) |
+| Fail a CI job when a solution is incomplete | [Verify a proof in CI](guides/verify-in-ci.md) |
 | Inspect declarations, transform a file, or repair a proof | [Browse the tool reference](tools/index.md) |
 | Offer the HTTP API to your team | [Host the gateway](setup/installation.md#host-the-gateway) |
 
