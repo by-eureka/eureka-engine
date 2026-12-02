@@ -10,7 +10,7 @@ Sign in to Docker Hub with an account that has pull access:
 docker login
 ```
 
-Run this first check from a terminal. It downloads the pinned Lean 4.35.0 + Mathlib image, then sends a proof to the worker over stdin. You can run it again without a network connection after the pull completes.
+Run this first check from a terminal. It downloads the pinned image for [Lean 4.35.0 with Mathlib](../environments/lean-4.35.0.md#pull-the-worker), then sends a proof to the worker over stdin. After the pull completes, you can run proofs offline.
 
 ```bash
 IMAGE=debganguly/eureka-engine@sha256:4c841d0e0d5a478708aef0ab889f2bedf00b3468bfb626a1cc352349e349902f
