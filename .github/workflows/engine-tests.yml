@@ -1,0 +1,48 @@
+name: Engine tests
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+
+jobs:
+  gateway:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Measure Python unit coverage
+        run: |
+          python3 -m venv "$RUNNER_TEMP/coverage-env"
+          py="$RUNNER_TEMP/coverage-env/bin/python"
+          "$py" -m pip install coverage==7.13.4
+          "$py" -m coverage run -m unittest discover -s tests/unit
+          "$py" -m coverage report
+          "$py" -m coverage report --include='gateway/cache.py,gateway/store.py' --fail-under=100
+          "$py" -m coverage json -o unit-coverage.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: engine-python-unit-coverage
+          path: unit-coverage.json
+      - name: Exercise HTTP routing, authentication and worker lifecycle
+        run: python3 -m unittest tests.test_gateway tests.test_require_tacc
+
+  lean-contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Build the real proof worker
+        working-directory: lean
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y elan
+          elan toolchain install "$(cat lean-toolchain)"
+          lake build
+      - name: Verify HTTP proof results against Lean
+        run: python3 -m unittest tests.integration.proof_contract -v
