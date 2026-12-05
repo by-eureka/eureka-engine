@@ -2,6 +2,46 @@
 
 Simplify theorem proofs by removing unnecessary tactics and cleaning up code.
 
+## HTTP API
+
+[Choose your gateway](../setup/configuration.md#choose-your-gateway) and set its credential in `AXLE_API_KEY`. Run the example with curl and jq, or use [Python](#python-api) or the [CLI](#cli).
+
+```bash
+curl --fail-with-body -sS "$AXLE_API_URL/api/v1/simplify_theorems" \
+  -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" \
+    -d '{"content": "import Mathlib\ntheorem foo : 1 = 1 := by rfl <;> rfl", "environment": "lean-4.35.0", "names": ["foo"]}' | jq
+```
+
+## Example Response
+
+The proof of `foo` becomes `by rfl`. In `simplification_stats`, `remove_unused_tactics` is 1.
+
+??? "View JSON fields from this run"
+    ```json
+    {
+      "content": "import Mathlib\ntheorem foo : 1 = 1 := by rfl\n",
+      "lean_messages": {
+        "errors": [],
+        "infos": [],
+        "warnings": []
+      },
+      "simplification_stats": {
+        "apply_linter_hints": 0,
+        "apply_try_this": 0,
+        "remove_unused_haves": 0,
+        "remove_unused_tactics": 1,
+        "rename_unused_vars": 0
+      },
+      "tool_messages": {
+        "errors": [],
+        "infos": [
+          "simplify_theorems completed in 2 iterations"
+        ],
+        "warnings": []
+      }
+    }
+    ```
+
 ## Input Parameters
 
 ??? "`content` · str · required · Lean source code"
@@ -45,13 +85,10 @@ Simplify theorem proofs by removing unnecessary tactics and cleaning up code.
     - `false`: Process the imports in `content` exactly as written. This is significantly slower (the cached environment cannot be reused) and may produce inconsistent or incorrect results if a required dependency such as `Mathlib.Tactic` is missing. A warning is returned in these cases. See the troubleshooting page for more details.
 
 ??? "`environment` · str · required · Lean environment or version"
-    The Lean environment to use for evaluation. Each environment includes a specific
-    Lean version and pre-built dependencies (typically Mathlib).
-
-    Available environments: `lean-4.28.0`, `lean-4.27.0`, `lean-4.26.0`, etc.
+    Choose the environment whose compiler and libraries match the project. Use the exact ID returned by `GET /v1/environments` on the gateway that will run the proof.
 
 ??? "`timeout_seconds` · number · default: `120` · Max execution time in seconds"
-    Maximum execution time in seconds. Requests exceeding this limit return a timeout error. Note that end-to-end request latency may exceed this timeout due to queue time and other overhead. Additionally, all non-admin requests are subject to an absolute maximum timeout of 900 seconds (15 minutes).
+    Worker execution budget in seconds. Queueing can extend the total wait. The gateway defaults to 120 seconds and caps ordinary requests at 900 seconds unless the operator configures different limits.
 
 ## Output Fields
 
@@ -165,75 +202,71 @@ In this theorem, `h'` is obvious -- it's the exact same as `h`, so we should rem
 
 ## Python API
 
-The official `axiom-axle` Python client works unchanged against this deployment: set `AXLE_API_URL=https://by-eureka.org` (or `AxleClient(url="https://by-eureka.org")`).
+Install `axiom-axle` and set the [URL and credential for your gateway](../setup/configuration.md#choose-your-gateway).
 
 ```python
-# Simplify all theorems with all simplifications
-result = await axle.simplify_theorems(content=lean_code, environment="lean-4.28.0")
+import asyncio
+import os
+from axle import AxleClient
 
-# Simplify specific theorems
-result = await axle.simplify_theorems(
-    content=lean_code,
-    environment="lean-4.28.0",
-    names=["complex_theorem"],
-)
+async def main():
+    url = os.environ["AXLE_API_URL"]
+    async with AxleClient(url=url) as client:
+        result = await client.simplify_theorems(
+            content=(
+                'import Mathlib\n'
+                'theorem foo : 1 = 1 := by rfl <;> rfl'
+            ),
+            environment='lean-4.35.0',
+            names=['foo'],
+        )
+        print(result)
 
-# Apply only specific simplifications
-result = await axle.simplify_theorems(
-    content=lean_code,
-    environment="lean-4.28.0",
-    simplifications=["remove_unused_tactics"],
-)
-
-print(result.content)
-print(result.simplification_stats)
+asyncio.run(main())
 ```
+
+??? "Additional client options"
+    Inside an async client context, `axle` is your AxleClient instance. Supply your own Lean source strings for file variables.
+
+    ```python
+    # Simplify all theorems with all simplifications
+    result = await axle.simplify_theorems(content=lean_code, environment="lean-4.35.0")
+
+    # Simplify specific theorems
+    result = await axle.simplify_theorems(
+        content=lean_code,
+        environment="lean-4.35.0",
+        names=["complex_theorem"],
+    )
+
+    # Apply only specific simplifications
+    result = await axle.simplify_theorems(
+        content=lean_code,
+        environment="lean-4.35.0",
+        simplifications=["remove_unused_tactics"],
+    )
+
+    print(result.content)
+    print(result.simplification_stats)
+    ```
 
 ## CLI
 
-With the `axle` CLI (`pip install axiom-axle`) pointed at this server (`export AXLE_API_URL=https://by-eureka.org`):
+Install `axiom-axle` and [select the same gateway](../setup/configuration.md#choose-your-gateway) in your shell.
 
 ```bash
 # Simplify all theorems
-axle simplify-theorems complex.lean --environment lean-4.33.0
+axle simplify-theorems complex.lean --environment lean-4.35.0
 # Simplify specific theorems
-axle simplify-theorems complex.lean --names main_theorem,helper --environment lean-4.33.0
+axle simplify-theorems complex.lean --names main_theorem,helper --environment lean-4.35.0
 # Apply only specific simplifications
-axle simplify-theorems complex.lean --simplifications remove_unused_tactics --environment lean-4.33.0
+axle simplify-theorems complex.lean --simplifications remove_unused_tactics --environment lean-4.35.0
 # Pipeline usage
-cat complex.lean | axle simplify-theorems - --environment lean-4.33.0 | axle check - --environment lean-4.33.0
+cat complex.lean | axle simplify-theorems - --environment lean-4.35.0 | axle check - --environment lean-4.35.0
 ```
 
-## HTTP API
+## Related guides
 
-```bash
-curl -s -X POST https://by-eureka.org/api/v1/simplify_theorems \
-    -d '{"content": "import Mathlib\ntheorem foo : 1 = 1 := by rfl <;> rfl", "environment": "lean-4.28.0", "names": ["foo"]}' | jq
-```
-
-## Example Response
-
-```json
-{
-  "lean_messages": {
-    "errors": [],
-    "warnings": [],
-    "infos": []
-  },
-  "tool_messages": {
-    "errors": [],
-    "warnings": [],
-    "infos": ["simplify_theorems completed in 1 iterations"]
-  },
-  "content": "import Mathlib\n\ntheorem foo : 1 = 1 := by rfl",
-  "timings": {
-    "total_ms": 97,
-    "parse_ms": 92
-  },
-  "simplification_stats": {
-    "remove_unused_tactics": 1,
-    "rename_unused_vars": 0,
-    "remove_unused_haves": 0
-  }
-}
-```
+- [Choose an environment](../environments/index.md)
+- [All tools](index.md)
+- [Run a worker locally](../setup/docker.md)

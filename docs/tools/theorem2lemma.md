@@ -2,6 +2,46 @@
 
 Convert between `theorem` and `lemma` declaration keywords.
 
+## HTTP API
+
+[Choose your gateway](../setup/configuration.md#choose-your-gateway) and set its credential in `AXLE_API_KEY`. Run the example with curl and jq, or use [Python](#python-api) or the [CLI](#cli).
+
+```bash
+# Convert all to lemmas
+curl --fail-with-body -sS "$AXLE_API_URL/api/v1/theorem2lemma" \
+  -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" \
+    -d '{"content": "import Mathlib\ntheorem foo : 1 = 1 := rfl\ntheorem bar : 2 = 2 := rfl", "environment": "lean-4.35.0"}' | jq
+```
+
+??? "Another request"
+    ```bash
+    # Convert specific theorems by index to theorems
+    curl --fail-with-body -sS "$AXLE_API_URL/api/v1/theorem2lemma" \
+      -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" \
+        -d '{"content": "import Mathlib\nlemma foo : 1 = 1 := rfl\nlemma bar : 2 = 2 := rfl", "environment": "lean-4.35.0", "indices": [0], "target": "theorem"}' | jq
+    ```
+
+## Example Response
+
+In `content`, both declarations now begin with `lemma`. Their names, statements and `rfl` proofs are preserved.
+
+??? "View JSON fields from this run"
+    ```json
+    {
+      "content": "import Mathlib\nlemma foo : 1 = 1 := rfl\nlemma bar : 2 = 2 := rfl\n",
+      "lean_messages": {
+        "errors": [],
+        "infos": [],
+        "warnings": []
+      },
+      "tool_messages": {
+        "errors": [],
+        "infos": [],
+        "warnings": []
+      }
+    }
+    ```
+
 ## Input Parameters
 
 ??? "`content` · str · required · Lean source code"
@@ -50,13 +90,10 @@ Convert between `theorem` and `lemma` declaration keywords.
     - `false`: Process the imports in `content` exactly as written. This is significantly slower (the cached environment cannot be reused) and may produce inconsistent or incorrect results if a required dependency such as `Mathlib.Tactic` is missing. A warning is returned in these cases. See the troubleshooting page for more details.
 
 ??? "`environment` · str · required · Lean environment or version"
-    The Lean environment to use for evaluation. Each environment includes a specific
-    Lean version and pre-built dependencies (typically Mathlib).
-
-    Available environments: `lean-4.28.0`, `lean-4.27.0`, `lean-4.26.0`, etc.
+    Choose the environment whose compiler and libraries match the project. Use the exact ID returned by `GET /v1/environments` on the gateway that will run the proof.
 
 ??? "`timeout_seconds` · number · default: `120` · Max execution time in seconds"
-    Maximum execution time in seconds. Requests exceeding this limit return a timeout error. Note that end-to-end request latency may exceed this timeout due to queue time and other overhead. Additionally, all non-admin requests are subject to an absolute maximum timeout of 900 seconds (15 minutes).
+    Worker execution budget in seconds. Queueing can extend the total wait. The gateway defaults to 120 seconds and caps ordinary requests at 900 seconds unless the operator configures different limits.
 
 ## Output Fields
 
@@ -82,81 +119,77 @@ Convert between `theorem` and `lemma` declaration keywords.
 
 ## Python API
 
-The official `axiom-axle` Python client works unchanged against this deployment: set `AXLE_API_URL=https://by-eureka.org` (or `AxleClient(url="https://by-eureka.org")`).
+Install `axiom-axle` and set the [URL and credential for your gateway](../setup/configuration.md#choose-your-gateway).
 
 ```python
-# Convert all theorems to lemmas
-result = await axle.theorem2lemma(content=lean_code, environment="lean-4.28.0")
+import asyncio
+import os
+from axle import AxleClient
 
-# Convert specific theorems by name
-result = await axle.theorem2lemma(
-    content=lean_code,
-    environment="lean-4.28.0",
-    names=["foo", "bar"],
-)
+async def main():
+    url = os.environ["AXLE_API_URL"]
+    async with AxleClient(url=url) as client:
+        result = await client.theorem2lemma(
+            content=(
+                'import Mathlib\n'
+                'theorem foo : 1 = 1 := rfl\n'
+                'theorem bar : 2 = 2 := rfl'
+            ),
+            environment='lean-4.35.0',
+        )
+        print(result)
 
-# Convert by index
-result = await axle.theorem2lemma(
-    content=lean_code,
-    environment="lean-4.28.0",
-    indices=[0, -1],  # first and last
-)
-
-# Convert to theorem instead
-result = await axle.theorem2lemma(
-    content=lean_code,
-    environment="lean-4.28.0",
-    target="theorem",
-)
+asyncio.run(main())
 ```
+
+??? "Additional client options"
+    Inside an async client context, `axle` is your AxleClient instance. Supply your own Lean source strings for file variables.
+
+    ```python
+    # Convert all theorems to lemmas
+    result = await axle.theorem2lemma(content=lean_code, environment="lean-4.35.0")
+
+    # Convert specific theorems by name
+    result = await axle.theorem2lemma(
+        content=lean_code,
+        environment="lean-4.35.0",
+        names=["foo", "bar"],
+    )
+
+    # Convert by index
+    result = await axle.theorem2lemma(
+        content=lean_code,
+        environment="lean-4.35.0",
+        indices=[0, -1],  # first and last
+    )
+
+    # Convert to theorem instead
+    result = await axle.theorem2lemma(
+        content=lean_code,
+        environment="lean-4.35.0",
+        target="theorem",
+    )
+    ```
 
 ## CLI
 
-With the `axle` CLI (`pip install axiom-axle`) pointed at this server (`export AXLE_API_URL=https://by-eureka.org`):
+Install `axiom-axle` and [select the same gateway](../setup/configuration.md#choose-your-gateway) in your shell.
 
 ```bash
 # Convert all theorems to lemmas
-axle theorem2lemma theorems.lean --environment lean-4.33.0
+axle theorem2lemma theorems.lean --environment lean-4.35.0
 # Convert specific theorems by name
-axle theorem2lemma theorems.lean --names foo,bar --environment lean-4.33.0
+axle theorem2lemma theorems.lean --names foo,bar --environment lean-4.35.0
 # Convert to theorem instead
-axle theorem2lemma lemmas.lean --target theorem --environment lean-4.33.0
+axle theorem2lemma lemmas.lean --target theorem --environment lean-4.35.0
 # Convert first and last theorems
-axle theorem2lemma theorems.lean --indices 0,-1 --environment lean-4.33.0
+axle theorem2lemma theorems.lean --indices 0,-1 --environment lean-4.35.0
 # Pipeline usage
-cat theorems.lean | axle theorem2lemma - --environment lean-4.33.0 | axle check - --environment lean-4.33.0
+cat theorems.lean | axle theorem2lemma - --environment lean-4.35.0 | axle check - --environment lean-4.35.0
 ```
 
-## HTTP API
+## Related guides
 
-```bash
-# Convert all to lemmas
-curl -s -X POST https://by-eureka.org/api/v1/theorem2lemma \
-    -d '{"content": "import Mathlib\ntheorem foo : 1 = 1 := rfl\ntheorem bar : 2 = 2 := rfl", "environment": "lean-4.28.0"}' | jq
-
-# Convert specific theorems by index to theorems
-curl -s -X POST https://by-eureka.org/api/v1/theorem2lemma \
-    -d '{"content": "import Mathlib\nlemma foo : 1 = 1 := rfl\nlemma bar : 2 = 2 := rfl", "environment": "lean-4.28.0", "indices": [0], "target": "theorem"}' | jq
-```
-
-## Example Response
-
-```json
-{
-  "lean_messages": {
-    "errors": [],
-    "warnings": [],
-    "infos": []
-  },
-  "tool_messages": {
-    "errors": [],
-    "warnings": [],
-    "infos": []
-  },
-  "content": "import Mathlib\n\nlemma foo : 1 = 1 := rfl\n\nlemma bar : 2 = 2 := rfl",
-  "timings": {
-    "total_ms": 106,
-    "parse_ms": 100
-  }
-}
-```
+- [Choose an environment](../environments/index.md)
+- [All tools](index.md)
+- [Run a worker locally](../setup/docker.md)

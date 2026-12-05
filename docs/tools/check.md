@@ -4,6 +4,41 @@ Evaluate Lean code and collect all messages (errors, warnings, and info). Use th
 
 > **Looking to confirm a proof?** `check` reports compilation only — its `okay` field stays `true` even when a declaration uses `sorry` or a disallowed axiom. If you want a single pass/fail for "is this a complete, valid proof of a given statement," use [`verify_proof`](verify_proof.md) instead, which folds those failures into `okay`.
 
+## HTTP API
+
+[Choose your gateway](../setup/configuration.md#choose-your-gateway) and set its credential in `AXLE_API_KEY`. Run the example with curl and jq, or use [Python](#python-api) or the [CLI](#cli).
+
+```bash
+curl --fail-with-body -sS "$AXLE_API_URL/api/v1/check" \
+  -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" \
+    -d '{"content": "import Mathlib\n#eval 2+2", "environment": "lean-4.35.0"}' | jq
+```
+
+## Example Response
+
+Lean evaluates `2+2` on line 2 and reports `4` in `lean_messages.infos`. The file compiles, so `okay` is true.
+
+??? "View JSON fields from this run"
+    ```json
+    {
+      "content": "import Mathlib\n#eval 2+2\n",
+      "failed_declarations": [],
+      "lean_messages": {
+        "errors": [],
+        "infos": [
+          "-:2:0-2:5: info: 4\n"
+        ],
+        "warnings": []
+      },
+      "okay": true,
+      "tool_messages": {
+        "errors": [],
+        "infos": [],
+        "warnings": []
+      }
+    }
+    ```
+
 ## See Also
 
 For interactive compilation feedback without an API, try the [Lean 4 Web Playground](https://live.lean-lang.org).
@@ -48,13 +83,10 @@ For interactive compilation feedback without an API, try the [Lean 4 Web Playgro
     - `false`: Process the imports in `content` exactly as written. This is significantly slower (the cached environment cannot be reused) and may produce inconsistent or incorrect results if a required dependency such as `Mathlib.Tactic` is missing. A warning is returned in these cases. See the troubleshooting page for more details.
 
 ??? "`environment` · str · required · Lean environment or version"
-    The Lean environment to use for evaluation. Each environment includes a specific
-    Lean version and pre-built dependencies (typically Mathlib).
-
-    Available environments: `lean-4.28.0`, `lean-4.27.0`, `lean-4.26.0`, etc.
+    Choose the environment whose compiler and libraries match the project. Use the exact ID returned by `GET /v1/environments` on the gateway that will run the proof.
 
 ??? "`timeout_seconds` · number · default: `120` · Max execution time in seconds"
-    Maximum execution time in seconds. Requests exceeding this limit return a timeout error. Note that end-to-end request latency may exceed this timeout due to queue time and other overhead. Additionally, all non-admin requests are subject to an absolute maximum timeout of 900 seconds (15 minutes).
+    Worker execution budget in seconds. Queueing can extend the total wait. The gateway defaults to 120 seconds and caps ordinary requests at 900 seconds unless the operator configures different limits.
 
 ## Output Fields
 
@@ -89,67 +121,67 @@ For interactive compilation feedback without an API, try the [Lean 4 Web Playgro
 
 ## Python API
 
-The official `axiom-axle` Python client works unchanged against this deployment: set `AXLE_API_URL=https://by-eureka.org` (or `AxleClient(url="https://by-eureka.org")`).
+Install `axiom-axle` and set the [URL and credential for your gateway](../setup/configuration.md#choose-your-gateway).
 
 ```python
-result = await axle.check(
-    content="import Mathlib\n#eval 2+2",
-    environment="lean-4.28.0",
-    mathlib_options=False,     # Optional
-    ignore_imports=True,     # Optional
-    timeout_seconds=120,      # Optional
-)
+import asyncio
+import os
+from axle import AxleClient
 
-print(result.okay)  # True if code compiles
-print(result.okay and not result.failed_declarations)  # True if code compiles AND contains only complete, valid proofs
-print(result.content)  # The processed Lean code
-print(result.lean_messages.infos)  # ["4\n"]
+async def main():
+    url = os.environ["AXLE_API_URL"]
+    async with AxleClient(url=url) as client:
+        result = await client.check(
+            content=(
+                'import Mathlib\n'
+                '#eval 2+2'
+            ),
+            environment='lean-4.35.0',
+        )
+        print(result)
+
+asyncio.run(main())
 ```
+
+??? "Additional client options"
+    Inside an async client context, `axle` is your AxleClient instance. Supply your own Lean source strings for file variables.
+
+    ```python
+    result = await axle.check(
+        content="import Mathlib\n#eval 2+2",
+        environment="lean-4.35.0",
+        mathlib_options=False,     # Optional
+        ignore_imports=True,     # Optional
+        timeout_seconds=120,      # Optional
+    )
+
+    print(result.okay)  # True if code compiles
+    print(result.okay and not result.failed_declarations)  # True if code compiles AND contains only complete, valid proofs
+    print(result.content)  # The processed Lean code
+    print(result.lean_messages.infos)  # ["4\n"]
+    ```
 
 ## CLI
 
-With the `axle` CLI (`pip install axiom-axle`) pointed at this server (`export AXLE_API_URL=https://by-eureka.org`):
+Install `axiom-axle` and [select the same gateway](../setup/configuration.md#choose-your-gateway) in your shell.
 
 ```bash
 # Basic usage
-axle check theorem.lean --environment lean-4.33.0
+axle check theorem.lean --environment lean-4.35.0
 # Pipeline usage
-cat theorem.lean | axle check - --environment lean-4.33.0
+cat theorem.lean | axle check - --environment lean-4.35.0
 # Exit non-zero if code is invalid
-axle check theorem.lean --strict --environment lean-4.33.0
+axle check theorem.lean --strict --environment lean-4.35.0
 # Use in shell conditionals
-if axle check theorem.lean --strict --environment lean-4.33.0 > /dev/null; then
+if axle check theorem.lean --strict --environment lean-4.35.0 > /dev/null; then
     echo "Valid Lean code"
 fi
 ```
 
-## HTTP API
+## Related guides
 
-```bash
-curl -s -X POST https://by-eureka.org/api/v1/check \
-    -d '{"content": "import Mathlib\n#eval 2+2", "environment": "lean-4.28.0"}' | jq
-```
-
-## Example Response
-
-```json
-{
-  "okay": true,
-  "content": "import Mathlib\n\n#eval 2+2\n",
-  "lean_messages": {
-    "errors": [],
-    "warnings": [],
-    "infos": ["4\n"]
-  },
-  "tool_messages": {
-    "errors": [],
-    "warnings": [],
-    "infos": []
-  },
-  "timings": {
-    "parse_ms": 30,
-    "total_ms": 62
-  },
-  "failed_declarations": []
-}
-```
+- [Find the failing line in a proof](../guides/debug-a-proof.md)
+- [Verify a candidate against a statement](../guides/verify-a-proof.md)
+- [Choose an environment](../environments/index.md)
+- [All tools](index.md)
+- [Run a worker locally](../setup/docker.md)

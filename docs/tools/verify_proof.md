@@ -2,6 +2,39 @@
 
 Validate a candidate Lean theorem and check that it conforms to the given formal statement.
 
+## HTTP API
+
+[Choose your gateway](../setup/configuration.md#choose-your-gateway) and set its credential in `AXLE_API_KEY`. Run the example with curl and jq, or use [Python](#python-api) or the [CLI](#cli).
+
+```bash
+curl --fail-with-body -sS "$AXLE_API_URL/api/v1/verify_proof" \
+  -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" \
+    -d '{"content": "import Mathlib\ntheorem citation_needed : 1 = 1 := rfl", "formal_statement": "import Mathlib\ntheorem citation_needed : 1 = 1 := by sorry", "environment": "lean-4.35.0"}' | jq
+```
+
+## Example Response
+
+The candidate fills the reference theorem `citation_needed` with `rfl`. Verification returns `okay: true` and an empty `failed_declarations` list.
+
+??? "View JSON fields from this run"
+    ```json
+    {
+      "content": "import Mathlib\ntheorem citation_needed : 1 = 1 := rfl\n",
+      "failed_declarations": [],
+      "lean_messages": {
+        "errors": [],
+        "infos": [],
+        "warnings": []
+      },
+      "okay": true,
+      "tool_messages": {
+        "errors": [],
+        "infos": [],
+        "warnings": []
+      }
+    }
+    ```
+
 ## "Find the Answer" Problems
 
 The primary use case of `verify_proof` is simple: pass in a formal statement and a candidate solution, and check that the candidate is a valid proof of the formal statement.
@@ -188,13 +221,10 @@ See the corresponding [Github issue](https://github.com/AxiomMath/axiom-lean-eng
     - `false`: Process the imports in `content` exactly as written. This is significantly slower (the cached environment cannot be reused) and may produce inconsistent or incorrect results if a required dependency such as `Mathlib.Tactic` is missing. A warning is returned in these cases. See the troubleshooting page for more details.
 
 ??? "`environment` · str · required · Lean environment or version"
-    The Lean environment to use for evaluation. Each environment includes a specific
-    Lean version and pre-built dependencies (typically Mathlib).
-
-    Available environments: `lean-4.28.0`, `lean-4.27.0`, `lean-4.26.0`, etc.
+    Choose the environment whose compiler and libraries match the project. Use the exact ID returned by `GET /v1/environments` on the gateway that will run the proof.
 
 ??? "`timeout_seconds` · number · default: `120` · Max execution time in seconds"
-    Maximum execution time in seconds. Requests exceeding this limit return a timeout error. Note that end-to-end request latency may exceed this timeout due to queue time and other overhead. Additionally, all non-admin requests are subject to an absolute maximum timeout of 900 seconds (15 minutes).
+    Worker execution budget in seconds. Queueing can extend the total wait. The gateway defaults to 120 seconds and caps ordinary requests at 900 seconds unless the operator configures different limits.
 
 ## Output Fields
 
@@ -253,75 +283,75 @@ See the corresponding [Github issue](https://github.com/AxiomMath/axiom-lean-eng
 
 ## Python API
 
-The official `axiom-axle` Python client works unchanged against this deployment: set `AXLE_API_URL=https://by-eureka.org` (or `AxleClient(url="https://by-eureka.org")`).
+Install `axiom-axle` and set the [URL and credential for your gateway](../setup/configuration.md#choose-your-gateway).
 
 ```python
-result = await axle.verify_proof(
-    formal_statement="import Mathlib\ntheorem citation_needed : 1 = 1 := by sorry",
-    content="import Mathlib\ntheorem citation_needed : 1 = 1 := rfl",
-    environment="lean-4.28.0",
-    permitted_sorries=["helper"],  # Optional
-    mathlib_options=False,          # Optional
-    ignore_imports=True,          # Optional
-    timeout_seconds=120,           # Optional
-)
+import asyncio
+import os
+from axle import AxleClient
 
-print(result.okay)  # True if proof is valid
-print(result.content)  # The processed Lean code
+async def main():
+    url = os.environ["AXLE_API_URL"]
+    async with AxleClient(url=url) as client:
+        result = await client.verify_proof(
+            content=(
+                'import Mathlib\n'
+                'theorem citation_needed : 1 = 1 := rfl'
+            ),
+            formal_statement=(
+                'import Mathlib\n'
+                'theorem citation_needed : 1 = 1 := by sorry'
+            ),
+            environment='lean-4.35.0',
+        )
+        print(result)
+
+asyncio.run(main())
 ```
+
+??? "Additional client options"
+    Inside an async client context, `axle` is your AxleClient instance. Supply your own Lean source strings for file variables.
+
+    ```python
+    result = await axle.verify_proof(
+        formal_statement="import Mathlib\ntheorem citation_needed : 1 = 1 := by sorry",
+        content="import Mathlib\ntheorem citation_needed : 1 = 1 := rfl",
+        environment="lean-4.35.0",
+        permitted_sorries=["helper"],  # Optional
+        mathlib_options=False,          # Optional
+        ignore_imports=True,          # Optional
+        timeout_seconds=120,           # Optional
+    )
+
+    print(result.okay)  # True if proof is valid
+    print(result.content)  # The processed Lean code
+    ```
 
 ## CLI
 
-With the `axle` CLI (`pip install axiom-axle`) pointed at this server (`export AXLE_API_URL=https://by-eureka.org`):
+Install `axiom-axle` and [select the same gateway](../setup/configuration.md#choose-your-gateway) in your shell.
 
 ```bash
 # Basic usage
-axle verify-proof statement.lean proof.lean --environment lean-4.33.0
+axle verify-proof statement.lean proof.lean --environment lean-4.35.0
 # With permitted sorries
-axle verify-proof statement.lean proof.lean --permitted-sorries helper1,helper2 --environment lean-4.33.0
+axle verify-proof statement.lean proof.lean --permitted-sorries helper1,helper2 --environment lean-4.35.0
 # Pipeline usage
-cat proof.lean | axle verify-proof statement.lean - --environment lean-4.33.0
+cat proof.lean | axle verify-proof statement.lean - --environment lean-4.35.0
 # Exit non-zero if proof is invalid
-axle verify-proof statement.lean proof.lean --strict --environment lean-4.33.0
+axle verify-proof statement.lean proof.lean --strict --environment lean-4.35.0
 # Use in shell conditionals
-if axle verify-proof statement.lean proof.lean --strict --environment lean-4.33.0 > /dev/null; then
+if axle verify-proof statement.lean proof.lean --strict --environment lean-4.35.0 > /dev/null; then
     echo "Proof valid"
 fi
 # Specify different environment
-axle verify-proof statement.lean proof.lean --environment lean-4.33.0
+axle verify-proof statement.lean proof.lean --environment lean-4.25.1
 ```
 
-## HTTP API
+## Related guides
 
-```bash
-curl -s -X POST https://by-eureka.org/api/v1/verify_proof \
-    -d '{"content": "import Mathlib\ntheorem citation_needed : 1 = 1 := rfl", "formal_statement": "import Mathlib\ntheorem citation_needed : 1 = 1 := by sorry", "environment": "lean-4.28.0"}' | jq
-```
-
-## Example Response
-
-```json
-{
-  "okay": false,
-  "content": "import Mathlib\n\ntheorem foo : 1 = 1 := rfl\n",
-  "lean_messages": {
-    "errors": [],
-    "warnings": [],
-    "infos": []
-  },
-  "tool_messages": {
-    "errors": [
-      "Theorem 'foo' does not match expected signature: expected type 2 = 2, got 1 = 1"
-    ],
-    "warnings": [],
-    "infos": []
-  },
-  "timings": {
-    "total_ms": 160,
-    "formal_statement_ms": 3,
-    "declarations_ms": 0,
-    "candidate_ms": 28
-  },
-  "failed_declarations": ["foo"]
-}
-```
+- [Verify a candidate against a statement](../guides/verify-a-proof.md)
+- [Verify a proof in CI](../guides/verify-in-ci.md)
+- [Choose an environment](../environments/index.md)
+- [All tools](index.md)
+- [Run a worker locally](../setup/docker.md)

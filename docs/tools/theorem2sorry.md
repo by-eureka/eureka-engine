@@ -2,6 +2,48 @@
 
 Strip proofs from theorems, replacing them with `sorry`.
 
+## HTTP API
+
+[Choose your gateway](../setup/configuration.md#choose-your-gateway) and set its credential in `AXLE_API_KEY`. Run the example with curl and jq, or use [Python](#python-api) or the [CLI](#cli).
+
+```bash
+# Convert specific theorems by name
+curl --fail-with-body -sS "$AXLE_API_URL/api/v1/theorem2sorry" \
+  -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" \
+    -d '{"content": "import Mathlib\ntheorem left_as_exercise : 1 = 1 := rfl\ntheorem the_tricky_one : 2 = 2 := rfl", "environment": "lean-4.35.0", "names": ["left_as_exercise"]}' | jq
+```
+
+??? "Another request"
+    ```bash
+    # Convert all theorems
+    curl --fail-with-body -sS "$AXLE_API_URL/api/v1/theorem2sorry" \
+      -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" \
+        -d '{"content": "import Mathlib\ntheorem left_as_exercise : 1 = 1 := rfl\ntheorem the_tricky_one : 2 = 2 := rfl", "environment": "lean-4.35.0"}' | jq
+    ```
+
+## Example Response
+
+The returned `content` replaces the proof of `left_as_exercise` with `sorry` and keeps the proof of `the_tricky_one`. The Lean warning identifies the new exercise.
+
+??? "View JSON fields from this run"
+    ```json
+    {
+      "content": "import Mathlib\ntheorem left_as_exercise : 1 = 1 := sorry\ntheorem the_tricky_one : 2 = 2 := rfl\n",
+      "lean_messages": {
+        "errors": [],
+        "infos": [],
+        "warnings": [
+          "-:2:8-2:24: warning: declaration uses `sorry`\n"
+        ]
+      },
+      "tool_messages": {
+        "errors": [],
+        "infos": [],
+        "warnings": []
+      }
+    }
+    ```
+
 ## Input Parameters
 
 ??? "`content` · str · required · Lean source code"
@@ -45,13 +87,10 @@ Strip proofs from theorems, replacing them with `sorry`.
     - `false`: Process the imports in `content` exactly as written. This is significantly slower (the cached environment cannot be reused) and may produce inconsistent or incorrect results if a required dependency such as `Mathlib.Tactic` is missing. A warning is returned in these cases. See the troubleshooting page for more details.
 
 ??? "`environment` · str · required · Lean environment or version"
-    The Lean environment to use for evaluation. Each environment includes a specific
-    Lean version and pre-built dependencies (typically Mathlib).
-
-    Available environments: `lean-4.28.0`, `lean-4.27.0`, `lean-4.26.0`, etc.
+    Choose the environment whose compiler and libraries match the project. Use the exact ID returned by `GET /v1/environments` on the gateway that will run the proof.
 
 ??? "`timeout_seconds` · number · default: `120` · Max execution time in seconds"
-    Maximum execution time in seconds. Requests exceeding this limit return a timeout error. Note that end-to-end request latency may exceed this timeout due to queue time and other overhead. Additionally, all non-admin requests are subject to an absolute maximum timeout of 900 seconds (15 minutes).
+    Worker execution budget in seconds. Queueing can extend the total wait. The gateway defaults to 120 seconds and caps ordinary requests at 900 seconds unless the operator configures different limits.
 
 ## Output Fields
 
@@ -77,70 +116,67 @@ Strip proofs from theorems, replacing them with `sorry`.
 
 ## Python API
 
-The official `axiom-axle` Python client works unchanged against this deployment: set `AXLE_API_URL=https://by-eureka.org` (or `AxleClient(url="https://by-eureka.org")`).
+Install `axiom-axle` and set the [URL and credential for your gateway](../setup/configuration.md#choose-your-gateway).
 
 ```python
-# Convert all theorems
-result = await axle.theorem2sorry(content=lean_code, environment="lean-4.28.0")
+import asyncio
+import os
+from axle import AxleClient
 
-# Convert specific theorems by name
-result = await axle.theorem2sorry(
-    content=lean_code,
-    environment="lean-4.28.0",
-    names=["foo"],
-)
+async def main():
+    url = os.environ["AXLE_API_URL"]
+    async with AxleClient(url=url) as client:
+        result = await client.theorem2sorry(
+            content=(
+                'import Mathlib\n'
+                'theorem left_as_exercise : 1 = 1 := rfl\n'
+                'theorem the_tricky_one : 2 = 2 := rfl'
+            ),
+            environment='lean-4.35.0',
+            names=['left_as_exercise'],
+        )
+        print(result)
 
-# Convert by index (supports negative indices)
-result = await axle.theorem2sorry(
-    content=lean_code,
-    environment="lean-4.28.0",
-    indices=[0, -1],  # first and last
-)
+asyncio.run(main())
 ```
+
+??? "Additional client options"
+    Inside an async client context, `axle` is your AxleClient instance. Supply your own Lean source strings for file variables.
+
+    ```python
+    # Convert all theorems
+    result = await axle.theorem2sorry(content=lean_code, environment="lean-4.35.0")
+
+    # Convert specific theorems by name
+    result = await axle.theorem2sorry(
+        content=lean_code,
+        environment="lean-4.35.0",
+        names=["foo"],
+    )
+
+    # Convert by index (supports negative indices)
+    result = await axle.theorem2sorry(
+        content=lean_code,
+        environment="lean-4.35.0",
+        indices=[0, -1],  # first and last
+    )
+    ```
 
 ## CLI
 
-With the `axle` CLI (`pip install axiom-axle`) pointed at this server (`export AXLE_API_URL=https://by-eureka.org`):
+Install `axiom-axle` and [select the same gateway](../setup/configuration.md#choose-your-gateway) in your shell.
 
 ```bash
 # Convert all theorems to sorry
-axle theorem2sorry solution.lean -o problem.lean --environment lean-4.33.0
+axle theorem2sorry solution.lean -o problem.lean --environment lean-4.35.0
 # Convert specific theorems by name
-axle theorem2sorry solution.lean --names main_theorem,helper --environment lean-4.33.0
+axle theorem2sorry solution.lean --names main_theorem,helper --environment lean-4.35.0
 # Pipeline usage
-cat solution.lean | axle theorem2sorry - --names main_theorem --environment lean-4.33.0 > problem.lean
+cat solution.lean | axle theorem2sorry - --names main_theorem --environment lean-4.35.0 > problem.lean
 ```
 
-## HTTP API
+## Related guides
 
-```bash
-# Convert specific theorems by name
-curl -s -X POST https://by-eureka.org/api/v1/theorem2sorry \
-    -d '{"content": "import Mathlib\ntheorem left_as_exercise : 1 = 1 := rfl\ntheorem the_tricky_one : 2 = 2 := rfl", "environment": "lean-4.28.0", "names": ["left_as_exercise"]}' | jq
-
-# Convert all theorems
-curl -s -X POST https://by-eureka.org/api/v1/theorem2sorry \
-    -d '{"content": "import Mathlib\ntheorem left_as_exercise : 1 = 1 := rfl\ntheorem the_tricky_one : 2 = 2 := rfl", "environment": "lean-4.28.0"}' | jq
-```
-
-## Example Response
-
-```json
-{
-  "lean_messages": {
-    "errors": [],
-    "warnings": [],
-    "infos": []
-  },
-  "tool_messages": {
-    "errors": [],
-    "warnings": [],
-    "infos": []
-  },
-  "content": "import Mathlib\n\ntheorem left_as_exercise : 1 = 1 := sorry\n\ntheorem the_tricky_one : 2 = 2 := rfl",
-  "timings": {
-    "total_ms": 97,
-    "parse_ms": 92
-  }
-}
-```
+- [Choose an environment](../environments/index.md)
+- [All tools](index.md)
+- [Run a worker locally](../setup/docker.md)

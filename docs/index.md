@@ -1,75 +1,32 @@
 # Eureka Engine
 
-## Lean proof tools as open infrastructure
+Check a Lean file, inspect an unfinished proof, or verify a candidate against the theorem you meant to prove. Each request runs in a named environment with a specific Lean compiler and a prebuilt library.
 
-Eureka Engine is an open-source, self-hosted service of Lean 4 utilities for theorem proving:
-verifying candidate proofs against formal statements, checking files, splitting files into
-declarations, converting proofs to `sorry`, extracting `have`s and `sorry`s into lemmas,
-repairing and simplifying proofs, disproving statements, merging and normalizing files.
-The tools are Lean metaprograms running on a pre-imported Mathlib environment, served over
-HTTP, and the API is wire-compatible with Axiom's [AXLE](https://axle.axiommath.ai), so AXLE's
-Python client, CLI and MCP server work against it by changing one URL.
+## Check your first proof
 
-It is built by the Eureka project and hosted at TACC for the research community. All of it,
-the Lean metaprograms, the Docker environments and the gateway, is open source.
+The [quickstart](setup/quickstart.md) walks through one theorem in the browser and over HTTP. It shows what Lean returns for a complete proof and what changes if you leave a `sorry`.
 
-## Usage Methods
+| What do you want to do? | Start here |
+| --- | --- |
+| Try Lean in a browser | [Open the workbench](https://by-eureka.org/app/) |
+| Serve the HTTP API from your own machine | [Self-host with Docker workers](setup/installation.md) · [Use your own authentication](setup/installation.md#use-your-own-authentication) |
+| Understand a type error | [Find the failing line and inspect its goal](guides/debug-a-proof.md) |
+| Call Engine from a script or CI | [HTTP quickstart](setup/quickstart.md#send-the-same-proof-over-http) · [Python](setup/python-api.md) · [CLI](setup/cli-reference.md) |
+| Compile a Lean file locally or inspect goals in an MCP client | [Run Lean Beam from its public Docker image](guides/lean-beam.md) |
+| Run Eureka's proof tools on your own machine | [Pull an Engine worker and run it offline](setup/docker.md) |
+| Match an existing Lean project | [Choose a version and library](environments/index.md) |
+| Compare a candidate with a known statement | [Verify a proof](guides/verify-a-proof.md) |
+| Fail a CI job when a solution is incomplete | [Verify a proof in CI](guides/verify-in-ci.md) |
+| Inspect declarations, transform a file, or repair a proof | [Browse the tool reference](tools/index.md) |
 
-1. **Web interface**: the workbench at [https://by-eureka.org/app/](https://by-eureka.org/app/)
-2. **Python API**: `pip install axiom-axle`, then `AxleClient(url="https://by-eureka.org")` ([Python API](setup/python-api.md))
-3. **CLI**: `AXLE_API_URL=https://by-eureka.org axle check file.lean --environment lean-4.33.0` ([CLI Reference](setup/cli-reference.md))
-4. **HTTP API**: `POST https://by-eureka.org/api/v1/<tool>` with a JSON body ([Quick Start](setup/quickstart.md))
+## Find the right environment
 
-## Available Tools
+Start with the project's `lean-toolchain` file. Two projects on the same Lean version can use different libraries or Mathlib revisions. The [environment directory](environments/index.md) links to the compiler, library revisions, imports, Docker image and proof request for each supported combination.
 
-| Endpoint | Description |
-|----------|-------------|
-| `verify_proof` | Validate a proof against a formal statement (optionally also with Lean FRO's Comparator) |
-| `check` | Check Lean code for errors |
-| `extract_theorems` | Split file into individual theorems with dependencies (deprecated: use `extract_decls`) |
-| `extract_decls` | Split file into individual declarations with dependencies |
-| `extract_proof_states` | Extract the proof state at each line of a proof |
-| `rename` | Rename declarations |
-| `theorem2lemma` | Convert between `theorem` and `lemma` keywords |
-| `theorem2sorry` | Strip proofs from theorems |
-| `merge` | Combine multiple Lean files |
-| `simplify_theorems` | Simplify theorem proofs |
-| `repair_proofs` | Attempt to repair broken proofs |
-| `have2lemma` | Extract `have` statements to standalone lemmas |
-| `have2sorry` | Replace `have` statements with `sorry` |
-| `sorry2lemma` | Extract `sorry` and errors to standalone lemmas |
-| `disprove` | Attempt to disprove theorems |
-| `normalize` | Standardize Lean formatting |
+## Read the docs from code
 
-Each tool's page documents its parameters and response fields.
+The [page manifest](/v1/docs/pages.json) lists documentation pages. The [Markdown export](/v1/docs/all.json) includes their contents. The [tool catalog](/v1/tools) describes request parameters and response fields. Each gateway serves these resources alongside its guides. The offline bundle includes all three as JSON files beside `index.html`.
 
-## Environments
+## Report a documentation problem
 
-Every request names an `environment`: a Lean toolchain with a prebuilt library, most often
-Mathlib at the matching release. `GET /v1/environments` lists the ones this deployment serves
-(Lean 4.21.0 through 4.35.0 with Mathlib, plus CSLib, Physlib, PrimeGapsLib and Aeneas), each built as
-a Docker image by `docker/build-env.sh`. See [Configuration](setup/configuration.md).
-
-## Links
-
-- [Quick Start](setup/quickstart.md)
-- [Configuration](setup/configuration.md)
-- [Python API](setup/python-api.md)
-- [CLI Reference](setup/cli-reference.md)
-- [Tool Troubleshooting](tools/troubleshooting.md)
-- [Service Troubleshooting](setup/troubleshooting.md)
-- [Changelog](changelog.md)
-
-## Machine-Readable Docs
-
-| Endpoint | Description |
-|----------|-------------|
-| `/v1/docs/pages.json` | Page manifest in navigation order: slug, title, and HTML URL for every page |
-| `/v1/docs/all.json` | The same manifest with each page's source markdown inlined |
-| `/v1/docs/raw/{slug}.md` | One page's source markdown |
-| `/v1/tools` | The tool metadata (inputs, outputs, examples) the web interface and these pages are generated from |
-
-## Source and Issues
-
-The code lives in the `eureka-engine` repository alongside the Eureka harness and website.
-Bug reports and feature requests are welcome there.
+Include the guide title, environment ID, and the step where the result differed. Contributors can open a repository issue. Readers can also reach the team through the project website. [Engine issues](https://github.com/by-eureka/eureka-engine/issues/new) · [Contact Eureka](https://by-eureka.org/#contact-title)

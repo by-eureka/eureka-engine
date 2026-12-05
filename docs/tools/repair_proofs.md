@@ -14,6 +14,47 @@ If `repairs` is omitted, all of the above run. Pass an explicit list to limit wh
 
 **Note on malformed commands:** Lean's parser silently discards source it cannot parse as a command (e.g., a stray `#fake_command`). Such text is dropped during the initial parse and never reaches `repair_proofs`. The reprinted output will not contain it. This is a property of Lean's parser, not `repair_proofs`.
 
+## HTTP API
+
+[Choose your gateway](../setup/configuration.md#choose-your-gateway) and set its credential in `AXLE_API_KEY`. Run the example with curl and jq, or use [Python](#python-api) or the [CLI](#cli).
+
+```bash
+curl --fail-with-body -sS "$AXLE_API_URL/api/v1/repair_proofs" \
+  -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" \
+    -d '{"content": "import Mathlib\ntheorem foo : 1 = 1 := by\n  rfl\n  simp\n  omega", "environment": "lean-4.35.0", "names": ["foo"]}' | jq
+```
+
+## Example Response
+
+The first `rfl` closes the goal. Engine removes the remaining tactics and returns `okay: true`. The applied repair appears in `repair_stats.remove_extraneous_tactics`.
+
+??? "View JSON fields from this run"
+    ```json
+    {
+      "content": "import Mathlib\ntheorem foo : 1 = 1 := by\n  rfl\n",
+      "lean_messages": {
+        "errors": [],
+        "infos": [],
+        "warnings": []
+      },
+      "okay": true,
+      "repair_stats": {
+        "apply_terminal_tactics": 0,
+        "enable_autoImplicit": 0,
+        "insert_sorries": 0,
+        "relax_defeq_transparency": 0,
+        "remove_extraneous_tactics": 1,
+        "remove_unknown_options": 0,
+        "replace_unsafe_tactics": 0
+      },
+      "tool_messages": {
+        "errors": [],
+        "infos": [],
+        "warnings": []
+      }
+    }
+    ```
+
 ## Known Limitations
 
 - The repair tool does not guarantee that repaired proofs will be semantically correct or complete
@@ -67,13 +108,10 @@ If `repairs` is omitted, all of the above run. Pass an explicit list to limit wh
     - `false`: Process the imports in `content` exactly as written. This is significantly slower (the cached environment cannot be reused) and may produce inconsistent or incorrect results if a required dependency such as `Mathlib.Tactic` is missing. A warning is returned in these cases. See the troubleshooting page for more details.
 
 ??? "`environment` · str · required · Lean environment or version"
-    The Lean environment to use for evaluation. Each environment includes a specific
-    Lean version and pre-built dependencies (typically Mathlib).
-
-    Available environments: `lean-4.28.0`, `lean-4.27.0`, `lean-4.26.0`, etc.
+    Choose the environment whose compiler and libraries match the project. Use the exact ID returned by `GET /v1/environments` on the gateway that will run the proof.
 
 ??? "`timeout_seconds` · number · default: `120` · Max execution time in seconds"
-    Maximum execution time in seconds. Requests exceeding this limit return a timeout error. Note that end-to-end request latency may exceed this timeout due to queue time and other overhead. Additionally, all non-admin requests are subject to an absolute maximum timeout of 900 seconds (15 minutes).
+    Worker execution budget in seconds. Queueing can extend the total wait. The gateway defaults to 120 seconds and caps ordinary requests at 900 seconds unless the operator configures different limits.
 
 ## Output Fields
 
@@ -271,86 +309,83 @@ If `repairs` is omitted, all of the above run. Pass an explicit list to limit wh
 
 ## Python API
 
-The official `axiom-axle` Python client works unchanged against this deployment: set `AXLE_API_URL=https://by-eureka.org` (or `AxleClient(url="https://by-eureka.org")`).
+Install `axiom-axle` and set the [URL and credential for your gateway](../setup/configuration.md#choose-your-gateway).
 
 ```python
-# Repair all theorems with all repairs
-result = await axle.repair_proofs(content=broken_code, environment="lean-4.28.0")
+import asyncio
+import os
+from axle import AxleClient
 
-# Repair specific theorems
-result = await axle.repair_proofs(
-    content=broken_code,
-    environment="lean-4.28.0",
-    names=["broken_theorem"],
-)
+async def main():
+    url = os.environ["AXLE_API_URL"]
+    async with AxleClient(url=url) as client:
+        result = await client.repair_proofs(
+            content=(
+                'import Mathlib\n'
+                'theorem foo : 1 = 1 := by\n'
+                '  rfl\n'
+                '  simp\n'
+                '  omega'
+            ),
+            environment='lean-4.35.0',
+            names=['foo'],
+        )
+        print(result)
 
-# Apply only specific repairs
-result = await axle.repair_proofs(
-    content=broken_code,
-    environment="lean-4.28.0",
-    repairs=["remove_extraneous_tactics"],
-)
-
-# Use custom terminal tactics
-result = await axle.repair_proofs(
-    content=broken_code,
-    environment="lean-4.28.0",
-    repairs=["apply_terminal_tactics"],
-    terminal_tactics=["aesop", "simp", "rfl"],
-)
-
-print(result.content)
-print(result.repair_stats)
+asyncio.run(main())
 ```
+
+??? "Additional client options"
+    Inside an async client context, `axle` is your AxleClient instance. Supply your own Lean source strings for file variables.
+
+    ```python
+    # Repair all theorems with all repairs
+    result = await axle.repair_proofs(content=broken_code, environment="lean-4.35.0")
+
+    # Repair specific theorems
+    result = await axle.repair_proofs(
+        content=broken_code,
+        environment="lean-4.35.0",
+        names=["broken_theorem"],
+    )
+
+    # Apply only specific repairs
+    result = await axle.repair_proofs(
+        content=broken_code,
+        environment="lean-4.35.0",
+        repairs=["remove_extraneous_tactics"],
+    )
+
+    # Use custom terminal tactics
+    result = await axle.repair_proofs(
+        content=broken_code,
+        environment="lean-4.35.0",
+        repairs=["apply_terminal_tactics"],
+        terminal_tactics=["aesop", "simp", "rfl"],
+    )
+
+    print(result.content)
+    print(result.repair_stats)
+    ```
 
 ## CLI
 
-With the `axle` CLI (`pip install axiom-axle`) pointed at this server (`export AXLE_API_URL=https://by-eureka.org`):
+Install `axiom-axle` and [select the same gateway](../setup/configuration.md#choose-your-gateway) in your shell.
 
 ```bash
 # Repair all theorems
-axle repair-proofs broken.lean --environment lean-4.33.0
+axle repair-proofs broken.lean --environment lean-4.35.0
 # Repair specific theorems
-axle repair-proofs broken.lean --names main_theorem,helper --environment lean-4.33.0
+axle repair-proofs broken.lean --names main_theorem,helper --environment lean-4.35.0
 # Apply only specific repairs
-axle repair-proofs broken.lean --repairs remove_extraneous_tactics --environment lean-4.33.0
+axle repair-proofs broken.lean --repairs remove_extraneous_tactics --environment lean-4.35.0
 # Pipeline usage
-cat broken.lean | axle repair-proofs - --environment lean-4.33.0 | axle check - --environment lean-4.33.0
+cat broken.lean | axle repair-proofs - --environment lean-4.35.0 | axle check - --environment lean-4.35.0
 ```
 
-## HTTP API
+## Related guides
 
-```bash
-curl -s -X POST https://by-eureka.org/api/v1/repair_proofs \
-    -d '{"content": "import Mathlib\ntheorem foo : 1 = 1 := by\n  rfl\n  simp\n  omega", "environment": "lean-4.28.0", "names": ["foo"]}' | jq
-```
-
-## Example Response
-
-```json
-{
-  "lean_messages": {
-    "errors": [],
-    "warnings": [],
-    "infos": []
-  },
-  "tool_messages": {
-    "errors": [],
-    "warnings": [],
-    "infos": []
-  },
-  "content": "import Mathlib\n\ntheorem foo : 1 = 1 := by\n  rfl",
-  "timings": {
-    "total_ms": 102,
-    "parse_ms": 95
-  },
-  "repair_stats": {
-    "remove_unknown_options": 0,
-    "enable_autoImplicit": 0,
-    "remove_extraneous_tactics": 2,
-    "apply_terminal_tactics": 0,
-    "replace_unsafe_tactics": 0
-  },
-  "okay": true
-}
-```
+- [Verify a candidate against a statement](../guides/verify-a-proof.md)
+- [Choose an environment](../environments/index.md)
+- [All tools](index.md)
+- [Run a worker locally](../setup/docker.md)

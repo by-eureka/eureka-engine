@@ -16,8 +16,8 @@ CATALOG = ROOT / "environments.json"
 def image_present(image):
     return subprocess.run(["docker", "image", "inspect", image], capture_output=True).returncode == 0
 
-def read_in_image(image, script):
-    r = subprocess.run(["docker", "run", "--rm", "--network", "none", "--entrypoint", "sh", image, "-c", script],
+def read_in_image(image, script, *args):
+    r = subprocess.run(["docker", "run", "--rm", "--network", "none", "--entrypoint", "sh", image, "-c", script, "sh", *args],
                        capture_output=True, text=True, timeout=120)
     return r.stdout if r.returncode == 0 else ""
 
@@ -30,7 +30,17 @@ def main():
             continue
         if not image_present(env["image"]):
             continue
-        out = read_in_image(env["image"], 'f=$(find /project -maxdepth 3 -name lake-manifest.json | head -1); cat "$f"; echo "@@"; cat /project/lean-toolchain 2>/dev/null || cat "$(dirname "$f")/lean-toolchain"; echo "@@"; cat /project/.engine-umbrella-excluded 2>/dev/null')
+        project = str(Path("/project") / (env.get("subdir") or ""))
+        out = read_in_image(env["image"], """
+            set -e
+            cat "$1/lake-manifest.json"
+            echo "@@"
+            cat "$1/lean-toolchain"
+            echo "@@"
+            if test -f /project/.engine-umbrella-excluded; then
+                cat /project/.engine-umbrella-excluded
+            fi
+        """, project)
         if out.count("@@") != 2:
             print(f"{env['name']}: could not read the manifest", file=sys.stderr); continue
         manifest, toolchain, excluded = out.split("@@", 2)

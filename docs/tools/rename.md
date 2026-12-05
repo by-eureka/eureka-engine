@@ -2,6 +2,37 @@
 
 Rename declarations in Lean code.
 
+## HTTP API
+
+[Choose your gateway](../setup/configuration.md#choose-your-gateway) and set its credential in `AXLE_API_KEY`. Run the example with curl and jq, or use [Python](#python-api) or the [CLI](#cli).
+
+```bash
+curl --fail-with-body -sS "$AXLE_API_URL/api/v1/rename" \
+  -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" \
+    -d '{"content": "import Mathlib\ntheorem foo : 1 = 1 := rfl\ntheorem baz : 1 = 1 := foo", "declarations": {"foo": "bar"}, "environment": "lean-4.35.0"}' | jq
+```
+
+## Example Response
+
+Read `content` to see both changes. The declaration is now named `bar`, and the proof of `baz` uses the new name.
+
+??? "View JSON fields from this run"
+    ```json
+    {
+      "content": "import Mathlib\ntheorem bar : 1 = 1 := rfl\ntheorem baz : 1 = 1 := bar\n",
+      "lean_messages": {
+        "errors": [],
+        "infos": [],
+        "warnings": []
+      },
+      "tool_messages": {
+        "errors": [],
+        "infos": [],
+        "warnings": []
+      }
+    }
+    ```
+
 ## Input Parameters
 
 ??? "`content` · str · required · Lean source code"
@@ -36,13 +67,10 @@ Rename declarations in Lean code.
     - `false`: Process the imports in `content` exactly as written. This is significantly slower (the cached environment cannot be reused) and may produce inconsistent or incorrect results if a required dependency such as `Mathlib.Tactic` is missing. A warning is returned in these cases. See the troubleshooting page for more details.
 
 ??? "`environment` · str · required · Lean environment or version"
-    The Lean environment to use for evaluation. Each environment includes a specific
-    Lean version and pre-built dependencies (typically Mathlib).
-
-    Available environments: `lean-4.28.0`, `lean-4.27.0`, `lean-4.26.0`, etc.
+    Choose the environment whose compiler and libraries match the project. Use the exact ID returned by `GET /v1/environments` on the gateway that will run the proof.
 
 ??? "`timeout_seconds` · number · default: `120` · Max execution time in seconds"
-    Maximum execution time in seconds. Requests exceeding this limit return a timeout error. Note that end-to-end request latency may exceed this timeout due to queue time and other overhead. Additionally, all non-admin requests are subject to an absolute maximum timeout of 900 seconds (15 minutes).
+    Worker execution budget in seconds. Queueing can extend the total wait. The gateway defaults to 120 seconds and caps ordinary requests at 900 seconds unless the operator configures different limits.
 
 ## Output Fields
 
@@ -68,60 +96,56 @@ Rename declarations in Lean code.
 
 ## Python API
 
-The official `axiom-axle` Python client works unchanged against this deployment: set `AXLE_API_URL=https://by-eureka.org` (or `AxleClient(url="https://by-eureka.org")`).
+Install `axiom-axle` and set the [URL and credential for your gateway](../setup/configuration.md#choose-your-gateway).
 
 ```python
-result = await axle.rename(
-    content="import Mathlib\ntheorem foo : 1 = 1 := rfl\ntheorem baz : 1 = 1 := foo",
-    declarations={"foo": "bar"},
-    environment="lean-4.28.0",
-    timeout_seconds=120,  # Optional
-)
-print(result.content)  # theorem bar : 1 = 1 := rfl
+import asyncio
+import os
+from axle import AxleClient
+
+async def main():
+    url = os.environ["AXLE_API_URL"]
+    async with AxleClient(url=url) as client:
+        result = await client.rename(
+            content=(
+                'import Mathlib\n'
+                'theorem foo : 1 = 1 := rfl\n'
+                'theorem baz : 1 = 1 := foo'
+            ),
+            declarations={'foo': 'bar'},
+            environment='lean-4.35.0',
+        )
+        print(result)
+
+asyncio.run(main())
 ```
+
+??? "Additional client options"
+    Inside an async client context, `axle` is your AxleClient instance. Supply your own Lean source strings for file variables.
+
+    ```python
+    result = await axle.rename(
+        content="import Mathlib\ntheorem foo : 1 = 1 := rfl\ntheorem baz : 1 = 1 := foo",
+        declarations={"foo": "bar"},
+        environment="lean-4.35.0",
+        timeout_seconds=120,  # Optional
+    )
+    print(result.content)  # theorem bar : 1 = 1 := rfl
+    ```
 
 ## CLI
 
-With the `axle` CLI (`pip install axiom-axle`) pointed at this server (`export AXLE_API_URL=https://by-eureka.org`):
+Install `axiom-axle` and [select the same gateway](../setup/configuration.md#choose-your-gateway) in your shell.
 
 ```bash
 # Rename using command-line mapping
-axle rename theorem.lean --declarations foo=bar,helper=main_helper --environment lean-4.33.0
+axle rename theorem.lean --declarations foo=bar,helper=main_helper --environment lean-4.35.0
 # Rename using JSON file
-axle rename theorem.lean --declarations-file mapping.json --environment lean-4.33.0
+axle rename theorem.lean --declarations-file mapping.json --environment lean-4.35.0
 # Save to file
-axle rename theorem.lean --declarations foo=bar -o renamed.lean --environment lean-4.33.0
+axle rename theorem.lean --declarations foo=bar -o renamed.lean --environment lean-4.35.0
 # Pipeline usage
-cat theorem.lean | axle rename - --declarations foo=bar --environment lean-4.33.0 | axle check - --environment lean-4.33.0
-```
-
-## HTTP API
-
-```bash
-curl -s -X POST https://by-eureka.org/api/v1/rename \
-    -d '{"content": "import Mathlib\ntheorem foo : 1 = 1 := rfl\ntheorem baz : 1 = 1 := foo", "declarations": {"foo": "bar"}, "environment": "lean-4.28.0"}' | jq
-```
-
-## Example Response
-
-```json
-{
-  "lean_messages": {
-    "errors": [],
-    "warnings": [],
-    "infos": []
-  },
-  "tool_messages": {
-    "errors": [],
-    "warnings": [],
-    "infos": []
-  },
-  "content": "import Mathlib\n\ntheorem bar : 1 = 1 := rfl\n\ntheorem baz : 1 = 1 := bar",
-  "timings": {
-    "total_ms": 94,
-    "parse_ms": 89
-  }
-}
+cat theorem.lean | axle rename - --declarations foo=bar --environment lean-4.35.0 | axle check - --environment lean-4.35.0
 ```
 
 ## Examples
@@ -184,3 +208,9 @@ curl -s -X POST https://by-eureka.org/api/v1/rename \
 
     example : caseEnum := caseEnum.caseA
     ```
+
+## Related guides
+
+- [Choose an environment](../environments/index.md)
+- [All tools](index.md)
+- [Run a worker locally](../setup/docker.md)

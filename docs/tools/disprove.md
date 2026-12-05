@@ -2,6 +2,51 @@
 
 Attempt to disprove theorems by proving the negation.
 
+## HTTP API
+
+[Choose your gateway](../setup/configuration.md#choose-your-gateway) and set its credential in `AXLE_API_KEY`. Run the example with curl and jq, or use [Python](#python-api) or the [CLI](#cli).
+
+```bash
+curl --fail-with-body -sS "$AXLE_API_URL/api/v1/disprove" \
+  -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" \
+    -d '{"content": "import Mathlib\ntheorem solid_fact : 1 = 1 := rfl\ntheorem bold_claim : 2 = 3 := rfl", "environment": "lean-4.35.0"}' | jq
+```
+
+## Example Response
+
+Only `bold_claim` appears in `disproved_theorems`. The `results` entry for `solid_fact` says the tool failed to prove its negation. That outcome alone leaves its truth undecided by this check.
+
+??? "View JSON fields from this run"
+    ```json
+    {
+      "content": "import Mathlib\ntheorem solid_fact : 1 = 1 := rfl\ntheorem bold_claim : 2 = 3 := rfl\n",
+      "disproved_theorems": [
+        "bold_claim"
+      ],
+      "lean_messages": {
+        "errors": [
+          "-:3:30-3:33: error: Type mismatch\n  rfl\nhas type\n  ?m.8 = ?m.8\nbut is expected to have type\n  2 = 3\n",
+          "-:3:8-3:18: error: Not a definitional equality: the left-hand side\n  2\nis not definitionally equal to the right-hand side\n  3\n"
+        ],
+        "infos": [],
+        "warnings": []
+      },
+      "negated": {
+        "bold_claim": "¬2 = 3",
+        "solid_fact": "¬1 = 1"
+      },
+      "results": {
+        "bold_claim": "Disprove: goal is false! Proof of negation by plausible.\n\n===================\nFound a counter-example!\nissue: 2 = 3 does not hold\n(0 shrinks)\n-------------------",
+        "solid_fact": "Disprove: failed to prove negation."
+      },
+      "tool_messages": {
+        "errors": [],
+        "infos": [],
+        "warnings": []
+      }
+    }
+    ```
+
 ## See Also
 
 This tool is partially powered by [Plausible](https://github.com/leanprover-community/plausible), a Lean 4 library for property-based testing and counterexample generation.
@@ -79,13 +124,10 @@ This tool is partially powered by [Plausible](https://github.com/leanprover-comm
     - `false`: Process the imports in `content` exactly as written. This is significantly slower (the cached environment cannot be reused) and may produce inconsistent or incorrect results if a required dependency such as `Mathlib.Tactic` is missing. A warning is returned in these cases. See the troubleshooting page for more details.
 
 ??? "`environment` · str · required · Lean environment or version"
-    The Lean environment to use for evaluation. Each environment includes a specific
-    Lean version and pre-built dependencies (typically Mathlib).
-
-    Available environments: `lean-4.28.0`, `lean-4.27.0`, `lean-4.26.0`, etc.
+    Choose the environment whose compiler and libraries match the project. Use the exact ID returned by `GET /v1/environments` on the gateway that will run the proof.
 
 ??? "`timeout_seconds` · number · default: `120` · Max execution time in seconds"
-    Maximum execution time in seconds. Requests exceeding this limit return a timeout error. Note that end-to-end request latency may exceed this timeout due to queue time and other overhead. Additionally, all non-admin requests are subject to an absolute maximum timeout of 900 seconds (15 minutes).
+    Worker execution budget in seconds. Queueing can extend the total wait. The gateway defaults to 120 seconds and caps ordinary requests at 900 seconds unless the operator configures different limits.
 
 ## Output Fields
 
@@ -118,70 +160,62 @@ This tool is partially powered by [Plausible](https://github.com/leanprover-comm
 
 ## Python API
 
-The official `axiom-axle` Python client works unchanged against this deployment: set `AXLE_API_URL=https://by-eureka.org` (or `AxleClient(url="https://by-eureka.org")`).
+Install `axiom-axle` and set the [URL and credential for your gateway](../setup/configuration.md#choose-your-gateway).
 
 ```python
-result = await axle.disprove(
-    content=lean_code,
-    environment="lean-4.28.0",
-    names=["conjecture1", "conjecture2"],  # Optional
-    ignore_imports=True,                   # Optional
-)
-print(result.disproved_theorems)  # ["conjecture2"]
-print(result.results)  # Per-theorem results
-print(result.negated)  # Per-theorem negated goals
-print(result.content)  # The processed Lean code
+import asyncio
+import os
+from axle import AxleClient
+
+async def main():
+    url = os.environ["AXLE_API_URL"]
+    async with AxleClient(url=url) as client:
+        result = await client.disprove(
+            content=(
+                'import Mathlib\n'
+                'theorem solid_fact : 1 = 1 := rfl\n'
+                'theorem bold_claim : 2 = 3 := rfl'
+            ),
+            environment='lean-4.35.0',
+        )
+        print(result)
+
+asyncio.run(main())
 ```
+
+??? "Additional client options"
+    Inside an async client context, `axle` is your AxleClient instance. Supply your own Lean source strings for file variables.
+
+    ```python
+    result = await axle.disprove(
+        content=lean_code,
+        environment="lean-4.35.0",
+        names=["conjecture1", "conjecture2"],  # Optional
+        ignore_imports=True,                   # Optional
+    )
+    print(result.disproved_theorems)  # ["conjecture2"]
+    print(result.results)  # Per-theorem results
+    print(result.negated)  # Per-theorem negated goals
+    print(result.content)  # The processed Lean code
+    ```
 
 ## CLI
 
-With the `axle` CLI (`pip install axiom-axle`) pointed at this server (`export AXLE_API_URL=https://by-eureka.org`):
+Install `axiom-axle` and [select the same gateway](../setup/configuration.md#choose-your-gateway) in your shell.
 
 ```bash
 # Disprove all theorems
-axle disprove theorems.lean --environment lean-4.33.0
+axle disprove theorems.lean --environment lean-4.35.0
 # Disprove specific theorems by name
-axle disprove theorems.lean --names main_theorem,helper --environment lean-4.33.0
+axle disprove theorems.lean --names main_theorem,helper --environment lean-4.35.0
 # Disprove specific theorems by index
-axle disprove theorems.lean --indices 0,-1 --environment lean-4.33.0
+axle disprove theorems.lean --indices 0,-1 --environment lean-4.35.0
 # Pipeline usage
-cat theorems.lean | axle disprove - --environment lean-4.33.0
+cat theorems.lean | axle disprove - --environment lean-4.35.0
 ```
 
-## HTTP API
+## Related guides
 
-```bash
-curl -s -X POST https://by-eureka.org/api/v1/disprove \
-    -d '{"content": "import Mathlib\ntheorem solid_fact : 1 = 1 := rfl\ntheorem bold_claim : 2 = 3 := rfl", "environment": "lean-4.28.0"}' | jq
-```
-
-## Example Response
-
-```json
-{
-  "content": "import Mathlib\n\ntheorem solid_fact : 1 = 1 := rfl\ntheorem bold_claim : 2 = 3 := rfl\n",
-  "lean_messages": {
-    "errors": [],
-    "warnings": [],
-    "infos": []
-  },
-  "tool_messages": {
-    "errors": [],
-    "warnings": [],
-    "infos": []
-  },
-  "results": {
-    "solid_fact": "Disprove: failed to prove negation.",
-    "bold_claim": "Disprove: goal is false! Proof of negation by plausible.\n\n===================\nFound a counter-example!\nissue: 2 = 3 does not hold\n(0 shrinks)\n-------------------\n"
-  },
-  "negated": {
-    "solid_fact": "¬1 = 1",
-    "bold_claim": "¬2 = 3"
-  },
-  "disproved_theorems": ["bold_claim"],
-  "timings": {
-    "total_ms": 97,
-    "parse_ms": 92
-  }
-}
-```
+- [Choose an environment](../environments/index.md)
+- [All tools](index.md)
+- [Run a worker locally](../setup/docker.md)

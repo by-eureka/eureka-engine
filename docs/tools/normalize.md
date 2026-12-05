@@ -2,6 +2,40 @@
 
 Standardize Lean file formatting to prepare for other operations, especially `merge` operations. Use this tool to detect when a file is unusually structured, in which case other Axle operations may behave unexpectedly.
 
+## HTTP API
+
+[Choose your gateway](../setup/configuration.md#choose-your-gateway) and set its credential in `AXLE_API_KEY`. Run the example with curl and jq, or use [Python](#python-api) or the [CLI](#cli).
+
+```bash
+curl --fail-with-body -sS "$AXLE_API_URL/api/v1/normalize" \
+  -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" \
+    -d '{"content": "import Mathlib\nsection\ntheorem foo : 1 = 1 := rfl\nend", "environment": "lean-4.35.0"}' | jq
+```
+
+## Example Response
+
+The surrounding `section` and `end` are gone from `content`. The theorem `foo` remains, and `normalize_stats.remove_sections` counts the two removed commands.
+
+??? "View JSON fields from this run"
+    ```json
+    {
+      "content": "import Mathlib\ntheorem foo : 1 = 1 := rfl\n",
+      "lean_messages": {
+        "errors": [],
+        "infos": [],
+        "warnings": []
+      },
+      "normalize_stats": {
+        "remove_sections": 2
+      },
+      "tool_messages": {
+        "errors": [],
+        "infos": [],
+        "warnings": []
+      }
+    }
+    ```
+
 ## Input Parameters
 
 ??? "`content` · str · required · Lean source code"
@@ -50,13 +84,10 @@ Standardize Lean file formatting to prepare for other operations, especially `me
     - `false`: Process the imports in `content` exactly as written. This is significantly slower (the cached environment cannot be reused) and may produce inconsistent or incorrect results if a required dependency such as `Mathlib.Tactic` is missing. A warning is returned in these cases. See the troubleshooting page for more details.
 
 ??? "`environment` · str · required · Lean environment or version"
-    The Lean environment to use for evaluation. Each environment includes a specific
-    Lean version and pre-built dependencies (typically Mathlib).
-
-    Available environments: `lean-4.28.0`, `lean-4.27.0`, `lean-4.26.0`, etc.
+    Choose the environment whose compiler and libraries match the project. Use the exact ID returned by `GET /v1/environments` on the gateway that will run the proof.
 
 ??? "`timeout_seconds` · number · default: `120` · Max execution time in seconds"
-    Maximum execution time in seconds. Requests exceeding this limit return a timeout error. Note that end-to-end request latency may exceed this timeout due to queue time and other overhead. Additionally, all non-admin requests are subject to an absolute maximum timeout of 900 seconds (15 minutes).
+    Worker execution budget in seconds. Queueing can extend the total wait. The gateway defaults to 120 seconds and caps ordinary requests at 900 seconds unless the operator configures different limits.
 
 ## Output Fields
 
@@ -211,64 +242,63 @@ Standardize Lean file formatting to prepare for other operations, especially `me
 
 ## Python API
 
-The official `axiom-axle` Python client works unchanged against this deployment: set `AXLE_API_URL=https://by-eureka.org` (or `AxleClient(url="https://by-eureka.org")`).
+Install `axiom-axle` and set the [URL and credential for your gateway](../setup/configuration.md#choose-your-gateway).
 
 ```python
-result = await axle.normalize(
-    content=lean_code,
-    environment="lean-4.28.0",
-    normalizations=["remove_sections", "expand_decl_names"],  # Optional: specify which normalizations
-    failsafe=True,  # Optional: return original if normalization fails
-)
-print(result.content)
-print(result.normalize_stats)
+import asyncio
+import os
+from axle import AxleClient
+
+async def main():
+    url = os.environ["AXLE_API_URL"]
+    async with AxleClient(url=url) as client:
+        result = await client.normalize(
+            content=(
+                'import Mathlib\n'
+                'section\n'
+                'theorem foo : 1 = 1 := rfl\n'
+                'end'
+            ),
+            environment='lean-4.35.0',
+        )
+        print(result)
+
+asyncio.run(main())
 ```
+
+??? "Additional client options"
+    Inside an async client context, `axle` is your AxleClient instance. Supply your own Lean source strings for file variables.
+
+    ```python
+    result = await axle.normalize(
+        content=lean_code,
+        environment="lean-4.35.0",
+        normalizations=["remove_sections", "expand_decl_names"],  # Optional: specify which normalizations
+        failsafe=True,  # Optional: return original if normalization fails
+    )
+    print(result.content)
+    print(result.normalize_stats)
+    ```
 
 ## CLI
 
-With the `axle` CLI (`pip install axiom-axle`) pointed at this server (`export AXLE_API_URL=https://by-eureka.org`):
+Install `axiom-axle` and [select the same gateway](../setup/configuration.md#choose-your-gateway) in your shell.
 
 ```bash
 # Normalize a file
-axle normalize theorem.lean --environment lean-4.33.0
+axle normalize theorem.lean --environment lean-4.35.0
 # Normalize and save to file
-axle normalize theorem.lean -o normalized.lean --environment lean-4.33.0
+axle normalize theorem.lean -o normalized.lean --environment lean-4.35.0
 # Apply only specific normalizations
-axle normalize theorem.lean --normalizations remove_sections,expand_decl_names --environment lean-4.33.0
+axle normalize theorem.lean --normalizations remove_sections,expand_decl_names --environment lean-4.35.0
 # Pipeline usage
-cat theorem.lean | axle normalize - --environment lean-4.33.0 | axle merge - other.lean --environment lean-4.33.0
+cat theorem.lean | axle normalize - --environment lean-4.35.0 | axle merge - other.lean --environment lean-4.35.0
 # Disable failsafe to always return normalized output
-axle normalize theorem.lean --no-failsafe --environment lean-4.33.0
+axle normalize theorem.lean --no-failsafe --environment lean-4.35.0
 ```
 
-## HTTP API
+## Related guides
 
-```bash
-curl -s -X POST https://by-eureka.org/api/v1/normalize \
-    -d '{"content": "import Mathlib\nsection\ntheorem foo : 1 = 1 := rfl\nend", "environment": "lean-4.28.0"}' | jq
-```
-
-## Example Response
-
-```json
-{
-  "lean_messages": {
-    "errors": [],
-    "warnings": [],
-    "infos": []
-  },
-  "tool_messages": {
-    "errors": [],
-    "warnings": [],
-    "infos": []
-  },
-  "content": "import Mathlib\n\ntheorem foo : 1 = 1 := rfl\n",
-  "timings": {
-    "total_ms": 92,
-    "parse_ms": 87
-  },
-  "normalize_stats": {
-    "remove_sections": 2
-  }
-}
-```
+- [Choose an environment](../environments/index.md)
+- [All tools](index.md)
+- [Run a worker locally](../setup/docker.md)

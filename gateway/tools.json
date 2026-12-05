@@ -8,11 +8,11 @@
    "metadata_to_stderr": false
   },
   "cli_examples": [
-   "# Basic usage\naxle verify-proof statement.lean proof.lean --environment lean-4.28.0",
-   "# With permitted sorries\naxle verify-proof statement.lean proof.lean --permitted-sorries helper1,helper2 --environment lean-4.28.0",
-   "# Pipeline usage\ncat proof.lean | axle verify-proof statement.lean - --environment lean-4.28.0",
-   "# Exit non-zero if proof is invalid\naxle verify-proof statement.lean proof.lean --strict --environment lean-4.28.0",
-   "# Use in shell conditionals\nif axle verify-proof statement.lean proof.lean --strict --environment lean-4.28.0 > /dev/null; then\n    echo \"Proof valid\"\nfi",
+   "# Basic usage\naxle verify-proof statement.lean proof.lean --environment lean-4.35.0",
+   "# With permitted sorries\naxle verify-proof statement.lean proof.lean --permitted-sorries helper1,helper2 --environment lean-4.35.0",
+   "# Pipeline usage\ncat proof.lean | axle verify-proof statement.lean - --environment lean-4.35.0",
+   "# Exit non-zero if proof is invalid\naxle verify-proof statement.lean proof.lean --strict --environment lean-4.35.0",
+   "# Use in shell conditionals\nif axle verify-proof statement.lean proof.lean --strict --environment lean-4.35.0 > /dev/null; then\n    echo \"Proof valid\"\nfi",
    "# Specify different environment\naxle verify-proof statement.lean proof.lean --environment lean-4.25.1"
   ],
   "web_ui_example_data": "eyJmb3JtYWxfc3RhdGVtZW50IjoiZGVmIEEgOj0gNFxudGhlb3JlbSBtYWluIDogQSA9IDUgOj0gc29ycnkiLCJjb250ZW50IjoiZGVmIEEgOj0gNVxudGhlb3JlbSBtYWluIDogQSA9IDUgOj0gcmZsIiwibWF0aGxpYl9vcHRpb25zIjpmYWxzZSwidXNlX2RlZl9lcSI6dHJ1ZSwiaWdub3JlX2ltcG9ydHMiOnRydWUsImVudmlyb25tZW50IjoibGVhbi00LjI3LjAiLCJ0aW1lb3V0X3NlY29uZHMiOjEyMH0%3D",
@@ -27,9 +27,10 @@
    "__http__": true,
    "__response__": true
   },
-  "python_example": "result = await axle.verify_proof(\n    formal_statement=\"import Mathlib\\ntheorem citation_needed : 1 = 1 := by sorry\",\n    content=\"import Mathlib\\ntheorem citation_needed : 1 = 1 := rfl\",\n    environment=\"lean-4.28.0\",\n    permitted_sorries=[\"helper\"],  # Optional\n    mathlib_options=False,          # Optional\n    ignore_imports=True,          # Optional\n    timeout_seconds=120,           # Optional\n)\n\nprint(result.okay)  # True if proof is valid\nprint(result.content)  # The processed Lean code",
-  "http_example": "curl -s -X POST https://axle.axiommath.ai/api/v1/verify_proof \\\n    -d '{\"content\": \"import Mathlib\\ntheorem citation_needed : 1 = 1 := rfl\", \"formal_statement\": \"import Mathlib\\ntheorem citation_needed : 1 = 1 := by sorry\", \"environment\": \"lean-4.28.0\"}' | jq",
-  "example_response": "{\n  \"okay\": false,\n  \"content\": \"import Mathlib\\n\\ntheorem foo : 1 = 1 := rfl\\n\",\n  \"lean_messages\": {\n    \"errors\": [],\n    \"warnings\": [],\n    \"infos\": []\n  },\n  \"tool_messages\": {\n    \"errors\": [\n      \"Theorem 'foo' does not match expected signature: expected type 2 = 2, got 1 = 1\"\n    ],\n    \"warnings\": [],\n    \"infos\": []\n  },\n  \"timings\": {\n    \"total_ms\": 160,\n    \"formal_statement_ms\": 3,\n    \"declarations_ms\": 0,\n    \"candidate_ms\": 28\n  },\n  \"failed_declarations\": [\"foo\"]\n}",
+  "python_example": "result = await axle.verify_proof(\n    formal_statement=\"import Mathlib\\ntheorem citation_needed : 1 = 1 := by sorry\",\n    content=\"import Mathlib\\ntheorem citation_needed : 1 = 1 := rfl\",\n    environment=\"lean-4.35.0\",\n    permitted_sorries=[\"helper\"],  # Optional\n    mathlib_options=False,          # Optional\n    ignore_imports=True,          # Optional\n    timeout_seconds=120,           # Optional\n)\n\nprint(result.okay)  # True if proof is valid\nprint(result.content)  # The processed Lean code",
+  "http_example": "curl --fail-with-body -sS \"$AXLE_API_URL/api/v1/verify_proof\" \\\n  -H \"Authorization: Bearer $AXLE_API_KEY\" -H \"Content-Type: application/json\" \\\n    -d '{\"content\": \"import Mathlib\\ntheorem citation_needed : 1 = 1 := rfl\", \"formal_statement\": \"import Mathlib\\ntheorem citation_needed : 1 = 1 := by sorry\", \"environment\": \"lean-4.35.0\"}' | jq",
+  "example_summary": "The candidate fills the reference theorem `citation_needed` with `rfl`. Verification returns `okay: true` and an empty `failed_declarations` list.",
+  "example_response": "{\n  \"content\": \"import Mathlib\\ntheorem citation_needed : 1 = 1 := rfl\\n\",\n  \"failed_declarations\": [],\n  \"lean_messages\": {\n    \"errors\": [],\n    \"infos\": [],\n    \"warnings\": []\n  },\n  \"okay\": true,\n  \"tool_messages\": {\n    \"errors\": [],\n    \"infos\": [],\n    \"warnings\": []\n  }\n}",
   "inputs": [
    {
     "name": "formal_statement",
@@ -129,7 +130,7 @@
     "name": "environment",
     "type": "text",
     "description": "Lean environment or version",
-    "details": "The Lean environment to use for evaluation. Each environment includes a specific\nLean version and pre-built dependencies (typically Mathlib).\n\nAvailable environments: `lean-4.28.0`, `lean-4.27.0`, `lean-4.26.0`, etc.",
+    "details": "Choose the environment whose compiler and libraries match the project. Use the exact ID returned by `GET /v1/environments` on the gateway that will run the proof.",
     "required": true,
     "placeholder": "lean-4.31.0"
    },
@@ -137,7 +138,7 @@
     "name": "timeout_seconds",
     "type": "number",
     "description": "Max execution time in seconds",
-    "details": "Maximum execution time in seconds. Requests exceeding this limit return a timeout error. Note that end-to-end request latency may exceed this timeout due to queue time and other overhead. Additionally, all non-admin requests are subject to an absolute maximum timeout of 900 seconds (15 minutes).",
+    "details": "Worker execution budget in seconds. Queueing can extend the total wait. The gateway defaults to 120 seconds and caps ordinary requests at 900 seconds unless the operator configures different limits.",
     "required": false,
     "default": 120,
     "placeholder": "120"
@@ -205,18 +206,19 @@
    "metadata_to_stderr": false
   },
   "cli_examples": [
-   "# Basic usage\naxle check theorem.lean --environment lean-4.28.0",
-   "# Pipeline usage\ncat theorem.lean | axle check - --environment lean-4.28.0",
-   "# Exit non-zero if code is invalid\naxle check theorem.lean --strict --environment lean-4.28.0",
-   "# Use in shell conditionals\nif axle check theorem.lean --strict --environment lean-4.28.0 > /dev/null; then\n    echo \"Valid Lean code\"\nfi"
+   "# Basic usage\naxle check theorem.lean --environment lean-4.35.0",
+   "# Pipeline usage\ncat theorem.lean | axle check - --environment lean-4.35.0",
+   "# Exit non-zero if code is invalid\naxle check theorem.lean --strict --environment lean-4.35.0",
+   "# Use in shell conditionals\nif axle check theorem.lean --strict --environment lean-4.35.0 > /dev/null; then\n    echo \"Valid Lean code\"\nfi"
   ],
   "web_ui_example_data": "eyJjb250ZW50IjoiI2NoZWNrIE5hdFxuI2NoZWNrIExpc3RcbiNldmFsIDEgKyAxIiwibWF0aGxpYl9vcHRpb25zIjpmYWxzZSwiaWdub3JlX2ltcG9ydHMiOnRydWUsImVudmlyb25tZW50IjoibGVhbi00LjI3LjAiLCJ0aW1lb3V0X3NlY29uZHMiOjEyMH0%3D",
   "sections": {
    "See Also": "For interactive compilation feedback without an API, try the [Lean 4 Web Playground](https://live.lean-lang.org)."
   },
-  "python_example": "result = await axle.check(\n    content=\"import Mathlib\\n#eval 2+2\",\n    environment=\"lean-4.28.0\",\n    mathlib_options=False,     # Optional\n    ignore_imports=True,     # Optional\n    timeout_seconds=120,      # Optional\n)\n\nprint(result.okay)  # True if code compiles\nprint(result.okay and not result.failed_declarations)  # True if code compiles AND contains only complete, valid proofs\nprint(result.content)  # The processed Lean code\nprint(result.lean_messages.infos)  # [\"4\\n\"]",
-  "http_example": "curl -s -X POST https://axle.axiommath.ai/api/v1/check \\\n    -d '{\"content\": \"import Mathlib\\n#eval 2+2\", \"environment\": \"lean-4.28.0\"}' | jq",
-  "example_response": "{\n  \"okay\": true,\n  \"content\": \"import Mathlib\\n\\n#eval 2+2\\n\",\n  \"lean_messages\": {\n    \"errors\": [],\n    \"warnings\": [],\n    \"infos\": [\"4\\n\"]\n  },\n  \"tool_messages\": {\n    \"errors\": [],\n    \"warnings\": [],\n    \"infos\": []\n  },\n  \"timings\": {\n    \"parse_ms\": 30,\n    \"total_ms\": 62\n  },\n  \"failed_declarations\": []\n}",
+  "python_example": "result = await axle.check(\n    content=\"import Mathlib\\n#eval 2+2\",\n    environment=\"lean-4.35.0\",\n    mathlib_options=False,     # Optional\n    ignore_imports=True,     # Optional\n    timeout_seconds=120,      # Optional\n)\n\nprint(result.okay)  # True if code compiles\nprint(result.okay and not result.failed_declarations)  # True if code compiles AND contains only complete, valid proofs\nprint(result.content)  # The processed Lean code\nprint(result.lean_messages.infos)  # [\"4\\n\"]",
+  "http_example": "curl --fail-with-body -sS \"$AXLE_API_URL/api/v1/check\" \\\n  -H \"Authorization: Bearer $AXLE_API_KEY\" -H \"Content-Type: application/json\" \\\n    -d '{\"content\": \"import Mathlib\\n#eval 2+2\", \"environment\": \"lean-4.35.0\"}' | jq",
+  "example_summary": "Lean evaluates `2+2` on line 2 and reports `4` in `lean_messages.infos`. The file compiles, so `okay` is true.",
+  "example_response": "{\n  \"content\": \"import Mathlib\\n#eval 2+2\\n\",\n  \"failed_declarations\": [],\n  \"lean_messages\": {\n    \"errors\": [],\n    \"infos\": [\n      \"-:2:0-2:5: info: 4\\n\"\n    ],\n    \"warnings\": []\n  },\n  \"okay\": true,\n  \"tool_messages\": {\n    \"errors\": [],\n    \"infos\": [],\n    \"warnings\": []\n  }\n}",
   "inputs": [
    {
     "name": "content",
@@ -287,7 +289,7 @@
     "name": "environment",
     "type": "text",
     "description": "Lean environment or version",
-    "details": "The Lean environment to use for evaluation. Each environment includes a specific\nLean version and pre-built dependencies (typically Mathlib).\n\nAvailable environments: `lean-4.28.0`, `lean-4.27.0`, `lean-4.26.0`, etc.",
+    "details": "Choose the environment whose compiler and libraries match the project. Use the exact ID returned by `GET /v1/environments` on the gateway that will run the proof.",
     "required": true,
     "placeholder": "lean-4.31.0"
    },
@@ -295,7 +297,7 @@
     "name": "timeout_seconds",
     "type": "number",
     "description": "Max execution time in seconds",
-    "details": "Maximum execution time in seconds. Requests exceeding this limit return a timeout error. Note that end-to-end request latency may exceed this timeout due to queue time and other overhead. Additionally, all non-admin requests are subject to an absolute maximum timeout of 900 seconds (15 minutes).",
+    "details": "Worker execution budget in seconds. Queueing can extend the total wait. The gateway defaults to 120 seconds and caps ordinary requests at 900 seconds unless the operator configures different limits.",
     "required": false,
     "default": 120,
     "placeholder": "120"
@@ -354,10 +356,10 @@
    "force_flag": true
   },
   "cli_examples": [
-   "# Extract to default directory\naxle extract-theorems combined.lean --environment lean-4.28.0",
-   "# Extract to custom directory\naxle extract-theorems combined.lean -o my_theorems/ --environment lean-4.28.0",
-   "# Force overwrite\naxle extract-theorems combined.lean -o my_theorems/ -f --environment lean-4.28.0",
-   "# Pipeline usage\ncat combined.lean | axle extract-theorems - -o output/ --environment lean-4.28.0"
+   "# Extract to default directory\naxle extract-theorems combined.lean --environment lean-4.35.0",
+   "# Extract to custom directory\naxle extract-theorems combined.lean -o my_theorems/ --environment lean-4.35.0",
+   "# Force overwrite\naxle extract-theorems combined.lean -o my_theorems/ -f --environment lean-4.35.0",
+   "# Pipeline usage\ncat combined.lean | axle extract-theorems - -o output/ --environment lean-4.35.0"
   ],
   "web_ui_example_data": "eyJjb250ZW50IjoiZGVmIGRvdWJsZSAobiA6IE5hdCkgOiBOYXQgOj0gMiAqIG5cbnRoZW9yZW0gZG91YmxlX2V2ZW4gOiDiiIAgbiA6IE5hdCwg4oiDIGsgOiBOYXQsIGRvdWJsZSBuID0gMiAqIGsgOj0gYnkgc29ycnlcbnRoZW9yZW0gZG91YmxlX3BvcyA6IOKIgCBuIDogTmF0LCBuID4gMCDihpIgZG91YmxlIG4gPiAwIDo9IGJ5IHNvcnJ5IiwiaWdub3JlX2ltcG9ydHMiOnRydWUsImVudmlyb25tZW50IjoibGVhbi00LjI3LjAiLCJ0aW1lb3V0X3NlY29uZHMiOjEyMH0%3D",
   "sections": {
@@ -369,9 +371,10 @@
    "__http__": true,
    "__response__": true
   },
-  "python_example": "result = await axle.extract_theorems(\n    content=\"import Mathlib\\ntheorem foo : 1 = 1 := rfl\\ntheorem bar : 2 = 2 := rfl\",\n    environment=\"lean-4.28.0\",\n    ignore_imports=True,  # Optional\n    timeout_seconds=120,   # Optional\n)\n\nprint(result.content)  # The processed Lean code\nfor name, doc in result.documents.items():\n    print(f\"{name}: {doc.signature}\")\n    print(f\"  Dependencies: {doc.local_value_dependencies}\")",
-  "http_example": "curl -s -X POST https://axle.axiommath.ai/api/v1/extract_theorems \\\n    -d '{\"content\": \"import Mathlib\\ntheorem foo : 1 = 1 := rfl\", \"environment\": \"lean-4.28.0\"}' | jq",
-  "example_response": "{\n  \"content\": \"import Mathlib\\ntheorem foo : 1 = 1 := rfl\",\n  \"lean_messages\": {\n    \"errors\": [],\n    \"warnings\": [],\n    \"infos\": []\n  },\n  \"tool_messages\": {\n    \"errors\": [],\n    \"warnings\": [],\n    \"infos\": []\n  },\n  \"timings\": {\n    \"total_ms\": 92,\n    \"parse_ms\": 87\n  },\n  \"documents\": {\n    \"foo\": {\n      \"kind\": \"theorem\",\n      \"declaration\": \"theorem foo : 1 = 1 := rfl\",\n      \"content\": \"import Mathlib\\n\\ntheorem foo : 1 = 1 := rfl\",\n      \"tokens\": [\"theorem\", \"foo\", \":\", \"1\", \"=\", \"1\", \":=\", \"rfl\"],\n      \"signature\": \"theorem foo : 1 = 1\",\n      \"type\": \"1 = 1\",\n      \"type_hash\": 1326858781,\n      \"type_depth\": 5,\n      \"term_depth\": 4,\n      \"is_sorry\": false,\n      \"index\": 0,\n      \"line_pos\": 2,\n      \"end_line_pos\": 2,\n      \"proof_length\": 1,\n      \"tactic_counts\": {},\n      \"wall_ms\": 1,\n      \"heartbeats\": 4,\n      \"local_value_dependencies\": [],\n      \"local_type_dependencies\": [],\n      \"external_value_dependencies\": [\"rfl\", \"Nat\", \"OfNat.ofNat\", \"instOfNatNat\"],\n      \"external_type_dependencies\": [\"Eq\", \"Nat\", \"OfNat.ofNat\", \"instOfNatNat\"],\n      \"local_syntactic_dependencies\": [],\n      \"external_syntactic_dependencies\": [\"rfl\"],\n      \"theorem_messages\": {\"errors\": [], \"warnings\": [], \"infos\": []},\n      \"declaration_messages\": {\"errors\": [], \"warnings\": [], \"infos\": []}\n    }\n  }\n}",
+  "python_example": "result = await axle.extract_theorems(\n    content=\"import Mathlib\\ntheorem foo : 1 = 1 := rfl\\ntheorem bar : 2 = 2 := rfl\",\n    environment=\"lean-4.35.0\",\n    ignore_imports=True,  # Optional\n    timeout_seconds=120,   # Optional\n)\n\nprint(result.content)  # The processed Lean code\nfor name, doc in result.documents.items():\n    print(f\"{name}: {doc.signature}\")\n    print(f\"  Dependencies: {doc.local_value_dependencies}\")",
+  "http_example": "curl --fail-with-body -sS \"$AXLE_API_URL/api/v1/extract_theorems\" \\\n  -H \"Authorization: Bearer $AXLE_API_KEY\" -H \"Content-Type: application/json\" \\\n    -d '{\"content\": \"import Mathlib\\ntheorem foo : 1 = 1 := rfl\", \"environment\": \"lean-4.35.0\"}' | jq",
+  "example_summary": "Look up `foo` in `documents`. Its `declaration` field is the theorem itself, and `content` also includes the import needed to check it. For a new integration, use [extract_decls](extract_decls.md) to inspect definitions as well as theorems.",
+  "example_response": "{\n  \"content\": \"import Mathlib\\ntheorem foo : 1 = 1 := rfl\\n\",\n  \"documents\": {\n    \"foo\": {\n      \"content\": \"import Mathlib\\n\\ntheorem foo : 1 = 1 := rfl\",\n      \"declaration\": \"theorem foo : 1 = 1 := rfl\",\n      \"declaration_messages\": {\n        \"errors\": [],\n        \"infos\": [],\n        \"warnings\": []\n      },\n      \"end_line_pos\": 2,\n      \"external_syntactic_dependencies\": [\n        \"rfl\"\n      ],\n      \"external_type_dependencies\": [\n        \"Eq\",\n        \"Nat\",\n        \"OfNat.ofNat\",\n        \"instOfNatNat\"\n      ],\n      \"external_value_dependencies\": [\n        \"rfl\",\n        \"Nat\",\n        \"OfNat.ofNat\",\n        \"instOfNatNat\"\n      ],\n      \"index\": 0,\n      \"is_sorry\": false,\n      \"kind\": \"theorem\",\n      \"line_pos\": 2,\n      \"local_syntactic_dependencies\": [],\n      \"local_type_dependencies\": [],\n      \"local_value_dependencies\": [],\n      \"proof_length\": 0,\n      \"signature\": \"theorem foo : 1 = 1\",\n      \"tactic_counts\": {},\n      \"term_depth\": 4,\n      \"theorem_messages\": {\n        \"errors\": [],\n        \"infos\": [],\n        \"warnings\": []\n      },\n      \"tokens\": [\n        \"theorem\",\n        \"foo\",\n        \":\",\n        \"1\",\n        \"=\",\n        \"1\",\n        \":=\",\n        \"rfl\"\n      ],\n      \"type\": \"1 = 1\",\n      \"type_depth\": 5,\n      \"type_hash\": 1326858781,\n      \"unfolded_type_hash\": 1326858781\n    }\n  },\n  \"lean_messages\": {\n    \"errors\": [],\n    \"infos\": [],\n    \"warnings\": []\n  },\n  \"tool_messages\": {\n    \"errors\": [],\n    \"infos\": [],\n    \"warnings\": []\n  }\n}",
   "inputs": [
    {
     "name": "content",
@@ -445,7 +448,7 @@
     "name": "environment",
     "type": "text",
     "description": "Lean environment or version",
-    "details": "The Lean environment to use for evaluation. Each environment includes a specific\nLean version and pre-built dependencies (typically Mathlib).\n\nAvailable environments: `lean-4.28.0`, `lean-4.27.0`, `lean-4.26.0`, etc.",
+    "details": "Choose the environment whose compiler and libraries match the project. Use the exact ID returned by `GET /v1/environments` on the gateway that will run the proof.",
     "required": true,
     "placeholder": "lean-4.31.0"
    },
@@ -453,7 +456,7 @@
     "name": "timeout_seconds",
     "type": "number",
     "description": "Max execution time in seconds",
-    "details": "Maximum execution time in seconds. Requests exceeding this limit return a timeout error. Note that end-to-end request latency may exceed this timeout due to queue time and other overhead. Additionally, all non-admin requests are subject to an absolute maximum timeout of 900 seconds (15 minutes).",
+    "details": "Worker execution budget in seconds. Queueing can extend the total wait. The gateway defaults to 120 seconds and caps ordinary requests at 900 seconds unless the operator configures different limits.",
     "required": false,
     "default": 120,
     "placeholder": "120"
@@ -505,10 +508,10 @@
    "force_flag": true
   },
   "cli_examples": [
-   "# Extract to default directory\naxle extract-decls combined.lean --environment lean-4.28.0",
-   "# Extract to custom directory\naxle extract-decls combined.lean -o my_decls/ --environment lean-4.28.0",
-   "# Force overwrite\naxle extract-decls combined.lean -o my_decls/ -f --environment lean-4.28.0",
-   "# Pipeline usage\ncat combined.lean | axle extract-decls - -o output/ --environment lean-4.28.0"
+   "# Extract to default directory\naxle extract-decls combined.lean --environment lean-4.35.0",
+   "# Extract to custom directory\naxle extract-decls combined.lean -o my_decls/ --environment lean-4.35.0",
+   "# Force overwrite\naxle extract-decls combined.lean -o my_decls/ -f --environment lean-4.35.0",
+   "# Pipeline usage\ncat combined.lean | axle extract-decls - -o output/ --environment lean-4.35.0"
   ],
   "web_ui_example_data": "eyJjb250ZW50Ijoic3RydWN0dXJlIFdlaWdodCB3aGVyZVxuICB2YWwgOiBOYXRcbiAgcG9zIDogdmFsID4gMCA6PSBieSBvbWVnYVxuXG5jbGFzcyBXZWlnaHRlZCAozrEgOiBUeXBlKSB3aGVyZVxuICB3ZWlnaHQgOiDOsSDihpIgV2VpZ2h0XG5cbmRlZiB0cml2aWFsV2VpZ2h0IDogV2VpZ2h0IDo9IOKfqDEsIGJ5IG9tZWdh4p+pXG5cbmluc3RhbmNlIDogV2VpZ2h0ZWQgTmF0IHdoZXJlXG4gIHdlaWdodCBfIDo9IHRyaXZpYWxXZWlnaHQiLCJpZ25vcmVfaW1wb3J0cyI6dHJ1ZSwiZW52aXJvbm1lbnQiOiJsZWFuLTQuMjguMCIsInRpbWVvdXRfc2Vjb25kcyI6MTIwfQ%3D%3D",
   "sections": {
@@ -520,9 +523,10 @@
    "__http__": true,
    "__response__": true
   },
-  "python_example": "result = await axle.extract_decls(\n    content=\"import Mathlib\\ndef foo : Nat := 1\\ntheorem bar : foo = 1 := rfl\",\n    environment=\"lean-4.28.0\",\n    ignore_imports=True,  # Optional\n    timeout_seconds=120,   # Optional\n)\n\nprint(result.content)  # The processed Lean code\nfor name, doc in result.documents.items():\n    print(f\"{name}: {doc.declaration}\")",
-  "http_example": "curl -s -X POST https://axle.axiommath.ai/api/v1/extract_decls \\\n    -d '{\"content\": \"import Mathlib\\ndef foo : Nat := 1\\ntheorem bar : foo = 1 := rfl\", \"environment\": \"lean-4.28.0\"}' | jq",
-  "example_response": "{\n  \"content\": \"import Mathlib\\ndef foo : Nat := 1\\ntheorem bar : foo = 1 := rfl\",\n  \"lean_messages\": {\n    \"errors\": [],\n    \"warnings\": [],\n    \"infos\": []\n  },\n  \"tool_messages\": {\n    \"errors\": [],\n    \"warnings\": [],\n    \"infos\": []\n  },\n  \"timings\": {\n    \"total_ms\": 92,\n    \"parse_ms\": 87\n  },\n  \"documents\": {\n    \"foo\": {\n      \"kind\": \"def\",\n      \"declaration\": \"def foo : Nat := 1\",\n      \"content\": \"import Mathlib\\n\\ndef foo : Nat := 1\",\n      \"tokens\": [\"def\", \"foo\", \":\", \"Nat\", \":=\", \"1\"],\n      \"signature\": \"def foo : Nat\",\n      \"type\": \"ℕ\",\n      \"type_hash\": 421340980,\n      \"type_depth\": 0,\n      \"term_depth\": 3,\n      \"is_sorry\": false,\n      \"index\": 0,\n      \"line_pos\": 2,\n      \"end_line_pos\": 2,\n      \"proof_length\": 1,\n      \"tactic_counts\": {},\n      \"wall_ms\": 1,\n      \"heartbeats\": 3,\n      \"local_value_dependencies\": [],\n      \"local_type_dependencies\": [],\n      \"external_value_dependencies\": [\"OfNat.ofNat\", \"Nat\", \"instOfNatNat\"],\n      \"external_type_dependencies\": [\"Nat\"],\n      \"local_syntactic_dependencies\": [],\n      \"external_syntactic_dependencies\": [\"Nat\"],\n      \"theorem_messages\": {\"errors\": [], \"warnings\": [], \"infos\": []},\n      \"declaration_messages\": {\"errors\": [], \"warnings\": [], \"infos\": []}\n    },\n    \"bar\": {\n      \"kind\": \"theorem\",\n      \"declaration\": \"theorem bar : foo = 1 := rfl\",\n      \"content\": \"import Mathlib\\n\\ndef foo : Nat := 1\\n\\ntheorem bar : foo = 1 := rfl\",\n      \"tokens\": [\"theorem\", \"bar\", \":\", \"foo\", \"=\", \"1\", \":=\", \"rfl\"],\n      \"signature\": \"theorem bar : foo = 1\",\n      \"type\": \"foo = 1\",\n      \"type_hash\": 254164366,\n      \"type_depth\": 4,\n      \"term_depth\": 4,\n      \"is_sorry\": false,\n      \"index\": 1,\n      \"line_pos\": 3,\n      \"end_line_pos\": 3,\n      \"proof_length\": 1,\n      \"tactic_counts\": {},\n      \"wall_ms\": 1,\n      \"heartbeats\": 5,\n      \"local_value_dependencies\": [\"foo\"],\n      \"local_type_dependencies\": [\"foo\"],\n      \"external_value_dependencies\": [\"rfl\", \"Nat\"],\n      \"external_type_dependencies\": [\"Eq\", \"Nat\", \"OfNat.ofNat\", \"instOfNatNat\"],\n      \"local_syntactic_dependencies\": [\"foo\"],\n      \"external_syntactic_dependencies\": [\"rfl\"],\n      \"theorem_messages\": {\"errors\": [], \"warnings\": [], \"infos\": []},\n      \"declaration_messages\": {\"errors\": [], \"warnings\": [], \"infos\": []}\n    }\n  }\n}",
+  "python_example": "result = await axle.extract_decls(\n    content=\"import Mathlib\\ndef foo : Nat := 1\\ntheorem bar : foo = 1 := rfl\",\n    environment=\"lean-4.35.0\",\n    ignore_imports=True,  # Optional\n    timeout_seconds=120,   # Optional\n)\n\nprint(result.content)  # The processed Lean code\nfor name, doc in result.documents.items():\n    print(f\"{name}: {doc.declaration}\")",
+  "http_example": "curl --fail-with-body -sS \"$AXLE_API_URL/api/v1/extract_decls\" \\\n  -H \"Authorization: Bearer $AXLE_API_KEY\" -H \"Content-Type: application/json\" \\\n    -d '{\"content\": \"import Mathlib\\ndef foo : Nat := 1\\ntheorem bar : foo = 1 := rfl\", \"environment\": \"lean-4.35.0\"}' | jq",
+  "example_summary": "There are two entries in `documents`. The entry for `bar` lists `foo` in `local_type_dependencies` because its statement refers to `foo`. Read `documents.bar.content` for a Lean file containing both declarations.",
+  "example_response": "{\n  \"content\": \"import Mathlib\\ndef foo : Nat := 1\\ntheorem bar : foo = 1 := rfl\\n\",\n  \"documents\": {\n    \"bar\": {\n      \"content\": \"import Mathlib\\n\\ndef foo : Nat := 1\\n\\ntheorem bar : foo = 1 := rfl\",\n      \"declaration\": \"theorem bar : foo = 1 := rfl\",\n      \"declaration_messages\": {\n        \"errors\": [],\n        \"infos\": [],\n        \"warnings\": []\n      },\n      \"end_line_pos\": 3,\n      \"external_syntactic_dependencies\": [\n        \"rfl\"\n      ],\n      \"external_type_dependencies\": [\n        \"Eq\",\n        \"Nat\",\n        \"OfNat.ofNat\",\n        \"instOfNatNat\"\n      ],\n      \"external_value_dependencies\": [\n        \"rfl\",\n        \"Nat\"\n      ],\n      \"index\": 1,\n      \"is_sorry\": false,\n      \"kind\": \"theorem\",\n      \"line_pos\": 3,\n      \"local_syntactic_dependencies\": [\n        \"foo\"\n      ],\n      \"local_type_dependencies\": [\n        \"foo\"\n      ],\n      \"local_value_dependencies\": [\n        \"foo\"\n      ],\n      \"proof_length\": 0,\n      \"signature\": \"theorem bar : foo = 1\",\n      \"tactic_counts\": {},\n      \"term_depth\": 2,\n      \"theorem_messages\": {\n        \"errors\": [],\n        \"infos\": [],\n        \"warnings\": []\n      },\n      \"tokens\": [\n        \"theorem\",\n        \"bar\",\n        \":\",\n        \"foo\",\n        \"=\",\n        \"1\",\n        \":=\",\n        \"rfl\"\n      ],\n      \"type\": \"foo = 1\",\n      \"type_depth\": 4,\n      \"type_hash\": 254164366,\n      \"unfolded_type_hash\": 254164366\n    },\n    \"foo\": {\n      \"content\": \"import Mathlib\\n\\ndef foo : Nat := 1\",\n      \"declaration\": \"def foo : Nat := 1\",\n      \"declaration_messages\": {\n        \"errors\": [],\n        \"infos\": [],\n        \"warnings\": []\n      },\n      \"end_line_pos\": 2,\n      \"external_syntactic_dependencies\": [\n        \"Nat\"\n      ],\n      \"external_type_dependencies\": [\n        \"Nat\"\n      ],\n      \"external_value_dependencies\": [\n        \"OfNat.ofNat\",\n        \"Nat\",\n        \"instOfNatNat\"\n      ],\n      \"index\": 0,\n      \"is_sorry\": false,\n      \"kind\": \"def\",\n      \"line_pos\": 2,\n      \"local_syntactic_dependencies\": [],\n      \"local_type_dependencies\": [],\n      \"local_value_dependencies\": [],\n      \"proof_length\": 0,\n      \"signature\": \"def foo : Nat\",\n      \"tactic_counts\": {},\n      \"term_depth\": 3,\n      \"theorem_messages\": {\n        \"errors\": [],\n        \"infos\": [],\n        \"warnings\": []\n      },\n      \"tokens\": [\n        \"def\",\n        \"foo\",\n        \":\",\n        \"Nat\",\n        \":=\",\n        \"1\"\n      ],\n      \"type\": \"ℕ\",\n      \"type_depth\": 0,\n      \"type_hash\": 421340980,\n      \"unfolded_type_hash\": 421340980\n    }\n  },\n  \"lean_messages\": {\n    \"errors\": [],\n    \"infos\": [],\n    \"warnings\": []\n  },\n  \"tool_messages\": {\n    \"errors\": [],\n    \"infos\": [],\n    \"warnings\": []\n  }\n}",
   "inputs": [
    {
     "name": "content",
@@ -626,7 +630,7 @@
     "name": "environment",
     "type": "text",
     "description": "Lean environment or version",
-    "details": "The Lean environment to use for evaluation. Each environment includes a specific\nLean version and pre-built dependencies (typically Mathlib).\n\nAvailable environments: `lean-4.28.0`, `lean-4.27.0`, `lean-4.26.0`, etc.",
+    "details": "Choose the environment whose compiler and libraries match the project. Use the exact ID returned by `GET /v1/environments` on the gateway that will run the proof.",
     "required": true,
     "placeholder": "lean-4.31.0"
    },
@@ -634,7 +638,7 @@
     "name": "timeout_seconds",
     "type": "number",
     "description": "Max execution time in seconds",
-    "details": "Maximum execution time in seconds. Requests exceeding this limit return a timeout error. Note that end-to-end request latency may exceed this timeout due to queue time and other overhead. Additionally, all non-admin requests are subject to an absolute maximum timeout of 900 seconds (15 minutes).",
+    "details": "Worker execution budget in seconds. Queueing can extend the total wait. The gateway defaults to 120 seconds and caps ordinary requests at 900 seconds unless the operator configures different limits.",
     "required": false,
     "default": 120,
     "placeholder": "120"
@@ -682,13 +686,14 @@
    "metadata_to_stderr": false
   },
   "cli_examples": [
-   "# Basic usage\naxle extract-proof-states proof.lean --environment lean-4.28.0",
-   "# Pipeline usage\ncat proof.lean | axle extract-proof-states - --environment lean-4.28.0"
+   "# Basic usage\naxle extract-proof-states proof.lean --environment lean-4.35.0",
+   "# Pipeline usage\ncat proof.lean | axle extract-proof-states - --environment lean-4.35.0"
   ],
   "web_ui_example_data": "eyJjb250ZW50IjogImltcG9ydCBNYXRobGliXG50aGVvcmVtIGZvbyAobiA6IE5hdCkgOiBuICsgMCA9IG4gOj0gYnlcbiAgaW5kdWN0aW9uIG4gd2l0aFxuICB8IHplcm8gPT4gcmZsXG4gIHwgc3VjYyBrIGloID0%2BIHNpbXAiLCAiaWdub3JlX2ltcG9ydHMiOiB0cnVlLCAiZW52aXJvbm1lbnQiOiAibGVhbi00LjI4LjAiLCAidGltZW91dF9zZWNvbmRzIjogMTIwfQ%3D%3D",
-  "python_example": "result = await axle.extract_proof_states(\n    content=\"import Mathlib\\ntheorem foo (n : Nat) : n + 0 = n := by\\n  induction n with\\n  | zero => rfl\\n  | succ k ih => simp\",\n    environment=\"lean-4.28.0\",\n    ignore_imports=True,  # Optional\n    timeout_seconds=120,   # Optional\n)\n\nfor state in result.proof_states:\n    print(f\"line {state.line}:\\n{state.proof_state}\")",
-  "http_example": "curl -s -X POST https://axle.axiommath.ai/api/v1/extract_proof_states \\\n    -d '{\"content\": \"import Mathlib\\ntheorem foo (n : Nat) : n + 0 = n := by\\n  induction n with\\n  | zero => rfl\\n  | succ k ih => simp\", \"environment\": \"lean-4.28.0\"}' | jq",
-  "example_response": "{\n  \"proof_states\": [\n    {\"line\": 2, \"proof_state\": \"n : ℕ\\n⊢ n + 0 = n\"},\n    {\"line\": 3, \"proof_state\": \"n : ℕ\\n⊢ n + 0 = n\"},\n    {\"line\": 4, \"proof_state\": \"no goals\"},\n    {\"line\": 5, \"proof_state\": \"no goals\"}\n  ],\n  \"truncated\": false,\n  \"content\": \"import Mathlib\\ntheorem foo (n : Nat) : n + 0 = n := by\\n  induction n with\\n  | zero => rfl\\n  | succ k ih => simp\",\n  \"lean_messages\": {\n    \"errors\": [],\n    \"warnings\": [],\n    \"infos\": []\n  },\n  \"tool_messages\": {\n    \"errors\": [],\n    \"warnings\": [],\n    \"infos\": []\n  },\n  \"timings\": {\n    \"total_ms\": 113,\n    \"parse_ms\": 112\n  }\n}",
+  "python_example": "result = await axle.extract_proof_states(\n    content=\"import Mathlib\\ntheorem foo (n : Nat) : n + 0 = n := by\\n  induction n with\\n  | zero => rfl\\n  | succ k ih => simp\",\n    environment=\"lean-4.35.0\",\n    ignore_imports=True,  # Optional\n    timeout_seconds=120,   # Optional\n)\n\nfor state in result.proof_states:\n    print(f\"line {state.line}:\\n{state.proof_state}\")",
+  "http_example": "curl --fail-with-body -sS \"$AXLE_API_URL/api/v1/extract_proof_states\" \\\n  -H \"Authorization: Bearer $AXLE_API_KEY\" -H \"Content-Type: application/json\" \\\n    -d '{\"content\": \"import Mathlib\\ntheorem foo (n : Nat) : n + 0 = n := by\\n  induction n with\\n  | zero => rfl\\n  | succ k ih => simp\", \"environment\": \"lean-4.35.0\"}' | jq",
+  "example_summary": "Look at `proof_states` for line 2 to see the goal `n + 0 = n`. Lines 4 and 5 each report `no goals` after the corresponding induction case closes.",
+  "example_response": "{\n  \"content\": \"import Mathlib\\ntheorem foo (n : Nat) : n + 0 = n := by\\n  induction n with\\n  | zero => rfl\\n  | succ k ih => simp\\n\",\n  \"lean_messages\": {\n    \"errors\": [],\n    \"infos\": [],\n    \"warnings\": []\n  },\n  \"proof_states\": [\n    {\n      \"line\": 2,\n      \"proof_state\": \"n : ℕ\\n⊢ n + 0 = n\"\n    },\n    {\n      \"line\": 3,\n      \"proof_state\": \"n : ℕ\\n⊢ n + 0 = n\"\n    },\n    {\n      \"line\": 4,\n      \"proof_state\": \"no goals\"\n    },\n    {\n      \"line\": 5,\n      \"proof_state\": \"no goals\"\n    }\n  ],\n  \"tool_messages\": {\n    \"errors\": [],\n    \"infos\": [],\n    \"warnings\": []\n  },\n  \"truncated\": false\n}",
   "inputs": [
    {
     "name": "content",
@@ -735,7 +740,7 @@
     "name": "environment",
     "type": "text",
     "description": "Lean environment or version",
-    "details": "The Lean environment to use for evaluation. Each environment includes a specific\nLean version and pre-built dependencies (typically Mathlib).\n\nAvailable environments: `lean-4.28.0`, `lean-4.27.0`, `lean-4.26.0`, etc.",
+    "details": "Choose the environment whose compiler and libraries match the project. Use the exact ID returned by `GET /v1/environments` on the gateway that will run the proof.",
     "required": true,
     "placeholder": "lean-4.31.0"
    },
@@ -743,7 +748,7 @@
     "name": "timeout_seconds",
     "type": "number",
     "description": "Max execution time in seconds",
-    "details": "Maximum execution time in seconds. Requests exceeding this limit return a timeout error. Note that end-to-end request latency may exceed this timeout due to queue time and other overhead. Additionally, all non-admin requests are subject to an absolute maximum timeout of 900 seconds (15 minutes).",
+    "details": "Worker execution budget in seconds. Queueing can extend the total wait. The gateway defaults to 120 seconds and caps ordinary requests at 900 seconds unless the operator configures different limits.",
     "required": false,
     "default": 120,
     "placeholder": "120"
@@ -798,15 +803,16 @@
    "metadata_to_stderr": true
   },
   "cli_examples": [
-   "# Rename using command-line mapping\naxle rename theorem.lean --declarations foo=bar,helper=main_helper --environment lean-4.28.0",
-   "# Rename using JSON file\naxle rename theorem.lean --declarations-file mapping.json --environment lean-4.28.0",
-   "# Save to file\naxle rename theorem.lean --declarations foo=bar -o renamed.lean --environment lean-4.28.0",
-   "# Pipeline usage\ncat theorem.lean | axle rename - --declarations foo=bar --environment lean-4.28.0 | axle check - --environment lean-4.28.0"
+   "# Rename using command-line mapping\naxle rename theorem.lean --declarations foo=bar,helper=main_helper --environment lean-4.35.0",
+   "# Rename using JSON file\naxle rename theorem.lean --declarations-file mapping.json --environment lean-4.35.0",
+   "# Save to file\naxle rename theorem.lean --declarations foo=bar -o renamed.lean --environment lean-4.35.0",
+   "# Pipeline usage\ncat theorem.lean | axle rename - --declarations foo=bar --environment lean-4.35.0 | axle check - --environment lean-4.35.0"
   ],
   "web_ui_example_data": "eyJjb250ZW50IjoidGhlb3JlbSBoZWxwZXIgOiAxICsgMSA9IDIgOj0gYnkgc2ltcFxuZXhhbXBsZSA6IDIgPSAxICsgMSA6PSBoZWxwZXIuc3ltbVxuXG5uYW1lc3BhY2Ugbm1cblxudGhlb3JlbSBoZWxwZXIgOiAxICsgMSA9IDIgOj0gYnkgc2ltcFxudGhlb3JlbSB0aG0gOiAyID0gMSArIDEgOj0gaGVscGVyLnN5bW1cblxuZW5kIG5tIiwiZGVjbGFyYXRpb25zIjp7ImhlbHBlciI6Im91dHNpZGVfaGVscGVyIiwibm0uaGVscGVyIjoibm0uaW5zaWRlX2hlbHBlciIsIm5tLnRobSI6Im5tLmluc2lkZV90aGVvcmVtIn0sImlnbm9yZV9pbXBvcnRzIjp0cnVlLCJlbnZpcm9ubWVudCI6ImxlYW4tNC4yNy4wIiwidGltZW91dF9zZWNvbmRzIjoxMjB9",
-  "python_example": "result = await axle.rename(\n    content=\"import Mathlib\\ntheorem foo : 1 = 1 := rfl\\ntheorem baz : 1 = 1 := foo\",\n    declarations={\"foo\": \"bar\"},\n    environment=\"lean-4.28.0\",\n    timeout_seconds=120,  # Optional\n)\nprint(result.content)  # theorem bar : 1 = 1 := rfl",
-  "http_example": "curl -s -X POST https://axle.axiommath.ai/api/v1/rename \\\n    -d '{\"content\": \"import Mathlib\\ntheorem foo : 1 = 1 := rfl\\ntheorem baz : 1 = 1 := foo\", \"declarations\": {\"foo\": \"bar\"}, \"environment\": \"lean-4.28.0\"}' | jq",
-  "example_response": "{\n  \"lean_messages\": {\n    \"errors\": [],\n    \"warnings\": [],\n    \"infos\": []\n  },\n  \"tool_messages\": {\n    \"errors\": [],\n    \"warnings\": [],\n    \"infos\": []\n  },\n  \"content\": \"import Mathlib\\n\\ntheorem bar : 1 = 1 := rfl\\n\\ntheorem baz : 1 = 1 := bar\",\n  \"timings\": {\n    \"total_ms\": 94,\n    \"parse_ms\": 89\n  }\n}",
+  "python_example": "result = await axle.rename(\n    content=\"import Mathlib\\ntheorem foo : 1 = 1 := rfl\\ntheorem baz : 1 = 1 := foo\",\n    declarations={\"foo\": \"bar\"},\n    environment=\"lean-4.35.0\",\n    timeout_seconds=120,  # Optional\n)\nprint(result.content)  # theorem bar : 1 = 1 := rfl",
+  "http_example": "curl --fail-with-body -sS \"$AXLE_API_URL/api/v1/rename\" \\\n  -H \"Authorization: Bearer $AXLE_API_KEY\" -H \"Content-Type: application/json\" \\\n    -d '{\"content\": \"import Mathlib\\ntheorem foo : 1 = 1 := rfl\\ntheorem baz : 1 = 1 := foo\", \"declarations\": {\"foo\": \"bar\"}, \"environment\": \"lean-4.35.0\"}' | jq",
+  "example_summary": "Read `content` to see both changes. The declaration is now named `bar`, and the proof of `baz` uses the new name.",
+  "example_response": "{\n  \"content\": \"import Mathlib\\ntheorem bar : 1 = 1 := rfl\\ntheorem baz : 1 = 1 := bar\\n\",\n  \"lean_messages\": {\n    \"errors\": [],\n    \"infos\": [],\n    \"warnings\": []\n  },\n  \"tool_messages\": {\n    \"errors\": [],\n    \"infos\": [],\n    \"warnings\": []\n  }\n}",
   "sections": {
    "__inputs__": true,
    "__outputs__": true,
@@ -879,7 +885,7 @@
     "name": "environment",
     "type": "text",
     "description": "Lean environment or version",
-    "details": "The Lean environment to use for evaluation. Each environment includes a specific\nLean version and pre-built dependencies (typically Mathlib).\n\nAvailable environments: `lean-4.28.0`, `lean-4.27.0`, `lean-4.26.0`, etc.",
+    "details": "Choose the environment whose compiler and libraries match the project. Use the exact ID returned by `GET /v1/environments` on the gateway that will run the proof.",
     "required": true,
     "placeholder": "lean-4.31.0"
    },
@@ -887,7 +893,7 @@
     "name": "timeout_seconds",
     "type": "number",
     "description": "Max execution time in seconds",
-    "details": "Maximum execution time in seconds. Requests exceeding this limit return a timeout error. Note that end-to-end request latency may exceed this timeout due to queue time and other overhead. Additionally, all non-admin requests are subject to an absolute maximum timeout of 900 seconds (15 minutes).",
+    "details": "Worker execution budget in seconds. Queueing can extend the total wait. The gateway defaults to 120 seconds and caps ordinary requests at 900 seconds unless the operator configures different limits.",
     "required": false,
     "default": 120,
     "placeholder": "120"
@@ -930,16 +936,17 @@
    "metadata_to_stderr": true
   },
   "cli_examples": [
-   "# Convert all theorems to lemmas\naxle theorem2lemma theorems.lean --environment lean-4.28.0",
-   "# Convert specific theorems by name\naxle theorem2lemma theorems.lean --names foo,bar --environment lean-4.28.0",
-   "# Convert to theorem instead\naxle theorem2lemma lemmas.lean --target theorem --environment lean-4.28.0",
-   "# Convert first and last theorems\naxle theorem2lemma theorems.lean --indices 0,-1 --environment lean-4.28.0",
-   "# Pipeline usage\ncat theorems.lean | axle theorem2lemma - --environment lean-4.28.0 | axle check - --environment lean-4.28.0"
+   "# Convert all theorems to lemmas\naxle theorem2lemma theorems.lean --environment lean-4.35.0",
+   "# Convert specific theorems by name\naxle theorem2lemma theorems.lean --names foo,bar --environment lean-4.35.0",
+   "# Convert to theorem instead\naxle theorem2lemma lemmas.lean --target theorem --environment lean-4.35.0",
+   "# Convert first and last theorems\naxle theorem2lemma theorems.lean --indices 0,-1 --environment lean-4.35.0",
+   "# Pipeline usage\ncat theorems.lean | axle theorem2lemma - --environment lean-4.35.0 | axle check - --environment lean-4.35.0"
   ],
   "web_ui_example_data": "eyJjb250ZW50IjoidGhlb3JlbSBmb28gOiAxID0gMSA6PSBieSByZmxcbnRoZW9yZW0gbWFpbiA6IDIgPSAyIDo9IGJ5IHNvcnJ5IiwibmFtZXMiOlsiZm9vIl0sImlnbm9yZV9pbXBvcnRzIjp0cnVlLCJlbnZpcm9ubWVudCI6ImxlYW4tNC4yNy4wIiwidGltZW91dF9zZWNvbmRzIjoxMjB9",
-  "python_example": "# Convert all theorems to lemmas\nresult = await axle.theorem2lemma(content=lean_code, environment=\"lean-4.28.0\")\n\n# Convert specific theorems by name\nresult = await axle.theorem2lemma(\n    content=lean_code,\n    environment=\"lean-4.28.0\",\n    names=[\"foo\", \"bar\"],\n)\n\n# Convert by index\nresult = await axle.theorem2lemma(\n    content=lean_code,\n    environment=\"lean-4.28.0\",\n    indices=[0, -1],  # first and last\n)\n\n# Convert to theorem instead\nresult = await axle.theorem2lemma(\n    content=lean_code,\n    environment=\"lean-4.28.0\",\n    target=\"theorem\",\n)",
-  "http_example": "# Convert all to lemmas\ncurl -s -X POST https://axle.axiommath.ai/api/v1/theorem2lemma \\\n    -d '{\"content\": \"import Mathlib\\ntheorem foo : 1 = 1 := rfl\\ntheorem bar : 2 = 2 := rfl\", \"environment\": \"lean-4.28.0\"}' | jq\n\n# Convert specific theorems by index to theorems\ncurl -s -X POST https://axle.axiommath.ai/api/v1/theorem2lemma \\\n    -d '{\"content\": \"import Mathlib\\nlemma foo : 1 = 1 := rfl\\nlemma bar : 2 = 2 := rfl\", \"environment\": \"lean-4.28.0\", \"indices\": [0], \"target\": \"theorem\"}' | jq",
-  "example_response": "{\n  \"lean_messages\": {\n    \"errors\": [],\n    \"warnings\": [],\n    \"infos\": []\n  },\n  \"tool_messages\": {\n    \"errors\": [],\n    \"warnings\": [],\n    \"infos\": []\n  },\n  \"content\": \"import Mathlib\\n\\nlemma foo : 1 = 1 := rfl\\n\\nlemma bar : 2 = 2 := rfl\",\n  \"timings\": {\n    \"total_ms\": 106,\n    \"parse_ms\": 100\n  }\n}",
+  "python_example": "# Convert all theorems to lemmas\nresult = await axle.theorem2lemma(content=lean_code, environment=\"lean-4.35.0\")\n\n# Convert specific theorems by name\nresult = await axle.theorem2lemma(\n    content=lean_code,\n    environment=\"lean-4.35.0\",\n    names=[\"foo\", \"bar\"],\n)\n\n# Convert by index\nresult = await axle.theorem2lemma(\n    content=lean_code,\n    environment=\"lean-4.35.0\",\n    indices=[0, -1],  # first and last\n)\n\n# Convert to theorem instead\nresult = await axle.theorem2lemma(\n    content=lean_code,\n    environment=\"lean-4.35.0\",\n    target=\"theorem\",\n)",
+  "http_example": "# Convert all to lemmas\ncurl --fail-with-body -sS \"$AXLE_API_URL/api/v1/theorem2lemma\" \\\n  -H \"Authorization: Bearer $AXLE_API_KEY\" -H \"Content-Type: application/json\" \\\n    -d '{\"content\": \"import Mathlib\\ntheorem foo : 1 = 1 := rfl\\ntheorem bar : 2 = 2 := rfl\", \"environment\": \"lean-4.35.0\"}' | jq\n\n# Convert specific theorems by index to theorems\ncurl --fail-with-body -sS \"$AXLE_API_URL/api/v1/theorem2lemma\" \\\n  -H \"Authorization: Bearer $AXLE_API_KEY\" -H \"Content-Type: application/json\" \\\n    -d '{\"content\": \"import Mathlib\\nlemma foo : 1 = 1 := rfl\\nlemma bar : 2 = 2 := rfl\", \"environment\": \"lean-4.35.0\", \"indices\": [0], \"target\": \"theorem\"}' | jq",
+  "example_summary": "In `content`, both declarations now begin with `lemma`. Their names, statements and `rfl` proofs are preserved.",
+  "example_response": "{\n  \"content\": \"import Mathlib\\nlemma foo : 1 = 1 := rfl\\nlemma bar : 2 = 2 := rfl\\n\",\n  \"lean_messages\": {\n    \"errors\": [],\n    \"infos\": [],\n    \"warnings\": []\n  },\n  \"tool_messages\": {\n    \"errors\": [],\n    \"infos\": [],\n    \"warnings\": []\n  }\n}",
   "inputs": [
    {
     "name": "content",
@@ -1026,7 +1033,7 @@
     "name": "environment",
     "type": "text",
     "description": "Lean environment or version",
-    "details": "The Lean environment to use for evaluation. Each environment includes a specific\nLean version and pre-built dependencies (typically Mathlib).\n\nAvailable environments: `lean-4.28.0`, `lean-4.27.0`, `lean-4.26.0`, etc.",
+    "details": "Choose the environment whose compiler and libraries match the project. Use the exact ID returned by `GET /v1/environments` on the gateway that will run the proof.",
     "required": true,
     "placeholder": "lean-4.31.0"
    },
@@ -1034,7 +1041,7 @@
     "name": "timeout_seconds",
     "type": "number",
     "description": "Max execution time in seconds",
-    "details": "Maximum execution time in seconds. Requests exceeding this limit return a timeout error. Note that end-to-end request latency may exceed this timeout due to queue time and other overhead. Additionally, all non-admin requests are subject to an absolute maximum timeout of 900 seconds (15 minutes).",
+    "details": "Worker execution budget in seconds. Queueing can extend the total wait. The gateway defaults to 120 seconds and caps ordinary requests at 900 seconds unless the operator configures different limits.",
     "required": false,
     "default": 120,
     "placeholder": "120"
@@ -1077,14 +1084,15 @@
    "metadata_to_stderr": true
   },
   "cli_examples": [
-   "# Convert all theorems to sorry\naxle theorem2sorry solution.lean -o problem.lean --environment lean-4.28.0",
-   "# Convert specific theorems by name\naxle theorem2sorry solution.lean --names main_theorem,helper --environment lean-4.28.0",
-   "# Pipeline usage\ncat solution.lean | axle theorem2sorry - --names main_theorem --environment lean-4.28.0 > problem.lean"
+   "# Convert all theorems to sorry\naxle theorem2sorry solution.lean -o problem.lean --environment lean-4.35.0",
+   "# Convert specific theorems by name\naxle theorem2sorry solution.lean --names main_theorem,helper --environment lean-4.35.0",
+   "# Pipeline usage\ncat solution.lean | axle theorem2sorry - --names main_theorem --environment lean-4.35.0 > problem.lean"
   ],
   "web_ui_example_data": "eyJjb250ZW50IjoidGhlb3JlbSBmb28gOiAxID0gMSA6PSBieSByZmxcbnRoZW9yZW0gbWFpbiA6IDIgPSAyIDo9IGJ5IHJmbCIsIm5hbWVzIjpbIm1haW4iXSwiaWdub3JlX2ltcG9ydHMiOnRydWUsImVudmlyb25tZW50IjoibGVhbi00LjI3LjAiLCJ0aW1lb3V0X3NlY29uZHMiOjEyMH0%3D",
-  "python_example": "# Convert all theorems\nresult = await axle.theorem2sorry(content=lean_code, environment=\"lean-4.28.0\")\n\n# Convert specific theorems by name\nresult = await axle.theorem2sorry(\n    content=lean_code,\n    environment=\"lean-4.28.0\",\n    names=[\"foo\"],\n)\n\n# Convert by index (supports negative indices)\nresult = await axle.theorem2sorry(\n    content=lean_code,\n    environment=\"lean-4.28.0\",\n    indices=[0, -1],  # first and last\n)",
-  "http_example": "# Convert specific theorems by name\ncurl -s -X POST https://axle.axiommath.ai/api/v1/theorem2sorry \\\n    -d '{\"content\": \"import Mathlib\\ntheorem left_as_exercise : 1 = 1 := rfl\\ntheorem the_tricky_one : 2 = 2 := rfl\", \"environment\": \"lean-4.28.0\", \"names\": [\"left_as_exercise\"]}' | jq\n\n# Convert all theorems\ncurl -s -X POST https://axle.axiommath.ai/api/v1/theorem2sorry \\\n    -d '{\"content\": \"import Mathlib\\ntheorem left_as_exercise : 1 = 1 := rfl\\ntheorem the_tricky_one : 2 = 2 := rfl\", \"environment\": \"lean-4.28.0\"}' | jq",
-  "example_response": "{\n  \"lean_messages\": {\n    \"errors\": [],\n    \"warnings\": [],\n    \"infos\": []\n  },\n  \"tool_messages\": {\n    \"errors\": [],\n    \"warnings\": [],\n    \"infos\": []\n  },\n  \"content\": \"import Mathlib\\n\\ntheorem left_as_exercise : 1 = 1 := sorry\\n\\ntheorem the_tricky_one : 2 = 2 := rfl\",\n  \"timings\": {\n    \"total_ms\": 97,\n    \"parse_ms\": 92\n  }\n}",
+  "python_example": "# Convert all theorems\nresult = await axle.theorem2sorry(content=lean_code, environment=\"lean-4.35.0\")\n\n# Convert specific theorems by name\nresult = await axle.theorem2sorry(\n    content=lean_code,\n    environment=\"lean-4.35.0\",\n    names=[\"foo\"],\n)\n\n# Convert by index (supports negative indices)\nresult = await axle.theorem2sorry(\n    content=lean_code,\n    environment=\"lean-4.35.0\",\n    indices=[0, -1],  # first and last\n)",
+  "http_example": "# Convert specific theorems by name\ncurl --fail-with-body -sS \"$AXLE_API_URL/api/v1/theorem2sorry\" \\\n  -H \"Authorization: Bearer $AXLE_API_KEY\" -H \"Content-Type: application/json\" \\\n    -d '{\"content\": \"import Mathlib\\ntheorem left_as_exercise : 1 = 1 := rfl\\ntheorem the_tricky_one : 2 = 2 := rfl\", \"environment\": \"lean-4.35.0\", \"names\": [\"left_as_exercise\"]}' | jq\n\n# Convert all theorems\ncurl --fail-with-body -sS \"$AXLE_API_URL/api/v1/theorem2sorry\" \\\n  -H \"Authorization: Bearer $AXLE_API_KEY\" -H \"Content-Type: application/json\" \\\n    -d '{\"content\": \"import Mathlib\\ntheorem left_as_exercise : 1 = 1 := rfl\\ntheorem the_tricky_one : 2 = 2 := rfl\", \"environment\": \"lean-4.35.0\"}' | jq",
+  "example_summary": "The returned `content` replaces the proof of `left_as_exercise` with `sorry` and keeps the proof of `the_tricky_one`. The Lean warning identifies the new exercise.",
+  "example_response": "{\n  \"content\": \"import Mathlib\\ntheorem left_as_exercise : 1 = 1 := sorry\\ntheorem the_tricky_one : 2 = 2 := rfl\\n\",\n  \"lean_messages\": {\n    \"errors\": [],\n    \"infos\": [],\n    \"warnings\": [\n      \"-:2:8-2:24: warning: declaration uses `sorry`\\n\"\n    ]\n  },\n  \"tool_messages\": {\n    \"errors\": [],\n    \"infos\": [],\n    \"warnings\": []\n  }\n}",
   "inputs": [
    {
     "name": "content",
@@ -1162,7 +1170,7 @@
     "name": "environment",
     "type": "text",
     "description": "Lean environment or version",
-    "details": "The Lean environment to use for evaluation. Each environment includes a specific\nLean version and pre-built dependencies (typically Mathlib).\n\nAvailable environments: `lean-4.28.0`, `lean-4.27.0`, `lean-4.26.0`, etc.",
+    "details": "Choose the environment whose compiler and libraries match the project. Use the exact ID returned by `GET /v1/environments` on the gateway that will run the proof.",
     "required": true,
     "placeholder": "lean-4.31.0"
    },
@@ -1170,7 +1178,7 @@
     "name": "timeout_seconds",
     "type": "number",
     "description": "Max execution time in seconds",
-    "details": "Maximum execution time in seconds. Requests exceeding this limit return a timeout error. Note that end-to-end request latency may exceed this timeout due to queue time and other overhead. Additionally, all non-admin requests are subject to an absolute maximum timeout of 900 seconds (15 minutes).",
+    "details": "Worker execution budget in seconds. Queueing can extend the total wait. The gateway defaults to 120 seconds and caps ordinary requests at 900 seconds unless the operator configures different limits.",
     "required": false,
     "default": 120,
     "placeholder": "120"
@@ -1213,14 +1221,15 @@
    "metadata_to_stderr": true
   },
   "cli_examples": [
-   "# Merge multiple files to stdout\naxle merge theorem1.lean theorem2.lean theorem3.lean --environment lean-4.28.0",
-   "# Merge all .lean files in directory\naxle merge *.lean -o combined.lean --environment lean-4.28.0",
-   "# Merge and check\naxle merge *.lean --environment lean-4.28.0 | axle check - --environment lean-4.28.0"
+   "# Merge multiple files to stdout\naxle merge theorem1.lean theorem2.lean theorem3.lean --environment lean-4.35.0",
+   "# Merge all .lean files in directory\naxle merge *.lean -o combined.lean --environment lean-4.35.0",
+   "# Merge and check\naxle merge *.lean --environment lean-4.35.0 | axle check - --environment lean-4.35.0"
   ],
   "web_ui_example_data": "eyJkb2N1bWVudHMiOlsidGhlb3JlbSBEIDogKDEgPSAxIOKIpyAyID0gMikg4oinIFRydWUgOj0gc29ycnlcbnRoZW9yZW0gQiA6IDIgPSAyIDo9IHJmbFxudGhlb3JlbSBBIDogMSA9IDEgOj0gc29ycnlcbnRoZW9yZW0gQyA6IDEgPSAxIOKIpyAyID0gMiA6PSDin6hBLCBC4p%2BpIiwidGhlb3JlbSBBIDogMSA9IDEgOj0gcmZsXG50aGVvcmVtIEMgOiAxID0gMSDiiKcgMiA9IDIgOj0g4p%2BoQSwgQeKfqSAtLSBpbmNvcnJlY3RcbnRoZW9yZW0gRCA6ICgxID0gMSDiiKcgMiA9IDIpIOKIpyBUcnVlIDo9IOKfqEMsIHRyaXZpYWzin6lcbnRoZW9yZW0gQiA6IDIgPSAyIDo9IHNvcnJ5Il0sInVzZV9kZWZfZXEiOnRydWUsImluY2x1ZGVfYWx0c19hc19jb21tZW50cyI6ZmFsc2UsImlnbm9yZV9pbXBvcnRzIjp0cnVlLCJlbnZpcm9ubWVudCI6ImxlYW4tNC4yNy4wIiwidGltZW91dF9zZWNvbmRzIjoxMjB9",
-  "python_example": "result = await axle.merge(\n    documents=[code1, code2, code3],\n    environment=\"lean-4.28.0\",\n    use_def_eq=True,                  # Optional\n    include_alts_as_comments=False,   # Optional\n    timeout_seconds=120,              # Optional\n)\nprint(result.content)",
-  "http_example": "curl -s -X POST https://axle.axiommath.ai/api/v1/merge \\\n    -d '{\"documents\": [\"import Mathlib\\ntheorem foo : 1 = 1 := rfl\", \"import Mathlib\\ntheorem bar : 2 = 2 := rfl\"], \"environment\": \"lean-4.28.0\"}' | jq",
-  "example_response": "{\n  \"lean_messages\": {\n    \"errors\": [],\n    \"warnings\": [],\n    \"infos\": []\n  },\n  \"tool_messages\": {\n    \"errors\": [],\n    \"warnings\": [],\n    \"infos\": []\n  },\n  \"content\": \"import Mathlib\\n\\ntheorem foo : 1 = 1 := rfl\\n\\ntheorem bar : 2 = 2 := rfl\",\n  \"timings\": {\n    \"total_ms\": 105,\n    \"parse_ms\": 95\n  }\n}",
+  "python_example": "result = await axle.merge(\n    documents=[code1, code2, code3],\n    environment=\"lean-4.35.0\",\n    use_def_eq=True,                  # Optional\n    include_alts_as_comments=False,   # Optional\n    timeout_seconds=120,              # Optional\n)\nprint(result.content)",
+  "http_example": "curl --fail-with-body -sS \"$AXLE_API_URL/api/v1/merge\" \\\n  -H \"Authorization: Bearer $AXLE_API_KEY\" -H \"Content-Type: application/json\" \\\n    -d '{\"documents\": [\"import Mathlib\\ntheorem foo : 1 = 1 := rfl\", \"import Mathlib\\ntheorem bar : 2 = 2 := rfl\"], \"environment\": \"lean-4.35.0\"}' | jq",
+  "example_summary": "The returned `content` has one `import Mathlib` header followed by the theorems `foo` and `bar`. Use that string when writing the merged file.",
+  "example_response": "{\n  \"content\": \"import Mathlib\\n\\ntheorem foo : 1 = 1 := rfl\\n\\ntheorem bar : 2 = 2 := rfl\\n\",\n  \"lean_messages\": {\n    \"errors\": [],\n    \"infos\": [],\n    \"warnings\": []\n  },\n  \"tool_messages\": {\n    \"errors\": [],\n    \"infos\": [],\n    \"warnings\": []\n  }\n}",
   "sections": {
    "__inputs__": true,
    "__outputs__": true,
@@ -1297,7 +1306,7 @@
     "name": "environment",
     "type": "text",
     "description": "Lean environment or version",
-    "details": "The Lean environment to use for evaluation. Each environment includes a specific\nLean version and pre-built dependencies (typically Mathlib).\n\nAvailable environments: `lean-4.28.0`, `lean-4.27.0`, `lean-4.26.0`, etc.",
+    "details": "Choose the environment whose compiler and libraries match the project. Use the exact ID returned by `GET /v1/environments` on the gateway that will run the proof.",
     "required": true,
     "placeholder": "lean-4.31.0"
    },
@@ -1305,7 +1314,7 @@
     "name": "timeout_seconds",
     "type": "number",
     "description": "Max execution time in seconds",
-    "details": "Maximum execution time in seconds. Requests exceeding this limit return a timeout error. Note that end-to-end request latency may exceed this timeout due to queue time and other overhead. Additionally, all non-admin requests are subject to an absolute maximum timeout of 900 seconds (15 minutes).",
+    "details": "Worker execution budget in seconds. Queueing can extend the total wait. The gateway defaults to 120 seconds and caps ordinary requests at 900 seconds unless the operator configures different limits.",
     "required": false,
     "default": 120,
     "placeholder": "120"
@@ -1348,10 +1357,10 @@
    "metadata_to_stderr": true
   },
   "cli_examples": [
-   "# Simplify all theorems\naxle simplify-theorems complex.lean --environment lean-4.28.0",
-   "# Simplify specific theorems\naxle simplify-theorems complex.lean --names main_theorem,helper --environment lean-4.28.0",
-   "# Apply only specific simplifications\naxle simplify-theorems complex.lean --simplifications remove_unused_tactics --environment lean-4.28.0",
-   "# Pipeline usage\ncat complex.lean | axle simplify-theorems - --environment lean-4.28.0 | axle check - --environment lean-4.28.0"
+   "# Simplify all theorems\naxle simplify-theorems complex.lean --environment lean-4.35.0",
+   "# Simplify specific theorems\naxle simplify-theorems complex.lean --names main_theorem,helper --environment lean-4.35.0",
+   "# Apply only specific simplifications\naxle simplify-theorems complex.lean --simplifications remove_unused_tactics --environment lean-4.35.0",
+   "# Pipeline usage\ncat complex.lean | axle simplify-theorems - --environment lean-4.35.0 | axle check - --environment lean-4.35.0"
   ],
   "web_ui_example_data": "eyJjb250ZW50IjoiaW1wb3J0IE1hdGhsaWJcblxudGhlb3JlbSBmb28gKGEgYiA6IE5hdCkgOlxuICAgIGEg4omkIGEgKyBiIDo9IGJ5XG4gIGhhdmUgaCA6IGEgKyAwIOKJpCBhICsgYiA6PSBieVxuICAgIGFwcGx5IE5hdC5hZGRfbGVfYWRkX2xlZnQgO1xuICAgIGV4YWN0IE5hdC56ZXJvX2xlIF9cbiAgc2ltcCIsImlnbm9yZV9pbXBvcnRzIjp0cnVlLCJlbnZpcm9ubWVudCI6ImxlYW4tNC4yNy4wIiwidGltZW91dF9zZWNvbmRzIjoxMjB9",
   "sections": {
@@ -1363,9 +1372,10 @@
    "__http__": true,
    "__response__": true
   },
-  "python_example": "# Simplify all theorems with all simplifications\nresult = await axle.simplify_theorems(content=lean_code, environment=\"lean-4.28.0\")\n\n# Simplify specific theorems\nresult = await axle.simplify_theorems(\n    content=lean_code,\n    environment=\"lean-4.28.0\",\n    names=[\"complex_theorem\"],\n)\n\n# Apply only specific simplifications\nresult = await axle.simplify_theorems(\n    content=lean_code,\n    environment=\"lean-4.28.0\",\n    simplifications=[\"remove_unused_tactics\"],\n)\n\nprint(result.content)\nprint(result.simplification_stats)",
-  "http_example": "curl -s -X POST https://axle.axiommath.ai/api/v1/simplify_theorems \\\n    -d '{\"content\": \"import Mathlib\\ntheorem foo : 1 = 1 := by rfl <;> rfl\", \"environment\": \"lean-4.28.0\", \"names\": [\"foo\"]}' | jq",
-  "example_response": "{\n  \"lean_messages\": {\n    \"errors\": [],\n    \"warnings\": [],\n    \"infos\": []\n  },\n  \"tool_messages\": {\n    \"errors\": [],\n    \"warnings\": [],\n    \"infos\": [\"simplify_theorems completed in 1 iterations\"]\n  },\n  \"content\": \"import Mathlib\\n\\ntheorem foo : 1 = 1 := by rfl\",\n  \"timings\": {\n    \"total_ms\": 97,\n    \"parse_ms\": 92\n  },\n  \"simplification_stats\": {\n    \"remove_unused_tactics\": 1,\n    \"rename_unused_vars\": 0,\n    \"remove_unused_haves\": 0\n  }\n}",
+  "python_example": "# Simplify all theorems with all simplifications\nresult = await axle.simplify_theorems(content=lean_code, environment=\"lean-4.35.0\")\n\n# Simplify specific theorems\nresult = await axle.simplify_theorems(\n    content=lean_code,\n    environment=\"lean-4.35.0\",\n    names=[\"complex_theorem\"],\n)\n\n# Apply only specific simplifications\nresult = await axle.simplify_theorems(\n    content=lean_code,\n    environment=\"lean-4.35.0\",\n    simplifications=[\"remove_unused_tactics\"],\n)\n\nprint(result.content)\nprint(result.simplification_stats)",
+  "http_example": "curl --fail-with-body -sS \"$AXLE_API_URL/api/v1/simplify_theorems\" \\\n  -H \"Authorization: Bearer $AXLE_API_KEY\" -H \"Content-Type: application/json\" \\\n    -d '{\"content\": \"import Mathlib\\ntheorem foo : 1 = 1 := by rfl <;> rfl\", \"environment\": \"lean-4.35.0\", \"names\": [\"foo\"]}' | jq",
+  "example_summary": "The proof of `foo` becomes `by rfl`. In `simplification_stats`, `remove_unused_tactics` is 1.",
+  "example_response": "{\n  \"content\": \"import Mathlib\\ntheorem foo : 1 = 1 := by rfl\\n\",\n  \"lean_messages\": {\n    \"errors\": [],\n    \"infos\": [],\n    \"warnings\": []\n  },\n  \"simplification_stats\": {\n    \"apply_linter_hints\": 0,\n    \"apply_try_this\": 0,\n    \"remove_unused_haves\": 0,\n    \"remove_unused_tactics\": 1,\n    \"rename_unused_vars\": 0\n  },\n  \"tool_messages\": {\n    \"errors\": [],\n    \"infos\": [\n      \"simplify_theorems completed in 2 iterations\"\n    ],\n    \"warnings\": []\n  }\n}",
   "inputs": [
    {
     "name": "content",
@@ -1444,7 +1454,7 @@
     "name": "environment",
     "type": "text",
     "description": "Lean environment or version",
-    "details": "The Lean environment to use for evaluation. Each environment includes a specific\nLean version and pre-built dependencies (typically Mathlib).\n\nAvailable environments: `lean-4.28.0`, `lean-4.27.0`, `lean-4.26.0`, etc.",
+    "details": "Choose the environment whose compiler and libraries match the project. Use the exact ID returned by `GET /v1/environments` on the gateway that will run the proof.",
     "required": true,
     "placeholder": "lean-4.31.0"
    },
@@ -1452,7 +1462,7 @@
     "name": "timeout_seconds",
     "type": "number",
     "description": "Max execution time in seconds",
-    "details": "Maximum execution time in seconds. Requests exceeding this limit return a timeout error. Note that end-to-end request latency may exceed this timeout due to queue time and other overhead. Additionally, all non-admin requests are subject to an absolute maximum timeout of 900 seconds (15 minutes).",
+    "details": "Worker execution budget in seconds. Queueing can extend the total wait. The gateway defaults to 120 seconds and caps ordinary requests at 900 seconds unless the operator configures different limits.",
     "required": false,
     "default": 120,
     "placeholder": "120"
@@ -1501,10 +1511,10 @@
    "metadata_to_stderr": true
   },
   "cli_examples": [
-   "# Repair all theorems\naxle repair-proofs broken.lean --environment lean-4.28.0",
-   "# Repair specific theorems\naxle repair-proofs broken.lean --names main_theorem,helper --environment lean-4.28.0",
-   "# Apply only specific repairs\naxle repair-proofs broken.lean --repairs remove_extraneous_tactics --environment lean-4.28.0",
-   "# Pipeline usage\ncat broken.lean | axle repair-proofs - --environment lean-4.28.0 | axle check - --environment lean-4.28.0"
+   "# Repair all theorems\naxle repair-proofs broken.lean --environment lean-4.35.0",
+   "# Repair specific theorems\naxle repair-proofs broken.lean --names main_theorem,helper --environment lean-4.35.0",
+   "# Apply only specific repairs\naxle repair-proofs broken.lean --repairs remove_extraneous_tactics --environment lean-4.35.0",
+   "# Pipeline usage\ncat broken.lean | axle repair-proofs - --environment lean-4.35.0 | axle check - --environment lean-4.35.0"
   ],
   "web_ui_example_data": "eyJjb250ZW50IjoiaW1wb3J0IE1hdGhsaWJcblxudGhlb3JlbSBwYXJhbGxlbF9nb2Fsc19leHRyYW5lb3VzXG4gICh5IDog4oSCKSAoeCA6IOKEnSkgKGggOiB4IOKJpSAyKSA6XG4gIDcgKiAoMyAqIHkgKyAyKSA9IDIxICogeSArIDE0XG4gIOKIpyB4XjIg4omlIDFcbiAgOj0gYnlcbiAgY29uc3RydWN0b3JcbiAgYWxsX2dvYWxzIHNvcnJ5XG4gIGdyaW5kXG4gIHJmbFxuICBzb3JyeSIsImlnbm9yZV9pbXBvcnRzIjp0cnVlLCJlbnZpcm9ubWVudCI6ImxlYW4tNC4yNy4wIiwidGltZW91dF9zZWNvbmRzIjoxMjB9",
   "sections": {
@@ -1517,9 +1527,10 @@
    "__http__": true,
    "__response__": true
   },
-  "python_example": "# Repair all theorems with all repairs\nresult = await axle.repair_proofs(content=broken_code, environment=\"lean-4.28.0\")\n\n# Repair specific theorems\nresult = await axle.repair_proofs(\n    content=broken_code,\n    environment=\"lean-4.28.0\",\n    names=[\"broken_theorem\"],\n)\n\n# Apply only specific repairs\nresult = await axle.repair_proofs(\n    content=broken_code,\n    environment=\"lean-4.28.0\",\n    repairs=[\"remove_extraneous_tactics\"],\n)\n\n# Use custom terminal tactics\nresult = await axle.repair_proofs(\n    content=broken_code,\n    environment=\"lean-4.28.0\",\n    repairs=[\"apply_terminal_tactics\"],\n    terminal_tactics=[\"aesop\", \"simp\", \"rfl\"],\n)\n\nprint(result.content)\nprint(result.repair_stats)",
-  "http_example": "curl -s -X POST https://axle.axiommath.ai/api/v1/repair_proofs \\\n    -d '{\"content\": \"import Mathlib\\ntheorem foo : 1 = 1 := by\\n  rfl\\n  simp\\n  omega\", \"environment\": \"lean-4.28.0\", \"names\": [\"foo\"]}' | jq",
-  "example_response": "{\n  \"lean_messages\": {\n    \"errors\": [],\n    \"warnings\": [],\n    \"infos\": []\n  },\n  \"tool_messages\": {\n    \"errors\": [],\n    \"warnings\": [],\n    \"infos\": []\n  },\n  \"content\": \"import Mathlib\\n\\ntheorem foo : 1 = 1 := by\\n  rfl\",\n  \"timings\": {\n    \"total_ms\": 102,\n    \"parse_ms\": 95\n  },\n  \"repair_stats\": {\n    \"remove_unknown_options\": 0,\n    \"enable_autoImplicit\": 0,\n    \"remove_extraneous_tactics\": 2,\n    \"apply_terminal_tactics\": 0,\n    \"replace_unsafe_tactics\": 0\n  },\n  \"okay\": true\n}",
+  "python_example": "# Repair all theorems with all repairs\nresult = await axle.repair_proofs(content=broken_code, environment=\"lean-4.35.0\")\n\n# Repair specific theorems\nresult = await axle.repair_proofs(\n    content=broken_code,\n    environment=\"lean-4.35.0\",\n    names=[\"broken_theorem\"],\n)\n\n# Apply only specific repairs\nresult = await axle.repair_proofs(\n    content=broken_code,\n    environment=\"lean-4.35.0\",\n    repairs=[\"remove_extraneous_tactics\"],\n)\n\n# Use custom terminal tactics\nresult = await axle.repair_proofs(\n    content=broken_code,\n    environment=\"lean-4.35.0\",\n    repairs=[\"apply_terminal_tactics\"],\n    terminal_tactics=[\"aesop\", \"simp\", \"rfl\"],\n)\n\nprint(result.content)\nprint(result.repair_stats)",
+  "http_example": "curl --fail-with-body -sS \"$AXLE_API_URL/api/v1/repair_proofs\" \\\n  -H \"Authorization: Bearer $AXLE_API_KEY\" -H \"Content-Type: application/json\" \\\n    -d '{\"content\": \"import Mathlib\\ntheorem foo : 1 = 1 := by\\n  rfl\\n  simp\\n  omega\", \"environment\": \"lean-4.35.0\", \"names\": [\"foo\"]}' | jq",
+  "example_summary": "The first `rfl` closes the goal. Engine removes the remaining tactics and returns `okay: true`. The applied repair appears in `repair_stats.remove_extraneous_tactics`.",
+  "example_response": "{\n  \"content\": \"import Mathlib\\ntheorem foo : 1 = 1 := by\\n  rfl\\n\",\n  \"lean_messages\": {\n    \"errors\": [],\n    \"infos\": [],\n    \"warnings\": []\n  },\n  \"okay\": true,\n  \"repair_stats\": {\n    \"apply_terminal_tactics\": 0,\n    \"enable_autoImplicit\": 0,\n    \"insert_sorries\": 0,\n    \"relax_defeq_transparency\": 0,\n    \"remove_extraneous_tactics\": 1,\n    \"remove_unknown_options\": 0,\n    \"replace_unsafe_tactics\": 0\n  },\n  \"tool_messages\": {\n    \"errors\": [],\n    \"infos\": [],\n    \"warnings\": []\n  }\n}",
   "inputs": [
    {
     "name": "content",
@@ -1618,7 +1629,7 @@
     "name": "environment",
     "type": "text",
     "description": "Lean environment or version",
-    "details": "The Lean environment to use for evaluation. Each environment includes a specific\nLean version and pre-built dependencies (typically Mathlib).\n\nAvailable environments: `lean-4.28.0`, `lean-4.27.0`, `lean-4.26.0`, etc.",
+    "details": "Choose the environment whose compiler and libraries match the project. Use the exact ID returned by `GET /v1/environments` on the gateway that will run the proof.",
     "required": true,
     "placeholder": "lean-4.31.0"
    },
@@ -1626,7 +1637,7 @@
     "name": "timeout_seconds",
     "type": "number",
     "description": "Max execution time in seconds",
-    "details": "Maximum execution time in seconds. Requests exceeding this limit return a timeout error. Note that end-to-end request latency may exceed this timeout due to queue time and other overhead. Additionally, all non-admin requests are subject to an absolute maximum timeout of 900 seconds (15 minutes).",
+    "details": "Worker execution budget in seconds. Queueing can extend the total wait. The gateway defaults to 120 seconds and caps ordinary requests at 900 seconds unless the operator configures different limits.",
     "required": false,
     "default": 120,
     "placeholder": "120"
@@ -1681,17 +1692,18 @@
    "metadata_to_stderr": true
   },
   "cli_examples": [
-   "# Extract all have statements\naxle have2lemma theorem.lean --environment lean-4.28.0",
-   "# Extract from specific theorems\naxle have2lemma theorem.lean --names main_proof,helper --environment lean-4.28.0",
-   "# Include proof bodies in extracted lemmas\naxle have2lemma theorem.lean --include-have-body --environment lean-4.28.0",
-   "# Reconstruct callsites (replace have with lemma call)\naxle have2lemma theorem.lean --reconstruct-callsite --environment lean-4.28.0",
-   "# Skip context cleanup\naxle have2lemma theorem.lean --no-include-whole-context --environment lean-4.28.0",
-   "# Pipeline usage\ncat theorem.lean | axle have2lemma - --environment lean-4.28.0 | axle check - --environment lean-4.28.0"
+   "# Extract all have statements\naxle have2lemma theorem.lean --environment lean-4.35.0",
+   "# Extract from specific theorems\naxle have2lemma theorem.lean --names main_proof,helper --environment lean-4.35.0",
+   "# Include proof bodies in extracted lemmas\naxle have2lemma theorem.lean --include-have-body --environment lean-4.35.0",
+   "# Reconstruct callsites (replace have with lemma call)\naxle have2lemma theorem.lean --reconstruct-callsite --environment lean-4.35.0",
+   "# Skip context cleanup\naxle have2lemma theorem.lean --no-include-whole-context --environment lean-4.35.0",
+   "# Pipeline usage\ncat theorem.lean | axle have2lemma - --environment lean-4.35.0 | axle check - --environment lean-4.35.0"
   ],
   "web_ui_example_data": "eyJjb250ZW50IjoidGhlb3JlbSBvdXRlciA6IDEgPSAxIDo9IGJ5XG4gIGhhdmUgaW5uZXIgOiAyID0gMiA6PSBieVxuICAgIGhhdmUgbmVzdGVkIDogMyA9IDMgOj0gYnkgcmZsXG4gICAgcmZsXG4gIHJmbCIsImluY2x1ZGVfaGF2ZV9ib2R5Ijp0cnVlLCJpbmNsdWRlX3dob2xlX2NvbnRleHQiOnRydWUsInJlY29uc3RydWN0X2NhbGxzaXRlIjp0cnVlLCJ2ZXJib3NpdHkiOjAsImlnbm9yZV9pbXBvcnRzIjp0cnVlLCJlbnZpcm9ubWVudCI6ImxlYW4tNC4yNy4wIiwidGltZW91dF9zZWNvbmRzIjoxMjB9",
-  "python_example": "result = await axle.have2lemma(\n    content=lean_code,\n    environment=\"lean-4.28.0\",\n    names=[\"main_theorem\"],         # Optional\n    include_have_body=False,        # Optional: use sorry instead\n    include_whole_context=True,     # Optional\n    reconstruct_callsite=False,     # Optional\n    verbosity=0,                    # Optional: 0-2\n)\nprint(result.content)\nprint(result.lemma_names)  # [\"main_theorem.h1\", \"main_theorem.h2\"]",
-  "http_example": "curl -s -X POST https://axle.axiommath.ai/api/v1/have2lemma \\\n    -d '{\"content\": \"import Mathlib\\ntheorem foo : 1 = 1 ∧ 2 = 2 := by\\n  have h1 : 1 = 1 := by rfl\\n  have h2 : 2 = 2 := by rfl\\n  exact ⟨h1, h2⟩\", \"environment\": \"lean-4.28.0\"}' | jq",
-  "example_response": "{\n  \"lean_messages\": {\n    \"errors\": [],\n    \"warnings\": [],\n    \"infos\": []\n  },\n  \"tool_messages\": {\n    \"errors\": [],\n    \"warnings\": [],\n    \"infos\": []\n  },\n  \"content\": \"import Mathlib\\n\\nlemma foo.h1 : 1 = 1 := sorry\\n\\nlemma foo.h2 (h1 : 1 = 1) : 2 = 2 := sorry\\n\\ntheorem foo : 1 = 1 ∧ 2 = 2 := by\\n  have h1 : 1 = 1 := by rfl\\n  have h2 : 2 = 2 := by rfl\\n  exact ⟨h1, h2⟩\",\n  \"lemma_names\": [\"foo.h1\", \"foo.h2\"],\n  \"timings\": {\n    \"total_ms\": 95,\n    \"parse_ms\": 88\n  }\n}",
+  "python_example": "result = await axle.have2lemma(\n    content=lean_code,\n    environment=\"lean-4.35.0\",\n    names=[\"main_theorem\"],         # Optional\n    include_have_body=False,        # Optional: use sorry instead\n    include_whole_context=True,     # Optional\n    reconstruct_callsite=False,     # Optional\n    verbosity=0,                    # Optional: 0-2\n)\nprint(result.content)\nprint(result.lemma_names)  # [\"main_theorem.h1\", \"main_theorem.h2\"]",
+  "http_example": "curl --fail-with-body -sS \"$AXLE_API_URL/api/v1/have2lemma\" \\\n  -H \"Authorization: Bearer $AXLE_API_KEY\" -H \"Content-Type: application/json\" \\\n    -d '{\"content\": \"import Mathlib\\ntheorem foo : 1 = 1 ∧ 2 = 2 := by\\n  have h1 : 1 = 1 := by rfl\\n  have h2 : 2 = 2 := by rfl\\n  exact ⟨h1, h2⟩\", \"environment\": \"lean-4.35.0\"}' | jq",
+  "example_summary": "The new top-level lemmas are `foo.h1` and `foo.h2`. Both have placeholders in this example. Their names are in `lemma_names`, and the original theorem's proof remains in `content`.",
+  "example_response": "{\n  \"content\": \"import Mathlib\\n\\nlemma foo.h1 : 1 = 1 := sorry\\n\\nlemma foo.h2 (h1 : 1 = 1) : 2 = 2 := sorry\\n\\ntheorem foo : 1 = 1 ∧ 2 = 2 := by\\n  have h1 : 1 = 1 := by rfl\\n  have h2 : 2 = 2 := by rfl\\n  exact ⟨h1, h2⟩\\n\",\n  \"lean_messages\": {\n    \"errors\": [],\n    \"infos\": [],\n    \"warnings\": [\n      \"-:3:6-3:12: warning: declaration uses `sorry`\\n\",\n      \"-:5:6-5:12: warning: declaration uses `sorry`\\n\"\n    ]\n  },\n  \"lemma_names\": [\n    \"foo.h1\",\n    \"foo.h2\"\n  ],\n  \"tool_messages\": {\n    \"errors\": [],\n    \"infos\": [],\n    \"warnings\": []\n  }\n}",
   "sections": {
    "See Also": "This tool is partially powered by [`extract_goal`](https://leanprover-community.github.io/mathlib4_docs/Mathlib/Tactic/ExtractGoal.html), a Mathlib tactic for extracting goals into standalone declarations.",
    "__inputs__": true,
@@ -1819,7 +1831,7 @@
     "name": "environment",
     "type": "text",
     "description": "Lean environment or version",
-    "details": "The Lean environment to use for evaluation. Each environment includes a specific\nLean version and pre-built dependencies (typically Mathlib).\n\nAvailable environments: `lean-4.28.0`, `lean-4.27.0`, `lean-4.26.0`, etc.",
+    "details": "Choose the environment whose compiler and libraries match the project. Use the exact ID returned by `GET /v1/environments` on the gateway that will run the proof.",
     "required": true,
     "placeholder": "lean-4.31.0"
    },
@@ -1827,7 +1839,7 @@
     "name": "timeout_seconds",
     "type": "number",
     "description": "Max execution time in seconds",
-    "details": "Maximum execution time in seconds. Requests exceeding this limit return a timeout error. Note that end-to-end request latency may exceed this timeout due to queue time and other overhead. Additionally, all non-admin requests are subject to an absolute maximum timeout of 900 seconds (15 minutes).",
+    "details": "Worker execution budget in seconds. Queueing can extend the total wait. The gateway defaults to 120 seconds and caps ordinary requests at 900 seconds unless the operator configures different limits.",
     "required": false,
     "default": 120,
     "placeholder": "120"
@@ -1876,14 +1888,15 @@
    "metadata_to_stderr": true
   },
   "cli_examples": [
-   "# Replace all have statements\naxle have2sorry theorem.lean --environment lean-4.28.0",
-   "# Replace from specific theorems\naxle have2sorry theorem.lean --names main_proof,helper --environment lean-4.28.0",
-   "# Pipeline usage\ncat theorem.lean | axle have2sorry - --environment lean-4.28.0 | axle check - --environment lean-4.28.0"
+   "# Replace all have statements\naxle have2sorry theorem.lean --environment lean-4.35.0",
+   "# Replace from specific theorems\naxle have2sorry theorem.lean --names main_proof,helper --environment lean-4.35.0",
+   "# Pipeline usage\ncat theorem.lean | axle have2sorry - --environment lean-4.35.0 | axle check - --environment lean-4.35.0"
   ],
   "web_ui_example_data": "eyJjb250ZW50IjoidGhlb3JlbSBmb28gOiBUcnVlIDo9IGJ5XG4gIGhhdmUgOiAxID0gMiA6PSByZmxcbiAgdHJpdmlhbCIsImlnbm9yZV9pbXBvcnRzIjp0cnVlLCJlbnZpcm9ubWVudCI6ImxlYW4tNC4yNy4wIiwidGltZW91dF9zZWNvbmRzIjoxMjB9",
-  "python_example": "result = await axle.have2sorry(\n    content=lean_code,\n    environment=\"lean-4.28.0\",\n    names=[\"main_theorem\"],  # Optional\n)\nprint(result.content)",
-  "http_example": "curl -s -X POST https://axle.axiommath.ai/api/v1/have2sorry \\\n    -d '{\"content\": \"import Mathlib\\ntheorem foo : 1 = 1 ∧ 2 = 2 := by\\n  have h1 : 1 = 1 := by rfl\\n  have h2 : 2 = 2 := by rfl\\n  exact ⟨h1, h2⟩\", \"environment\": \"lean-4.28.0\"}' | jq",
-  "example_response": "{\n  \"lean_messages\": {\n    \"errors\": [],\n    \"warnings\": [],\n    \"infos\": []\n  },\n  \"tool_messages\": {\n    \"errors\": [],\n    \"warnings\": [],\n    \"infos\": []\n  },\n  \"content\": \"import Mathlib\\n\\ntheorem foo : 1 = 1 ∧ 2 = 2 := by\\n  have h1 : 1 = 1 := sorry\\n  have h2 : 2 = 2 := sorry\\n  exact ⟨h1, h2⟩\",\n  \"timings\": {\n    \"total_ms\": 95,\n    \"parse_ms\": 88\n  }\n}",
+  "python_example": "result = await axle.have2sorry(\n    content=lean_code,\n    environment=\"lean-4.35.0\",\n    names=[\"main_theorem\"],  # Optional\n)\nprint(result.content)",
+  "http_example": "curl --fail-with-body -sS \"$AXLE_API_URL/api/v1/have2sorry\" \\\n  -H \"Authorization: Bearer $AXLE_API_KEY\" -H \"Content-Type: application/json\" \\\n    -d '{\"content\": \"import Mathlib\\ntheorem foo : 1 = 1 ∧ 2 = 2 := by\\n  have h1 : 1 = 1 := by rfl\\n  have h2 : 2 = 2 := by rfl\\n  exact ⟨h1, h2⟩\", \"environment\": \"lean-4.35.0\"}' | jq",
+  "example_summary": "Read the two local `have` statements in `content`. Their proofs now use `sorry`, while the final `exact ⟨h1, h2⟩` still combines them.",
+  "example_response": "{\n  \"content\": \"import Mathlib\\ntheorem foo : 1 = 1 ∧ 2 = 2 := by\\n  have h1 : 1 = 1 := sorry\\n  have h2 : 2 = 2 := sorry\\n  exact ⟨h1, h2⟩\\n\",\n  \"lean_messages\": {\n    \"errors\": [],\n    \"infos\": [],\n    \"warnings\": [\n      \"-:2:8-2:11: warning: declaration uses `sorry`\\n\"\n    ]\n  },\n  \"tool_messages\": {\n    \"errors\": [],\n    \"infos\": [],\n    \"warnings\": []\n  }\n}",
   "inputs": [
    {
     "name": "content",
@@ -1961,7 +1974,7 @@
     "name": "environment",
     "type": "text",
     "description": "Lean environment or version",
-    "details": "The Lean environment to use for evaluation. Each environment includes a specific\nLean version and pre-built dependencies (typically Mathlib).\n\nAvailable environments: `lean-4.28.0`, `lean-4.27.0`, `lean-4.26.0`, etc.",
+    "details": "Choose the environment whose compiler and libraries match the project. Use the exact ID returned by `GET /v1/environments` on the gateway that will run the proof.",
     "required": true,
     "placeholder": "lean-4.31.0"
    },
@@ -1969,7 +1982,7 @@
     "name": "timeout_seconds",
     "type": "number",
     "description": "Max execution time in seconds",
-    "details": "Maximum execution time in seconds. Requests exceeding this limit return a timeout error. Note that end-to-end request latency may exceed this timeout due to queue time and other overhead. Additionally, all non-admin requests are subject to an absolute maximum timeout of 900 seconds (15 minutes).",
+    "details": "Worker execution budget in seconds. Queueing can extend the total wait. The gateway defaults to 120 seconds and caps ordinary requests at 900 seconds unless the operator configures different limits.",
     "required": false,
     "default": 120,
     "placeholder": "120"
@@ -2012,14 +2025,15 @@
    "metadata_to_stderr": true
   },
   "cli_examples": [
-   "# Extract all sorries and errors\naxle sorry2lemma theorem.lean --environment lean-4.28.0",
-   "# Extract from specific theorems\naxle sorry2lemma theorem.lean --names main_proof,helper --environment lean-4.28.0",
-   "# Pipeline usage\ncat theorem.lean | axle sorry2lemma - --environment lean-4.28.0 | axle check - --environment lean-4.28.0"
+   "# Extract all sorries and errors\naxle sorry2lemma theorem.lean --environment lean-4.35.0",
+   "# Extract from specific theorems\naxle sorry2lemma theorem.lean --names main_proof,helper --environment lean-4.35.0",
+   "# Pipeline usage\ncat theorem.lean | axle sorry2lemma - --environment lean-4.35.0 | axle check - --environment lean-4.35.0"
   ],
   "web_ui_example_data": "eyJjb250ZW50IjoidGhlb3JlbSBtdWx0aXBsZSAobiA6IE5hdCkgOiAxID0gMSDiiKcgMiA9IDIgOj0gYnkgY29uc3RydWN0b3IgPDs%2BIHNvcnJ5IiwiZXh0cmFjdF9zb3JyaWVzIjp0cnVlLCJleHRyYWN0X2Vycm9ycyI6dHJ1ZSwiaW5jbHVkZV93aG9sZV9jb250ZXh0Ijp0cnVlLCJyZWNvbnN0cnVjdF9jYWxsc2l0ZSI6dHJ1ZSwidmVyYm9zaXR5IjowLCJpZ25vcmVfaW1wb3J0cyI6dHJ1ZSwiZW52aXJvbm1lbnQiOiJsZWFuLTQuMjcuMCIsInRpbWVvdXRfc2Vjb25kcyI6MTIwfQ%3D%3D",
-  "python_example": "result = await axle.sorry2lemma(\n    content=lean_code,\n    environment=\"lean-4.28.0\",\n    names=[\"main_theorem\"],         # Optional\n    extract_sorries=True,           # Optional\n    extract_errors=True,            # Optional\n    include_whole_context=True,     # Optional\n    reconstruct_callsite=False,     # Optional\n    merge_duplicates=False,         # Optional\n    theorems_only=True,             # Optional\n    verbosity=0,                    # Optional: 0-2\n)\nprint(result.content)\nprint(result.lemma_names)  # [\"main_theorem.sorried\", \"main_theorem.unsolved\"]",
-  "http_example": "curl -s -X POST https://axle.axiommath.ai/api/v1/sorry2lemma \\\n    -d '{\"content\": \"import Mathlib\\ntheorem foo (p q : Prop) : p → q := by\\n  intro hp\\n  sorry\", \"environment\": \"lean-4.28.0\"}' | jq",
-  "example_response": "{\n  \"lean_messages\": {\n    \"errors\": [],\n    \"warnings\": [\"-:3:6-3:11: warning: declaration uses 'sorry'\\n\", \"-:5:8-5:13: warning: declaration uses 'sorry'\\n\"],\n    \"infos\": []\n  },\n  \"tool_messages\": {\n    \"errors\": [],\n    \"warnings\": [],\n    \"infos\": []\n  },\n  \"content\": \"import Mathlib\\n\\nlemma foo.sorried (p q : Prop) (hp : p) : q := sorry\\n\\ntheorem foo (p q : Prop) : p → q := by\\n  intro hp\\n  sorry\",\n  \"lemma_names\": [\"foo.sorried\"],\n  \"timings\": {\n    \"total_ms\": 95,\n    \"parse_ms\": 88\n  }\n}",
+  "python_example": "result = await axle.sorry2lemma(\n    content=lean_code,\n    environment=\"lean-4.35.0\",\n    names=[\"main_theorem\"],         # Optional\n    extract_sorries=True,           # Optional\n    extract_errors=True,            # Optional\n    include_whole_context=True,     # Optional\n    reconstruct_callsite=False,     # Optional\n    merge_duplicates=False,         # Optional\n    theorems_only=True,             # Optional\n    verbosity=0,                    # Optional: 0-2\n)\nprint(result.content)\nprint(result.lemma_names)  # [\"main_theorem.sorried\", \"main_theorem.unsolved\"]",
+  "http_example": "curl --fail-with-body -sS \"$AXLE_API_URL/api/v1/sorry2lemma\" \\\n  -H \"Authorization: Bearer $AXLE_API_KEY\" -H \"Content-Type: application/json\" \\\n    -d '{\"content\": \"import Mathlib\\ntheorem foo (p q : Prop) : p → q := by\\n  intro hp\\n  sorry\", \"environment\": \"lean-4.35.0\"}' | jq",
+  "example_summary": "Engine creates `foo.sorried` with the local hypothesis `hp : p` as a parameter. Its goal is `q`. The returned `lemma_names` identifies the extracted obligation.",
+  "example_response": "{\n  \"content\": \"import Mathlib\\n\\nlemma foo.sorried (p q : Prop) (hp : p) : q := sorry\\n\\ntheorem foo (p q : Prop) : p → q := by\\n  intro hp\\n  sorry\\n\",\n  \"lean_messages\": {\n    \"errors\": [],\n    \"infos\": [],\n    \"warnings\": [\n      \"-:3:6-3:17: warning: declaration uses `sorry`\\n\",\n      \"-:5:8-5:11: warning: declaration uses `sorry`\\n\"\n    ]\n  },\n  \"lemma_names\": [\n    \"foo.sorried\"\n  ],\n  \"tool_messages\": {\n    \"errors\": [],\n    \"infos\": [],\n    \"warnings\": []\n  }\n}",
   "sections": {
    "See Also": "This tool is partially powered by [`extract_goal`](https://leanprover-community.github.io/mathlib4_docs/Mathlib/Tactic/ExtractGoal.html), a Mathlib tactic for extracting goals into standalone declarations.",
    "__inputs__": true,
@@ -2028,7 +2042,7 @@
    "__cli__": true,
    "__http__": true,
    "__response__": true,
-   "Demo": "The `sorry2lemma` tool extracts `sorry` placeholders and unsolved goals at error locations into standalone lemmas. This is useful for breaking down incomplete proofs into subgoals that can be tackled independently.\n\n### `extract_sorries` and `extract_errors`\n\nYou can control which types of goals are extracted:\n\n```python\n# Only extract sorries\nresult = await axle.sorry2lemma(content, environment=\"lean-4.28.0\", extract_errors=False)\n\n# Only extract errors\nresult = await axle.sorry2lemma(content, environment=\"lean-4.28.0\", extract_sorries=False)\n\n# Extract neither (effectively a no-op)\nresult = await axle.sorry2lemma(content, environment=\"lean-4.28.0\", extract_sorries=False, extract_errors=False)\n```\n\n### `include_whole_context`, `reconstruct_callsite`\nRefer to the [have2lemma documentation](have2lemma.md#demo) for a detailed description and examples of these fields. `sorry2lemma` handles them in mostly the same way.\n\n**Multiple goals:** When a single sorry applies to multiple goals (e.g., after `<;>`), the tool generates multiple lemmas and combines them with `first`:\n```lean\n-- Input\ntheorem multiple (n : Nat) : 1 = 1 ∧ 2 = 2 := by constructor <;> sorry\n\n-- Output with reconstruct_callsite=true\ntheorem multiple (n : Nat) : 1 = 1 ∧ 2 = 2 := by constructor <;> (first | exact multiple.sorried n | exact multiple.sorried_1 n)\n```"
+   "Demo": "The `sorry2lemma` tool extracts `sorry` placeholders and unsolved goals at error locations into standalone lemmas. This is useful for breaking down incomplete proofs into subgoals that can be tackled independently.\n\n### `extract_sorries` and `extract_errors`\n\nYou can control which types of goals are extracted:\n\n```python\n# Only extract sorries\nresult = await axle.sorry2lemma(content, environment=\"lean-4.35.0\", extract_errors=False)\n\n# Only extract errors\nresult = await axle.sorry2lemma(content, environment=\"lean-4.35.0\", extract_sorries=False)\n\n# Extract neither (effectively a no-op)\nresult = await axle.sorry2lemma(content, environment=\"lean-4.35.0\", extract_sorries=False, extract_errors=False)\n```\n\n### `include_whole_context`, `reconstruct_callsite`\nRefer to the [have2lemma documentation](have2lemma.md#demo) for a detailed description and examples of these fields. `sorry2lemma` handles them in mostly the same way.\n\n**Multiple goals:** When a single sorry applies to multiple goals (e.g., after `<;>`), the tool generates multiple lemmas and combines them with `first`:\n```lean\n-- Input\ntheorem multiple (n : Nat) : 1 = 1 ∧ 2 = 2 := by constructor <;> sorry\n\n-- Output with reconstruct_callsite=true\ntheorem multiple (n : Nat) : 1 = 1 ∧ 2 = 2 := by constructor <;> (first | exact multiple.sorried n | exact multiple.sorried_1 n)\n```"
   },
   "inputs": [
    {
@@ -2161,7 +2175,7 @@
     "name": "environment",
     "type": "text",
     "description": "Lean environment or version",
-    "details": "The Lean environment to use for evaluation. Each environment includes a specific\nLean version and pre-built dependencies (typically Mathlib).\n\nAvailable environments: `lean-4.28.0`, `lean-4.27.0`, `lean-4.26.0`, etc.",
+    "details": "Choose the environment whose compiler and libraries match the project. Use the exact ID returned by `GET /v1/environments` on the gateway that will run the proof.",
     "required": true,
     "placeholder": "lean-4.31.0"
    },
@@ -2169,7 +2183,7 @@
     "name": "timeout_seconds",
     "type": "number",
     "description": "Max execution time in seconds",
-    "details": "Maximum execution time in seconds. Requests exceeding this limit return a timeout error. Note that end-to-end request latency may exceed this timeout due to queue time and other overhead. Additionally, all non-admin requests are subject to an absolute maximum timeout of 900 seconds (15 minutes).",
+    "details": "Worker execution budget in seconds. Queueing can extend the total wait. The gateway defaults to 120 seconds and caps ordinary requests at 900 seconds unless the operator configures different limits.",
     "required": false,
     "default": 120,
     "placeholder": "120"
@@ -2217,18 +2231,19 @@
    "metadata_to_stderr": false
   },
   "cli_examples": [
-   "# Disprove all theorems\naxle disprove theorems.lean --environment lean-4.28.0",
-   "# Disprove specific theorems by name\naxle disprove theorems.lean --names main_theorem,helper --environment lean-4.28.0",
-   "# Disprove specific theorems by index\naxle disprove theorems.lean --indices 0,-1 --environment lean-4.28.0",
-   "# Pipeline usage\ncat theorems.lean | axle disprove - --environment lean-4.28.0"
+   "# Disprove all theorems\naxle disprove theorems.lean --environment lean-4.35.0",
+   "# Disprove specific theorems by name\naxle disprove theorems.lean --names main_theorem,helper --environment lean-4.35.0",
+   "# Disprove specific theorems by index\naxle disprove theorems.lean --indices 0,-1 --environment lean-4.35.0",
+   "# Pipeline usage\ncat theorems.lean | axle disprove - --environment lean-4.35.0"
   ],
   "web_ui_example_data": "eyJjb250ZW50IjoidGhlb3JlbSBmaXJzdCA6IOKIgCBuIDog4oSVLCBuIDwgMTBeMTAwIDo9IHNvcnJ5XG50aGVvcmVtIHNlY29uZCA6IDIgPSAxIDo9IGJ5IHNvcnJ5IiwidGVybWluYWxfdGFjdGljcyI6WyJhZXNvcCJdLCJpZ25vcmVfaW1wb3J0cyI6dHJ1ZSwiZW52aXJvbm1lbnQiOiJsZWFuLTQuMjcuMCIsInRpbWVvdXRfc2Vjb25kcyI6MTIwfQ%3D%3D",
   "sections": {
    "See Also": "This tool is partially powered by [Plausible](https://github.com/leanprover-community/plausible), a Lean 4 library for property-based testing and counterexample generation."
   },
-  "python_example": "result = await axle.disprove(\n    content=lean_code,\n    environment=\"lean-4.28.0\",\n    names=[\"conjecture1\", \"conjecture2\"],  # Optional\n    ignore_imports=True,                   # Optional\n)\nprint(result.disproved_theorems)  # [\"conjecture2\"]\nprint(result.results)  # Per-theorem results\nprint(result.negated)  # Per-theorem negated goals\nprint(result.content)  # The processed Lean code",
-  "http_example": "curl -s -X POST https://axle.axiommath.ai/api/v1/disprove \\\n    -d '{\"content\": \"import Mathlib\\ntheorem solid_fact : 1 = 1 := rfl\\ntheorem bold_claim : 2 = 3 := rfl\", \"environment\": \"lean-4.28.0\"}' | jq",
-  "example_response": "{\n  \"content\": \"import Mathlib\\n\\ntheorem solid_fact : 1 = 1 := rfl\\ntheorem bold_claim : 2 = 3 := rfl\\n\",\n  \"lean_messages\": {\n    \"errors\": [],\n    \"warnings\": [],\n    \"infos\": []\n  },\n  \"tool_messages\": {\n    \"errors\": [],\n    \"warnings\": [],\n    \"infos\": []\n  },\n  \"results\": {\n    \"solid_fact\": \"Disprove: failed to prove negation.\",\n    \"bold_claim\": \"Disprove: goal is false! Proof of negation by plausible.\\n\\n===================\\nFound a counter-example!\\nissue: 2 = 3 does not hold\\n(0 shrinks)\\n-------------------\\n\"\n  },\n  \"negated\": {\n    \"solid_fact\": \"¬1 = 1\",\n    \"bold_claim\": \"¬2 = 3\"\n  },\n  \"disproved_theorems\": [\"bold_claim\"],\n  \"timings\": {\n    \"total_ms\": 97,\n    \"parse_ms\": 92\n  }\n}",
+  "python_example": "result = await axle.disprove(\n    content=lean_code,\n    environment=\"lean-4.35.0\",\n    names=[\"conjecture1\", \"conjecture2\"],  # Optional\n    ignore_imports=True,                   # Optional\n)\nprint(result.disproved_theorems)  # [\"conjecture2\"]\nprint(result.results)  # Per-theorem results\nprint(result.negated)  # Per-theorem negated goals\nprint(result.content)  # The processed Lean code",
+  "http_example": "curl --fail-with-body -sS \"$AXLE_API_URL/api/v1/disprove\" \\\n  -H \"Authorization: Bearer $AXLE_API_KEY\" -H \"Content-Type: application/json\" \\\n    -d '{\"content\": \"import Mathlib\\ntheorem solid_fact : 1 = 1 := rfl\\ntheorem bold_claim : 2 = 3 := rfl\", \"environment\": \"lean-4.35.0\"}' | jq",
+  "example_summary": "Only `bold_claim` appears in `disproved_theorems`. The `results` entry for `solid_fact` says the tool failed to prove its negation. That outcome alone leaves its truth undecided by this check.",
+  "example_response": "{\n  \"content\": \"import Mathlib\\ntheorem solid_fact : 1 = 1 := rfl\\ntheorem bold_claim : 2 = 3 := rfl\\n\",\n  \"disproved_theorems\": [\n    \"bold_claim\"\n  ],\n  \"lean_messages\": {\n    \"errors\": [\n      \"-:3:30-3:33: error: Type mismatch\\n  rfl\\nhas type\\n  ?m.8 = ?m.8\\nbut is expected to have type\\n  2 = 3\\n\",\n      \"-:3:8-3:18: error: Not a definitional equality: the left-hand side\\n  2\\nis not definitionally equal to the right-hand side\\n  3\\n\"\n    ],\n    \"infos\": [],\n    \"warnings\": []\n  },\n  \"negated\": {\n    \"bold_claim\": \"¬2 = 3\",\n    \"solid_fact\": \"¬1 = 1\"\n  },\n  \"results\": {\n    \"bold_claim\": \"Disprove: goal is false! Proof of negation by plausible.\\n\\n===================\\nFound a counter-example!\\nissue: 2 = 3 does not hold\\n(0 shrinks)\\n-------------------\",\n    \"solid_fact\": \"Disprove: failed to prove negation.\"\n  },\n  \"tool_messages\": {\n    \"errors\": [],\n    \"infos\": [],\n    \"warnings\": []\n  }\n}",
   "inputs": [
    {
     "name": "content",
@@ -2329,7 +2344,7 @@
     "name": "environment",
     "type": "text",
     "description": "Lean environment or version",
-    "details": "The Lean environment to use for evaluation. Each environment includes a specific\nLean version and pre-built dependencies (typically Mathlib).\n\nAvailable environments: `lean-4.28.0`, `lean-4.27.0`, `lean-4.26.0`, etc.",
+    "details": "Choose the environment whose compiler and libraries match the project. Use the exact ID returned by `GET /v1/environments` on the gateway that will run the proof.",
     "required": true,
     "placeholder": "lean-4.31.0"
    },
@@ -2337,7 +2352,7 @@
     "name": "timeout_seconds",
     "type": "number",
     "description": "Max execution time in seconds",
-    "details": "Maximum execution time in seconds. Requests exceeding this limit return a timeout error. Note that end-to-end request latency may exceed this timeout due to queue time and other overhead. Additionally, all non-admin requests are subject to an absolute maximum timeout of 900 seconds (15 minutes).",
+    "details": "Worker execution budget in seconds. Queueing can extend the total wait. The gateway defaults to 120 seconds and caps ordinary requests at 900 seconds unless the operator configures different limits.",
     "required": false,
     "default": 120,
     "placeholder": "120"
@@ -2397,11 +2412,11 @@
    "metadata_to_stderr": true
   },
   "cli_examples": [
-   "# Normalize a file\naxle normalize theorem.lean --environment lean-4.28.0",
-   "# Normalize and save to file\naxle normalize theorem.lean -o normalized.lean --environment lean-4.28.0",
-   "# Apply only specific normalizations\naxle normalize theorem.lean --normalizations remove_sections,expand_decl_names --environment lean-4.28.0",
-   "# Pipeline usage\ncat theorem.lean | axle normalize - --environment lean-4.28.0 | axle merge - other.lean --environment lean-4.28.0",
-   "# Disable failsafe to always return normalized output\naxle normalize theorem.lean --no-failsafe --environment lean-4.28.0"
+   "# Normalize a file\naxle normalize theorem.lean --environment lean-4.35.0",
+   "# Normalize and save to file\naxle normalize theorem.lean -o normalized.lean --environment lean-4.35.0",
+   "# Apply only specific normalizations\naxle normalize theorem.lean --normalizations remove_sections,expand_decl_names --environment lean-4.35.0",
+   "# Pipeline usage\ncat theorem.lean | axle normalize - --environment lean-4.35.0 | axle merge - other.lean --environment lean-4.35.0",
+   "# Disable failsafe to always return normalized output\naxle normalize theorem.lean --no-failsafe --environment lean-4.35.0"
   ],
   "web_ui_example_data": "eyJjb250ZW50IjoiaW1wb3J0IE1hdGhsaWJcbm9wZW4gT3B0aW9uXG5cbm5hbWVzcGFjZSB0ZXN0XG5vcGVuIE9wdGlvblxuXG5sZW1tYSBzb21lX2xlbW1hICjOsSA6IFR5cGUpICh4IDogzrEpIDpcbiAgICBPcHRpb24uZ2V0RCAoc29tZSB4KSB4ID0geCA6PSBieVxuICBzaW1wIFtnZXREXVxuXG5lbmQgdGVzdCIsImZhaWxzYWZlIjp0cnVlLCJpZ25vcmVfaW1wb3J0cyI6dHJ1ZSwiZW52aXJvbm1lbnQiOiJsZWFuLTQuMjcuMCIsInRpbWVvdXRfc2Vjb25kcyI6MTIwfQ%3D%3D",
   "sections": {
@@ -2413,9 +2428,10 @@
    "__http__": true,
    "__response__": true
   },
-  "python_example": "result = await axle.normalize(\n    content=lean_code,\n    environment=\"lean-4.28.0\",\n    normalizations=[\"remove_sections\", \"expand_decl_names\"],  # Optional: specify which normalizations\n    failsafe=True,  # Optional: return original if normalization fails\n)\nprint(result.content)\nprint(result.normalize_stats)",
-  "http_example": "curl -s -X POST https://axle.axiommath.ai/api/v1/normalize \\\n    -d '{\"content\": \"import Mathlib\\nsection\\ntheorem foo : 1 = 1 := rfl\\nend\", \"environment\": \"lean-4.28.0\"}' | jq",
-  "example_response": "{\n  \"lean_messages\": {\n    \"errors\": [],\n    \"warnings\": [],\n    \"infos\": []\n  },\n  \"tool_messages\": {\n    \"errors\": [],\n    \"warnings\": [],\n    \"infos\": []\n  },\n  \"content\": \"import Mathlib\\n\\ntheorem foo : 1 = 1 := rfl\\n\",\n  \"timings\": {\n    \"total_ms\": 92,\n    \"parse_ms\": 87\n  },\n  \"normalize_stats\": {\n    \"remove_sections\": 2\n  }\n}",
+  "python_example": "result = await axle.normalize(\n    content=lean_code,\n    environment=\"lean-4.35.0\",\n    normalizations=[\"remove_sections\", \"expand_decl_names\"],  # Optional: specify which normalizations\n    failsafe=True,  # Optional: return original if normalization fails\n)\nprint(result.content)\nprint(result.normalize_stats)",
+  "http_example": "curl --fail-with-body -sS \"$AXLE_API_URL/api/v1/normalize\" \\\n  -H \"Authorization: Bearer $AXLE_API_KEY\" -H \"Content-Type: application/json\" \\\n    -d '{\"content\": \"import Mathlib\\nsection\\ntheorem foo : 1 = 1 := rfl\\nend\", \"environment\": \"lean-4.35.0\"}' | jq",
+  "example_summary": "The surrounding `section` and `end` are gone from `content`. The theorem `foo` remains, and `normalize_stats.remove_sections` counts the two removed commands.",
+  "example_response": "{\n  \"content\": \"import Mathlib\\ntheorem foo : 1 = 1 := rfl\\n\",\n  \"lean_messages\": {\n    \"errors\": [],\n    \"infos\": [],\n    \"warnings\": []\n  },\n  \"normalize_stats\": {\n    \"remove_sections\": 2\n  },\n  \"tool_messages\": {\n    \"errors\": [],\n    \"infos\": [],\n    \"warnings\": []\n  }\n}",
   "inputs": [
    {
     "name": "content",
@@ -2487,7 +2503,7 @@
     "name": "environment",
     "type": "text",
     "description": "Lean environment or version",
-    "details": "The Lean environment to use for evaluation. Each environment includes a specific\nLean version and pre-built dependencies (typically Mathlib).\n\nAvailable environments: `lean-4.28.0`, `lean-4.27.0`, `lean-4.26.0`, etc.",
+    "details": "Choose the environment whose compiler and libraries match the project. Use the exact ID returned by `GET /v1/environments` on the gateway that will run the proof.",
     "required": true,
     "placeholder": "lean-4.31.0"
    },
@@ -2495,7 +2511,7 @@
     "name": "timeout_seconds",
     "type": "number",
     "description": "Max execution time in seconds",
-    "details": "Maximum execution time in seconds. Requests exceeding this limit return a timeout error. Note that end-to-end request latency may exceed this timeout due to queue time and other overhead. Additionally, all non-admin requests are subject to an absolute maximum timeout of 900 seconds (15 minutes).",
+    "details": "Worker execution budget in seconds. Queueing can extend the total wait. The gateway defaults to 120 seconds and caps ordinary requests at 900 seconds unless the operator configures different limits.",
     "required": false,
     "default": 120,
     "placeholder": "120"

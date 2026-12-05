@@ -1,13 +1,19 @@
-# Compat variants
+# Build the worker for another Lean version
 
-`lean/EurekaEngine/Compat.lean` isolates the Lean core APIs that changed across the
-supported toolchains. `docker/build-env.sh` copies the right variant from this directory
-over it before compiling the engine for an environment (`docker/compat-variant.py` picks it):
+The worker uses a compatibility module for Lean APIs that changed between compiler releases. Before compiling an environment, the [image build](../../docker/build-env.sh) asks the [variant selector](../../docker/compat-variant.py) which copy of `Compat.lean` to use.
 
-| Variant | Toolchains | Difference |
-|---|---|---|
-| `current` | Lean 4.26.0 and later | `String.Pos.Raw` positions, `resolveGlobalName` takes options, `mkErrorStringWithPos` takes a kind |
-| `pre-raw-treemap` | Lean 4.24.0 … 4.25.1 | positions are `String.Pos`, older signatures of the two functions |
-| `pre-raw` | Lean 4.21.0 … 4.23.0 | as above, and `Json.obj` holds an `RBNode` |
+From the repository root, pass the target compiler version to the selector:
 
-Keep `current` identical to `lean/EurekaEngine/Compat.lean`.
+```sh
+python3 docker/compat-variant.py 4.24.0
+```
+
+For this version the result is `pre-raw-treemap`. The [Dockerfile](../../docker/Dockerfile.env) copies `lean/compat/pre-raw-treemap/Compat.lean` over `lean/EurekaEngine/Compat.lean` inside the build. Run the selector for the compiler you intend to ship.
+
+| Module | What changes |
+| --- | --- |
+| [current](current/Compat.lean) | Uses `String.Pos.Raw` and the newer signatures for name resolution and diagnostic messages. |
+| [pre-raw-treemap](pre-raw-treemap/Compat.lean) | Uses `String.Pos` and the earlier signatures. |
+| [pre-raw](pre-raw/Compat.lean) | Also handles the older `RBNode` representation of JSON objects. |
+
+When changing the current worker's compatibility code, keep [the local build module](../EurekaEngine/Compat.lean) and the `current` image variant in sync. [Build the worker and test a tool](../../CONTRIBUTING.md#change-a-proof-tool)

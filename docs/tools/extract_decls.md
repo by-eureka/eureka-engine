@@ -4,6 +4,147 @@ Split a file containing one or more declarations into smaller units, each contai
 
 To build a dependency graph over a file without paying for the pretty-printed types, hashes, and self-contained declaration sources, two inputs trade completeness for speed. `dependencies_only=true` computes only each declaration's kind, position, and dependency lists. `elaborate=false` skips elaboration entirely and reports only the constants named in the source text.
 
+## HTTP API
+
+[Choose your gateway](../setup/configuration.md#choose-your-gateway) and set its credential in `AXLE_API_KEY`. Run the example with curl and jq, or use [Python](#python-api) or the [CLI](#cli).
+
+```bash
+curl --fail-with-body -sS "$AXLE_API_URL/api/v1/extract_decls" \
+  -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" \
+    -d '{"content": "import Mathlib\ndef foo : Nat := 1\ntheorem bar : foo = 1 := rfl", "environment": "lean-4.35.0"}' | jq
+```
+
+## Example Response
+
+There are two entries in `documents`. The entry for `bar` lists `foo` in `local_type_dependencies` because its statement refers to `foo`. Read `documents.bar.content` for a Lean file containing both declarations.
+
+??? "View JSON fields from this run"
+    ```json
+    {
+      "content": "import Mathlib\ndef foo : Nat := 1\ntheorem bar : foo = 1 := rfl\n",
+      "documents": {
+        "bar": {
+          "content": "import Mathlib\n\ndef foo : Nat := 1\n\ntheorem bar : foo = 1 := rfl",
+          "declaration": "theorem bar : foo = 1 := rfl",
+          "declaration_messages": {
+            "errors": [],
+            "infos": [],
+            "warnings": []
+          },
+          "end_line_pos": 3,
+          "external_syntactic_dependencies": [
+            "rfl"
+          ],
+          "external_type_dependencies": [
+            "Eq",
+            "Nat",
+            "OfNat.ofNat",
+            "instOfNatNat"
+          ],
+          "external_value_dependencies": [
+            "rfl",
+            "Nat"
+          ],
+          "index": 1,
+          "is_sorry": false,
+          "kind": "theorem",
+          "line_pos": 3,
+          "local_syntactic_dependencies": [
+            "foo"
+          ],
+          "local_type_dependencies": [
+            "foo"
+          ],
+          "local_value_dependencies": [
+            "foo"
+          ],
+          "proof_length": 0,
+          "signature": "theorem bar : foo = 1",
+          "tactic_counts": {},
+          "term_depth": 2,
+          "theorem_messages": {
+            "errors": [],
+            "infos": [],
+            "warnings": []
+          },
+          "tokens": [
+            "theorem",
+            "bar",
+            ":",
+            "foo",
+            "=",
+            "1",
+            ":=",
+            "rfl"
+          ],
+          "type": "foo = 1",
+          "type_depth": 4,
+          "type_hash": 254164366,
+          "unfolded_type_hash": 254164366
+        },
+        "foo": {
+          "content": "import Mathlib\n\ndef foo : Nat := 1",
+          "declaration": "def foo : Nat := 1",
+          "declaration_messages": {
+            "errors": [],
+            "infos": [],
+            "warnings": []
+          },
+          "end_line_pos": 2,
+          "external_syntactic_dependencies": [
+            "Nat"
+          ],
+          "external_type_dependencies": [
+            "Nat"
+          ],
+          "external_value_dependencies": [
+            "OfNat.ofNat",
+            "Nat",
+            "instOfNatNat"
+          ],
+          "index": 0,
+          "is_sorry": false,
+          "kind": "def",
+          "line_pos": 2,
+          "local_syntactic_dependencies": [],
+          "local_type_dependencies": [],
+          "local_value_dependencies": [],
+          "proof_length": 0,
+          "signature": "def foo : Nat",
+          "tactic_counts": {},
+          "term_depth": 3,
+          "theorem_messages": {
+            "errors": [],
+            "infos": [],
+            "warnings": []
+          },
+          "tokens": [
+            "def",
+            "foo",
+            ":",
+            "Nat",
+            ":=",
+            "1"
+          ],
+          "type": "ℕ",
+          "type_depth": 0,
+          "type_hash": 421340980,
+          "unfolded_type_hash": 421340980
+        }
+      },
+      "lean_messages": {
+        "errors": [],
+        "infos": [],
+        "warnings": []
+      },
+      "tool_messages": {
+        "errors": [],
+        "infos": [],
+        "warnings": []
+      }
+    }
+    ```
+
 ## Input Parameters
 
 ??? "`content` · str · required · Lean source code"
@@ -87,13 +228,10 @@ To build a dependency graph over a file without paying for the pretty-printed ty
     - `false`: Process the imports in `content` exactly as written. This is significantly slower (the cached environment cannot be reused) and may produce inconsistent or incorrect results if a required dependency such as `Mathlib.Tactic` is missing. A warning is returned in these cases. See the troubleshooting page for more details.
 
 ??? "`environment` · str · required · Lean environment or version"
-    The Lean environment to use for evaluation. Each environment includes a specific
-    Lean version and pre-built dependencies (typically Mathlib).
-
-    Available environments: `lean-4.28.0`, `lean-4.27.0`, `lean-4.26.0`, etc.
+    Choose the environment whose compiler and libraries match the project. Use the exact ID returned by `GET /v1/environments` on the gateway that will run the proof.
 
 ??? "`timeout_seconds` · number · default: `120` · Max execution time in seconds"
-    Maximum execution time in seconds. Requests exceeding this limit return a timeout error. Note that end-to-end request latency may exceed this timeout due to queue time and other overhead. Additionally, all non-admin requests are subject to an absolute maximum timeout of 900 seconds (15 minutes).
+    Worker execution budget in seconds. Queueing can extend the total wait. The gateway defaults to 120 seconds and caps ordinary requests at 900 seconds unless the operator configures different limits.
 
 ## Output Fields
 
@@ -230,117 +368,62 @@ Each document in the `documents` dictionary contains:
 
 ## Python API
 
-The official `axiom-axle` Python client works unchanged against this deployment: set `AXLE_API_URL=https://by-eureka.org` (or `AxleClient(url="https://by-eureka.org")`).
+Install `axiom-axle` and set the [URL and credential for your gateway](../setup/configuration.md#choose-your-gateway).
 
 ```python
-result = await axle.extract_decls(
-    content="import Mathlib\ndef foo : Nat := 1\ntheorem bar : foo = 1 := rfl",
-    environment="lean-4.28.0",
-    ignore_imports=True,  # Optional
-    timeout_seconds=120,   # Optional
-)
+import asyncio
+import os
+from axle import AxleClient
 
-print(result.content)  # The processed Lean code
-for name, doc in result.documents.items():
-    print(f"{name}: {doc.declaration}")
+async def main():
+    url = os.environ["AXLE_API_URL"]
+    async with AxleClient(url=url) as client:
+        result = await client.extract_decls(
+            content=(
+                'import Mathlib\n'
+                'def foo : Nat := 1\n'
+                'theorem bar : foo = 1 := rfl'
+            ),
+            environment='lean-4.35.0',
+        )
+        print(result)
+
+asyncio.run(main())
 ```
+
+??? "Additional client options"
+    Inside an async client context, `axle` is your AxleClient instance. Supply your own Lean source strings for file variables.
+
+    ```python
+    result = await axle.extract_decls(
+        content="import Mathlib\ndef foo : Nat := 1\ntheorem bar : foo = 1 := rfl",
+        environment="lean-4.35.0",
+        ignore_imports=True,  # Optional
+        timeout_seconds=120,   # Optional
+    )
+
+    print(result.content)  # The processed Lean code
+    for name, doc in result.documents.items():
+        print(f"{name}: {doc.declaration}")
+    ```
 
 ## CLI
 
-With the `axle` CLI (`pip install axiom-axle`) pointed at this server (`export AXLE_API_URL=https://by-eureka.org`):
+Install `axiom-axle` and [select the same gateway](../setup/configuration.md#choose-your-gateway) in your shell.
 
 ```bash
 # Extract to default directory
-axle extract-decls combined.lean --environment lean-4.33.0
+axle extract-decls combined.lean --environment lean-4.35.0
 # Extract to custom directory
-axle extract-decls combined.lean -o my_decls/ --environment lean-4.33.0
+axle extract-decls combined.lean -o my_decls/ --environment lean-4.35.0
 # Force overwrite
-axle extract-decls combined.lean -o my_decls/ -f --environment lean-4.33.0
+axle extract-decls combined.lean -o my_decls/ -f --environment lean-4.35.0
 # Pipeline usage
-cat combined.lean | axle extract-decls - -o output/ --environment lean-4.33.0
+cat combined.lean | axle extract-decls - -o output/ --environment lean-4.35.0
 ```
 
-## HTTP API
+## Related guides
 
-```bash
-curl -s -X POST https://by-eureka.org/api/v1/extract_decls \
-    -d '{"content": "import Mathlib\ndef foo : Nat := 1\ntheorem bar : foo = 1 := rfl", "environment": "lean-4.28.0"}' | jq
-```
-
-## Example Response
-
-```json
-{
-  "content": "import Mathlib\ndef foo : Nat := 1\ntheorem bar : foo = 1 := rfl",
-  "lean_messages": {
-    "errors": [],
-    "warnings": [],
-    "infos": []
-  },
-  "tool_messages": {
-    "errors": [],
-    "warnings": [],
-    "infos": []
-  },
-  "timings": {
-    "total_ms": 92,
-    "parse_ms": 87
-  },
-  "documents": {
-    "foo": {
-      "kind": "def",
-      "declaration": "def foo : Nat := 1",
-      "content": "import Mathlib\n\ndef foo : Nat := 1",
-      "tokens": ["def", "foo", ":", "Nat", ":=", "1"],
-      "signature": "def foo : Nat",
-      "type": "ℕ",
-      "type_hash": 421340980,
-      "type_depth": 0,
-      "term_depth": 3,
-      "is_sorry": false,
-      "index": 0,
-      "line_pos": 2,
-      "end_line_pos": 2,
-      "proof_length": 1,
-      "tactic_counts": {},
-      "wall_ms": 1,
-      "heartbeats": 3,
-      "local_value_dependencies": [],
-      "local_type_dependencies": [],
-      "external_value_dependencies": ["OfNat.ofNat", "Nat", "instOfNatNat"],
-      "external_type_dependencies": ["Nat"],
-      "local_syntactic_dependencies": [],
-      "external_syntactic_dependencies": ["Nat"],
-      "theorem_messages": {"errors": [], "warnings": [], "infos": []},
-      "declaration_messages": {"errors": [], "warnings": [], "infos": []}
-    },
-    "bar": {
-      "kind": "theorem",
-      "declaration": "theorem bar : foo = 1 := rfl",
-      "content": "import Mathlib\n\ndef foo : Nat := 1\n\ntheorem bar : foo = 1 := rfl",
-      "tokens": ["theorem", "bar", ":", "foo", "=", "1", ":=", "rfl"],
-      "signature": "theorem bar : foo = 1",
-      "type": "foo = 1",
-      "type_hash": 254164366,
-      "type_depth": 4,
-      "term_depth": 4,
-      "is_sorry": false,
-      "index": 1,
-      "line_pos": 3,
-      "end_line_pos": 3,
-      "proof_length": 1,
-      "tactic_counts": {},
-      "wall_ms": 1,
-      "heartbeats": 5,
-      "local_value_dependencies": ["foo"],
-      "local_type_dependencies": ["foo"],
-      "external_value_dependencies": ["rfl", "Nat"],
-      "external_type_dependencies": ["Eq", "Nat", "OfNat.ofNat", "instOfNatNat"],
-      "local_syntactic_dependencies": ["foo"],
-      "external_syntactic_dependencies": ["rfl"],
-      "theorem_messages": {"errors": [], "warnings": [], "infos": []},
-      "declaration_messages": {"errors": [], "warnings": [], "infos": []}
-    }
-  }
-}
-```
+- [Choose an environment](../environments/index.md)
+- [All tools](index.md)
+- [Run a worker locally](../setup/docker.md)

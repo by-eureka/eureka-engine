@@ -2,6 +2,56 @@
 
 Extract the tactic proof state at the end of each line of the given Lean code, as shown in a Lean editor's goal panel. Lines with no tactic proof state are omitted.
 
+## HTTP API
+
+[Choose your gateway](../setup/configuration.md#choose-your-gateway) and set its credential in `AXLE_API_KEY`. Run the example with curl and jq, or use [Python](#python-api) or the [CLI](#cli).
+
+```bash
+curl --fail-with-body -sS "$AXLE_API_URL/api/v1/extract_proof_states" \
+  -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" \
+    -d '{"content": "import Mathlib\ntheorem foo (n : Nat) : n + 0 = n := by\n  induction n with\n  | zero => rfl\n  | succ k ih => simp", "environment": "lean-4.35.0"}' | jq
+```
+
+## Example Response
+
+Look at `proof_states` for line 2 to see the goal `n + 0 = n`. Lines 4 and 5 each report `no goals` after the corresponding induction case closes.
+
+??? "View JSON fields from this run"
+    ```json
+    {
+      "content": "import Mathlib\ntheorem foo (n : Nat) : n + 0 = n := by\n  induction n with\n  | zero => rfl\n  | succ k ih => simp\n",
+      "lean_messages": {
+        "errors": [],
+        "infos": [],
+        "warnings": []
+      },
+      "proof_states": [
+        {
+          "line": 2,
+          "proof_state": "n : ℕ\n⊢ n + 0 = n"
+        },
+        {
+          "line": 3,
+          "proof_state": "n : ℕ\n⊢ n + 0 = n"
+        },
+        {
+          "line": 4,
+          "proof_state": "no goals"
+        },
+        {
+          "line": 5,
+          "proof_state": "no goals"
+        }
+      ],
+      "tool_messages": {
+        "errors": [],
+        "infos": [],
+        "warnings": []
+      },
+      "truncated": false
+    }
+    ```
+
 ## Input Parameters
 
 ??? "`content` · str · required · Lean source code"
@@ -27,13 +77,10 @@ Extract the tactic proof state at the end of each line of the given Lean code, a
     - `false`: Process the imports in `content` exactly as written. This is significantly slower (the cached environment cannot be reused) and may produce inconsistent or incorrect results if a required dependency such as `Mathlib.Tactic` is missing. A warning is returned in these cases. See the troubleshooting page for more details.
 
 ??? "`environment` · str · required · Lean environment or version"
-    The Lean environment to use for evaluation. Each environment includes a specific
-    Lean version and pre-built dependencies (typically Mathlib).
-
-    Available environments: `lean-4.28.0`, `lean-4.27.0`, `lean-4.26.0`, etc.
+    Choose the environment whose compiler and libraries match the project. Use the exact ID returned by `GET /v1/environments` on the gateway that will run the proof.
 
 ??? "`timeout_seconds` · number · default: `120` · Max execution time in seconds"
-    Maximum execution time in seconds. Requests exceeding this limit return a timeout error. Note that end-to-end request latency may exceed this timeout due to queue time and other overhead. Additionally, all non-admin requests are subject to an absolute maximum timeout of 900 seconds (15 minutes).
+    Worker execution budget in seconds. Queueing can extend the total wait. The gateway defaults to 120 seconds and caps ordinary requests at 900 seconds unless the operator configures different limits.
 
 ## Output Fields
 
@@ -65,63 +112,60 @@ Extract the tactic proof state at the end of each line of the given Lean code, a
 
 ## Python API
 
-The official `axiom-axle` Python client works unchanged against this deployment: set `AXLE_API_URL=https://by-eureka.org` (or `AxleClient(url="https://by-eureka.org")`).
+Install `axiom-axle` and set the [URL and credential for your gateway](../setup/configuration.md#choose-your-gateway).
 
 ```python
-result = await axle.extract_proof_states(
-    content="import Mathlib\ntheorem foo (n : Nat) : n + 0 = n := by\n  induction n with\n  | zero => rfl\n  | succ k ih => simp",
-    environment="lean-4.28.0",
-    ignore_imports=True,  # Optional
-    timeout_seconds=120,   # Optional
-)
+import asyncio
+import os
+from axle import AxleClient
 
-for state in result.proof_states:
-    print(f"line {state.line}:\n{state.proof_state}")
+async def main():
+    url = os.environ["AXLE_API_URL"]
+    async with AxleClient(url=url) as client:
+        result = await client.extract_proof_states(
+            content=(
+                'import Mathlib\n'
+                'theorem foo (n : Nat) : n + 0 = n := by\n'
+                '  induction n with\n'
+                '  | zero => rfl\n'
+                '  | succ k ih => simp'
+            ),
+            environment='lean-4.35.0',
+        )
+        print(result)
+
+asyncio.run(main())
 ```
+
+??? "Additional client options"
+    Inside an async client context, `axle` is your AxleClient instance. Supply your own Lean source strings for file variables.
+
+    ```python
+    result = await axle.extract_proof_states(
+        content="import Mathlib\ntheorem foo (n : Nat) : n + 0 = n := by\n  induction n with\n  | zero => rfl\n  | succ k ih => simp",
+        environment="lean-4.35.0",
+        ignore_imports=True,  # Optional
+        timeout_seconds=120,   # Optional
+    )
+
+    for state in result.proof_states:
+        print(f"line {state.line}:\n{state.proof_state}")
+    ```
 
 ## CLI
 
-With the `axle` CLI (`pip install axiom-axle`) pointed at this server (`export AXLE_API_URL=https://by-eureka.org`):
+Install `axiom-axle` and [select the same gateway](../setup/configuration.md#choose-your-gateway) in your shell.
 
 ```bash
 # Basic usage
-axle extract-proof-states proof.lean --environment lean-4.33.0
+axle extract-proof-states proof.lean --environment lean-4.35.0
 # Pipeline usage
-cat proof.lean | axle extract-proof-states - --environment lean-4.33.0
+cat proof.lean | axle extract-proof-states - --environment lean-4.35.0
 ```
 
-## HTTP API
+## Related guides
 
-```bash
-curl -s -X POST https://by-eureka.org/api/v1/extract_proof_states \
-    -d '{"content": "import Mathlib\ntheorem foo (n : Nat) : n + 0 = n := by\n  induction n with\n  | zero => rfl\n  | succ k ih => simp", "environment": "lean-4.28.0"}' | jq
-```
-
-## Example Response
-
-```json
-{
-  "proof_states": [
-    {"line": 2, "proof_state": "n : ℕ\n⊢ n + 0 = n"},
-    {"line": 3, "proof_state": "n : ℕ\n⊢ n + 0 = n"},
-    {"line": 4, "proof_state": "no goals"},
-    {"line": 5, "proof_state": "no goals"}
-  ],
-  "truncated": false,
-  "content": "import Mathlib\ntheorem foo (n : Nat) : n + 0 = n := by\n  induction n with\n  | zero => rfl\n  | succ k ih => simp",
-  "lean_messages": {
-    "errors": [],
-    "warnings": [],
-    "infos": []
-  },
-  "tool_messages": {
-    "errors": [],
-    "warnings": [],
-    "infos": []
-  },
-  "timings": {
-    "total_ms": 113,
-    "parse_ms": 112
-  }
-}
-```
+- [Find the failing line in a proof](../guides/debug-a-proof.md)
+- [Choose an environment](../environments/index.md)
+- [All tools](index.md)
+- [Run a worker locally](../setup/docker.md)

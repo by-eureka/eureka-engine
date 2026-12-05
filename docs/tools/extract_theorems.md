@@ -5,6 +5,94 @@
 
 Split a file containing one or more theorems into smaller units, each containing a single theorem along with any required dependencies.
 
+## HTTP API
+
+[Choose your gateway](../setup/configuration.md#choose-your-gateway) and set its credential in `AXLE_API_KEY`. Run the example with curl and jq, or use [Python](#python-api) or the [CLI](#cli).
+
+```bash
+curl --fail-with-body -sS "$AXLE_API_URL/api/v1/extract_theorems" \
+  -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" \
+    -d '{"content": "import Mathlib\ntheorem foo : 1 = 1 := rfl", "environment": "lean-4.35.0"}' | jq
+```
+
+## Example Response
+
+Look up `foo` in `documents`. Its `declaration` field is the theorem itself, and `content` also includes the import needed to check it. For a new integration, use [extract_decls](extract_decls.md) to inspect definitions as well as theorems.
+
+??? "View JSON fields from this run"
+    ```json
+    {
+      "content": "import Mathlib\ntheorem foo : 1 = 1 := rfl\n",
+      "documents": {
+        "foo": {
+          "content": "import Mathlib\n\ntheorem foo : 1 = 1 := rfl",
+          "declaration": "theorem foo : 1 = 1 := rfl",
+          "declaration_messages": {
+            "errors": [],
+            "infos": [],
+            "warnings": []
+          },
+          "end_line_pos": 2,
+          "external_syntactic_dependencies": [
+            "rfl"
+          ],
+          "external_type_dependencies": [
+            "Eq",
+            "Nat",
+            "OfNat.ofNat",
+            "instOfNatNat"
+          ],
+          "external_value_dependencies": [
+            "rfl",
+            "Nat",
+            "OfNat.ofNat",
+            "instOfNatNat"
+          ],
+          "index": 0,
+          "is_sorry": false,
+          "kind": "theorem",
+          "line_pos": 2,
+          "local_syntactic_dependencies": [],
+          "local_type_dependencies": [],
+          "local_value_dependencies": [],
+          "proof_length": 0,
+          "signature": "theorem foo : 1 = 1",
+          "tactic_counts": {},
+          "term_depth": 4,
+          "theorem_messages": {
+            "errors": [],
+            "infos": [],
+            "warnings": []
+          },
+          "tokens": [
+            "theorem",
+            "foo",
+            ":",
+            "1",
+            "=",
+            "1",
+            ":=",
+            "rfl"
+          ],
+          "type": "1 = 1",
+          "type_depth": 5,
+          "type_hash": 1326858781,
+          "unfolded_type_hash": 1326858781
+        }
+      },
+      "lean_messages": {
+        "errors": [],
+        "infos": [],
+        "warnings": []
+      },
+      "tool_messages": {
+        "errors": [],
+        "infos": [],
+        "warnings": []
+      }
+    }
+    ```
+
 ## Input Parameters
 
 ??? "`content` · str · required · Lean source code"
@@ -59,13 +147,10 @@ Split a file containing one or more theorems into smaller units, each containing
     - `false`: Process the imports in `content` exactly as written. This is significantly slower (the cached environment cannot be reused) and may produce inconsistent or incorrect results if a required dependency such as `Mathlib.Tactic` is missing. A warning is returned in these cases. See the troubleshooting page for more details.
 
 ??? "`environment` · str · required · Lean environment or version"
-    The Lean environment to use for evaluation. Each environment includes a specific
-    Lean version and pre-built dependencies (typically Mathlib).
-
-    Available environments: `lean-4.28.0`, `lean-4.27.0`, `lean-4.26.0`, etc.
+    Choose the environment whose compiler and libraries match the project. Use the exact ID returned by `GET /v1/environments` on the gateway that will run the proof.
 
 ??? "`timeout_seconds` · number · default: `120` · Max execution time in seconds"
-    Maximum execution time in seconds. Requests exceeding this limit return a timeout error. Note that end-to-end request latency may exceed this timeout due to queue time and other overhead. Additionally, all non-admin requests are subject to an absolute maximum timeout of 900 seconds (15 minutes).
+    Worker execution budget in seconds. Queueing can extend the total wait. The gateway defaults to 120 seconds and caps ordinary requests at 900 seconds unless the operator configures different limits.
 
 ## Output Fields
 
@@ -199,91 +284,62 @@ Each document in the `documents` dictionary contains:
 
 ## Python API
 
-The official `axiom-axle` Python client works unchanged against this deployment: set `AXLE_API_URL=https://by-eureka.org` (or `AxleClient(url="https://by-eureka.org")`).
+Install `axiom-axle` and set the [URL and credential for your gateway](../setup/configuration.md#choose-your-gateway).
 
 ```python
-result = await axle.extract_theorems(
-    content="import Mathlib\ntheorem foo : 1 = 1 := rfl\ntheorem bar : 2 = 2 := rfl",
-    environment="lean-4.28.0",
-    ignore_imports=True,  # Optional
-    timeout_seconds=120,   # Optional
-)
+import asyncio
+import os
+from axle import AxleClient
 
-print(result.content)  # The processed Lean code
-for name, doc in result.documents.items():
-    print(f"{name}: {doc.signature}")
-    print(f"  Dependencies: {doc.local_value_dependencies}")
+async def main():
+    url = os.environ["AXLE_API_URL"]
+    async with AxleClient(url=url) as client:
+        result = await client.extract_theorems(
+            content=(
+                'import Mathlib\n'
+                'theorem foo : 1 = 1 := rfl'
+            ),
+            environment='lean-4.35.0',
+        )
+        print(result)
+
+asyncio.run(main())
 ```
+
+??? "Additional client options"
+    Inside an async client context, `axle` is your AxleClient instance. Supply your own Lean source strings for file variables.
+
+    ```python
+    result = await axle.extract_theorems(
+        content="import Mathlib\ntheorem foo : 1 = 1 := rfl\ntheorem bar : 2 = 2 := rfl",
+        environment="lean-4.35.0",
+        ignore_imports=True,  # Optional
+        timeout_seconds=120,   # Optional
+    )
+
+    print(result.content)  # The processed Lean code
+    for name, doc in result.documents.items():
+        print(f"{name}: {doc.signature}")
+        print(f"  Dependencies: {doc.local_value_dependencies}")
+    ```
 
 ## CLI
 
-With the `axle` CLI (`pip install axiom-axle`) pointed at this server (`export AXLE_API_URL=https://by-eureka.org`):
+Install `axiom-axle` and [select the same gateway](../setup/configuration.md#choose-your-gateway) in your shell.
 
 ```bash
 # Extract to default directory
-axle extract-theorems combined.lean --environment lean-4.33.0
+axle extract-theorems combined.lean --environment lean-4.35.0
 # Extract to custom directory
-axle extract-theorems combined.lean -o my_theorems/ --environment lean-4.33.0
+axle extract-theorems combined.lean -o my_theorems/ --environment lean-4.35.0
 # Force overwrite
-axle extract-theorems combined.lean -o my_theorems/ -f --environment lean-4.33.0
+axle extract-theorems combined.lean -o my_theorems/ -f --environment lean-4.35.0
 # Pipeline usage
-cat combined.lean | axle extract-theorems - -o output/ --environment lean-4.33.0
+cat combined.lean | axle extract-theorems - -o output/ --environment lean-4.35.0
 ```
 
-## HTTP API
+## Related guides
 
-```bash
-curl -s -X POST https://by-eureka.org/api/v1/extract_theorems \
-    -d '{"content": "import Mathlib\ntheorem foo : 1 = 1 := rfl", "environment": "lean-4.28.0"}' | jq
-```
-
-## Example Response
-
-```json
-{
-  "content": "import Mathlib\ntheorem foo : 1 = 1 := rfl",
-  "lean_messages": {
-    "errors": [],
-    "warnings": [],
-    "infos": []
-  },
-  "tool_messages": {
-    "errors": [],
-    "warnings": [],
-    "infos": []
-  },
-  "timings": {
-    "total_ms": 92,
-    "parse_ms": 87
-  },
-  "documents": {
-    "foo": {
-      "kind": "theorem",
-      "declaration": "theorem foo : 1 = 1 := rfl",
-      "content": "import Mathlib\n\ntheorem foo : 1 = 1 := rfl",
-      "tokens": ["theorem", "foo", ":", "1", "=", "1", ":=", "rfl"],
-      "signature": "theorem foo : 1 = 1",
-      "type": "1 = 1",
-      "type_hash": 1326858781,
-      "type_depth": 5,
-      "term_depth": 4,
-      "is_sorry": false,
-      "index": 0,
-      "line_pos": 2,
-      "end_line_pos": 2,
-      "proof_length": 1,
-      "tactic_counts": {},
-      "wall_ms": 1,
-      "heartbeats": 4,
-      "local_value_dependencies": [],
-      "local_type_dependencies": [],
-      "external_value_dependencies": ["rfl", "Nat", "OfNat.ofNat", "instOfNatNat"],
-      "external_type_dependencies": ["Eq", "Nat", "OfNat.ofNat", "instOfNatNat"],
-      "local_syntactic_dependencies": [],
-      "external_syntactic_dependencies": ["rfl"],
-      "theorem_messages": {"errors": [], "warnings": [], "infos": []},
-      "declaration_messages": {"errors": [], "warnings": [], "infos": []}
-    }
-  }
-}
-```
+- [Choose an environment](../environments/index.md)
+- [All tools](index.md)
+- [Run a worker locally](../setup/docker.md)

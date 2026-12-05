@@ -2,6 +2,43 @@
 
 Extract `sorry` placeholders and unsolved goals at error locations from Lean code and lift them into standalone top-level lemmas.
 
+## HTTP API
+
+[Choose your gateway](../setup/configuration.md#choose-your-gateway) and set its credential in `AXLE_API_KEY`. Run the example with curl and jq, or use [Python](#python-api) or the [CLI](#cli).
+
+```bash
+curl --fail-with-body -sS "$AXLE_API_URL/api/v1/sorry2lemma" \
+  -H "Authorization: Bearer $AXLE_API_KEY" -H "Content-Type: application/json" \
+    -d '{"content": "import Mathlib\ntheorem foo (p q : Prop) : p → q := by\n  intro hp\n  sorry", "environment": "lean-4.35.0"}' | jq
+```
+
+## Example Response
+
+Engine creates `foo.sorried` with the local hypothesis `hp : p` as a parameter. Its goal is `q`. The returned `lemma_names` identifies the extracted obligation.
+
+??? "View JSON fields from this run"
+    ```json
+    {
+      "content": "import Mathlib\n\nlemma foo.sorried (p q : Prop) (hp : p) : q := sorry\n\ntheorem foo (p q : Prop) : p → q := by\n  intro hp\n  sorry\n",
+      "lean_messages": {
+        "errors": [],
+        "infos": [],
+        "warnings": [
+          "-:3:6-3:17: warning: declaration uses `sorry`\n",
+          "-:5:8-5:11: warning: declaration uses `sorry`\n"
+        ]
+      },
+      "lemma_names": [
+        "foo.sorried"
+      ],
+      "tool_messages": {
+        "errors": [],
+        "infos": [],
+        "warnings": []
+      }
+    }
+    ```
+
 ## See Also
 
 This tool is partially powered by [`extract_goal`](https://leanprover-community.github.io/mathlib4_docs/Mathlib/Tactic/ExtractGoal.html), a Mathlib tactic for extracting goals into standalone declarations.
@@ -92,13 +129,10 @@ This tool is partially powered by [`extract_goal`](https://leanprover-community.
     - `false`: Process the imports in `content` exactly as written. This is significantly slower (the cached environment cannot be reused) and may produce inconsistent or incorrect results if a required dependency such as `Mathlib.Tactic` is missing. A warning is returned in these cases. See the troubleshooting page for more details.
 
 ??? "`environment` · str · required · Lean environment or version"
-    The Lean environment to use for evaluation. Each environment includes a specific
-    Lean version and pre-built dependencies (typically Mathlib).
-
-    Available environments: `lean-4.28.0`, `lean-4.27.0`, `lean-4.26.0`, etc.
+    Choose the environment whose compiler and libraries match the project. Use the exact ID returned by `GET /v1/environments` on the gateway that will run the proof.
 
 ??? "`timeout_seconds` · number · default: `120` · Max execution time in seconds"
-    Maximum execution time in seconds. Requests exceeding this limit return a timeout error. Note that end-to-end request latency may exceed this timeout due to queue time and other overhead. Additionally, all non-admin requests are subject to an absolute maximum timeout of 900 seconds (15 minutes).
+    Worker execution budget in seconds. Queueing can extend the total wait. The gateway defaults to 120 seconds and caps ordinary requests at 900 seconds unless the operator configures different limits.
 
 ## Output Fields
 
@@ -127,66 +161,61 @@ This tool is partially powered by [`extract_goal`](https://leanprover-community.
 
 ## Python API
 
-The official `axiom-axle` Python client works unchanged against this deployment: set `AXLE_API_URL=https://by-eureka.org` (or `AxleClient(url="https://by-eureka.org")`).
+Install `axiom-axle` and set the [URL and credential for your gateway](../setup/configuration.md#choose-your-gateway).
 
 ```python
-result = await axle.sorry2lemma(
-    content=lean_code,
-    environment="lean-4.28.0",
-    names=["main_theorem"],         # Optional
-    extract_sorries=True,           # Optional
-    extract_errors=True,            # Optional
-    include_whole_context=True,     # Optional
-    reconstruct_callsite=False,     # Optional
-    merge_duplicates=False,         # Optional
-    theorems_only=True,             # Optional
-    verbosity=0,                    # Optional: 0-2
-)
-print(result.content)
-print(result.lemma_names)  # ["main_theorem.sorried", "main_theorem.unsolved"]
+import asyncio
+import os
+from axle import AxleClient
+
+async def main():
+    url = os.environ["AXLE_API_URL"]
+    async with AxleClient(url=url) as client:
+        result = await client.sorry2lemma(
+            content=(
+                'import Mathlib\n'
+                'theorem foo (p q : Prop) : p → q := by\n'
+                '  intro hp\n'
+                '  sorry'
+            ),
+            environment='lean-4.35.0',
+        )
+        print(result)
+
+asyncio.run(main())
 ```
+
+??? "Additional client options"
+    Inside an async client context, `axle` is your AxleClient instance. Supply your own Lean source strings for file variables.
+
+    ```python
+    result = await axle.sorry2lemma(
+        content=lean_code,
+        environment="lean-4.35.0",
+        names=["main_theorem"],         # Optional
+        extract_sorries=True,           # Optional
+        extract_errors=True,            # Optional
+        include_whole_context=True,     # Optional
+        reconstruct_callsite=False,     # Optional
+        merge_duplicates=False,         # Optional
+        theorems_only=True,             # Optional
+        verbosity=0,                    # Optional: 0-2
+    )
+    print(result.content)
+    print(result.lemma_names)  # ["main_theorem.sorried", "main_theorem.unsolved"]
+    ```
 
 ## CLI
 
-With the `axle` CLI (`pip install axiom-axle`) pointed at this server (`export AXLE_API_URL=https://by-eureka.org`):
+Install `axiom-axle` and [select the same gateway](../setup/configuration.md#choose-your-gateway) in your shell.
 
 ```bash
 # Extract all sorries and errors
-axle sorry2lemma theorem.lean --environment lean-4.33.0
+axle sorry2lemma theorem.lean --environment lean-4.35.0
 # Extract from specific theorems
-axle sorry2lemma theorem.lean --names main_proof,helper --environment lean-4.33.0
+axle sorry2lemma theorem.lean --names main_proof,helper --environment lean-4.35.0
 # Pipeline usage
-cat theorem.lean | axle sorry2lemma - --environment lean-4.33.0 | axle check - --environment lean-4.33.0
-```
-
-## HTTP API
-
-```bash
-curl -s -X POST https://by-eureka.org/api/v1/sorry2lemma \
-    -d '{"content": "import Mathlib\ntheorem foo (p q : Prop) : p → q := by\n  intro hp\n  sorry", "environment": "lean-4.28.0"}' | jq
-```
-
-## Example Response
-
-```json
-{
-  "lean_messages": {
-    "errors": [],
-    "warnings": ["-:3:6-3:11: warning: declaration uses 'sorry'\n", "-:5:8-5:13: warning: declaration uses 'sorry'\n"],
-    "infos": []
-  },
-  "tool_messages": {
-    "errors": [],
-    "warnings": [],
-    "infos": []
-  },
-  "content": "import Mathlib\n\nlemma foo.sorried (p q : Prop) (hp : p) : q := sorry\n\ntheorem foo (p q : Prop) : p → q := by\n  intro hp\n  sorry",
-  "lemma_names": ["foo.sorried"],
-  "timings": {
-    "total_ms": 95,
-    "parse_ms": 88
-  }
-}
+cat theorem.lean | axle sorry2lemma - --environment lean-4.35.0 | axle check - --environment lean-4.35.0
 ```
 
 ## Demo
@@ -199,13 +228,13 @@ You can control which types of goals are extracted:
 
 ```python
 # Only extract sorries
-result = await axle.sorry2lemma(content, environment="lean-4.28.0", extract_errors=False)
+result = await axle.sorry2lemma(content, environment="lean-4.35.0", extract_errors=False)
 
 # Only extract errors
-result = await axle.sorry2lemma(content, environment="lean-4.28.0", extract_sorries=False)
+result = await axle.sorry2lemma(content, environment="lean-4.35.0", extract_sorries=False)
 
 # Extract neither (effectively a no-op)
-result = await axle.sorry2lemma(content, environment="lean-4.28.0", extract_sorries=False, extract_errors=False)
+result = await axle.sorry2lemma(content, environment="lean-4.35.0", extract_sorries=False, extract_errors=False)
 ```
 
 ### `include_whole_context`, `reconstruct_callsite`
@@ -219,3 +248,9 @@ theorem multiple (n : Nat) : 1 = 1 ∧ 2 = 2 := by constructor <;> sorry
 -- Output with reconstruct_callsite=true
 theorem multiple (n : Nat) : 1 = 1 ∧ 2 = 2 := by constructor <;> (first | exact multiple.sorried n | exact multiple.sorried_1 n)
 ```
+
+## Related guides
+
+- [Choose an environment](../environments/index.md)
+- [All tools](index.md)
+- [Run a worker locally](../setup/docker.md)
