@@ -42,4 +42,6 @@ An invalid Lean proof returns a result that you can inspect. A request that fail
 | `LeanResourceExceeded` | `error` + `error_type` | The worker hit its memory limit |
 | `LeanTimeout` | `error` + `error_type` | The worker exceeded `timeout_seconds` |
 
+Omitting `timeout_seconds` or sending `null` uses the gateway default. If a requested Comparator check is unavailable or encounters an execution error, retrying the request runs the check again.
+
 Gateway results include `info` with `request_id`, `environment`, `total_request_time_ms`, `queue_time_ms`, `execution_time_ms` and `cached_response`. For a slow call or a dropped connection, see [Troubleshoot a request](troubleshooting.md#the-request-is-slow-or-the-connection-closed).

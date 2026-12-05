@@ -1,5 +1,6 @@
 [
   { "name": "complete proof", "tool": "check", "args": {"content": "theorem demo : 1 + 1 = 2 := by decide"}, "okay": true, "failed_declarations": [] },
+  { "name": "null optional timeout", "tool": "check", "args": {"content": "theorem default_timeout_proof : True := by trivial", "timeout_seconds": null}, "okay": true, "failed_declarations": [] },
   { "name": "incomplete declaration", "tool": "check", "args": {"content": "theorem demo : 1 + 1 = 2 := by sorry"}, "okay": true, "failed_declarations": ["demo"] },
   { "name": "type error", "tool": "check", "args": {"content": "theorem demo : 1 + 1 = 3 := by decide"}, "okay": false },
   { "name": "verified against original", "tool": "verify_proof", "args": {"formal_statement": "theorem demo : 1 + 1 = 2 := sorry", "content": "theorem demo : 1 + 1 = 2 := by decide"}, "okay": true },

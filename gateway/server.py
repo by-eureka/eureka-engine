@@ -106,7 +106,8 @@ class Gateway:
             cached = False
         else:
             args = {key: value for key, value in body.items() if key != "environment"}
-            args.setdefault("timeout_seconds", self.settings.default_timeout)
+            if args.get("timeout_seconds") is None:
+                args["timeout_seconds"] = self.settings.default_timeout
             key = cache_key(tool, {**args, "environment": env.name, "timeout_seconds": None})
             hit = self.cache.get(key)
             cached = hit is not None
@@ -114,10 +115,12 @@ class Gateway:
                 outcome = Outcome(hit, 0, 0)
             else:
                 outcome = self.pool.run(env, tool, args, args["timeout_seconds"])
-                if tool == "verify_proof" and status_of(outcome.result) == "ok":
-                    outcome.result = self.judge_with_comparator(env, args, outcome.result)
                 if status_of(outcome.result) == "ok":
-                    self.cache.put(key, outcome.result)
+                    if tool == "verify_proof":
+                        outcome.result = self.judge_with_comparator(env, args, outcome.result)
+                    comparator = outcome.result.get("comparator")
+                    if comparator is None or comparator["verdict"] in ("accepted", "rejected"):
+                        self.cache.put(key, outcome.result)
         total_ms = int((time.monotonic() - began) * 1000)
         request_id = client_request_id or str(uuid.uuid4())
         status = status_of(outcome.result)
