@@ -1,75 +1,35 @@
-# Gateway
+# Engine gateway
 
-The HTTP front of Eureka Engine: an AXLE-compatible API (`POST /api/v1/<tool>`) in front of
-pools of Lean workers running in Docker. Python 3.12 standard library only.
-
-```
-client (axle, curl) ── POST /api/v1/check ──> gateway/server.py ── stdin/stdout ──> docker run eureka-engine/<env>
-                                                 │  validate, auth, cache, log            (one worker, one request)
-                                                 └─ pool.py keeps `warm` workers per environment
-```
+The gateway serves the AXLE-compatible HTTP API, queues requests by environment, and exchanges JSON lines with Lean workers. For a real proof, follow the [Docker-backed installation](../docs/setup/installation.md). For client code, use the [HTTP quickstart](../docs/setup/quickstart.md#send-the-same-proof-over-http).
 
 ## Running
 
-```bash
-scripts/start.sh                      # nohup python3 -m gateway.server; log in logs/gateway.log, pid in logs/gateway.pid
-scripts/stop.sh                       # SIGTERM, then docker kill any worker containers left behind (by label)
-python3 -m gateway.server             # in the foreground, from the repo root
-python3 -m unittest tests.test_gateway -v
-```
+To exercise HTTP routing on a development machine, open a terminal in the repository root. Python 3.12 or later and the included simulated worker are sufficient.
 
-Without Docker, or while the worker image is still being built, run against the fake worker:
-
-```bash
+```sh
 WORKER_BACKEND=subprocess ENVIRONMENTS_FILE=gateway/environments_test.json python3 -m gateway.server
-curl -s -X POST localhost:8420/api/v1/check -d '{"content": "theorem t : 1 = 1 := rfl", "environment": "lean-4.33.0"}'
 ```
 
-The official client needs nothing but the URL: `AXLE_API_URL=http://127.0.0.1:8420 axle environments`.
+In another terminal, list the installed test environment and send one request.
 
-`tests/smoke.sh [BASE_URL] [environment]` sends a request per tool family to a running gateway
-and checks the answers; `python3 -m unittest tests.test_worker` exercises the Lean worker directly.
+```sh
+curl -fsS http://127.0.0.1:8420/v1/environments
+curl -fsS http://127.0.0.1:8420/api/v1/check \
+  -H 'Content-Type: application/json' \
+  -d '{"environment":"lean-4.33.0","content":"theorem t : 1 = 1 := rfl"}'
+```
+
+Expect the environment named `lean-4.33.0` and a response containing `info.request_id`. The simulated worker exercises the request path. Stop it with Ctrl+C. To test a running **real** worker, use `tests/smoke.sh BASE_URL ENVIRONMENT` or the [offline worker guide](../docs/setup/docker.md).
 
 ## Configuration
 
-Every setting is an environment variable with a working default; `scripts/start.sh` exports
-`gateway.env` from the repo root if it exists. The full list, with defaults, is the docstring of
-[`config.py`](config.py). The ones that matter most:
-
-| Setting | Default | Meaning |
-|---|---|---|
-| `HOST`, `PORT` | `127.0.0.1`, `8420` | listen address; set `TRUST_PROXY=1` behind Caddy or Cloudflare |
-| `ENVIRONMENTS_FILE` | `environments.json` | the environment catalog (`image`, `warm` and `mathlib_rev` are private fields) |
-| `WORKER_BACKEND` | `docker` | `docker` runs each environment's image; `subprocess` runs `WORKER_COMMAND` (`{env}` is the environment name) |
-| `WARM_WORKERS` | from the catalog | overrides, e.g. `lean-4.33.0=2,cslib=0` |
-| `MAX_WORKERS_PER_ENV` | `8` | busy + idle + starting workers per environment |
-| `RECYCLE_WORKERS` | `always` | a worker serves one request and is replaced; `never` reuses it |
-| `WORKER_MEMORY`, `WORKER_CPUS`, `WORKER_TMPFS_SIZE`, `WORKER_PIDS_LIMIT`, `WORKER_USER`, `WORKER_DOCKER_ARGS` | `16g`, `2`, `1g`, `512`, `1000:1000`, none | container limits |
-| `WORKER_START_TIMEOUT` | `300` | seconds for a worker to load its imports and print the ready line |
-| `DEFAULT_TIMEOUT`, `MAX_TIMEOUT`, `TIMEOUT_GRACE_SECONDS` | `120`, `900`, `10` | `timeout_seconds` default and cap; the worker is killed at timeout + grace |
-| `MAX_ATTEMPTS` | `3` | fresh workers tried when one crashes mid-request |
-| `CACHE_SIZE` | `2000` | successful responses kept in memory |
-| `DATA_DIR`, `DOCS_DIR` | `gateway/data`, `docs` | the request log database; the markdown served under `/v1/docs` |
-
-Secrets live in `gateway/.secrets/` (never committed): `supabase-service.key` and `admin.token`,
-both optional.
+Set environment variables when starting the process. The background launcher [scripts/start.sh](../scripts/start.sh) also loads `gateway.env` from the checkout root and writes `logs/gateway.log`. [config.py](config.py) lists the supported settings and defaults, including worker resources, warm counts, queue timeouts, request limits and private credential files.
 
 ## Authentication and limits
 
-`Authorization: Bearer <token>` is optional. A token is, in this order:
+The hosted deployment requires a TACC-linked account for tool requests. The browser supplies the session. Scripts use a bearer API key from that account. Self-hosted operators can require a local administration token. [Client authentication](../docs/setup/configuration.md#authentication) · [Self-hosted access](../docs/setup/installation.md#use-your-own-authentication)
 
-1. **the admin token** (`ADMIN_TOKEN_FILE`): no concurrency limit, `timeout_seconds` up to `ADMIN_MAX_TIMEOUT` (3600);
-2. **an API key**: its sha256 hex is looked up in the Supabase table `engine_api_keys`
-   (`id, user_id, key_hash, label, created_at, last_used_at, revoked`) with the service key in
-   `SUPABASE_SERVICE_KEY_FILE`. Without that file API keys are not recognised and the gateway still
-   runs. `last_used_at` is updated at most once a minute per key;
-3. **a Supabase user JWT** (starts with `eyJ`): validated with `GET /auth/v1/user` and the
-   publishable key (`SUPABASE_ANON_KEY`);
-4. otherwise **anonymous**, identified by client IP.
-
-Lookups are cached for 60 s. Anonymous clients may have `ANON_CONCURRENCY` (10) requests in flight
-per IP, authenticated ones `AUTH_CONCURRENCY` (20) per key or user; beyond that the gateway answers
-`429 {"detail": "Too many active requests"}`.
+`auth.py` recognizes the admin token, a hashed key in `engine_api_keys`, or a Supabase user session. With `REQUIRE_TACC=1`, tool requests with no recognized identity get HTTP 401 and an unlinked account gets 403. Public catalog and guide reads stay available. Concurrency and per-minute rate limits apply by identity. An HTTP 429 is a signal to reduce the rate or number of simultaneous requests.
 
 ## HTTP API
 
@@ -85,7 +45,7 @@ per IP, authenticated ones `AUTH_CONCURRENCY` (20) per key or user; beyond that 
 | bodies over `MAX_BODY_BYTES` (10 MB) | `413`; malformed JSON is `400` |
 
 Every `/api/v1/` and `/v1/` response carries `Access-Control-Allow-Origin: *`, the allowed methods
-and headers (`Authorization, Content-Type, X-Request-Source`) and `Access-Control-Max-Age: 86400`;
+and headers (`Authorization, Content-Type, X-Request-Source, X-Request-Id`) and `Access-Control-Max-Age: 86400`;
 `OPTIONS` answers 204.
 
 The gateway validates `environment` (required, must be enabled), `timeout_seconds` (number,
@@ -165,7 +125,7 @@ with an API key is recorded for that account in Supabase's `engine_runs` table (
 with the arguments and the response body (fields over 256 KB are cut down and `truncated` set).
 The workbench at `/app/` reads it through row-level security; the gateway writes with the service
 key from a background thread, so recording never delays a response. Anonymous requests are not
-recorded there. Schema: `~/eureka-web/schema-workbench.sql`.
+recorded there. [Workbench schema](https://github.com/by-eureka/eureka-web/blob/main/schema-workbench.sql)
 
 ## Request log
 

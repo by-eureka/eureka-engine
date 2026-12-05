@@ -26,3 +26,7 @@ Start with the project's `lean-toolchain` file. Two projects on the same Lean ve
 ## Read the docs from code
 
 The [page manifest](/v1/docs/pages.json) lists documentation pages. The [Markdown export](/v1/docs/all.json) includes their contents. The [tool catalog](/v1/tools) describes request parameters and response fields. Each gateway serves these resources alongside its guides. The offline bundle includes all three as JSON files beside `index.html`.
+
+## Report a documentation problem
+
+Include the guide title, environment ID, and the step where the result differed. Contributors can open a repository issue. Readers can also reach the team through the project website. [Engine issues](https://github.com/by-eureka/eureka-engine/issues/new) · [Contact Eureka](https://by-eureka.org/#contact-title)
