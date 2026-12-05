@@ -122,7 +122,7 @@ provoke each failure path; see its docstring.
 
 Besides the local request log, every request made by a signed-in user (web, Supabase token) or
 with an API key is recorded for that account in Supabase's `engine_runs` table (`gateway/runs.py`),
-with the arguments and the response body (fields over 256 KB are cut down and `truncated` set).
+with the arguments and the response body. Each has a 256 KiB limit in its serialized JSON form. When a body exceeds it, `truncated` is true. A shortened string includes its remaining character count. A summarized object or array reports its original size in bytes.
 The workbench at `/app/` reads it through row-level security; the gateway writes with the service
 key from a background thread, so recording never delays a response. Anonymous requests are not
 recorded there. [Workbench schema](https://github.com/by-eureka/eureka-web/blob/main/schema-workbench.sql)
