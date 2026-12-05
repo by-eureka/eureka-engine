@@ -18,7 +18,7 @@ ENVIRONMENT = "core-contract"
 
 
 @contextmanager
-def core_gateway():
+def core_gateway(*, supabase_url=None, publishable_key=None, service_key_file=None):
     worker = ROOT / "lean/.lake/build/bin/engine-worker"
     if not worker.is_file():
         raise RuntimeError("Build the Engine worker first: (cd lean && lake build)")
@@ -38,6 +38,12 @@ def core_gateway():
                    LEAN_SYSROOT=sysroot, ENGINE_IMPORTS="import Init", MAX_WORKERS_PER_ENV="1",
                    SUPABASE_SERVICE_KEY_FILE=str(state / "unused-service-key"),
                    ADMIN_TOKEN_FILE=str(state / "unused-admin-token"))
+        if supabase_url is not None:
+            from urllib.parse import urlsplit
+            if urlsplit(supabase_url).hostname != "127.0.0.1" or not publishable_key or not service_key_file:
+                raise ValueError("Use a local Supabase test stack and its fixture keys.")
+            env.update(REQUIRE_TACC="1", SUPABASE_URL=supabase_url, SUPABASE_ANON_KEY=publishable_key,
+                       SUPABASE_SERVICE_KEY_FILE=str(service_key_file))
         log = state / "gateway.log"
         with log.open("w") as stream:
             proc = subprocess.Popen([sys.executable, "-m", "gateway.server"], cwd=ROOT,
