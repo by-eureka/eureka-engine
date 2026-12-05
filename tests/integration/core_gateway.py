@@ -25,8 +25,9 @@ def core_gateway():
     with tempfile.TemporaryDirectory() as directory:
         state = Path(directory)
         catalog = state / "environments.json"
+        toolchain = os.environ.get("ELAN_TOOLCHAIN") or (ROOT / "lean/lean-toolchain").read_text().strip()
         catalog.write_text(json.dumps({"environments": [{
-            "name": ENVIRONMENT, "lean_toolchain": (ROOT / "lean/lean-toolchain").read_text().strip(),
+            "name": ENVIRONMENT, "lean_toolchain": toolchain,
             "imports": "import Init", "description": "Core proof contract", "warm": 0,
         }]}))
         sysroot = subprocess.check_output(["lean", "--print-prefix"], cwd=ROOT / "lean", text=True).strip()
