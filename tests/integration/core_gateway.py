@@ -18,7 +18,7 @@ ENVIRONMENT = "core-contract"
 
 
 @contextmanager
-def core_gateway(*, supabase_url=None, publishable_key=None, service_key_file=None):
+def core_gateway(*, supabase_url=None, publishable_key=None, service_key_file=None, worker_prefix=()):
     worker = ROOT / "lean/.lake/build/bin/engine-worker"
     if not worker.is_file():
         raise RuntimeError("Build the Engine worker first: (cd lean && lake build)")
@@ -34,7 +34,7 @@ def core_gateway(*, supabase_url=None, publishable_key=None, service_key_file=No
         env = {key: os.environ[key] for key in ("HOME", "PATH", "TMPDIR") if key in os.environ}
         env.update(HOST="127.0.0.1", PORT="0", DATA_DIR=str(state / "data"),
                    ENVIRONMENTS_FILE=str(catalog), WORKER_BACKEND="subprocess",
-                   WORKER_COMMAND=shlex.join([str(worker), "--name", "{env}"]),
+                   WORKER_COMMAND=shlex.join([*worker_prefix, str(worker), "--name", "{env}"]),
                    LEAN_SYSROOT=sysroot, ENGINE_IMPORTS="import Init", MAX_WORKERS_PER_ENV="1",
                    SUPABASE_SERVICE_KEY_FILE=str(state / "unused-service-key"),
                    ADMIN_TOKEN_FILE=str(state / "unused-admin-token"))
