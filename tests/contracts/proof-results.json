@@ -3,6 +3,7 @@
   { "name": "incomplete declaration", "tool": "check", "args": {"content": "theorem demo : 1 + 1 = 2 := by sorry"}, "okay": true, "failed_declarations": ["demo"] },
   { "name": "type error", "tool": "check", "args": {"content": "theorem demo : 1 + 1 = 3 := by decide"}, "okay": false },
   { "name": "verified against original", "tool": "verify_proof", "args": {"formal_statement": "theorem demo : 1 + 1 = 2 := sorry", "content": "theorem demo : 1 + 1 = 2 := by decide"}, "okay": true },
+  { "name": "optional Comparator unavailable", "tool": "verify_proof", "args": {"formal_statement": "theorem demo : 1 + 1 = 2 := sorry", "content": "theorem demo : 1 + 1 = 2 := by decide", "use_comparator": true}, "okay": true, "comparator_verdict": "unavailable" },
   { "name": "placeholder fails verification", "tool": "verify_proof", "args": {"formal_statement": "theorem demo : 1 + 1 = 2 := sorry", "content": "theorem demo : 1 + 1 = 2 := sorry"}, "okay": false },
   { "name": "changed statement fails verification", "tool": "verify_proof", "args": {"formal_statement": "theorem demo : 1 + 1 = 2 := sorry", "content": "theorem demo : True := by trivial"}, "okay": false }
 ]

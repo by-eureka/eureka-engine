@@ -36,6 +36,7 @@ def core_gateway(*, supabase_url=None, publishable_key=None, service_key_file=No
                    ENVIRONMENTS_FILE=str(catalog), WORKER_BACKEND="subprocess",
                    WORKER_COMMAND=shlex.join([*worker_prefix, str(worker), "--name", "{env}"]),
                    LEAN_SYSROOT=sysroot, ENGINE_IMPORTS="import Init", MAX_WORKERS_PER_ENV="1",
+                   COMPARATOR_ROOT=str(state / "unused-comparator"),
                    SUPABASE_SERVICE_KEY_FILE=str(state / "unused-service-key"),
                    ADMIN_TOKEN_FILE=str(state / "unused-admin-token"))
         if supabase_url is not None:

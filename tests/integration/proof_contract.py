@@ -27,6 +27,14 @@ class ProviderContract(unittest.TestCase):
                         self.assertEqual(result["failed_declarations"], case["failed_declarations"])
                     if case["name"] == "type error":
                         self.assertTrue(result["lean_messages"]["errors"])
+                    if case["tool"] == "verify_proof":
+                        self.assertNotIn("_formal_declarations", result)
+                    if "comparator_verdict" in case:
+                        self.assertEqual(result["comparator"]["verdict"], case["comparator_verdict"])
+                        self.assertIs(result["comparator"]["okay"], False)
+                        self.assertTrue(any("Comparator did not run" in msg for msg in result["tool_messages"]["warnings"]))
+                    else:
+                        self.assertNotIn("comparator", result)
                     self.assertEqual(result["info"]["environment"], ENVIRONMENT)
                     request_id = UUID(result["info"]["request_id"])
                     self.assertNotIn(request_id, seen)

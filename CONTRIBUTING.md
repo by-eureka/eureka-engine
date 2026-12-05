@@ -51,7 +51,7 @@ With pull access to the pinned Docker workers, run `python3 docs/verify_examples
 
 ## Verify the Engine contracts
 
-Run `python3 -m unittest discover -s tests/unit` for isolated unit tests. To inspect Python coverage, install the coverage.py version from the [Engine workflow](.github/workflows/engine-tests.yml), run `python3 -m coverage run -m unittest discover -s tests/unit`, then `python3 -m coverage report`. The report includes unexecuted Python sources. The cache, configuration loader, worker pool, account history recorder and request store have a 100% statement and branch gate. Lean and service-level scenarios are measured separately.
+Run `python3 -m unittest discover -s tests/unit` for isolated unit tests. To inspect Python coverage, install the coverage.py version from the [Engine workflow](.github/workflows/engine-tests.yml), run `python3 -m coverage run -m unittest discover -s tests/unit`, then `python3 -m coverage report`. The report includes unexecuted Python sources. The cache, Comparator adapter, configuration loader, worker pool, account history recorder and request store have a 100% statement and branch gate. Lean and service-level scenarios are measured separately.
 
 To check the [HTTP proof result cases](tests/contracts/proof-results.json), run `(cd lean && lake build)` and `python3 -m unittest tests.integration.proof_contract -v`. This starts a loopback gateway with a real Lean worker, private temporary state and the compiler's core library. It checks complete, incomplete, invalid and changed statements. To run a consumer against the same provider, use `python3 -m tests.integration.core_gateway COMMAND [ARGS...]`. The command receives `EUREKA_ENGINE_URL` and `EUREKA_ENGINE_ENVIRONMENT`.
 
