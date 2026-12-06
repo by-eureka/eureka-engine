@@ -413,7 +413,7 @@ def constantRenameEdits (p : Processed) (decls : Array Decl) (mapping : Array (N
           let mut alias := "recursiveCall"
           while (p.content.splitOn alias).length > 1 || mapping.any (fun (_, n) => n.getRoot == .mkSimple alias) do
             alias := alias ++ "_"
-          edits := edits.push { start := atPos.idx, stop := atPos.idx, text := s!"(let +zeta {alias} : {signature} := {body}; " }
+          edits := edits.push { start := atPos.idx, stop := atPos.idx, text := s!"(letI {alias} : {signature} := {body}; " }
           edits := edits.push { start := stop.idx, stop := stop.idx, text := ")" }
           text := alias
         else

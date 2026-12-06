@@ -34,6 +34,15 @@ def lemmaLifting (env : Environment) : IO Unit := do
     throw <| IO.userError s!"nested calls do not use the lifted proofs: {nestedSource}"
   -- All four arguments have the same type, so a successful compilation alone
   -- would also accept a call that silently used the newest x three times.
+  let instances := "class Pick where\n  value : Nat\n" ++
+    "theorem answer [Pick] [Pick] : Pick.value = Pick.value := by\n  have h : Pick.value = Pick.value := rfl\n  exact h"
+  let (names, src) ← run have2lemma instances [("include_have_body", toJson true), ("reconstruct_callsite", toJson true)]
+  let p ← process base {} (src ++ "\nexample (a b : Pick) : @Pick.value b = @Pick.value b := @answer.h a b")
+  let some body := (p.state.env.find? `answer).bind constValue? | throw <| IO.userError src
+  let call := body.find? fun e => e.isAppOfArity `answer.h 2
+  unless names == #["answer.h"] && !p.hasErrors && !body.hasSorry &&
+      (call.map Expr.getAppArgs) == some #[mkBVar 1, mkBVar 0] do
+    throw <| IO.userError s!"the lifted proof changed the order of its anonymous instances: {src}"
   let repeated := "theorem repeated (x x_1 : Nat) : Nat → Nat → True := by\n  intro x x\n" ++
     "  have h : True := trivial\n  exact h"
   let (_, src) ← run have2lemma repeated [("include_have_body", toJson true), ("reconstruct_callsite", toJson true)]

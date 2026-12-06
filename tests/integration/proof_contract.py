@@ -509,6 +509,18 @@ end Other"""
                   "set_option autoImplicit false in\nopen Other in\n"
                   "theorem answer : val = 7 := by\n  have h : val = 7 := by change val = 7; rfl\n  exact h")
         cases = [
+            ("implicit, strict implicit and instance binders",
+             "theorem answer {α : Type} ⦃β : Type⦄ [Nonempty α] (x : α) (y : β) : x = x := by\n"
+             "  have h : x = x := rfl\n  exact h",
+             "example : true = true := answer.h (β := Nat) true 3", {}),
+            ("two anonymous instances",
+             "class Pick where\n  value : Nat\n"
+             "theorem answer [Pick] [Pick] : Pick.value = Pick.value := by\n"
+             "  have h : Pick.value = Pick.value := rfl\n  exact h",
+             "example (first second : Pick) : @Pick.value second = @Pick.value second := @answer.h first second", {}),
+            ("optional parameter",
+             "theorem answer (n : Nat := 7) : n = n := by\n  have h : n = n := rfl\n  exact h",
+             "example : 7 = 7 := answer.h\nexample : 9 = 9 := answer.h (n := 9)", {}),
             ("local definition", local, "example (n : Nat) : n + 1 = n + 1 := answer.h n", {}),
             ("dependent definitions", dependent, "example (n : Nat) (h : n+2 = n+2) (m : Nat) : "
              "n+2+m = n+2+m := answer.h n h m", {}),
