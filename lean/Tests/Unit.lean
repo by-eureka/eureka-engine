@@ -10,6 +10,7 @@ import Tests.Transform
 import Tests.Verification
 import Tests.Selection
 import Tests.Source
+import Tests.Worker
 
 def main : IO Unit := do
   Tests.arguments
@@ -23,6 +24,10 @@ def main : IO Unit := do
   Tests.sourceTransforms env
   Tests.normalization env
   Tests.declarationRenames env
+  let (header, _, _) ← Lean.Parser.parseHeader (Lean.Parser.mkInputContext "import Init\n" "-")
+  let base : EurekaEngine.BaseEnv := { env, name := "core", headerText := "import Init", imports := Lean.Elab.headerToImports header }
+  Tests.checkDiagnostics base
+  Tests.workerRequests base
   Tests.toolDispatch env
   Tests.verification env
   Tests.compareDeclarations env
