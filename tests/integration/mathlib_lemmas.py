@@ -43,6 +43,9 @@ class MathlibLemmaContract(unittest.TestCase):
                      "open Other in\ntheorem answer (n : Nat) : val n = val n := by\n"
                      "  let k := val n\n  have h : k = val n := Eq.refl k\n  exact h", "h",
                      "example (n : Nat) : Demo.Other.val n = n + 1 := @Demo.answer.h_1 n"),
+                    ("have2lemma", 'theorem answer (x : Nat) (hx : x = 0) : True := by\n'
+                     '  let x := "new"\n  have h : x = "new" := Eq.refl x\n  exact True.intro', "h",
+                     'example (n : Nat) (h : n = 0) : "new" = "new" := @Demo.answer.h_1 n h'),
                     ("sorry2lemma", "theorem answer : (True → True) ∧ (False → False) := by\n"
                      "  constructor <;> (intro h; sorry)", "sorried",
                      "example : True → True := Demo.answer.sorried_1\nexample : False → False := Demo.answer.sorried_2"),
