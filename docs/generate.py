@@ -12,6 +12,7 @@ the whole docs/ tree machine-readably under /v1/docs. Standard library only.
 import argparse
 import json
 import re
+import shlex
 from pprint import pformat
 from pathlib import Path
 
@@ -82,10 +83,13 @@ def http_section(tool: dict) -> str:
 
 def python_section(name: str, tool: dict) -> str:
     # Keep the executable client example and its HTTP counterpart on the same input.
-    match = re.search(r"-d '(.*?)'(?:\s*\||\s*$)", tool["http_example"], re.S)
-    if not match:
-        raise ValueError(f"Missing JSON example for {name}")
-    request = json.loads(match[1])
+    first = tool["http_example"].partition("\n\n")[0]
+    words = shlex.split(first.replace("\\\n", " "))
+    try:
+        payload = words[words.index("-d") + 1]
+    except (ValueError, IndexError) as error:
+        raise ValueError(f"Missing JSON example for {name}") from error
+    request = json.loads(payload)
     args = []
     for key, value in request.items():
         if isinstance(value, str) and "\n" in value:
