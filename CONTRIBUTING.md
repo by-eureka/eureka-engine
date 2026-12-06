@@ -64,4 +64,6 @@ To check the [HTTP proof result cases](tests/contracts/proof-results.json), run 
 
 The compiler matrix also runs the proof checks from the pinned image release client against each newly built worker. Update its commit in the [Engine workflow](.github/workflows/engine-tests.yml) when the [image qualification tests](https://github.com/by-eureka/image-builds/blob/main/scripts/smoke.py) change.
 
+The [packaged Engine check](.github/workflows/packaged-engine.yml) builds the release canary from the proposed worker and catalog on native x86-64 and ARM64 Linux. It checks the container entrypoint and sends a Mathlib proof through the Docker-backed HTTP gateway. To repeat the HTTP check with a local canary image, run `EUREKA_ENGINE_IMAGE=local/engine:proof-test EUREKA_ENGINE_ENVIRONMENT=lean-4.35.0 python3 -m unittest tests.integration.packaged_engine`, using the environment ID selected at build time.
+
 Run `python3 -m unittest tests.integration.pool_recovery -v` after building Lean to check recovery. The first worker fails during startup or exits during a request. Its replacement must finish the original HTTP request with the compiled Lean worker.

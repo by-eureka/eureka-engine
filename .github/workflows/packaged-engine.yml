@@ -1,0 +1,61 @@
+name: Packaged Engine
+on:
+  pull_request:
+    paths:
+      - 'lean/**'
+      - 'gateway/**'
+      - 'environments.json'
+      - 'tests/integration/core_gateway.py'
+      - 'tests/integration/packaged_engine.py'
+      - '.github/workflows/packaged-engine.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: packaged-engine-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    name: Packaged Engine (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Check out the release recipe
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: by-eureka/image-builds
+          ref: ea110de79bf54b16a77616174fd97500b378fc47
+          path: .ci/image-builds
+          persist-credentials: false
+      - name: Stage the proposed worker and catalog for the release build
+        run: |
+          rsync -a --delete lean/ .ci/image-builds/engine/lean/
+          cp environments.json .ci/image-builds/engine/
+          git rev-parse HEAD > .ci/image-builds/engine/SOURCE_COMMIT
+      - name: Select the release canary
+        working-directory: .ci/image-builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/plan.py engine canary > "$RUNNER_TEMP/engine-plan.json"
+          spec=$(jq -ce '.include | select(length == 1) | .[0].spec' "$RUNNER_TEMP/engine-plan.json")
+          echo "SPEC=$spec" >> "$GITHUB_ENV"
+          echo "EUREKA_ENGINE_ENVIRONMENT=$(jq -r '.name' <<< "$spec")" >> "$GITHUB_ENV"
+      - name: Build the native image and exercise its entrypoint
+        working-directory: .ci/image-builds
+        run: |
+          sudo rm -rf /usr/local/lib/android/sdk /usr/share/dotnet /opt/ghc
+          python3 scripts/release.py test "$(docker version --format '{{.Server.Arch}}')"
+      - name: Verify Mathlib through the Docker-backed gateway
+        env:
+          EUREKA_ENGINE_IMAGE: local/engine:proof-test
+        run: python3 -m unittest -v tests.integration.packaged_engine
