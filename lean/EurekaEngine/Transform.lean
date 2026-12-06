@@ -522,23 +522,25 @@ def normalizePass (p : Processed) (decls : Array Decl) (pass : String) (ppOpts :
           edits := edits.push { start := b, stop := e, text := "" }
           count := count + 1
       else if cmd.stx.isOfKind ``Parser.Command.in then
-        -- `open A in open B in cmd` → `cmd`
-        let mut node := cmd.stx
-        let mut inner := node
-        let mut changed := false
+        let mut inner := cmd.stx
+        while inner.isOfKind ``Parser.Command.in && inner[0].isOfKind ``Parser.Command.open do
+          inner := inner[2]
+        if inner.isOfKind ``Parser.Command.open then
+          -- The entire command is a chain of local opens with no declaration.
+          if let some (b, e) := commandSpan src cmd.stx then
+            edits := edits.push { start := b, stop := e, text := "" }
+            count := count + 1
+        else if let (some b, some e) := (cmd.stx.getPos?, inner.getPos?) then
+          if b < e then
+            edits := edits.push { start := b.idx, stop := e.idx, text := "" }
+            count := count + 1
+        -- Removing an open past this point would also remove its enclosing command.
         while inner.isOfKind ``Parser.Command.in do
-          if inner[0].getKind == ``Parser.Command.open then
-            inner := inner[2]
-            changed := true
-          else
-            if changed then break
-            inner := inner[2]
-        if changed then
-          let (some b, some ie) := (node.getPos?, inner.getPos?) | continue
-          edits := edits.push { start := b.idx, stop := ie.idx, text := "" }
-          count := count + 1
-        else if (innerCommand cmd.stx).getKind == ``Parser.Command.open then
-          warnings := warnings.push s!"an `open` behind another `in` command was left unchanged (line {(p.inputCtx.fileMap.toPosition cmd.startPos).line})"
+          inner := inner[2]
+          let head := if inner.isOfKind ``Parser.Command.in then inner[0] else inner
+          if head.isOfKind ``Parser.Command.open then
+            if let some pos := head.getPos? then
+              warnings := warnings.push s!"an `open` behind another `in` command was left unchanged (line {(p.inputCtx.fileMap.toPosition pos).line})"
   | "expand_decl_names" =>
     for (b, e, written, c) in constantReferences p #[] do
       let full := userFacingName c
@@ -566,15 +568,20 @@ def normalizePass (p : Processed) (decls : Array Decl) (pass : String) (ppOpts :
         edits := edits.push { start := b.idx, stop := e.idx, text := if wrapped then text else s!"({text})" }
         count := count + 1
   | "remove_duplicates" =>
-    let mut seen : Std.HashSet String := {}
+    let mut previous : Option String := none
     for cmd in p.cmds do
-      if cmd.stx.getKind == ``Parser.Command.declaration || !isScopingCommand cmd.stx then continue
-      let text := trim (stxText src cmd.stx)
-      if seen.contains text then
+      -- A repeated scope delimiter still opens or closes a scope. An intervening
+      -- command can change what an open resolves to or reset an option.
+      unless (cmd.stx.isOfKind ``Parser.Command.open || cmd.stx.isOfKind ``Parser.Command.set_option) &&
+          !cmd.messages.any (·.severity == .error) do
+        previous := none
+        continue
+      let text := stxText src cmd.stx
+      if previous == some text then
         if let some (b, e) := commandSpan src cmd.stx then
           edits := edits.push { start := b, stop := e, text := "" }
           count := count + 1
-      else seen := seen.insert text
+      previous := some text
   | "split_open_in_commands" =>
     for cmd in p.cmds do
       if cmd.stx.isOfKind ``Parser.Command.in && cmd.stx[0].getKind == ``Parser.Command.open then
@@ -611,11 +618,6 @@ def normalizations : Array String := #[
   "expand_decl_names", "expand_scoped_notations", "remove_sections", "remove_opens",
   "remove_duplicates", "split_open_in_commands", "normalize_module_comments", "normalize_doc_comments"]
 
-/-- Collapse runs of blank lines left by deleted commands. -/
-partial def collapseBlankLines (s : String) : String :=
-  let s' := s.replace "\n\n\n" "\n\n"
-  if s' == s then s else collapseBlankLines s'
-
 def normalize : Tool := fun base args cancelTk? => do
   let t0 ← tryIO nowMs
   let content ← Args.str args "content"
@@ -643,19 +645,16 @@ def normalize : Tool := fun base args cancelTk? => do
     stats := stats.bump pass count
     let next := applyEdits current.content edits
     current ← runProcess base cfg next common.timeoutSeconds
-  let mut result := current
-  if failsafe then
-    let errorsNow := (current.allMessages.filter (·.severity == .error)).size
-    if errorsNow > originalErrors then
-      tool := tool.warning "normalization introduced errors; the original content is returned (failsafe=true)"
-      result := p0
-      stats := {}
+  let rollback := failsafe && (current.allMessages.filter (·.severity == .error)).size > originalErrors
+  if rollback then
+    tool := tool.warning "normalization introduced errors; the original content is returned (failsafe=true)"
+    stats := {}
+  let result := if rollback then p0 else current
   let lean ← tryIO result.leanMessages
   if p0.headerSubstituted then
     tool := tool.info "The imports did not match the environment's default header; the default header was substituted (ignore_imports=true)"
   let t1 ← tryIO nowMs
-  let content := collapseBlankLines result.content
-  let content := if content.endsWith "\n" then content else content ++ "\n"
+  let content := if rollback || result.content.endsWith "\n" then result.content else result.content ++ "\n"
   return Json.mkObj [
     ("lean_messages", toJson lean), ("tool_messages", toJson tool), ("content", Json.str content),
     ("timings", Json.mkObj [("parse_ms", p0.elabMs), ("total_ms", t1 - t0)]),

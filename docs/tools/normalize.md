@@ -204,7 +204,7 @@ The surrounding `section` and `end` are gone from `content`. The theorem `foo` r
     ```
 
 ??? "`remove_duplicates`"
-    Removes duplicate commands, such as repeated `open` statements for the same module.
+    Removes consecutive identical standalone `open` or `set_option` commands. A later command can change name resolution or reset an option. Reopened namespaces and repeated section boundaries keep their scope.
 
     **Before:**
     ```lean
