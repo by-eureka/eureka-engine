@@ -377,14 +377,13 @@ private def recursiveBinding (r : RecursiveRef) (lctx : LocalContext)
           mkIdent (stx.getId.replacePrefix `_root_ .anonymous)
         else stx
       PrettyPrinter.ppTerm ⟨term⟩
-    let name := exposed.userName.toStringWithToken (isToken := fun s => ((Parser.getTokenTable r.ctx.env).find? s).isSome)
+    let name := nameInSource exposed.userName (Parser.getTokenTable r.ctx.env)
     return (name, signature.pretty)
 
 /-- Rename resolved declarations and protect existing uses that a new name could shadow. -/
 def constantRenameEdits (p : Processed) (decls : Array Decl) (mapping : Array (Name × Name)) : IO (Array Edit) := do
   if mapping.isEmpty then return #[]
   let tokens := Parser.getTokenTable p.state.env
-  let printName (n : Name) := n.toStringWithToken (isToken := fun s => (tokens.find? s).isSome)
   let mut edits := #[]
   for r in collectConstantRefs p decls do
     let c := userFacingName r.target
@@ -403,7 +402,7 @@ def constantRenameEdits (p : Processed) (decls : Array Decl) (mapping : Array (N
       let name := rewrittenName w c dest true
       if r.recursive?.isSome then name else `_root_ ++ name
     else short
-    let mut text := printName spelling
+    let mut text := nameInSource spelling tokens
     if let (some recRef, some lctx) := (r.recursive?, r.locals) then
       if dest.isAtomic && (lctx.findFromUserName? dest).any (!·.isImplementationDetail) then
         let (name, signature) ← recursiveBinding recRef lctx mapping
@@ -420,7 +419,7 @@ def constantRenameEdits (p : Processed) (decls : Array Decl) (mapping : Array (N
         else
           text := s!"({body} : {signature})"
         for field in w.components.drop (constantStem w c) do
-          text := text ++ "." ++ printName field
+          text := text ++ "." ++ nameInSource field tokens
     edits := edits.push {start := r.start.idx, stop := r.stop.idx, text}
   return edits
 

@@ -470,10 +470,11 @@ private def suggestedEdits (p : Processed) (d : Decl) (body : Syntax) : IO (Arra
       if ci.stx.getPos? != some pos then continue
       let some action := ci.value.get? Meta.Tactic.TryThis.TryThisInfo | continue
       hasAction := true
-      let first := fm.lspPosToUtf8Pos action.edit.range.start
-      let last := fm.lspPosToUtf8Pos action.edit.range.end
-      if bounds.start ≤ first && first ≤ last && last ≤ bounds.stop then
-        edits := edits.push ⟨first.idx, last.idx, action.edit.newText⟩
+      for edit in tryThisEdits action do
+        let first := fm.lspPosToUtf8Pos edit.range.start
+        let last := fm.lspPosToUtf8Pos edit.range.end
+        if bounds.start ≤ first && first ≤ last && last ≤ bounds.stop then
+          edits := edits.push ⟨first.idx, last.idx, edit.newText⟩
     -- Some custom tactics only log a plain one-line suggestion.
     if !hasAction && message.startsWith "Try this:" then
       let suggestion := trim (byteSlice message 9 message.utf8ByteSize)
