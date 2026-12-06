@@ -351,6 +351,56 @@ end Other"""
                     self.assertEqual(result["tool_messages"]["errors"], [])
                     self.assert_importable(result["content"], reader, "Renamed")
 
+    def test_root_recursive_renames_remain_callable_from_another_module(self):
+        cases = [
+            ("generated name already in scope",
+             "def old (count count_1 : Nat) : Nat → Nat\n"
+             "  | 0 => count_1\n  | n+1 => old count (count_1 + count) n",
+             {"old": "count"}, "example : count (count := 2) (count_1 := 3) 4 = 11 := rfl"),
+            ("dependent result and projection",
+             "def old (pick : Nat) : (n : Nat) → Fin (n + 1)\n"
+             "  | 0 => 0\n  | n+1 => (old pick n).castSucc",
+             {"old": "pick"}, "example : (pick 4 3).val = 0 := rfl"),
+            ("section type hidden at recursive call",
+             "section\nvariable {α : Type u}\ndef old (pick : α) : Nat → α\n"
+             "  | 0 => pick\n  | n+1 => let α := true; if α then old pick n else pick\nend",
+             {"old": "pick"}, "example : pick 7 3 = 7 := rfl"),
+            ("nested explicit calls and comments",
+             "def old {α : Type u} (pick recursiveCall : α) : Nat → α\n"
+             "  | 0 => pick\n  | n+1 => @ /- outer -/ old α (@ /- inner -/ old α pick recursiveCall n) recursiveCall n",
+             {"old": "pick"}, "example : @pick Bool true false 3 = true := rfl"),
+            ("named implicit and instance arguments",
+             "def old {α : Type u} [Inhabited α] («if» : Nat) : Nat → α\n"
+             "  | 0 => default\n  | n+1 => old (α := α) «if» n",
+             {"old": "«if»"}, "example : «if» (α := Bool) 7 2 = false := rfl"),
+            ("simultaneous mutual renames",
+             "mutual\n def old (ping ping_1 : Nat) : Nat → Nat\n"
+             "  | 0 => ping\n  | n+1 => other ping ping_1 n\n"
+             " def other (ping ping_1 : Nat) : Nat → Nat\n"
+             "  | 0 => ping_1\n  | n+1 => old ping ping_1 n\nend",
+             {"old": "ping", "other": "ping_1"},
+             "example : ping 2 3 3 = 3 := rfl\nexample : ping_1 2 3 1 = 2 := rfl"),
+            ("renamed indexed type with an implicit parameter",
+             "structure Box {α : Type u} (value : α) where\n  item : α\n"
+             "def old {α : Type u} {v : α} (pick : Box v) : Nat → Box v\n"
+             "  | 0 => pick\n  | n+1 => old pick n",
+             {"old": "pick", "Box": "Crate"}, "example : (pick (v := true) ⟨false⟩ 3).item = false := rfl"),
+            ("renamed type shadowed by a parameter",
+             "abbrev OldTy := Nat\ndef old (pick Crate : OldTy) : Nat → OldTy\n"
+             "  | 0 => Crate\n  | n+1 => old pick Crate n",
+             {"old": "pick", "OldTy": "Crate"}, "example : pick 2 4 3 = 4 := rfl"),
+        ]
+        with core_gateway() as base:
+            for label, source, mapping, consumer in cases:
+                with self.subTest(case=label):
+                    result = self.run_tool(base, "rename", "import Init\n" + source, declarations=mapping)
+                    self.assertEqual(result["lean_messages"]["errors"], [], result["content"])
+                    self.assertEqual(result["tool_messages"]["errors"], [])
+                    if "/- outer -/" in source:
+                        self.assertIn("/- outer -/", result["content"])
+                        self.assertIn("/- inner -/", result["content"])
+                    self.assert_importable(result["content"], consumer, "Renamed")
+
     def test_lifted_lemma_names_match_the_compiled_module(self):
         catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
         macro = catalog["tools"]["have2lemma"]["args"]["content"].split("\n\n", 1)[0]
@@ -506,6 +556,10 @@ end Other"""
             ("earlier attribute", unused + "\n" + keep, "keep", "example : True := keep"),
             ("simp proof", "opaque witness : Nat\naxiom law : witness = 7\nattribute [simp] law\n"
              "theorem keep : witness + 1 = 8 := by simp", "keep", "example : witness + 1 = 8 := keep"),
+            ("conflicting recursive definition", ["def count := 9", "def count (count_1 : Nat) : Nat → Nat\n"
+                                                "  | 0 => count_1\n  | n+1 => count count_1 n + 1\n"
+                                                "def fromOther := count 2 3"],
+             "example : count = 9 := rfl\nexample : count_1 2 3 = 5 := rfl\nexample : fromOther = 5 := rfl"),
             ("dotted scope", "namespace A.«B.C»\nsection Vars\nvariable (n : Nat)\nlocal notation \"N\" => Nat\n"
              "def twice (x : N) := x + x\ntheorem keep : twice n = n + n := rfl\nend Vars\n"
              "end «B.C»\n" + unused + "\nend A", "A.«B.C».keep",
