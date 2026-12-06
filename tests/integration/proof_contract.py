@@ -256,6 +256,50 @@ end Other"""
                 run = subprocess.run(["lean", *args], cwd=tmp, env=env, capture_output=True, text=True, timeout=30)
                 self.assertEqual(run.returncode, 0, run.stdout + run.stderr + "\n" + source)
 
+    def test_rename_preserves_values_for_an_independent_consumer(self):
+        cases = [
+            ("local parameter", "def old := 7\ndef read (renamed : Nat) := old",
+             {"Demo.old": "Demo.renamed"}, "example : Demo.read 3 = 7 := rfl"),
+            ("quoted projection", "def «old.pair» : Nat × Nat := (7, 8)\n"
+             "def read («new.pair» : Nat × Nat) := «old.pair».fst",
+             {"Demo.«old.pair»": "Demo.«new.pair»"}, "example : Demo.read (3, 4) = 7 := rfl"),
+            ("nearer namespace", "def old := 7\nnamespace Inner\ndef renamed := 3\ndef read := old\nend Inner",
+             {"Demo.old": "Demo.renamed"}, "example : Demo.Inner.read = 7 := rfl"),
+            ("existing rooted reference", "def old : Nat × Nat := (7, 8)\n"
+             "def read (Demo : Nat) := _root_.Demo.old.snd", {"Demo.old": "Demo.renamed"},
+             "example : Demo.read 3 = 8 := rfl"),
+            ("move to another namespace", "def old := 7\ndef read := old",
+             {"Demo.old": "Other.newName"}, "example : Other.newName = 7 := rfl\nexample : Demo.read = 7 := rfl"),
+            ("same suffix in imports", "def succ := 7\ndef read := (succ, Nat.succ 2)",
+             {"succ": "other"}, "example : Demo.read = (7, 3) := rfl"),
+            ("existing reference captured by new declaration",
+             "namespace Other\ndef val := 3\nend Other\nopen Other\ndef old := 7\ndef read := (val, old)",
+             {"Demo.old": "Demo.val"}, "example : Demo.read = (3, 7) := rfl"),
+            ("keyword and private name", "private def old := 7\ndef read («if» : Nat) := old",
+             {"Demo.old": "Demo.«if»"}, "example : Demo.read 3 = 7 := rfl"),
+            ("namespace member lists", "namespace A\ndef old := 7\nend A\nnamespace B\nexport A (old)\nend B\n"
+             "open A (old) in def read (renamed : Nat) := old", {"Demo.A.old": "Demo.A.renamed"},
+             "example : Demo.B.renamed = 7 := rfl\nexample : Demo.read 3 = 7 := rfl"),
+            ("mutual recursion across namespaces",
+             "mutual\n def even : Nat → Bool\n  | 0 => true\n  | n + 1 => odd n\n"
+             " def odd : Nat → Bool\n  | 0 => false\n  | n + 1 => even n\nend",
+             {"Demo.even": "Other.even", "Demo.odd": "Other.odd"}, "example : Other.even 4 = true := rfl"),
+            ("shadowed recursive call", "def old (count : Nat) : Nat → Nat\n"
+             "  | 0 => count\n  | n + 1 => old count n + 1", {"Demo.old": "Demo.count"},
+             "example : Demo.count 2 3 = 5 := rfl"),
+            ("recursive use", "def old : Nat → Nat\n  | 0 => 0\n  | n + 1 => old n + 1",
+             {"Demo.old": "Demo.count"}, "example : Demo.count 3 = 3 := rfl"),
+        ]
+        with core_gateway() as base:
+            for label, body, mapping, reader in cases:
+                with self.subTest(case=label):
+                    source = "import Init\nnamespace Demo\n" + body + "\nend Demo"
+                    self.assertEqual(self.run_tool(base, "check", source)["lean_messages"]["errors"], [])
+                    result = self.run_tool(base, "rename", source, declarations=mapping)
+                    self.assertEqual(result["lean_messages"]["errors"], [], result["content"])
+                    self.assertEqual(result["tool_messages"]["errors"], [])
+                    self.assert_importable(result["content"], reader, "Renamed")
+
     def test_lifted_lemma_names_match_the_compiled_module(self):
         catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
         macro = catalog["tools"]["have2lemma"]["args"]["content"].split("\n\n", 1)[0]
@@ -446,6 +490,11 @@ end Other"""
             ("namespaces", ["namespace A\ndef val : Nat := 1\nend A",
                             "namespace A\ndef val : Nat := 2\ntheorem result : val = 2 := rfl\nend A"],
              "example : A.val = 1 := rfl\nexample : A.val_1 = 2 := A.result"),
+            ("fresh global shares a local binder",
+             ["namespace Demo\ndef point : Nat × Nat := (1, 2)\nend Demo",
+              "namespace Demo\ndef point : Nat × Nat := (7, 8)\n"
+              "def read (point_1 : Nat × Nat) := point.fst\nend Demo"],
+             "example : Demo.point.fst = 1 := rfl\nexample : Demo.read (3, 4) = 7 := rfl"),
             ("sections", ["section\nvariable (n : Nat)\ndef observed := n + 1\nend"],
              "example : observed 2 = 3 := rfl"),
             ("mutual", ["mutual\n theorem leftGoal : True := trivial\n theorem rightGoal : 1 = 1 := rfl\nend"],

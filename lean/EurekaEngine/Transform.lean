@@ -190,26 +190,62 @@ def have2sorry : Tool := fun base args cancelTk? => do
 
 /-! ## rename -/
 
-/-- Identifier occurrences that refer to global constants: `(start, stop, written name, constant)`,
-from the info trees (term infos on identifiers) and the `declId`s of the declarations. -/
-def constantReferences (p : Processed) (decls : Array Decl) : Array (RawPos × RawPos × Name × Name) := Id.run do
-  let mut out : Array (RawPos × RawPos × Name × Name) := #[]
+private structure ConstantRef where
+  start : RawPos
+  stop : RawPos
+  written : Name
+  target : Name
+  currNamespace : Name
+  /-- Only ordinary term references resolve against local hypotheses. -/
+  locals : Option LocalContext
+  recursive : Bool := false
+
+/-- How much of a written identifier names the constant before any field projections. -/
+private def constantStem (written target : Name) : Nat := Id.run do
+  let w := written.components
+  let cs := target.components
+  let mut k := 0
+  for i in [1 : min w.length cs.length + 1] do
+    if w.take i == cs.drop (cs.length - i) then k := i
+  return k
+
+private def constantAt? (ti : TermInfo) : Option Name := do
+  match ti.expr.getAppFn with
+  | .const c _ => some c
+  | .fvar id =>
+    -- Recursive declarations are free variables while their bodies elaborate.
+    guard (← ti.lctx.find? id).isAuxDecl
+    ti.lctx.auxDeclToFullName.toList.lookup id
+  | _ => none
+
+-- The identifiers listed by open/export are relative to the specified
+-- namespace, even when the surrounding declaration has local hypotheses.
+private partial def namespaceSelectors (s : Syntax) (acc : Array (RawPos × RawPos) := #[]) : Array (RawPos × RawPos) :=
+  if [``Parser.Command.«export», ``Parser.Command.openOnly, ``Parser.Command.openHiding,
+      ``Parser.Command.openRenaming].contains s.getKind then
+    match s.getPos?, s.getTailPos? with
+    | some b, some e => acc.push (b, e)
+    | _, _ => acc
+  else s.getArgs.foldl (fun xs child => namespaceSelectors child xs) acc
+
+private def collectConstantRefs (p : Processed) (decls : Array Decl) : Array ConstantRef := Id.run do
+  let mut out := #[]
   let mut seen : Std.HashSet (Nat × Nat) := {}
   for cmd in p.cmds do
-    for (_, ti) in termInfos cmd do
-      if ti.stx.isIdent && !ti.isBinder then
-        if let .const c _ := ti.expr.getAppFn then
-          if c == ``sorryAx then continue
-          let (some b, some e) := (ti.stx.getPos?, ti.stx.getTailPos?) | continue
-          let written := ti.stx.getId.eraseMacroScopes
-          -- `foo.symm` elaborates through `Eq.symm`; only keep infos where the written name
-          -- actually refers to the constant (its suffix matches the constant's components).
-          if !(nameEndsWith (userFacingName c) written || nameEndsWith written (userFacingName c) ||
-               written.components.take 1 == (userFacingName c).components.drop ((userFacingName c).getNumParts - 1)) then
-            continue
-          if seen.contains (b.idx, e.idx) then continue
-          seen := seen.insert (b.idx, e.idx)
-          out := out.push (b, e, written, c)
+    let selectors := namespaceSelectors cmd.stx
+    for (ctx, ti) in termInfos cmd do
+      unless ti.stx.isIdent && !ti.isBinder do continue
+      let some c := constantAt? ti | continue
+      if c == ``sorryAx then continue
+      let (some b, some e) := (ti.stx.getPos?, ti.stx.getTailPos?) | continue
+      let written := ti.stx.getId.eraseMacroScopes
+      -- For old.fst the reference to old owns the edit. The projection
+      -- elaborator can attach another constant to the same span.
+      let w := written.replacePrefix `_root_ .anonymous
+      if constantStem w (userFacingName c) == 0 || seen.contains (b.idx, e.idx) then continue
+      seen := seen.insert (b.idx, e.idx)
+      let inSelector := selectors.any fun (start, stop) => start.idx ≤ b.idx && e.idx ≤ stop.idx
+      out := out.push ⟨b, e, written, c, ctx.currNamespace, if inSelector then none else some ti.lctx, ti.expr.getAppFn.isFVar⟩
   for d in decls do
     let some n := d.name? | continue
     let some declId := d.syn.declId? | continue
@@ -217,37 +253,29 @@ def constantReferences (p : Processed) (decls : Array Decl) : Array (RawPos × R
     let (some b, some e) := (id.getPos?, id.getTailPos?) | continue
     if seen.contains (b.idx, e.idx) then continue
     seen := seen.insert (b.idx, e.idx)
-    out := out.push (b, e, id.getId.eraseMacroScopes, userFacingName n)
+    out := out.push ⟨b, e, id.getId.eraseMacroScopes, userFacingName n, d.cmd.currNamespace, none, false⟩
   return out
 
-/-- How an identifier written as `written` (referring to constant `c`) should read once the
-constant is called `c'`: the visible suffix is swapped, the field components are kept. -/
-def rewrittenIdent (written c c' : Name) (fullName := false) : String := Id.run do
-  let w := written.components
+/-- Locations, written names and resolved targets of constant references and declaration identifiers. -/
+def constantReferences (p : Processed) (decls : Array Decl) : Array (RawPos × RawPos × Name × Name) :=
+  (collectConstantRefs p decls).map fun r => (r.start, r.stop, r.written, r.target)
+
+private def rewrittenName (written c c' : Name) (fullName : Bool) : Name := Id.run do
+  let k := constantStem written c
+  if k == 0 then return c'
   let cs := c.components
   let cs' := c'.components
-  -- Largest k such that the first k components of `written` are the last k of `c`.
-  let mut k := 0
-  for i in [1 : min w.length cs.length + 1] do
-    if (w.take i) == (cs.drop (cs.length - i)) then k := i
-  if k == 0 then return c'.toString
-  let fields := w.drop k
-  let prefixSame := (cs.take (cs.length - k)) == (cs'.take (cs'.length - k)) && cs'.length ≥ k
+  let prefixSame := cs'.length ≥ k && cs.take (cs.length - k) == cs'.take (cs'.length - k)
   let head := if prefixSame && !fullName then cs'.drop (cs'.length - k) else cs'
-  let name := (head ++ fields).foldl (fun (acc : Name) comp => acc ++ comp) Name.anonymous
-  return name.toString
+  return (head ++ written.components.drop k).foldl (· ++ ·) Name.anonymous
 
-/-- The identifier `written` (referring to constant `c`) spelled with the constant's full name,
-keeping any field components. -/
-def expandedIdent (written c : Name) : String := Id.run do
-  let w := written.components
-  let cs := c.components
-  let mut k := 0
-  for i in [1 : min w.length cs.length + 1] do
-    if (w.take i) == (cs.drop (cs.length - i)) then k := i
-  if k == 0 then return written.toString
-  let fields := w.drop k
-  return ((cs ++ fields).foldl (fun (acc : Name) comp => acc ++ comp) Name.anonymous).toString
+/-- Swap the constant's name and keep trailing field components. -/
+def rewrittenIdent (written c c' : Name) (fullName := false) : String :=
+  (rewrittenName written c c' fullName).toString
+
+/-- Fully qualify the resolved constant and preserve any projections. -/
+def expandedIdent (written c : Name) : String :=
+  if constantStem written c == 0 then written.toString else rewrittenIdent written c c true
 
 /-- The new name of a constant under a renaming map (prefix-aware: renaming `enum` also renames
 `enum.caseA`). -/
@@ -272,6 +300,32 @@ def renameSuffix (c old new : Name) : Option Name :=
     let prefix_ := keep.foldl (fun (acc : Name) comp => acc ++ comp) Name.anonymous
     some (prefix_ ++ new)
 
+/-- Rename resolved declarations and protect existing uses that a new name could shadow. -/
+def constantRenameEdits (p : Processed) (decls : Array Decl) (mapping : Array (Name × Name)) : Array Edit := Id.run do
+  if mapping.isEmpty then return #[]
+  let tokens := Parser.getTokenTable p.state.env
+  let mut edits := #[]
+  for r in collectConstantRefs p decls do
+    let c := userFacingName r.target
+    let w := r.written.replacePrefix `_root_ .anonymous
+    let dest := (renamedConst mapping c).getD c
+    let rooted := w != r.written
+    let protect := dest == c && r.locals.isSome && !rooted &&
+      mapping.any fun (old, new) => old != new && new != c && constantStem w new > 0
+    unless dest != c || protect do continue
+    let short := rewrittenName w c dest false
+    let shadowed := r.locals.any fun lctx =>
+      r.currNamespace != dest.getPrefix || (lctx.findFromUserName? short.getRoot).any (!·.isImplementationDetail)
+    let spelling := if protect || rooted || shadowed || c.getPrefix != dest.getPrefix then
+      -- Recursive references resolve through the elaborator's local declaration
+      -- table, which stores full names without the global _root_ prefix.
+      let name := rewrittenName w c dest true
+      if r.recursive then name else `_root_ ++ name
+    else short
+    let text := spelling.toStringWithToken (isToken := fun s => (tokens.find? s).isSome)
+    edits := edits.push {start := r.start.idx, stop := r.stop.idx, text}
+  return edits
+
 def rename : Tool := fun base args cancelTk? => do
   let t0 ← tryIO nowMs
   let ta ← TransformArgs.parse args
@@ -286,16 +340,12 @@ def rename : Tool := fun base args cancelTk? => do
   for (old, _) in mapping do
     if !declared.any (fun d => d == old || old.isPrefixOf d || nameEndsWith d old) then
       tool := tool.error s!"Declaration '{old}' not found"
-  let mut edits : Array Edit := #[]
-  for (b, e, written, c) in constantReferences p decls do
-    let c := userFacingName c
-    -- Unqualified old names (`bar` for `Foo.bar`) are resolved against the file's declarations.
-    let c? := match renamedConst mapping c with
-      | some c' => some c'
-      | none => mapping.findSome? fun (old, new) => renameSuffix c old new
-    let some c' := c? | continue
-    let text := rewrittenIdent written c c'
-    edits := edits.push { start := b.idx, stop := e.idx, text }
+  -- Resolve shorthand against this file before looking at any uses. An
+  -- imported declaration can share a suffix with one of the requested names.
+  let resolved := declared.filterMap fun c => do
+    let dest ← renamedConst mapping c <|> mapping.findSome? fun (old, new) => renameSuffix c old new
+    return (c, dest)
+  let edits := constantRenameEdits p decls resolved
   transformResponse base ta cancelTk? p (applyEdits p.content edits) tool t0
 
 /-! ## normalize -/

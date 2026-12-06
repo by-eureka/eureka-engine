@@ -19,6 +19,7 @@ def main : IO Unit := do
   Lean.initSearchPath (← Lean.findSysroot)
   unsafe Lean.enableInitializersExecution
   let env ← EurekaEngine.importModulesCompat #[{ module := `Init }] {}
+  Tests.declarationRenames env
   Tests.toolDispatch env
   Tests.verification env
   Tests.compareDeclarations env

@@ -98,11 +98,13 @@
     },
     "rename": {
       "args": {
+        "content": "namespace Demo\n\ndef answer : Nat × Nat := (7, 8)\ndef read (renamed : Nat × Nat) := answer.fst\n\nend Demo",
         "declarations": {
           "Demo.answer": "Demo.renamed"
         }
       },
-      "contains": "theorem renamed : True"
+      "contains": "def renamed : Nat × Nat",
+      "consumer": "example : Demo.read (3, 4) = 7 := rfl\nexample : Demo.renamed.snd = 8 := rfl"
     },
     "theorem2lemma": {
       "contains": "lemma answer : True",
