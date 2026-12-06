@@ -169,6 +169,94 @@ end Other"""
             self.assertIs(verdict["okay"], False)
             self.assertEqual(verdict["failed_declarations"], ["Demo.two"])
 
+    def test_terminal_repairs_at_separate_holes_and_unfinished_blocks(self):
+        with core_gateway() as base:
+            for label, body, expected, count in [
+                ("tactic holes", "by\n  constructor\n  · sorry\n  · sorry",
+                 "by\n  constructor\n  · trivial\n  · trivial", 2),
+                ("term holes", "⟨sorry, sorry⟩", "⟨by trivial, by trivial⟩", 2),
+                ("open goals", "by constructor", "by constructor; all_goals trivial", 1),
+                ("nested blocks", "by\n  constructor\n  · skip\n  · skip",
+                 "by\n  constructor\n  · skip; trivial\n  · skip; trivial", 2),
+            ]:
+                with self.subTest(label=label):
+                    header = "import Init\nnamespace Demo\ntheorem pair : True ∧ True := "
+                    tail = "\nend Demo\n"
+                    src = header + body + tail
+                    repaired = self.run_tool(base, "repair_proofs", src, names=["Demo.pair"],
+                                             repairs=["apply_terminal_tactics"], terminal_tactics=["skip", "trivial"])
+                    self.assertIs(repaired["okay"], True, repaired["tool_messages"])
+                    self.assertEqual(repaired["content"], header + expected + tail)
+                    self.assertEqual(repaired["repair_stats"]["apply_terminal_tactics"], count)
+                    verdict = self.run_tool(base, "verify_proof", repaired["content"], formal_statement=src.replace(body, "sorry"))
+                    self.assertIs(verdict["okay"], True, verdict)
+                    self.assertEqual(verdict["failed_declarations"], [])
+
+    def test_terminal_repair_of_an_applied_hole(self):
+        source = "import Init\ntheorem applied : True := (sorry : True → True) (sorry : True)\n"
+        with core_gateway() as base:
+            repaired = self.run_tool(base, "repair_proofs", source, repairs=["apply_terminal_tactics"], terminal_tactics=["simp"])
+            self.assertIs(repaired["okay"], True, repaired["tool_messages"])
+            self.assertEqual(repaired["repair_stats"]["apply_terminal_tactics"], 2)
+            self.assertEqual(repaired["content"], source.replace("sorry", "by simp"))
+            verdict = self.run_tool(base, "verify_proof", repaired["content"], formal_statement=source)
+            self.assertIs(verdict["okay"], True, verdict)
+
+    def test_only_the_selected_member_of_a_mutual_block_changes(self):
+        source = ("import Init\nmutual\n  theorem lone : True := sorry\n"
+                  "  theorem pair : True ∧ True := ⟨sorry, sorry⟩\nend\n")
+        expected = source.replace("⟨sorry, sorry⟩", "⟨by trivial, by trivial⟩")
+        with core_gateway() as base:
+            for selection in [{"names": ["pair"]}, {"indices": [-1]}]:
+                with self.subTest(selection=selection):
+                    repaired = self.run_tool(base, "repair_proofs", source, **selection,
+                                             repairs=["apply_terminal_tactics"], terminal_tactics=["trivial"])
+                    self.assertIs(repaired["okay"], True, repaired["tool_messages"])
+                    self.assertEqual(repaired["content"], expected)
+                    self.assertEqual(repaired["repair_stats"]["apply_terminal_tactics"], 2)
+
+    def test_large_terminal_repair_completes_and_verifies(self):
+        count = 51
+        header = "import Init\ntheorem many : " + " ∧ ".join(["True"] * count) + " := "
+        source = header + "⟨" + ", ".join(["sorry"] * count) + "⟩\n"
+        with core_gateway() as base:
+            repaired = self.run_tool(base, "repair_proofs", source, repairs=["apply_terminal_tactics"],
+                                     terminal_tactics=["trivial"], timeout_seconds=60)
+            self.assertIs(repaired["okay"], True, repaired["tool_messages"])
+            self.assertEqual(repaired["repair_stats"]["apply_terminal_tactics"], count)
+            self.assertEqual(repaired["content"], source.replace("sorry", "by trivial"))
+            verdict = self.run_tool(base, "verify_proof", repaired["content"], formal_statement=header + "sorry\n")
+            self.assertIs(verdict["okay"], True, verdict)
+            self.assertEqual(verdict["failed_declarations"], [])
+
+    def test_terminal_repairs_keep_successful_sites_and_user_comments(self):
+        prefix = ('import Init\n-- saved /- failed: no terminal tactic applied -/ and /- unsafe: could not replace -/\n'
+                  'theorem pair (p : Prop) (h : p) : ')
+        with core_gateway() as base:
+            for goal, left, right, failed_line in [
+                ("p ∧ True", "exact h", "sorry", 6),
+                ("True ∧ p", "sorry", "exact h", 5),
+            ]:
+                with self.subTest(goal=goal):
+                    header = prefix + goal + " := by\n  constructor\n"
+                    source = header + "  · sorry\n  · sorry\n"
+                    partial = self.run_tool(base, "repair_proofs", source, repairs=["apply_terminal_tactics"],
+                                            terminal_tactics=["exact h"])
+                    self.assertIs(partial["okay"], False)
+                    self.assertEqual(partial["content"], header + f"  · {left}\n  · {right}\n")
+                    self.assertEqual(partial["repair_stats"]["apply_terminal_tactics"], 1)
+                    self.assertEqual(partial["tool_messages"]["errors"],
+                                     [f"apply_terminal_tactics: no terminal tactic closed the goal at line {failed_line} in 'pair'"])
+                    verdict = self.run_tool(base, "verify_proof", partial["content"], formal_statement=source)
+                    self.assertIs(verdict["okay"], False)
+                    self.assertEqual(verdict["failed_declarations"], ["pair"])
+                    retry = self.run_tool(base, "repair_proofs", partial["content"], repairs=["apply_terminal_tactics"],
+                                          terminal_tactics=["trivial"])
+                    self.assertEqual(retry["content"], partial["content"].replace("· sorry", "· trivial"))
+                    self.assertIs(retry["okay"], True)
+                    verdict = self.run_tool(base, "verify_proof", retry["content"], formal_statement=source)
+                    self.assertIs(verdict["okay"], True)
+
     def test_every_tool_through_the_compiled_worker(self):
         contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
 

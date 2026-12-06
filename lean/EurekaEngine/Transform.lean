@@ -39,9 +39,10 @@ def selectedDecls (base : BaseEnv) (cfg : ProcessConfig) (content : String) (sel
   let scanned ← tryIO (scanDecls base cfg content)
   match resolveSelection sel scanned with
   | .error e => userError e
-  | .ok (cmds, _) =>
-    let _ := p
-    return decls.filter fun d => cmds.contains d.cmd.index && (!sel.theoremsOnly || d.syn.isTheorem)
+  | .ok (cmds, names) =>
+    -- Members of a mutual block share a command index but can be edited independently.
+    return decls.filter fun d => cmds.contains d.cmd.index && (!sel.theoremsOnly || d.syn.isTheorem) &&
+      names.contains (syntacticName p.inputCtx.fileMap d.cmd.currNamespace d.syn)
 
 /-- Build the response of a transformation: the new content, re-elaborated when `reparse`. -/
 def transformResponse (base : BaseEnv) (ta : TransformArgs) (cancelTk? : Option IO.CancelToken)

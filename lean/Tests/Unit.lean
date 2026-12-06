@@ -18,3 +18,6 @@ def main : IO Unit := do
   Tests.compareDeclarations env
   Tests.repairEdits env
   Tests.returnedLineEndings
+  Tests.proofHoles env
+  Tests.repairDecisions env
+  Tests.repairPasses env

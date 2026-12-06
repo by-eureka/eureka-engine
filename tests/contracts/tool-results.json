@@ -136,7 +136,7 @@
     },
     "repair_proofs": {
       "args": {
-        "content": "namespace Demo\n\ntheorem answer : True := by sorry\n\nend Demo",
+        "content": "namespace Demo\n\ntheorem answer : True ∧ True := by\n  constructor\n  · sorry\n  · sorry\n\nend Demo",
         "names": [
           "Demo.answer"
         ],
@@ -144,17 +144,17 @@
           "apply_terminal_tactics"
         ],
         "terminal_tactics": [
-          "rfl",
+          "skip",
           "trivial"
         ]
       },
       "expected": {
         "okay": true,
         "repair_stats": {
-          "apply_terminal_tactics": 1
+          "apply_terminal_tactics": 2
         }
       },
-      "contains": "theorem answer : True := by trivial"
+      "contains": "theorem answer : True ∧ True := by\n  constructor\n  · trivial\n  · trivial"
     },
     "have2lemma": {
       "expected": {

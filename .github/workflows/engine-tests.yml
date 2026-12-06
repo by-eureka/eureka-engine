@@ -37,6 +37,8 @@ jobs:
         include:
           - check: lean-contract
             toolchain: pinned
+          - check: lean-contract (4.26.0)
+            toolchain: leanprover/lean4:v4.26.0
           - check: lean-contract (4.35.0)
             toolchain: leanprover/lean4:v4.35.0
     runs-on: ubuntu-24.04
@@ -73,7 +75,7 @@ jobs:
         run: |
           report="$RUNNER_TEMP/lean-native-unit.json"
           python3 tests/native_coverage.py "$report"
-          jq -e '.data[0].totals | .functions.percent >= 9.5 and .branches.percent >= 6.1 and .lines.percent >= 6.2' "$report"
+          jq -e '.data[0].totals | .functions.percent >= 17.5 and .branches.percent >= 10.4 and .lines.percent >= 11.4' "$report"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: matrix.toolchain == 'pinned'
         with:
