@@ -48,6 +48,9 @@
       }
     },
     "extract_theorems": {
+      "args": {
+        "content": "namespace Demo\n\ntheorem helper : True := True.intro\n\ntheorem answer : True := by\n  have h : True := helper\n  exact h\n\nend Demo\n\ntheorem unrelated : 2 + 2 = 4 := rfl\nattribute [simp] unrelated"
+      },
       "expected": {
         "documents": {
           "Demo.helper": {
@@ -66,7 +69,9 @@
             "is_sorry": false
           }
         }
-      }
+      },
+      "document": "Demo.answer",
+      "consumer": "example : True := Demo.answer"
     },
     "extract_proof_states": {
       "expected": {

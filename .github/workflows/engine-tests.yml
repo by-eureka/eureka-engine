@@ -75,9 +75,11 @@ jobs:
         run: |
           report="$RUNNER_TEMP/lean-native-unit.json"
           python3 tests/native_coverage.py "$report"
-          jq -e '.data[0].totals | .functions.percent >= 26.3 and .branches.percent >= 18.2 and .lines.percent >= 20.4' "$report"
+          jq -e '.data[0].totals | .functions.percent >= 31.8 and .branches.percent >= 23 and .lines.percent >= 26.3' "$report"
           jq -e '.data[0].files | INDEX(.filename | split("/") | last) |
             .["Merge.c"].summary as $merge | .["Disprove.c"].summary as $disprove |
+            .["Extract.c"].summary as $extract |
+            $extract.lines.percent >= 57 and $extract.branches.percent >= 49 and
             $merge.lines.percent >= 57 and $merge.branches.percent >= 52 and
             $disprove.lines.percent >= 36 and $disprove.branches.percent >= 30' "$report"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

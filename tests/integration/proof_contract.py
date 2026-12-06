@@ -245,6 +245,55 @@ end Other"""
             self.assertEqual(result["results"]["unfinished"], "Disprove: goal is false! Proof of negation by decide.")
             self.assertEqual(result["negated"], {"certain": "¬True", "unfinished": "¬False"})
 
+    def assert_importable(self, source, consumer, module):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / f"{module}.lean").write_text(source, encoding="utf-8")
+            (folder / "Reader.lean").write_text(f"import {module}\n" + consumer, encoding="utf-8")
+            env = dict(os.environ, LEAN_PATH=tmp)
+            env.setdefault("ELAN_TOOLCHAIN", (ROOT / "lean/lean-toolchain").read_text().strip())
+            for args in (["-o", f"{module}.olean", f"{module}.lean"], ["Reader.lean"]):
+                run = subprocess.run(["lean", *args], cwd=tmp, env=env, capture_output=True, text=True, timeout=30)
+                self.assertEqual(run.returncode, 0, run.stdout + run.stderr + "\n" + source)
+
+    def test_extracted_sources_compile_for_a_separate_consumer(self):
+        unused = "theorem unrelated : 2 + 2 = 4 := rfl\nattribute [simp] unrelated"
+        keep = "theorem keep : True := trivial"
+        cases = [
+            ("later attribute", keep + "\n" + unused, "keep", "example : True := keep"),
+            ("earlier attribute", unused + "\n" + keep, "keep", "example : True := keep"),
+            ("simp proof", "opaque witness : Nat\naxiom law : witness = 7\nattribute [simp] law\n"
+             "theorem keep : witness + 1 = 8 := by simp", "keep", "example : witness + 1 = 8 := keep"),
+            ("dotted scope", "namespace A.«B.C»\nsection Vars\nvariable (n : Nat)\nlocal notation \"N\" => Nat\n"
+             "def twice (x : N) := x + x\ntheorem keep : twice n = n + n := rfl\nend Vars\n"
+             "end «B.C»\n" + unused + "\nend A", "A.«B.C».keep",
+             "example (n : Nat) : A.«B.C».twice n = n + n := A.«B.C».keep n"),
+            ("erased source reference", "def divisor : Nat := 7\ntheorem keep : True := by\n"
+             "  have h : divisor = 7 := rfl\n  clear h\n  trivial", "keep", "example : True := keep"),
+            ("whole mutual block", "def base := 7\nmutual\n theorem keep : True := trivial\n"
+             " theorem other : base = 7 := rfl\nend", "keep", "example : base = 7 ∧ True := ⟨other, keep⟩"),
+            ("exported alias", "namespace Source\ntheorem inner : True := trivial\nend Source\n"
+             "export Source (inner)\ntheorem keep : True := inner", "keep", "example : True := keep"),
+            ("implicit namespace", "def Values.first := 0\nopen Values\n" + keep, "keep", "example : True := keep"),
+        ]
+        with core_gateway() as base:
+            for label, source, name, reader in cases:
+                for tool in ("extract_decls", "extract_theorems"):
+                    with self.subTest(label=label, tool=tool):
+                        result = self.run_tool(base, tool, source)
+                        self.assertEqual(result["lean_messages"]["errors"], [], source)
+                        body = result["documents"][name]["content"]
+                        self.assertTrue(body)
+                        self.assert_importable(body, reader, "Extracted")
+                        if label in ("later attribute", "dotted scope"):
+                            self.assertNotIn("unrelated", body)
+            for tool, options in [("extract_theorems", {"names": ["keep"]}), ("extract_decls", {"indices": [0]}),
+                                  ("extract_decls", {"elaborate": False}), ("extract_decls", {"elaborate_proofs": False}),
+                                  ("extract_decls", {"dependencies_only": True})]:
+                with self.subTest(tool=tool, options=options):
+                    result = self.run_tool(base, tool, keep, **options)
+                    self.assertEqual(result["documents"]["keep"]["content"], "")
+
     def test_scoped_merge_compiles_for_a_separate_consumer(self):
         cases = [
             ("namespaces", ["namespace A\ndef val : Nat := 1\nend A",
@@ -304,16 +353,7 @@ end Other"""
                     checked = self.run_tool(base, "check", merged["content"] + "\n" + consumer)
                     self.assertEqual(checked["lean_messages"]["errors"], [], merged["content"])
                     self.assertEqual(checked["failed_declarations"], [], checked)
-                    # Import the compiled result from a second module, with only exported names in scope.
-                    with tempfile.TemporaryDirectory() as tmp:
-                        folder = Path(tmp)
-                        (folder / "Merged.lean").write_text(merged["content"], encoding="utf-8")
-                        (folder / "Reader.lean").write_text("import Merged\n" + consumer, encoding="utf-8")
-                        env = dict(os.environ, LEAN_PATH=tmp)
-                        env.setdefault("ELAN_TOOLCHAIN", (ROOT / "lean/lean-toolchain").read_text().strip())
-                        for args in [["-o", "Merged.olean", "Merged.lean"], ["Reader.lean"]]:
-                            run = subprocess.run(["lean", *args], cwd=tmp, env=env, capture_output=True, text=True, timeout=30)
-                            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+                    self.assert_importable(merged["content"], consumer, "Merged")
                     if label == "command order":
                         self.assertIn("example : specific = 3 := rfl", merged["content"])
                         self.assertTrue(any("specific" in msg for msg in merged["lean_messages"]["infos"]))
@@ -401,6 +441,7 @@ end Other"""
                     if "contains" in case:
                         self.assertIn(case["contains"], result["content"])
                     if "consumer" in case:
-                        checked = self.run_tool(base, "check", result["content"] + "\n" + case["consumer"])
+                        source = result["documents"][case["document"]]["content"] if "document" in case else result["content"]
+                        checked = self.run_tool(base, "check", source + "\n" + case["consumer"])
                         self.assertIs(checked["okay"], True, checked)
                         self.assertEqual(checked["lean_messages"]["errors"], [])
