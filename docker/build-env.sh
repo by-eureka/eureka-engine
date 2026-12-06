@@ -50,7 +50,7 @@ PY
         --build-arg IMPORTS="$imports" --build-arg ENV_NAME="$name" \
         --build-arg COMPAT="$compat" --build-arg PROJECT_BASE="${PROJECT_BASE:-project-build}" \
         --build-arg SUBDIR="$subdir" --build-arg BUILD_ENV="$build_env" --build-arg UMBRELLA="$umbrella" \
-        . 2>&1 | tee "logs/build-$name.log" | grep -E "^#[0-9]+ (naming|DONE|ERROR)|error|Error|^\+ " || true
+        . 2>&1 | tee "logs/build-$name.log" | awk '/^#[0-9]+ (naming|DONE|ERROR)|error|Error|^\+ / {print}'
     docker image inspect "$image" --format "built {{.RepoTags}} ({{.Size}} bytes)"
 }
 

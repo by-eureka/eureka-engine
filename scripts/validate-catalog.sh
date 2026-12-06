@@ -31,14 +31,15 @@ for name in "${names[@]}"; do
     sed -i "/^$name	/d" "$TSV"
     # Never build the same image twice at once (other images may build in parallel).
     while pgrep -f "docker build -f docker/Dockerfile[.]env -t $image " >/dev/null; do sleep 30; done
+    build_status=0
     if ! docker image inspect "$image" >/dev/null 2>&1; then
         if [ "$(free_gb)" -lt "$MIN_FREE_GB" ]; then
             echo "$(date -Is) $name: only $(free_gb)G free; pruning first"; docker builder prune -af >/dev/null 2>&1
         fi
         echo "$(date -Is) $name: building ($(free_gb)G free)"
-        docker/build-env.sh "$name" > "logs/build-$name.out" 2>&1
+        docker/build-env.sh "$name" > "logs/build-$name.out" 2>&1 || build_status=$?
     fi
-    if ! docker image inspect "$image" >/dev/null 2>&1; then
+    if [ "$build_status" -ne 0 ] || ! docker image inspect "$image" >/dev/null 2>&1; then
         printf '%s\t%s\tfailed\tskipped\tno\n' "$name" "$(date -Is)" >> "$TSV"
         echo "$(date -Is) $name: BUILD FAILED (see logs/build-$name.log)"; continue
     fi
