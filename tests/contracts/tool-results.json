@@ -1,0 +1,228 @@
+{
+  "source": "namespace Demo\n\ntheorem helper : True := True.intro\n\ntheorem answer : True := by\n  have h : True := helper\n  exact h\n\nend Demo",
+  "tools": {
+    "check": {
+      "expected": {
+        "okay": true,
+        "failed_declarations": []
+      }
+    },
+    "verify_proof": {
+      "args": {
+        "content": "theorem checked : True := True.intro",
+        "formal_statement": "theorem checked : True := by sorry",
+        "use_comparator": true,
+        "verify_negation": true
+      },
+      "expected": {
+        "okay": true,
+        "failed_declarations": [],
+        "comparator": {
+          "verdict": "unavailable"
+        },
+        "negation": {
+          "okay": false
+        }
+      }
+    },
+    "extract_decls": {
+      "args": {
+        "elaborate": true,
+        "names": [
+          "Demo.answer"
+        ]
+      },
+      "expected": {
+        "documents": {
+          "Demo.answer": {
+            "kind": "theorem",
+            "signature": "theorem answer : True",
+            "line_pos": 6,
+            "end_line_pos": 8,
+            "local_value_dependencies": [
+              "Demo.helper"
+            ],
+            "is_sorry": false
+          }
+        }
+      }
+    },
+    "extract_theorems": {
+      "args": {
+        "content": "namespace Demo\n\ntheorem helper : True := True.intro\n\ntheorem answer : True := by\n  have h : True := helper\n  exact h\n\nend Demo\n\ntheorem unrelated : 2 + 2 = 4 := rfl\nattribute [simp] unrelated"
+      },
+      "expected": {
+        "documents": {
+          "Demo.helper": {
+            "kind": "theorem",
+            "line_pos": 4,
+            "end_line_pos": 4
+          },
+          "Demo.answer": {
+            "kind": "theorem",
+            "signature": "theorem answer : True",
+            "line_pos": 6,
+            "end_line_pos": 8,
+            "local_value_dependencies": [
+              "Demo.helper"
+            ],
+            "is_sorry": false
+          }
+        }
+      },
+      "document": "Demo.answer",
+      "consumer": "example : True := Demo.answer"
+    },
+    "extract_proof_states": {
+      "expected": {
+        "truncated": false,
+        "proof_states": [
+          {
+            "line": 6,
+            "proof_state": "⊢ True"
+          },
+          {
+            "line": 7,
+            "proof_state": "h : True\n⊢ True"
+          },
+          {
+            "line": 8,
+            "proof_state": "no goals"
+          },
+          {
+            "line": 9,
+            "proof_state": "no goals"
+          }
+        ]
+      }
+    },
+    "rename": {
+      "args": {
+        "declarations": {
+          "Demo.answer": "Demo.renamed"
+        }
+      },
+      "contains": "theorem renamed : True"
+    },
+    "theorem2lemma": {
+      "contains": "lemma answer : True",
+      "args": {
+        "content": "macro \"lemma\" name:ident binders:bracketedBinder* \":\" ty:term \":=\" value:term : command =>\n  `(theorem $name $binders* : $ty := $value)\n\nnamespace Demo\n\ntheorem helper : True := True.intro\n\ntheorem answer : True := by\n  have h : True := helper\n  exact h\n\nend Demo"
+      }
+    },
+    "theorem2sorry": {
+      "contains": "theorem answer : True := sorry"
+    },
+    "merge": {
+      "args": {
+        "documents": [
+          "namespace Demo\ndef val : Nat := 1\ndef twice := val + val\ntheorem doubles : twice = 2 := rfl\nend Demo",
+          "namespace Demo\ndef val : Nat := 2\ndef twice := val + val\ntheorem doubles : twice = 4 := rfl\ndef val_1 : Nat := 7\nend Demo"
+        ]
+      },
+      "contains": "theorem doubles_1 : twice_1 = 4 := rfl",
+      "consumer": "example : Demo.val = 1 ∧ Demo.val_1 = 7 ∧ Demo.val_2 = 2 := ⟨rfl, rfl, rfl⟩\nexample : Demo.twice = 2 := Demo.doubles\nexample : Demo.twice_1 = 4 := Demo.doubles_1"
+    },
+    "simplify_theorems": {
+      "args": {
+        "content": "namespace Demo\n\ntheorem answer : True := by\n  skip\n  trivial\n\nend Demo",
+        "names": [
+          "Demo.answer"
+        ],
+        "simplifications": [
+          "remove_unused_tactics"
+        ]
+      },
+      "expected": {
+        "simplification_stats": {
+          "remove_unused_tactics": 1
+        }
+      },
+      "contains": "theorem answer : True := by\n  trivial"
+    },
+    "repair_proofs": {
+      "args": {
+        "content": "namespace Demo\n\ntheorem answer : True ∧ True := by\n  constructor\n  · sorry\n  · sorry\n\nend Demo",
+        "names": [
+          "Demo.answer"
+        ],
+        "repairs": [
+          "apply_terminal_tactics"
+        ],
+        "terminal_tactics": [
+          "skip",
+          "trivial"
+        ]
+      },
+      "expected": {
+        "okay": true,
+        "repair_stats": {
+          "apply_terminal_tactics": 2
+        }
+      },
+      "contains": "theorem answer : True ∧ True := by\n  constructor\n  · trivial\n  · trivial"
+    },
+    "have2lemma": {
+      "expected": {
+        "lemma_names": [
+          "Demo.answer.h_1"
+        ]
+      },
+      "contains": "lemma answer.h_1",
+      "args": {
+        "reconstruct_callsite": true,
+        "include_have_body": true,
+        "content": "macro \"lemma\" name:ident binders:bracketedBinder* \":\" ty:term \":=\" value:term : command =>\n  `(theorem $name $binders* : $ty := $value)\n\nnamespace Demo\nnamespace Values\ndef next (n : Nat) := n + 1\nend Values\ntheorem answer.h : ¬False := id\nset_option autoImplicit false in\nopen Values in\ntheorem answer (n : Nat) : next n = n + 1 := by\n  let k := next n\n  have h : k = next n := Eq.refl k\n  exact h\nend Demo"
+      },
+      "consumer": "example (n : Nat) : Demo.Values.next n = n + 1 := @Demo.answer.h_1 n\nexample : ¬False := Demo.answer.h"
+    },
+    "have2sorry": {
+      "contains": "have h : True := sorry"
+    },
+    "sorry2lemma": {
+      "args": {
+        "reconstruct_callsite": true,
+        "content": "macro \"lemma\" name:ident binders:bracketedBinder* \":\" ty:term \":=\" value:term : command =>\n  `(theorem $name $binders* : $ty := $value)\n\nnamespace Demo\nnamespace Values\ndef next (n : Nat) := n + 1\nend Values\ntheorem answer.sorried : ¬False := id\nset_option autoImplicit false in\nopen Values in\ntheorem answer (n : Nat) : next n = n + 1 ∧ True := by\n  constructor\n  · sorry\n  · trivial\nend Demo"
+      },
+      "expected": {
+        "lemma_names": [
+          "Demo.answer.sorried_1"
+        ]
+      },
+      "contains": "lemma answer.sorried_1",
+      "unfinished": ["Demo.answer"],
+      "consumer": "example (n : Nat) : Demo.Values.next n = n + 1 := @Demo.answer.sorried_1 n\nexample : ¬False := Demo.answer.sorried"
+    },
+    "disprove": {
+      "args": {
+        "content": "theorem impossible : False := by sorry\ntheorem inherited : False := impossible\ntheorem certain : True := trivial",
+        "names": ["impossible", "certain"],
+        "terminal_tactics": [
+          "exact fun _ => inherited",
+          "decide"
+        ]
+      },
+      "expected": {
+        "disproved_theorems": [
+          "impossible"
+        ],
+        "negated": {
+          "impossible": "¬False",
+          "certain": "¬True"
+        },
+        "results": {
+          "impossible": "Disprove: goal is false! Proof of negation by decide.",
+          "certain": "Disprove: failed to prove negation."
+        }
+      }
+    },
+    "normalize": {
+      "expected": {
+        "normalize_stats": {
+          "remove_sections": 2
+        }
+      },
+      "contains": "theorem Demo.answer"
+    }
+  }
+}

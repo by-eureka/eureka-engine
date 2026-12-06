@@ -39,9 +39,10 @@ def selectedDecls (base : BaseEnv) (cfg : ProcessConfig) (content : String) (sel
   let scanned ← tryIO (scanDecls base cfg content)
   match resolveSelection sel scanned with
   | .error e => userError e
-  | .ok (cmds, _) =>
-    let _ := p
-    return decls.filter fun d => cmds.contains d.cmd.index && (!sel.theoremsOnly || d.syn.isTheorem)
+  | .ok (cmds, names) =>
+    -- Members of a mutual block share a command index but can be edited independently.
+    return decls.filter fun d => cmds.contains d.cmd.index && (!sel.theoremsOnly || d.syn.isTheorem) &&
+      names.contains (syntacticName p.inputCtx.fileMap d.cmd.currNamespace d.syn)
 
 /-- Build the response of a transformation: the new content, re-elaborated when `reparse`. -/
 def transformResponse (base : BaseEnv) (ta : TransformArgs) (cancelTk? : Option IO.CancelToken)
@@ -221,7 +222,7 @@ def constantReferences (p : Processed) (decls : Array Decl) : Array (RawPos × R
 
 /-- How an identifier written as `written` (referring to constant `c`) should read once the
 constant is called `c'`: the visible suffix is swapped, the field components are kept. -/
-def rewrittenIdent (written c c' : Name) : String := Id.run do
+def rewrittenIdent (written c c' : Name) (fullName := false) : String := Id.run do
   let w := written.components
   let cs := c.components
   let cs' := c'.components
@@ -232,7 +233,7 @@ def rewrittenIdent (written c c' : Name) : String := Id.run do
   if k == 0 then return c'.toString
   let fields := w.drop k
   let prefixSame := (cs.take (cs.length - k)) == (cs'.take (cs'.length - k)) && cs'.length ≥ k
-  let head := if prefixSame then cs'.drop (cs'.length - k) else cs'
+  let head := if prefixSame && !fullName then cs'.drop (cs'.length - k) else cs'
   let name := (head ++ fields).foldl (fun (acc : Name) comp => acc ++ comp) Name.anonymous
   return name.toString
 

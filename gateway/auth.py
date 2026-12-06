@@ -138,7 +138,8 @@ class Authenticator:
     def _touch(self, key_id: str) -> None:
         now = time.monotonic()
         with self.lock:
-            if now - self.touched.get(key_id, 0) < TOUCH_INTERVAL:
+            previous = self.touched.get(key_id)
+            if previous is not None and now - previous < TOUCH_INTERVAL:
                 return
             self.touched[key_id] = now
         body = {"last_used_at": datetime.now(timezone.utc).isoformat()}

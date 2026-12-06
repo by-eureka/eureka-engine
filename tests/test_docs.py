@@ -90,7 +90,9 @@ class Documentation(unittest.TestCase):
                 http = page.split("## HTTP API\n", 1)[1]
                 self.assertIn(f'"$AXLE_API_URL/api/v1/{name}"', tools[name]["http_example"])
                 self.assertIn(tools[name]["http_example"].split("\n\n")[0], http)
-                payload = json.loads(re.search(r"-d '(.*?)'(?:\s*\||\s*$)", http, re.S)[1])
+                command = re.search(r"^```bash\n(.*?)^```", http, re.M | re.S)[1]
+                words = shlex.split(command)
+                payload = json.loads(words[words.index("-d") + 1])
                 self.assertEqual(payload["environment"], environment)
                 calls = [n for n in ast.walk(ast.parse(python)) if isinstance(n, ast.Call)
                          and isinstance(n.func, ast.Attribute) and n.func.attr == name]

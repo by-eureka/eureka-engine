@@ -99,13 +99,13 @@ def compareDecl (envC : Environment) (opts : Options) (useDefEq : Bool) (sorried
   if req.decl.syn.kind != cand.decl.syn.kind && !(req.decl.syn.kind == "theorem" && cand.decl.syn.kind == "theorem") then
     return #[s!"Kind mismatch for '{n}': candidate has {kindWord cand.decl} but expected {kindWord req.decl}"]
   -- Instantiate the candidate's universe parameters with the statement's names.
+  let what := if req.decl.syn.isTheorem then "Theorem" else "Definition"
   if req.info.levelParams.length != cand.info.levelParams.length then
-    return #[s!"Theorem '{n}' does not match expected signature: universe parameters differ"]
+    return #[s!"{what} '{n}' does not match expected signature: universe parameters differ"]
   let levels := req.info.levelParams.map Level.param
   let candType := cand.info.instantiateTypeLevelParams levels
   let expectedType ← if negate then negatedType envC opts sorried req.info.type else pure req.info.type
   if !(← typesMatch envC opts useDefEq sorried expectedType candType) then
-    let what := if req.decl.syn.isTheorem then "Theorem" else "Definition"
     return #[s!"{what} '{n}' does not match expected signature: expected type {← ppIn envC opts expectedType}, got {← ppIn envC opts candType}"]
   -- Definitions must have the same value, unless the statement left them as sorry.
   match req.info, cand.info with

@@ -5,6 +5,7 @@ Messages in the three buckets the API uses, the fatal-error envelope, JSON
 argument readers that produce `user_error`s, and small string/position helpers.
 -/
 import Lean
+import Lean.Util.Diff
 import EurekaEngine.Compat
 
 open Lean
@@ -92,17 +93,23 @@ def bool (args : Json) (k : String) (d : Bool) : EngineM Bool := do
   | some (.bool b) => return b
   | some _ => invalid k "Bool"
 
+/-- A JSON number is a signed mantissa divided by a power of ten.
+Discard decimal places only when every discarded digit is zero. -/
+private def exactInt? (n : JsonNumber) : Option Int := Id.run do
+  let mut value := n.mantissa
+  if value == 0 then return some 0
+  for _ in [:n.exponent] do
+    if value % 10 != 0 then return none
+    value := value / 10
+  return some value
+
 def nat (args : Json) (k : String) (d : Nat) : EngineM Nat := do
   match field? args k with
   | none => return d
   | some (.num n) =>
-    if n.exponent == 0 && n.mantissa ≥ 0 then return n.mantissa.toNat
-    else match n.toString.toNat? with
-      | some v => return v
-      | none =>
-        -- Accept floats like 1.0; JSON numbers may carry exponents.
-        let f := n.toFloat
-        if f ≥ 0 then return f.toUInt64.toNat else invalid k "Nat"
+    match exactInt? n with
+    | some (.ofNat v) => return v
+    | _ => invalid k "Nat"
   | some _ => invalid k "Nat"
 
 def float (args : Json) (k : String) (d : Float) : EngineM Float := do
@@ -127,10 +134,9 @@ def intList? (args : Json) (k : String) : EngineM (Option (Array Int)) := do
   | some (.arr xs) =>
     let ys ← xs.mapM fun
       | .num n =>
-        if n.exponent == 0 then pure n.mantissa
-        else match n.toString.toInt? with
-          | some v => pure v
-          | none => invalid k "List[Int]"
+        match exactInt? n with
+        | some v => pure v
+        | none => invalid k "List[Int]"
       | _ => invalid k "List[Int]"
     return some ys
   | some _ => invalid k "List[Int]"
@@ -164,11 +170,13 @@ def options (args : Json) (k : String) (onlyPP : Bool := false) : EngineM Option
       match decl.defValue, v with
       | .ofBool _, .bool b => opts := setOption opts name (.ofBool b)
       | .ofNat _, .num n =>
-        if n.exponent == 0 && n.mantissa ≥ 0 then opts := setOption opts name (.ofNat n.mantissa.toNat)
-        else userError s!"invalid args: {k}: option '{key}' expects a natural number"
+        let some (.ofNat v) := exactInt? n
+          | userError s!"invalid args: {k}: option '{key}' expects a natural number"
+        opts := setOption opts name (.ofNat v)
       | .ofInt _, .num n =>
-        if n.exponent == 0 then opts := setOption opts name (.ofInt n.mantissa)
-        else userError s!"invalid args: {k}: option '{key}' expects an integer"
+        let some v := exactInt? n
+          | userError s!"invalid args: {k}: option '{key}' expects an integer"
+        opts := setOption opts name (.ofInt v)
       | .ofString _, .str s => opts := setOption opts name (.ofString s)
       | .ofName _, .str s => opts := setOption opts name (.ofName s.toName)
       | .ofSyntax _, _ => userError s!"invalid args: {k}: option '{key}' cannot be set here"
@@ -235,6 +243,28 @@ partial def nameEndsWith (n suffix : Name) : Bool :=
     | .str p s, .str q t => s == t && (q.isAnonymous || nameEndsWith p q)
     | .num p i, .num q j => i == j && (q.isAnonymous || nameEndsWith p q)
     | _, _ => false
+
+/-- Return the edited top-level document in the caller's line-ending convention. -/
+def sourceLineEndings (original output : String) : String := Id.run do
+  if !original.contains '\r' then return output
+  let canonical := original.crlfToLf
+  if canonical == original then return output
+  if canonical == output then return original
+  let mixed := (original.replace "\r\n" "").contains '\n'
+  if !mixed then return output.replace "\n" "\r\n"
+  -- In a mixed file, align surviving lines and give inserted lines the surrounding convention.
+  let rawLines := (original.splitOn "\n").toArray
+  let edited := (output.splitOn "\n").toArray
+  let mut sourceLine := 0
+  let mut crlf := rawLines[0]!.endsWith "\r"
+  let mut lines := #[]
+  for (action, line) in Diff.diff (canonical.splitOn "\n").toArray edited do
+    if action != .insert then
+      if sourceLine + 1 < rawLines.size then crlf := rawLines[sourceLine]!.endsWith "\r"
+      sourceLine := sourceLine + 1
+    if action != .delete then
+      lines := lines.push (if crlf && lines.size + 1 < edited.size then line ++ "\r" else line)
+  return String.intercalate "\n" lines.toList
 
 /-- Indentation (number of leading spaces) of the line containing byte position `p`. -/
 def lineIndent (src : String) (p : RawPos) : Nat := Id.run do

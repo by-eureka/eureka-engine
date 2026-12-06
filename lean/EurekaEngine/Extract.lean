@@ -138,50 +138,69 @@ structure ExtractOptions where
   theoremsOnly : Bool
   ppOptions : Options
 
-/-- Self-contained source for a declaration: header, scoping commands, local dependencies, and
-the declaration, in file order. -/
-def selfContained (p : Processed) (_decls : Array Decl) (d : Decl) (localDeps : Array Name) : String := Id.run do
-  -- Map every local constant (auxiliaries included) to the command that produced it.
+structure ExtractionIndex where
+  producer : Std.HashMap Name Nat
+  commandDeps : Array (Array Nat)
+
+/-- Earlier commands needed to replay each source command. Compute this once
+per full extraction, including references erased from the kernel expression. -/
+def sourceDependencies (p : Processed) : ExtractionIndex := Id.run do
+  let mut deps := #[]
   let mut producer : Std.HashMap Name Nat := {}
+  let mut namespaceProducer : Std.HashMap Name Nat := {}
   for cmd in p.cmds do
-    for c in cmd.newConsts do
-      producer := producer.insert c cmd.index
-  -- Transitive closure over local dependencies.
-  let mut needed : Std.HashSet Nat := {}
-  let mut queue := localDeps.toList
-  let mut seen : Std.HashSet Name := {}
-  while !queue.isEmpty do
-    match queue with
-    | [] => break
-    | c :: rest =>
-      queue := rest
-      if seen.contains c then continue
-      seen := seen.insert c
-      if let some i := producer.get? c then
-        if i == d.cmd.index then continue
-        needed := needed.insert i
-        if let some ci := p.state.env.find? c then
-          let (loc, _) := splitConsts p.state.env ci.type
-          queue := queue ++ loc.toList
-          if let some v := constValue? ci then
-            let (loc, _) := splitConsts p.state.env v
-            queue := queue ++ loc.toList
-  let src := p.content
-  let mut parts : Array String := #[]
-  for cmd in p.cmds do
-    if cmd.index == d.cmd.index then
-      parts := parts.push (stxText src d.cmd.stx)
-    else if needed.contains cmd.index then
-      parts := parts.push (stxText src cmd.stx)
-    else if isScopingCommand cmd.stx then
-      parts := parts.push (stxText src cmd.stx)
-  let headerText := trim (byteSlice src 0 p.bodyPos.idx)
-  let body := "\n\n".intercalate parts.toList
-  return if headerText.isEmpty then body else headerText ++ "\n\n" ++ body
+    let mut refs : Array Name := #[]
+    let constants := cmd.newConsts.map (fun n => (n, cmd.envAfter)) ++ cmd.exampleEnv?.toList.toArray
+    for (n, env) in constants do
+      if let some ci := env.find? n then
+        refs := refs ++ ci.type.getUsedConstants
+        if let some v := constValue? ci then refs := refs ++ v.getUsedConstants
+    for (_, ti) in termInfos cmd do
+      if let .const c _ := ti.expr.getAppFn then refs := refs.push c
+    let mut required : Std.HashSet Nat := {}
+    for n in refs do
+      if let some i := producer[n]? then required := required.insert i
+    let inner := innerCommand cmd.stx
+    if inner.isOfKind ``Parser.Command.open || inner.isOfKind ``Parser.Command.«export» then
+      for (_, id) in identsOf inner do
+        for ns in ResolveName.resolveNamespace cmd.envBefore cmd.currNamespace cmd.openDecls id do
+          if let some i := namespaceProducer[ns]? then required := required.insert i
+    deps := deps.push required.toArray
+    for n in cmd.newConsts do
+      producer := producer.insert n cmd.index
+      -- A qualified definition can introduce a namespace without a namespace command.
+      let mut ns := n.getPrefix
+      while !ns.isAnonymous && !cmd.envBefore.isNamespace ns do
+        namespaceProducer := namespaceProducer.insert ns cmd.index
+        ns := ns.getPrefix
+  return { producer, commandDeps := deps }
+
+/-- Reproduce the selected command in its original context. Dependencies precede
+their consumers, so a single backwards pass collects the transitive closure. -/
+def selfContained (p : Processed) (_decls : Array Decl) (d : Decl) (localDeps : Array Name)
+    (index : ExtractionIndex := sourceDependencies p) : String := Id.run do
+  let cmds := p.cmds.extract 0 (d.cmd.index + 1)
+  let mut needed : Std.HashSet Nat := ({} : Std.HashSet Nat).insert d.cmd.index
+  for n in localDeps do
+    if let some i := index.producer[n]? then needed := needed.insert i
+  for cmd in cmds.reverse do
+    if needed.contains cmd.index || isScopingCommand cmd.stx || (innerCommand cmd.stx).isOfKind ``Parser.Command.«export» then
+      needed := needed.insert cmd.index
+      for i in index.commandDeps[cmd.index]! do needed := needed.insert i
+  let header := trim (byteSlice p.content 0 p.bodyPos.idx)
+  let mut parts := if header.isEmpty then #[] else #[header]
+  let mut scopes : Array String := #[]
+  for cmd in cmds do
+    if needed.contains cmd.index then
+      parts := parts.push (stxText p.content cmd.stx)
+      scopes := scopes.extract 0 (cmd.scopeDepthAfter - cmd.openedScopeHeaders.size) ++ cmd.openedScopeHeaders
+  for h in scopes.reverse do
+    parts := parts.push (if h.isEmpty then "end" else "end " ++ (Name.mkSimple h).toString)
+  return "\n\n".intercalate parts.toList
 
 /-- Build the document of one declaration. -/
 def documentOf (p : Processed) (decls : Array Decl) (d : Decl) (o : ExtractOptions)
-    (restricted : Bool) (deprecatedMessages : Bool) : IO Json := do
+    (restricted : Bool) (deprecatedMessages : Bool) (index? : Option ExtractionIndex := none) : IO Json := do
   let fm := p.inputCtx.fileMap
   let src := p.content
   let env := d.env
@@ -231,7 +250,10 @@ def documentOf (p : Processed) (decls : Array Decl) (d : Decl) (o : ExtractOptio
     d.syn.containsPos pos
   let emptyMsgs : Msgs := {}
   let content :=
-    if full && !restricted && o.elaborateProofs then selfContained p decls d (lt ++ lv) else ""
+    if full && !restricted && o.elaborateProofs then
+      let index := match index? with | some i => i | none => sourceDependencies p
+      selfContained p decls d (lt ++ lv) index
+    else ""
   fields := fields ++ #[
     ("declaration", if full then Json.str declText else ""),
     ("content", content),
@@ -292,9 +314,10 @@ def extractImpl (base : BaseEnv) (args : Json) (cancelTk? : Option IO.CancelToke
   let chosen := decls.filter fun d =>
     (!theoremsOnlyTool || d.syn.isTheorem) && d.syn.kind != "unknown" &&
     (match only? with | some only => only.contains d.cmd.index | none => true)
+  let index? := if only?.isNone && elaborate && elaborateProofs && !dependenciesOnly then some (sourceDependencies p) else none
   let mut docs : Array (String × Json) := #[]
   for d in chosen do
-    let doc ← tryIO (documentOf p decls d o only?.isSome theoremsOnlyTool)
+    let doc ← tryIO (documentOf p decls d o only?.isSome theoremsOnlyTool index?)
     docs := docs.push (toString d.userName, doc)
   let t1 ← tryIO nowMs
   let fields ← tryIO <| baseResponse p tool #[("parse_ms", p.elabMs), ("total_ms", t1 - t0)]

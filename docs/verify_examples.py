@@ -51,7 +51,10 @@ def tool_examples():
 
 def version_examples(name):
     page = (ROOT / "docs/environments" / f"{name}.md").read_text()
-    source = re.search(r"^```lean\n(.*?)\n```$", page, re.M | re.S)[1]
+    block = re.search(r"^```lean\n(.*?)\n```$", page, re.M | re.S)
+    if not block:
+        raise ValueError(f"{name}: no Lean example in the version guide")
+    source = block[1]
     statement, separator, _ = source.partition(":= by")
     if not separator:
         raise ValueError(f"{name}: expected a theorem with a tactic proof")

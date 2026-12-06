@@ -149,9 +149,10 @@ def render_markdown(text: str, depth: int = 0) -> str:
         if re.match(r"^(\d+\.|[-*]) ", stripped):
             flush()
             ordered = stripped[0].isdigit()
+            marker = r"^\d+\. " if ordered else r"^[-*] "
             items = []
-            while i < len(lines) and re.match(r"^(\d+\.|[-*]) ", lines[i].strip()):
-                item = re.sub(r"^(\d+\.|[-*]) ", "", lines[i].strip())
+            while i < len(lines) and re.match(marker, lines[i].strip()):
+                item = re.sub(marker, "", lines[i].strip())
                 i += 1
                 while i < len(lines) and lines[i].startswith("  ") and lines[i].strip() and not re.match(r"^(\d+\.|[-*]) ", lines[i].strip()):
                     item += " " + lines[i].strip()
@@ -187,10 +188,11 @@ def _inline(text: str) -> str:
         if code is not None:
             output.append(f"<code>{html.escape(code)}</code>")
         else:
-            scheme = urlsplit(target).scheme.lower()
+            url = urlsplit(target)
+            scheme = url.scheme.lower()
             if scheme in ("https", "http", "mailto") or (not scheme and not target.startswith("//")):
-                if not scheme:
-                    target = re.sub(r"\.md(?=#|$)", "", target)
+                if not scheme and url.path.endswith(".md") and not url.path.startswith("/v1/docs/raw/"):
+                    target = url._replace(path=url.path[:-3]).geturl()
                 output.append(f'<a href="{html.escape(target, quote=True)}">{_inline(label)}</a>')
             else:
                 output.append(_inline(label))
@@ -205,8 +207,11 @@ def _emphasis(text: str) -> str:
 
 
 def _title(markdown: str, fallback: str) -> str:
+    fenced = False
     for line in markdown.splitlines():
-        if line.startswith("# "):
+        if line.strip().startswith("```"):
+            fenced = not fenced
+        elif not fenced and line.startswith("# "):
             return line[2:].strip()
     return fallback
 

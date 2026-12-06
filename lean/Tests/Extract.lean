@@ -1,0 +1,60 @@
+import EurekaEngine.Extract
+
+open Lean EurekaEngine
+
+namespace Tests
+
+private def extractResult (base : BaseEnv) (tool : Tool) (source : String)
+    (options : List (String × Json) := []) : IO Json := do
+  match ← (tool base (Json.mkObj (("content", toJson source) :: options)) none).run with
+  | .ok r => pure r
+  | .error e => throw <| IO.userError e.toJson.compress
+
+def extraction (env : Environment) : IO Unit := do
+  let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{module := `Init}], env }
+  let source := "import Init\nnamespace A\ndef num : Nat := 2\n" ++
+    "theorem pair : num = 2 ∧ True := by\n  constructor\n  · rfl\n  · trivial\n" ++
+    "theorem later : num + 1 = 3 := sorry\nattribute [simp] later\nend A"
+  for tool in [extractDecls, extractTheorems] do
+    let result ← extractResult base tool source
+    let docs ← IO.ofExcept (result.getObjVal? "documents")
+    let d ← IO.ofExcept (docs.getObjVal? "A.pair")
+    let content ← IO.ofExcept (d.getObjValAs? String "content")
+    let compiled ← process base {} content
+    unless compiled.state.env.contains `A.pair && compiled.state.env.contains `A.num &&
+        !compiled.state.env.contains `A.later && !compiled.cmds.any (fun c => c.messages.any (·.severity == .error)) do
+      throw <| IO.userError s!"extracted file has the wrong declarations or errors: {content}"
+    let deps ← IO.ofExcept (d.getObjValAs? (Array String) "local_type_dependencies")
+    let tokens ← IO.ofExcept (d.getObjValAs? (Array String) "tokens")
+    let actions ← IO.ofExcept (d.getObjValAs? Nat "proof_length")
+    let unfinished ← IO.ofExcept ((← IO.ofExcept (docs.getObjVal? "A.later")).getObjValAs? Bool "is_sorry")
+    unless deps.contains "A.num" && tokens.contains "constructor" && actions ≥ 3 && unfinished do
+      throw <| IO.userError s!"wrong dependency, tokens, tactic count or proof status: {d}"
+  let original ← process base {} ("def extra := 7\n" ++ source.replace "import Init\n" "")
+  let declarations ← collectDecls original
+  let some pair := declarations.find? (·.userName == `A.pair) | throw <| IO.userError "missing pair"
+  let withExtra := selfContained original declarations pair #[`extra]
+  unless (withExtra.splitOn "def extra").length == 2 do throw <| IO.userError "missing the requested local dependency"
+  let opts : ExtractOptions := {
+    names? := none, indices? := none, elaborateProofs := true, dependenciesOnly := false
+    elaborate := true, theoremsOnly := false, ppOptions := {} }
+  let doc ← documentOf original declarations pair opts false false
+  let ordinary ← IO.ofExcept (doc.getObjValAs? String "content")
+  unless (ordinary.splitOn "def extra").length == 1 do throw <| IO.userError "unrelated definition in standalone output"
+  for options in [[("names", toJson #["A.pair"])], [("dependencies_only", toJson true)],
+                  [("elaborate_proofs", toJson false)], [("elaborate", toJson false)]] do
+    let result ← extractResult base extractDecls source options
+    let docs ← IO.ofExcept (result.getObjVal? "documents")
+    let d ← IO.ofExcept (docs.getObjVal? "A.pair")
+    unless (← IO.ofExcept (d.getObjValAs? String "content")).isEmpty do
+      throw <| IO.userError s!"unexpected source for {(Json.mkObj options).compress}"
+  for (src, expected) in [("", #[0]), ("α\n", #[2]), ("a\r\nβ", #[2, 5])] do
+    unless lineEnds src == expected do throw <| IO.userError s!"incorrect UTF-8 line ends for {src}"
+  let states ← extractResult base extractProofStates source
+  let rows ← IO.ofExcept (states.getObjValAs? (Array Json) "proof_states")
+  let goals ← rows.mapM fun r => IO.ofExcept (r.getObjValAs? String "proof_state")
+  unless goals.contains "no goals" && goals.any (fun s => (s.splitOn "⊢ True").length > 1) &&
+      !(← IO.ofExcept (states.getObjValAs? Bool "truncated")) do
+    throw <| IO.userError s!"missing intermediate or final proof state: {rows}"
+
+end Tests

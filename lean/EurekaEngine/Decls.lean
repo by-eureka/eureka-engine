@@ -159,12 +159,15 @@ def isAuxiliaryName (env : Environment) (n : Name) : Bool :=
         s == "mk.injEq" || s == "mk.inj" || s == "mk.sizeOf_spec"
     | _ => false)
 
+/-- Qualify a written declaration name in its command scope. -/
+private def qualifyDeclName (ns written : Name) : Name :=
+  if `_root_ |>.isPrefixOf written then written.replacePrefix `_root_ .anonymous
+  else ns ++ written
+
 /-- The constant a declaration defines, by its written name and namespace, if it exists. -/
 def resolveByName (env : Environment) (currNamespace : Name) (d : SynDecl) : Option Name := do
   let short ← d.shortName?
-  let base :=
-    if `_root_ |>.isPrefixOf short then short.replacePrefix `_root_ .anonymous
-    else currNamespace ++ short
+  let base := qualifyDeclName currNamespace short
   let candidates := [base, mkPrivateName env base]
   candidates.find? fun c => env.contains c
 
@@ -218,7 +221,7 @@ def collectDecls (p : Processed) : IO (Array Decl) := do
         | none =>
           let pos := fm.toPosition (d.core.getPos?.getD d.startPos)
           pure <| match d.shortName? with
-            | some s => cmd.currNamespace ++ s
+            | some s => qualifyDeclName cmd.currNamespace s
             | none => Name.mkSimple s!"_decl_{pos.line}_{pos.column}"
       out := out.push { syn := d, cmd, name?, userName, env := cmd.envAfter }
   return out
@@ -231,9 +234,7 @@ def Decl.selectable (d : Decl) (theoremsOnly : Bool) : Bool :=
 the written name, `_root_` honoured. Instances without a name get `_instance_<line>`. -/
 def syntacticName (fm : FileMap) (currNamespace : Name) (d : SynDecl) : Name :=
   match d.shortName? with
-  | some short =>
-    if `_root_ |>.isPrefixOf short then short.replacePrefix `_root_ .anonymous
-    else currNamespace ++ short
+  | some short => qualifyDeclName currNamespace short
   | none =>
     let pos := fm.toPosition (d.core.getPos?.getD d.startPos)
     if d.kind == "example" then Name.mkSimple s!"_example_{pos.line}_{pos.column}"

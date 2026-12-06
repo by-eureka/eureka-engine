@@ -23,6 +23,7 @@ import sys
 import threading
 import time
 import uuid
+from contextlib import ExitStack
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -106,7 +107,8 @@ class Gateway:
             cached = False
         else:
             args = {key: value for key, value in body.items() if key != "environment"}
-            args.setdefault("timeout_seconds", self.settings.default_timeout)
+            if args.get("timeout_seconds") is None:
+                args["timeout_seconds"] = self.settings.default_timeout
             key = cache_key(tool, {**args, "environment": env.name, "timeout_seconds": None})
             hit = self.cache.get(key)
             cached = hit is not None
@@ -114,10 +116,12 @@ class Gateway:
                 outcome = Outcome(hit, 0, 0)
             else:
                 outcome = self.pool.run(env, tool, args, args["timeout_seconds"])
-                if tool == "verify_proof" and status_of(outcome.result) == "ok":
-                    outcome.result = self.judge_with_comparator(env, args, outcome.result)
                 if status_of(outcome.result) == "ok":
-                    self.cache.put(key, outcome.result)
+                    if tool == "verify_proof":
+                        outcome.result = self.judge_with_comparator(env, args, outcome.result)
+                    comparator = outcome.result.get("comparator")
+                    if comparator is None or comparator["verdict"] in ("accepted", "rejected"):
+                        self.cache.put(key, outcome.result)
         total_ms = int((time.monotonic() - began) * 1000)
         request_id = client_request_id or str(uuid.uuid4())
         status = status_of(outcome.result)
@@ -399,24 +403,26 @@ class Handler(BaseHTTPRequestHandler):
     def respond(self, status: int, body: bytes | None, content_type: str = "") -> None:
         self.send_response(status)
         path = self.route()
-        if path.startswith("/api/v1/"):
-            self.send_header("Allow", "POST, OPTIONS")
         if path.startswith(("/api/v1/", "/v1/")):
+            tool_route = path.startswith("/api/v1/")
+            methods = "POST, OPTIONS" if tool_route else "GET, OPTIONS"
+            if tool_route or status == 405:
+                self.send_header("Allow", methods)
             self.send_header("Access-Control-Allow-Origin", "*")
-            self.send_header("Access-Control-Allow-Methods",
-                             "POST, OPTIONS" if path.startswith("/api/v1/") else "GET, OPTIONS")
+            self.send_header("Access-Control-Allow-Methods", methods)
             self.send_header("Access-Control-Allow-Headers", CORS_HEADERS)
             self.send_header("Access-Control-Max-Age", "86400")
         if body is not None:
             self.send_header("Content-Type", content_type)
-            self.send_header("Content-Length", str(len(body)))
-        else:
-            self.send_header("Content-Length", "0")
+            if self.command != "HEAD":
+                self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        if body:
+        sent = 0
+        if body and self.command != "HEAD":
             self.wfile.write(body)
+            sent = len(body)
         access_log.info('%s "%s %s" %d %dB %dms', self.client_ip(), self.command, self.path, status,
-                        len(body or b""), int((time.monotonic() - self.started) * 1000))
+                        sent, int((time.monotonic() - self.started) * 1000))
 
     def parse_request(self) -> bool:
         self.started = time.monotonic()
@@ -427,24 +433,25 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def serve(settings: Settings) -> None:
-    gateway = Gateway(settings)
-    Handler.gateway = gateway
-    ThreadingHTTPServer.allow_reuse_address = True
-    ThreadingHTTPServer.daemon_threads = True
-    server = ThreadingHTTPServer((settings.host, settings.port), Handler)
-    stop = threading.Event()
-    for sig in (signal.SIGTERM, signal.SIGINT):
-        signal.signal(sig, lambda *_: stop.set())
-    gateway.start()
-    thread = threading.Thread(target=server.serve_forever, name="http", daemon=True)
-    thread.start()
-    log.info("listening on http://%s:%d (%s workers; %d environments, %d enabled)", settings.host,
-             server.server_address[1], settings.backend, len(settings.environments), len(gateway.pool.available()))
-    stop.wait()
-    log.info("shutting down")
-    server.shutdown()
-    server.server_close()
-    gateway.close()
+    with ExitStack() as resources:
+        gateway = Gateway(settings)
+        resources.callback(gateway.close)
+        Handler.gateway = gateway
+        ThreadingHTTPServer.allow_reuse_address = True
+        ThreadingHTTPServer.daemon_threads = True
+        server = ThreadingHTTPServer((settings.host, settings.port), Handler)
+        resources.callback(server.server_close)
+        stop = threading.Event()
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            signal.signal(sig, lambda *_: stop.set())
+        gateway.start()
+        thread = threading.Thread(target=server.serve_forever, name="http", daemon=True)
+        thread.start()
+        resources.callback(server.shutdown)
+        log.info("listening on http://%s:%d (%s workers; %d environments, %d enabled)", settings.host,
+                 server.server_address[1], settings.backend, len(settings.environments), len(gateway.pool.available()))
+        stop.wait()
+        log.info("shutting down")
     log.info("stopped")
 
 

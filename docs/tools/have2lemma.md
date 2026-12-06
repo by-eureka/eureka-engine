@@ -149,7 +149,7 @@ This tool is partially powered by [`extract_goal`](https://leanprover-community.
     The code with `have` statements lifted to top-level lemmas. Original theorems may reference these new lemmas.
 
 ??? "`lemma_names` · list · Names of newly created lemmas"
-    Names are auto-generated based on the parent theorem.
+    The qualified names of the generated lemmas, in source order. A lifted `have h` in `Demo.answer` becomes `Demo.answer.h`. If that name already exists, the tool tries `h_1`, `h_2` and so on.
 
 ??? "`timings` · dict · Execution timing breakdown"
     Timing information in milliseconds for various stages of processing.
@@ -261,68 +261,20 @@ Here,
 
 #### `include_have_body`
 
-Let's see what happens if we set this value to true:
-```
-lemma example_theorem.h1 (p q r : Prop) (hpr : p ∧ r) : p := by simp_all
+Set `include_have_body=true` to copy each proof into its generated lemma. For example, `answer.h` below uses the local definition `k` in its proof.
 
-lemma example_theorem.h2 (p q r : Prop) (hpr : p ∧ r) (h1 : p) : r := by simp_all
+```lean
+theorem answer (n : Nat) : n + 1 = n + 1 := by
+  let k := n + 1
+  have h : k = k := Eq.refl k
+  exact h
 ```
-The output now includes the proof body!
 
-**Why bother making this configurable?**
-
-This option is NOT guaranteed to be robust, and might introduce errors into the file. In this example:
-```
-theorem complex_types : ∀ (n : Nat), n + 0 = n := by
-  intro n
-  have base : 0 + 0 = 0 := by rfl
-  have step : ∀ m, m + 0 = m → (m + 1) + 0 = m + 1 := by
-    intro m ih
-    rfl
-  sorry
-```
-the second generated lemma is
-```
-lemma complex_types.step : ∀ (n : ℕ), 0 + 0 = 0 → ∀ (m : ℕ), m + 0 = m → m + 1 + 0 = m + 1 := by
-    intro m ih
-    rfl
-```
-**This does not compile!!!** Notice that Lean has decided to revert `n` in the type. This means the proof will fail, because there is a missing `intro n ...`.
+The generated lemma introduces `k` before checking `Eq.refl k`. Other modules can use `answer.h n` to prove `n + 1 = n + 1`. Command-local settings such as `open Other in` also apply to each lifted lemma.
 
 #### `include_whole_context`
 
-Now let's set this option to false. In our original example, this gives us:
-```
-lemma example_theorem.h1 (p r : Prop) (hpr : p ∧ r) : p := sorry
-lemma example_theorem.h2 (p r : Prop) (hpr : p ∧ r) (h1 : p) : r := sorry
-```
-
-Notice that the tool has now removed the `q` variable from both lemmas, as it is irrelevant to the goal and hypotheses.
-
-**Why make this configurable?**
-
-In general, Lean's dependency analysis is purely based on heuristics. See the source:
-
-> A variable is *relevant* if (1) it occurs in the target type, (2) there is a relevant variable that depends on it, or (3) the type of the variable is a proposition that depends on a relevant variable.
-
-Therefore, it's possible that a hypothesis in the context is useful even though Lean judges it to be irrelevant. In rare cases, it can break the proof when used in conjunction with `include_have_body=true`. For example:
-```
-theorem foo : Odd 5 ∨ Even 5 := by
-  have odd : Odd 5 := by exists 2
-  have sol : Odd 5 ∨ Even 5 := by
-    left
-    assumption
-  exact sol
-```
-When running with `include_have_body=true` and `include_whole_context=false`, the tool will output the lemmas
-```
-lemma foo.odd : Odd 5 := by exists 2
-
-lemma foo.sol : Odd 5 ∨ Even 5 := by
-    left
-    assumption
-```
-Notably, in the second lemma, Lean judged the hypothesis `odd` as irrelevant -- no good! The proof body now breaks on `assumption`.
+The default includes the local context in the signature. Set `include_whole_context=false` to let Lean remove irrelevant parameters. In the example above with `example_theorem`, this removes `q` from both lemmas. When copying a proof, the tool also keeps the local declarations used by its elaborated proof term, including hypotheses a tactic selected by name or by `assumption`.
 
 #### `reconstruct_callsite`
 

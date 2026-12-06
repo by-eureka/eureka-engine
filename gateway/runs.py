@@ -10,7 +10,7 @@ import logging
 import threading
 import urllib.error
 import urllib.request
-from queue import Queue
+from queue import Full, Queue
 
 from .auth import Identity
 from .config import Settings
@@ -19,21 +19,40 @@ log = logging.getLogger("runs")
 MAX_FIELD_BYTES = 256 * 1024  # request or response above this is summarised
 
 
-def _shrink(payload: dict) -> tuple[dict, bool]:
-    """Keep a payload under MAX_FIELD_BYTES by truncating its long string fields."""
-    if len(json.dumps(payload)) <= MAX_FIELD_BYTES:
-        return payload, False
-    out = {}
-    budget = MAX_FIELD_BYTES // max(1, len(payload))
-    for key, value in payload.items():
-        text = json.dumps(value)
-        if len(text) > budget:
-            if isinstance(value, str):
-                out[key] = value[:budget] + f"… [{len(value) - budget} more characters]"
-            else:
-                out[key] = {"_truncated": True, "_bytes": len(text)}
+def _shorten(value: str, budget: int) -> str:
+    # Reserve space for the largest possible suffix, including JSON quotes and escaping.
+    suffix = f"… [{len(value)} more characters]"
+    room = budget - len(json.dumps(suffix))
+    low, high = 0, min(len(value), room)
+    while low < high:
+        mid = (low + high + 1) // 2
+        if len(json.dumps(value[:mid])) - 2 <= room:
+            low = mid
         else:
-            out[key] = value
+            high = mid - 1
+    return value[:low] + f"… [{len(value) - low} more characters]"
+
+
+def _shrink(payload: dict) -> tuple[dict, bool]:
+    """Bound the JSON written to PostgREST and keep short fields and useful source prefixes."""
+    size = len(json.dumps(payload))
+    if size <= MAX_FIELD_BYTES:
+        return payload, False
+    sizes = {key: len(json.dumps(value)) for key, value in payload.items()}
+    # json.dumps uses ASCII escapes by default. Keys, punctuation and whitespace also consume bytes.
+    remaining = MAX_FIELD_BYTES - (size - sum(sizes.values()))
+    out = payload.copy()
+    for i, key in enumerate(sorted(sizes, key=sizes.get)):
+        budget = remaining // (len(payload) - i)
+        cost = sizes[key]
+        if cost > budget:
+            value = payload[key]
+            out[key] = _shorten(value, budget) if isinstance(value, str) else {"_truncated": True, "_bytes": cost}
+            cost = len(json.dumps(out[key]))
+            if cost > budget:
+                # Even the keys and per-field summaries cannot fit.
+                return {"_truncated": True, "_bytes": size}, True
+        remaining -= cost
     return out, True
 
 
@@ -65,7 +84,7 @@ class RunRecorder:
         }
         try:
             self.queue.put_nowait(row)
-        except Exception:
+        except Full:
             log.warning("run history queue full; dropping a row")
 
     def _writer(self) -> None:

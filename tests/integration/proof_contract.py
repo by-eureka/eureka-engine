@@ -1,0 +1,563 @@
+"""Real provider verification of the Engine HTTP proof result contract."""
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+from urllib.request import Request, urlopen
+from uuid import UUID
+import unittest
+
+from tests.integration.core_gateway import core_gateway, ENVIRONMENT, ROOT
+
+
+class ProviderContract(unittest.TestCase):
+    def test_real_worker_responses(self):
+        with core_gateway() as base:
+            with urlopen(base + "/v1/environments", timeout=10) as response:
+                self.assertEqual([row["name"] for row in json.load(response)], [ENVIRONMENT])
+            seen = set()
+            cases = json.loads((ROOT / "tests/contracts/proof-results.json").read_text())
+            for case in cases:
+                with self.subTest(case=case["name"]):
+                    payload = dict(case["args"], environment=ENVIRONMENT)
+                    req = Request(base + "/api/v1/" + case["tool"], data=json.dumps(payload).encode(),
+                                  headers={"Content-Type": "application/json"})
+                    with urlopen(req, timeout=90) as response:
+                        self.assertEqual(response.status, 200)
+                        result = json.load(response)
+                    self.assertIs(result["okay"], case["okay"], result)
+                    if "failed_declarations" in case:
+                        self.assertEqual(result["failed_declarations"], case["failed_declarations"])
+                    if case["name"] == "type error":
+                        self.assertTrue(result["lean_messages"]["errors"])
+                    if case["tool"] == "verify_proof":
+                        self.assertNotIn("_formal_declarations", result)
+                    if "comparator_verdict" in case:
+                        self.assertEqual(result["comparator"]["verdict"], case["comparator_verdict"])
+                        self.assertIs(result["comparator"]["okay"], False)
+                        self.assertTrue(any("Comparator did not run" in msg for msg in result["tool_messages"]["warnings"]))
+                    else:
+                        self.assertNotIn("comparator", result)
+                    self.assertEqual(result["info"]["environment"], ENVIRONMENT)
+                    request_id = UUID(result["info"]["request_id"])
+                    self.assertNotIn(request_id, seen)
+                    seen.add(request_id)
+
+    def run_tool(self, base, tool, source, **options):
+        payload = {"content": source, "environment": ENVIRONMENT, **options}
+        req = Request(f"{base}/api/v1/{tool}", data=json.dumps(payload).encode(),
+                      headers={"Content-Type": "application/json"})
+        with urlopen(req, timeout=60) as response:
+            self.assertEqual(response.status, 200)
+            return json.load(response)
+
+    def test_integer_arguments_through_the_compiled_worker(self):
+        source = "theorem first : True := trivial\ntheorem last : True := first"
+        with core_gateway() as base:
+            for indices in ([-1], [-1.0]):
+                with self.subTest(indices=indices):
+                    result = self.run_tool(base, "extract_decls", source, indices=indices, verbosity=1.0, global_options={"maxRecDepth": 432.0})
+                    self.assertEqual(set(result.get("documents", {})), {"last"}, result)
+            for options, error in [
+                ({"verbosity": 1.5}, "invalid args: verbosity: Nat expected"),
+                ({"indices": [0.5]}, "invalid args: indices: List[Int] expected"),
+                ({"global_options": {"maxRecDepth": 3.5}}, "invalid args: global_options: option 'maxRecDepth' expects a natural number"),
+            ]:
+                with self.subTest(options=options):
+                    self.assertEqual(self.run_tool(base, "extract_decls", source, **options).get("user_error"), error)
+
+    def test_fractional_deadline_and_followup_proof(self):
+        with core_gateway() as base:
+            warm = self.run_tool(base, "check", "theorem warm : True := trivial", timeout_seconds=5)
+            self.assertIs(warm.get("okay"), True, warm)
+            source = "\n".join(f"theorem entry{i} : True := trivial" for i in range(200))
+            timed_out = self.run_tool(base, "check", source, timeout_seconds=0.0001)
+            self.assertEqual(timed_out.get("error_type"), "LeanTimeout", timed_out)
+            self.assertEqual(timed_out["error"], "lean worker timeout after 0.0s")
+            after = self.run_tool(base, "check", "theorem after : True := trivial", timeout_seconds=5)
+            self.assertIs(after.get("okay"), True, after)
+            self.assertEqual(after["failed_declarations"], [])
+
+    def test_select_declarations_by_the_names_returned_by_lean(self):
+        source = """namespace Outer.Inner
+section localSection
+theorem α₁ : True := trivial
+theorem «dot.name» : True := trivial
+end localSection
+theorem _root_.rootAnswer : True := trivial
+end Outer.Inner
+namespace Other
+theorem α₁ : True := trivial
+end Other"""
+        with core_gateway() as base:
+            names = ("Outer.Inner.α₁", "Outer.Inner.«dot.name»", "rootAnswer", "Other.α₁")
+            for elaborate in (True, False):
+                with self.subTest(elaborate=elaborate):
+                    result = self.run_tool(base, "extract_decls", source, elaborate=elaborate)
+                    self.assertEqual(set(result.get("documents", {})), set(names), result)
+                for name in names:
+                    with self.subTest(elaborate=elaborate, name=name):
+                        selected = self.run_tool(base, "extract_decls", source, names=[name], elaborate=elaborate)
+                        self.assertEqual(set(selected.get("documents", {})), {name}, selected)
+            ambiguous = self.run_tool(base, "extract_decls", source, names=["α₁"])
+            self.assertEqual(ambiguous.get("user_error"), "Ambiguous name 'α₁': matches Outer.Inner.α₁, Other.α₁")
+            parsed = self.run_tool(base, "extract_decls", source + "\n#check doesNotExist", elaborate=False)
+            self.assertEqual(parsed["lean_messages"]["errors"], [])
+
+    def test_crlf_edits_keep_the_source_and_parser_positions_in_sync(self):
+        with core_gateway() as base:
+            lines = ["namespace Ω", "theorem α₁ : True := by", "  skip", "  trivial", "end Ω", ""]
+            for eol in ("\n", "\r\n"):
+                for header in ("import Init", "import Other"):
+                    with self.subTest(eol=eol, header=header):
+                        source = eol.join([header, "", *lines])
+                        result = self.run_tool(base, "simplify_theorems", source,
+                                               simplifications=["remove_unused_tactics"])
+                        self.assertEqual(result["lean_messages"]["errors"], [])
+                        self.assertEqual(result["simplification_stats"]["remove_unused_tactics"], 1)
+                        expected = result["content"].split(eol)
+                        self.assertEqual(expected[0], "import Init")
+                        self.assertEqual(expected[expected.index("namespace Ω"):], [*lines[:2], *lines[3:]])
+                        self.assertEqual(result["content"].count("\n"), len(expected) - 1)
+
+                        proof = self.run_tool(base, "verify_proof", result["content"],
+                                              formal_statement=source)
+                        self.assertIs(proof.get("okay"), True, proof)
+                        self.assertEqual(proof["failed_declarations"], [])
+
+            source = "\r\n".join(["import Init", "", *lines])
+            extract = self.run_tool(base, "extract_decls", source)
+            doc = extract["documents"]["Ω.α₁"]
+            self.assertEqual((doc["line_pos"], doc["end_line_pos"]), (4, 6))
+            self.assertEqual(doc["declaration"], "\n".join(lines[1:4]))
+            broken = self.run_tool(base, "check", source.replace("  trivial", "  exact false"))
+            self.assertIs(broken["okay"], False)
+            self.assertEqual(len(broken["lean_messages"]["errors"]), 1)
+            self.assertTrue(broken["lean_messages"]["errors"][0].startswith("-:6:2-6:13: error:"))
+
+            mixed = "import Init\r\nnamespace Ω\ntheorem α₁ : True := by\r\n  skip\n  trivial\r\nend Ω\n"
+            result = self.run_tool(base, "simplify_theorems", mixed, simplifications=["remove_unused_tactics"])
+            self.assertEqual(result["content"], mixed.replace("  skip\n", ""))
+            self.assertEqual(result["simplification_stats"]["remove_unused_tactics"], 1)
+
+    def test_verifier_identifies_a_changed_universe_signature(self):
+        with core_gateway() as base:
+            for kind, name, formal, candidate in [
+                ("Definition", "Item", "def Item := Nat", "def Item.{u} (α : Type u) := α"),
+                ("Theorem", "item", "theorem item : True := trivial", "theorem item.{u} (_ : Type u) : True := trivial"),
+            ]:
+                with self.subTest(kind=kind):
+                    result = self.run_tool(base, "verify_proof", candidate, formal_statement=formal)
+                    self.assertIs(result["okay"], False)
+                    self.assertEqual(result["failed_declarations"], [name])
+                    self.assertEqual(result["tool_messages"]["errors"],
+                                     [f"{kind} '{name}' does not match expected signature: universe parameters differ"])
+
+    def test_verify_each_stage_of_a_selected_repair(self):
+        with core_gateway() as base:
+            formal = "namespace Demo\ntheorem one : True := by sorry\ntheorem two : True := by sorry\nend Demo\n"
+            candidate = formal
+            for name, remaining in [("Demo.one", ["Demo.two"]), ("Demo.two", [])]:
+                with self.subTest(name=name):
+                    repaired = self.run_tool(base, "repair_proofs", candidate, names=[name],
+                                             repairs=["apply_terminal_tactics"], terminal_tactics=["rfl", "trivial"])
+                    self.assertEqual(repaired["repair_stats"]["apply_terminal_tactics"], 1)
+                    self.assertEqual(repaired["lean_messages"]["errors"], [])
+                    candidate = repaired["content"]
+                    verdict = self.run_tool(base, "verify_proof", candidate, formal_statement=formal)
+                    self.assertEqual(verdict["failed_declarations"], remaining)
+                    self.assertIs(verdict["okay"], not remaining)
+            changed = candidate.replace("theorem two : True := by trivial", "theorem two : 0 = 0 := rfl")
+            verdict = self.run_tool(base, "verify_proof", changed, formal_statement=formal)
+            self.assertIs(verdict["okay"], False)
+            self.assertEqual(verdict["failed_declarations"], ["Demo.two"])
+
+    def test_terminal_repairs_at_separate_holes_and_unfinished_blocks(self):
+        with core_gateway() as base:
+            for label, body, expected, count in [
+                ("tactic holes", "by\n  constructor\n  · sorry\n  · sorry",
+                 "by\n  constructor\n  · trivial\n  · trivial", 2),
+                ("term holes", "⟨sorry, sorry⟩", "⟨by trivial, by trivial⟩", 2),
+                ("open goals", "by constructor", "by constructor; all_goals trivial", 1),
+                ("nested blocks", "by\n  constructor\n  · skip\n  · skip",
+                 "by\n  constructor\n  · skip; trivial\n  · skip; trivial", 2),
+            ]:
+                with self.subTest(label=label):
+                    header = "import Init\nnamespace Demo\ntheorem pair : True ∧ True := "
+                    tail = "\nend Demo\n"
+                    src = header + body + tail
+                    repaired = self.run_tool(base, "repair_proofs", src, names=["Demo.pair"],
+                                             repairs=["apply_terminal_tactics"], terminal_tactics=["skip", "trivial"])
+                    self.assertIs(repaired["okay"], True, repaired["tool_messages"])
+                    self.assertEqual(repaired["content"], header + expected + tail)
+                    self.assertEqual(repaired["repair_stats"]["apply_terminal_tactics"], count)
+                    verdict = self.run_tool(base, "verify_proof", repaired["content"], formal_statement=src.replace(body, "sorry"))
+                    self.assertIs(verdict["okay"], True, verdict)
+                    self.assertEqual(verdict["failed_declarations"], [])
+
+    def test_terminal_repair_of_an_applied_hole(self):
+        source = "import Init\ntheorem applied : True := (sorry : True → True) (sorry : True)\n"
+        with core_gateway() as base:
+            repaired = self.run_tool(base, "repair_proofs", source, repairs=["apply_terminal_tactics"], terminal_tactics=["simp"])
+            self.assertIs(repaired["okay"], True, repaired["tool_messages"])
+            self.assertEqual(repaired["repair_stats"]["apply_terminal_tactics"], 2)
+            self.assertEqual(repaired["content"], source.replace("sorry", "by simp"))
+            verdict = self.run_tool(base, "verify_proof", repaired["content"], formal_statement=source)
+            self.assertIs(verdict["okay"], True, verdict)
+
+    def test_only_the_selected_member_of_a_mutual_block_changes(self):
+        source = ("import Init\nmutual\n  theorem lone : True := sorry\n"
+                  "  theorem pair : True ∧ True := ⟨sorry, sorry⟩\nend\n")
+        expected = source.replace("⟨sorry, sorry⟩", "⟨by trivial, by trivial⟩")
+        with core_gateway() as base:
+            for selection in [{"names": ["pair"]}, {"indices": [-1]}]:
+                with self.subTest(selection=selection):
+                    repaired = self.run_tool(base, "repair_proofs", source, **selection,
+                                             repairs=["apply_terminal_tactics"], terminal_tactics=["trivial"])
+                    self.assertIs(repaired["okay"], True, repaired["tool_messages"])
+                    self.assertEqual(repaired["content"], expected)
+                    self.assertEqual(repaired["repair_stats"]["apply_terminal_tactics"], 2)
+
+    def test_large_terminal_repair_completes_and_verifies(self):
+        count = 51
+        header = "import Init\ntheorem many : " + " ∧ ".join(["True"] * count) + " := "
+        source = header + "⟨" + ", ".join(["sorry"] * count) + "⟩\n"
+        with core_gateway() as base:
+            repaired = self.run_tool(base, "repair_proofs", source, repairs=["apply_terminal_tactics"],
+                                     terminal_tactics=["trivial"], timeout_seconds=60)
+            self.assertIs(repaired["okay"], True, repaired["tool_messages"])
+            self.assertEqual(repaired["repair_stats"]["apply_terminal_tactics"], count)
+            self.assertEqual(repaired["content"], source.replace("sorry", "by trivial"))
+            verdict = self.run_tool(base, "verify_proof", repaired["content"], formal_statement=header + "sorry\n")
+            self.assertIs(verdict["okay"], True, verdict)
+            self.assertEqual(verdict["failed_declarations"], [])
+
+    def test_disproof_requires_an_independent_complete_proof(self):
+        source = ("import Init\ntheorem unfinished : False := sorry\n"
+                  "theorem inherited : False := unfinished\ntheorem certain : True := trivial\n")
+        with core_gateway() as base:
+            result = self.run_tool(base, "disprove", source, names=["certain", "unfinished"],
+                                   terminal_tactics=["exact fun _ => inherited", "skip", "decide"])
+            self.assertEqual(result["disproved_theorems"], ["unfinished"])
+            self.assertEqual(result["results"]["certain"], "Disprove: failed to prove negation.")
+            self.assertEqual(result["results"]["unfinished"], "Disprove: goal is false! Proof of negation by decide.")
+            self.assertEqual(result["negated"], {"certain": "¬True", "unfinished": "¬False"})
+
+    def assert_importable(self, source, consumer, module):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / f"{module}.lean").write_text(source, encoding="utf-8")
+            (folder / "Reader.lean").write_text(f"import {module}\n" + consumer, encoding="utf-8")
+            env = dict(os.environ, LEAN_PATH=tmp)
+            env.setdefault("ELAN_TOOLCHAIN", (ROOT / "lean/lean-toolchain").read_text().strip())
+            for args in (["-o", f"{module}.olean", f"{module}.lean"], ["Reader.lean"]):
+                run = subprocess.run(["lean", *args], cwd=tmp, env=env, capture_output=True, text=True, timeout=30)
+                self.assertEqual(run.returncode, 0, run.stdout + run.stderr + "\n" + source)
+
+    def test_lifted_lemma_names_match_the_compiled_module(self):
+        catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        macro = catalog["tools"]["have2lemma"]["args"]["content"].split("\n\n", 1)[0]
+        cases = [
+            ("have collision", "have2lemma",
+             "namespace Demo\ntheorem answer.h : ¬False := id\ntheorem answer : True := by\n"
+             "  have h : True := trivial\n  exact h\ntheorem answer.h_1 : 1 = 1 := rfl\nend Demo",
+             ["Demo.answer.h_2"], "example : True := Demo.answer.h_2\nexample : ¬False := Demo.answer.h\n"
+             "example : 1 = 1 := Demo.answer.h_1", "Demo.answer"),
+            ("sorry collision", "sorry2lemma",
+             "namespace Demo\ntheorem answer.sorried : ¬False := id\ntheorem answer : True ∧ True := by\n"
+             "  constructor\n  · sorry\n  · trivial\nend Demo",
+             ["Demo.answer.sorried_1"], "example : True := Demo.answer.sorried_1\nexample : ¬False := Demo.answer.sorried",
+             "Demo.answer"),
+            ("quoted components", "have2lemma",
+             "namespace Demo\ntheorem «outer.part».answer.«h.k» : ¬False := id\n"
+             "theorem «outer.part».answer : True := by\n  have «h.k» : True := trivial\n  exact «h.k»\nend Demo",
+             ["Demo.«outer.part».answer.«h.k_1»"], "example : True := Demo.«outer.part».answer.«h.k_1»",
+             "Demo.«outer.part».answer"),
+            ("repeated name", "have2lemma", "namespace Demo\ntheorem answer : True ∧ True := by\n"
+             "  constructor\n  · have h : True := trivial\n    exact h\n  · have h : True := trivial\n    exact h\nend Demo",
+             ["Demo.answer.h", "Demo.answer.h_1"], "example : True ∧ True := ⟨Demo.answer.h, Demo.answer.h_1⟩", "Demo.answer"),
+            ("qualified parent", "sorry2lemma", "namespace Outer\ntheorem Inner.answer : True ∧ 1 = 1 := by\n"
+             "  constructor <;> sorry\nend Outer", ["Outer.Inner.answer.sorried", "Outer.Inner.answer.sorried_1"],
+             "example : True ∧ 1 = 1 := ⟨Outer.Inner.answer.sorried, Outer.Inner.answer.sorried_1⟩", "Outer.Inner.answer"),
+            ("root parent", "have2lemma", "namespace Outer\ntheorem _root_.rootAnswer : True := by\n"
+             "  have h : True := trivial\n  exact h\nend Outer", ["rootAnswer.h"], "example : True := rootAnswer.h", "rootAnswer"),
+            ("independent namespaces", "have2lemma", "\n".join("namespace " + ns + "\n"
+             "theorem answer : True := by\n  have h : True := trivial\n  exact h\nend " + ns for ns in ("A", "B")),
+             ["A.answer.h", "B.answer.h"], "example : True ∧ True := ⟨A.answer.h, B.answer.h⟩", "B.answer"),
+            ("nested haves", "have2lemma", "theorem answer : True := by\n  have outer : True := by\n"
+             "    have inner : True := trivial\n    exact inner\n  exact outer", ["answer.outer", "answer.inner"],
+             "example : True ∧ True := ⟨answer.outer, answer.inner⟩", "answer"),
+            ("quantified have", "have2lemma", "theorem answer : 0 = 0 := by\n"
+             "  have h : ∀ n : Nat, n = n := fun n => rfl\n  exact h 0", ["answer.h"],
+             "example : 3 = 3 := answer.h 3", "answer"),
+            ("quantified hole", "sorry2lemma", "theorem answer (n : Nat) : ∀ m : Nat, m + n = m + n := sorry",
+             ["answer.sorried"], "example : 3 + 2 = 3 + 2 := answer.sorried 2 3", "answer"),
+            ("separate tactic contexts", "sorry2lemma",
+             "theorem answer : (True → True) ∧ (False → False) := by\n  constructor <;> (intro h; sorry)",
+             ["answer.sorried", "answer.sorried_1"],
+             "example : True → True := answer.sorried\nexample : False → False := answer.sorried_1", "answer"),
+            ("pending sibling", "sorry2lemma",
+             "theorem answer : True ∧ 1 = 1 := by\n  constructor\n  sorry\n  rfl",
+             ["answer.sorried"], "example : True := answer.sorried", "answer"),
+            ("shadowed parent", "have2lemma", "theorem answer (answer : True) : True := by\n"
+             "  have h : True := answer\n  exact h", ["answer.h"], "example : True := answer.h trivial", "answer"),
+        ]
+        level_macro = ('macro "lemma" name:ident ".{" us:ident,* "}" bs:bracketedBinder* ":" ty:term ":=" value:term : command =>\n'
+                       '  `(theorem $name.{$us,*} $bs* : $ty := $value)\n')
+        for label, prefix, name in [("declared universe", "", "answer.{u}"), ("section universe", "universe u\n", "answer")]:
+            cases.append((label, "have2lemma", level_macro + "set_option autoImplicit false\nnamespace Demo\n" + prefix
+                          + "theorem " + name + " (α : Type u) (x : α) : x = x := by\n  have h : x = x := rfl\n  exact h\nend Demo",
+                          ["Demo.answer.h"], "example : 2 = 2 := Demo.answer.h Nat 2", "Demo.answer"))
+        with core_gateway() as base:
+            for label, tool, declarations, expected, reader, parent in cases:
+                with self.subTest(label=label):
+                    source = macro + "\n\n" + declarations
+                    original = self.run_tool(base, "check", source)
+                    self.assertEqual(original["lean_messages"]["errors"], [])
+                    options = {"include_have_body": True} if tool == "have2lemma" else {}
+                    result = self.run_tool(base, tool, source, reconstruct_callsite=True, **options)
+                    self.assertEqual(result["lemma_names"], expected)
+                    self.assertEqual(result["tool_messages"]["errors"], [])
+                    self.assertEqual(result["lean_messages"]["errors"], [], result["content"])
+                    self.assert_importable(result["content"], reader, "Lifted")
+                    extracted = self.run_tool(base, "extract_decls", result["content"])["documents"]
+                    refs = extracted[parent]["local_value_dependencies"]
+                    self.assertTrue(any(name in refs for name in expected), (expected, refs))
+
+    def test_lifted_lemmas_keep_their_proof_scope(self):
+        catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        macro = catalog["tools"]["have2lemma"]["args"]["content"].split("\n\n", 1)[0]
+        local = ("theorem answer (n : Nat) : n + 1 = n + 1 := by\n"
+                 "  let «κ.one» := n + 1\n  have h : «κ.one» = «κ.one» := Eq.refl «κ.one»\n  exact h")
+        dependent = ("theorem answer (n : Nat) : n + 2 = n + 2 → ∀ m : Nat, n + 2 + m = n + 2 + m := by\n"
+                     "  let k := n + 1\n  let l := k + 1\n  intro hp\n"
+                     "  have h : ∀ m : Nat, l + m = l + m := by\n"
+                     "    intro m\n    exact congrArg (· + m) (show l = k + 1 from hp)\n  exact h")
+        scoped = ("namespace Other\ndef val := 7\nend Other\n"
+                  "set_option autoImplicit false in\nopen Other in\n"
+                  "theorem answer : val = 7 := by\n  have h : val = 7 := by change val = 7; rfl\n  exact h")
+        cases = [
+            ("local definition", local, "example (n : Nat) : n + 1 = n + 1 := answer.h n", {}),
+            ("dependent definitions", dependent, "example (n : Nat) (h : n+2 = n+2) (m : Nat) : "
+             "n+2+m = n+2+m := answer.h n h m", {}),
+            ("cleaned context", local, "example : 10 = 10 := answer.h 9", {"include_whole_context": False}),
+            ("definition used only in the proof",
+             "theorem answer (unused : Nat) (impossible : False) : True := by\n  let bottom := impossible\n"
+             "  have h : True := False.elim bottom\n  exact h",
+             "example (impossible : False) : True := @answer.h impossible", {"include_whole_context": False}),
+            ("hypothesis selected by a tactic",
+             "theorem answer (unused : Nat) (impossible : False) : True := by\n"
+             "  have h : True := by exfalso; assumption\n  exact h",
+             "example (impossible : False) : True := @answer.h impossible", {"include_whole_context": False}),
+            ("scoped name", scoped, "example : Other.val = 7 := @answer.h", {}),
+            ("scoped placeholder", scoped, "example : Other.val = 7 := @answer.h", {"include_have_body": False}),
+            ("scoped hole", scoped.replace("by change val = 7; rfl", "sorry"),
+             "example : Other.val = 7 := @answer.sorried", None),
+        ]
+        with core_gateway() as base:
+            for label, declarations, reader, options in cases:
+                with self.subTest(label=label):
+                    source = macro + "\n\n" + declarations
+                    self.assertEqual(self.run_tool(base, "check", source)["lean_messages"]["errors"], [])
+                    tool = "sorry2lemma" if options is None else "have2lemma"
+                    args = {} if options is None else {"include_have_body": True, **options}
+                    result = self.run_tool(base, tool, source, reconstruct_callsite=True, **args)
+                    self.assertEqual(result["tool_messages"]["errors"], [])
+                    self.assertEqual(result["lean_messages"]["errors"], [], result["content"])
+                    self.assertEqual(result["lemma_names"], ["answer.sorried" if options is None else "answer.h"])
+                    self.assert_importable(result["content"], reader, "Lifted")
+                    failed = self.run_tool(base, "check", result["content"])["failed_declarations"]
+                    self.assertEqual(failed, [] if args.get("include_have_body") else ["answer"])
+
+    def test_extracted_sources_compile_for_a_separate_consumer(self):
+        unused = "theorem unrelated : 2 + 2 = 4 := rfl\nattribute [simp] unrelated"
+        keep = "theorem keep : True := trivial"
+        cases = [
+            ("later attribute", keep + "\n" + unused, "keep", "example : True := keep"),
+            ("earlier attribute", unused + "\n" + keep, "keep", "example : True := keep"),
+            ("simp proof", "opaque witness : Nat\naxiom law : witness = 7\nattribute [simp] law\n"
+             "theorem keep : witness + 1 = 8 := by simp", "keep", "example : witness + 1 = 8 := keep"),
+            ("dotted scope", "namespace A.«B.C»\nsection Vars\nvariable (n : Nat)\nlocal notation \"N\" => Nat\n"
+             "def twice (x : N) := x + x\ntheorem keep : twice n = n + n := rfl\nend Vars\n"
+             "end «B.C»\n" + unused + "\nend A", "A.«B.C».keep",
+             "example (n : Nat) : A.«B.C».twice n = n + n := A.«B.C».keep n"),
+            ("erased source reference", "def divisor : Nat := 7\ntheorem keep : True := by\n"
+             "  have h : divisor = 7 := rfl\n  clear h\n  trivial", "keep", "example : True := keep"),
+            ("whole mutual block", "def base := 7\nmutual\n theorem keep : True := trivial\n"
+             " theorem other : base = 7 := rfl\nend", "keep", "example : base = 7 ∧ True := ⟨other, keep⟩"),
+            ("exported alias", "namespace Source\ntheorem inner : True := trivial\nend Source\n"
+             "export Source (inner)\ntheorem keep : True := inner", "keep", "example : True := keep"),
+            ("implicit namespace", "def Values.first := 0\nopen Values\n" + keep, "keep", "example : True := keep"),
+        ]
+        with core_gateway() as base:
+            for label, source, name, reader in cases:
+                for tool in ("extract_decls", "extract_theorems"):
+                    with self.subTest(label=label, tool=tool):
+                        result = self.run_tool(base, tool, source)
+                        self.assertEqual(result["lean_messages"]["errors"], [], source)
+                        body = result["documents"][name]["content"]
+                        self.assertTrue(body)
+                        self.assert_importable(body, reader, "Extracted")
+                        if label in ("later attribute", "dotted scope"):
+                            self.assertNotIn("unrelated", body)
+            for tool, options in [("extract_theorems", {"names": ["keep"]}), ("extract_decls", {"indices": [0]}),
+                                  ("extract_decls", {"elaborate": False}), ("extract_decls", {"elaborate_proofs": False}),
+                                  ("extract_decls", {"dependencies_only": True})]:
+                with self.subTest(tool=tool, options=options):
+                    result = self.run_tool(base, tool, keep, **options)
+                    self.assertEqual(result["documents"]["keep"]["content"], "")
+
+    def test_scoped_merge_compiles_for_a_separate_consumer(self):
+        cases = [
+            ("namespaces", ["namespace A\ndef val : Nat := 1\nend A",
+                            "namespace A\ndef val : Nat := 2\ntheorem result : val = 2 := rfl\nend A"],
+             "example : A.val = 1 := rfl\nexample : A.val_1 = 2 := A.result"),
+            ("sections", ["section\nvariable (n : Nat)\ndef observed := n + 1\nend"],
+             "example : observed 2 = 3 := rfl"),
+            ("mutual", ["mutual\n theorem leftGoal : True := trivial\n theorem rightGoal : 1 = 1 := rfl\nend"],
+             "example : True := leftGoal\nexample : 1 = 1 := rightGoal"),
+            ("command order", ["def specific := 3\n#check specific\nexample : specific = 3 := rfl"],
+             "example : specific = 3 := rfl"),
+            ("local open", ["namespace Outer\nnamespace Inner\ndef val := 2\nend Inner\n"
+                            "section\nopen Inner\ndef saved := val\nend\nend Outer",
+                            "namespace Inner\ndef val := false\nend Inner\nopen Inner\ndef other := val"],
+             "example : Outer.saved = 2 := rfl\nexample : other = false := rfl"),
+            ("later proof", ["namespace A\ntheorem ready : True := sorry\nend A\n"
+                             "theorem useReady : True ∧ True := ⟨A.ready, A.ready⟩",
+                             "namespace A\nprivate def witness : True := trivial\ntheorem ready : True := witness\nend A"],
+             "example : True ∧ True := useReady"),
+            ("interleaved proofs", ["namespace A\ndef supporting := 7\ntheorem task : supporting = 7 := sorry\n"
+                                    "theorem result : supporting = 7 ∧ True := ⟨task, trivial⟩\nend A",
+                                    "namespace A\ndef supporting := 7\ntheorem task : supporting = 7 := rfl\nend A"],
+             "example : A.supporting = 7 ∧ True := A.result"),
+            ("query before chosen proof", ["namespace A\ntheorem a : ¬False := sorry\n#check a\n"
+                                           "theorem b : False → False := id\nend A"],
+             "example : ¬False := A.a"),
+            ("different proof scope", ["namespace First\ntheorem old : True := sorry\nend First",
+                                       "namespace Second\nnamespace First\ndef old : Nat := 7\nend First\n"
+                                       "private def proof : True := trivial\ntheorem best : True := proof\n"
+                                       "theorem pair : True ∧ True := ⟨best, best⟩\nend Second"],
+             "example : True := First.old\nexample : True ∧ True := Second.pair\nexample : Second.First.old = 7 := rfl"),
+            ("dotted scope", ["namespace Outer.«A.B»\nsection Vars\nvariable (n : Nat)\ndef inc := n + 1\n"
+                              "end Vars\nend «A.B»\ndef next := «A.B».inc 2\nend Outer"],
+             "example : Outer.«A.B».inc 5 = 6 := rfl\nexample : Outer.next = 3 := rfl"),
+            ("complete mutual alternative", ["theorem item : True := sorry", "mutual\n theorem item : True := trivial\n"
+                                             " theorem other : Nat.zero = 0 := rfl\nend"],
+             "example : True := item\nexample : Nat.zero = 0 := other"),
+            ("repeated mutual", ["mutual\n theorem firstGoal : True := trivial\n theorem nextGoal : True := trivial\nend"] * 2,
+             "example : True ∧ True := ⟨firstGoal, nextGoal⟩"),
+            ("local notation", ["namespace X\nsection\nlocal notation \"N\" => Nat\ndef value : N := 9\nend\nend X",
+                                "section\nlocal notation \"N\" => Bool\ndef other : N := true\nend"],
+             "example : X.value = 9 := rfl\nexample : other = true := rfl"),
+            ("attribute depends on later winner", ["namespace Q\ntheorem a : ¬False := sorry\nattribute [simp] a\n"
+                                                  "theorem b : False → False := id\n#print a\nend Q"],
+             "example : ¬False := Q.a"),
+        ]
+        guide = json.loads((ROOT / "gateway/tools.json").read_text())["merge"]["sections"]["Demo"]
+        first, second, reader = re.findall(r"```lean\n(.*?)\n```", guide, flags=re.DOTALL)
+        self.assertTrue(reader.startswith("import Merged\n"))
+        cases.append(("published guide", [first, second], reader.removeprefix("import Merged\n")))
+        with core_gateway() as base:
+            for label, documents, consumer in cases:
+                with self.subTest(label=label):
+                    merged = self.run_tool(base, "merge", "", documents=documents)
+                    self.assertEqual(merged["lean_messages"]["errors"], [], merged["content"])
+                    self.assertEqual(merged["tool_messages"]["errors"], [])
+                    checked = self.run_tool(base, "check", merged["content"] + "\n" + consumer)
+                    self.assertEqual(checked["lean_messages"]["errors"], [], merged["content"])
+                    self.assertEqual(checked["failed_declarations"], [], checked)
+                    self.assert_importable(merged["content"], consumer, "Merged")
+                    if label == "command order":
+                        self.assertIn("example : specific = 3 := rfl", merged["content"])
+                        self.assertTrue(any("specific" in msg for msg in merged["lean_messages"]["infos"]))
+                    if label in ("later proof", "interleaved proofs", "complete mutual alternative"):
+                        self.assertNotIn("sorry", merged["content"])
+                    if label == "repeated mutual":
+                        self.assertEqual(merged["content"].count("mutual"), 1)
+
+    def test_merged_definitions_preserve_both_documents_meanings(self):
+        # The second file changes a constant used in a definition and in a later theorem's type.
+        first = "def val : Nat := 1\ndef twice := val + val\ntheorem doubles : twice = 2 := rfl"
+        next_file = ("def val : Nat := 2\ndef twice := val + val\ntheorem doubles : twice = 4 := rfl\n"
+                     "def val_1 : Nat := 7")
+        consumer = ("\nexample : val = 1 ∧ val_1 = 7 ∧ val_2 = 2 := ⟨rfl, rfl, rfl⟩\n"
+                    "example : twice = 2 := doubles\nexample : twice_1 = 4 := doubles_1\n")
+        with core_gateway() as base:
+            for reparse in (True, False):
+                with self.subTest(reparse=reparse):
+                    merged = self.run_tool(base, "merge", "", documents=[first, next_file], reparse=reparse)
+                    self.assertEqual(merged["lean_messages"]["errors"], [])
+                    self.assertEqual(merged["tool_messages"]["errors"], [])
+                    checked = self.run_tool(base, "check", merged["content"] + consumer)
+                    self.assertIs(checked["okay"], True, checked)
+                    self.assertEqual(checked["lean_messages"]["errors"], [])
+
+    def test_terminal_repairs_keep_successful_sites_and_user_comments(self):
+        prefix = ('import Init\n-- saved /- failed: no terminal tactic applied -/ and /- unsafe: could not replace -/\n'
+                  'theorem pair (p : Prop) (h : p) : ')
+        with core_gateway() as base:
+            for goal, left, right, failed_line in [
+                ("p ∧ True", "exact h", "sorry", 6),
+                ("True ∧ p", "sorry", "exact h", 5),
+            ]:
+                with self.subTest(goal=goal):
+                    header = prefix + goal + " := by\n  constructor\n"
+                    source = header + "  · sorry\n  · sorry\n"
+                    partial = self.run_tool(base, "repair_proofs", source, repairs=["apply_terminal_tactics"],
+                                            terminal_tactics=["exact h"])
+                    self.assertIs(partial["okay"], False)
+                    self.assertEqual(partial["content"], header + f"  · {left}\n  · {right}\n")
+                    self.assertEqual(partial["repair_stats"]["apply_terminal_tactics"], 1)
+                    self.assertEqual(partial["tool_messages"]["errors"],
+                                     [f"apply_terminal_tactics: no terminal tactic closed the goal at line {failed_line} in 'pair'"])
+                    verdict = self.run_tool(base, "verify_proof", partial["content"], formal_statement=source)
+                    self.assertIs(verdict["okay"], False)
+                    self.assertEqual(verdict["failed_declarations"], ["pair"])
+                    retry = self.run_tool(base, "repair_proofs", partial["content"], repairs=["apply_terminal_tactics"],
+                                          terminal_tactics=["trivial"])
+                    self.assertEqual(retry["content"], partial["content"].replace("· sorry", "· trivial"))
+                    self.assertIs(retry["okay"], True)
+                    verdict = self.run_tool(base, "verify_proof", retry["content"], formal_statement=source)
+                    self.assertIs(verdict["okay"], True)
+
+    def test_every_tool_through_the_compiled_worker(self):
+        contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+
+        def check_fields(actual, expected, path):
+            for name, value in expected.items():
+                self.assertIn(name, actual, path)
+                self.assertIs(type(actual[name]), type(value), f"{path}.{name}")
+                if isinstance(value, dict):
+                    check_fields(actual[name], value, f"{path}.{name}")
+                else:
+                    self.assertEqual(actual[name], value, f"{path}.{name}")
+
+        with core_gateway() as base:
+            with urlopen(base + "/v1/tools", timeout=10) as response:
+                catalog = json.load(response)
+            self.assertEqual(set(contract["tools"]), set(catalog))
+            for name, case in contract["tools"].items():
+                with self.subTest(tool=name):
+                    args = dict(case.get("args", {}), environment=ENVIRONMENT, timeout_seconds=30)
+                    if "documents" not in args:
+                        args.setdefault("content", contract["source"])
+                    req = Request(f"{base}/api/v1/{name}", data=json.dumps(args).encode(),
+                                  headers={"Content-Type": "application/json"})
+                    with urlopen(req, timeout=60) as response:
+                        self.assertEqual(response.status, 200)
+                        result = json.load(response)
+                    self.assertEqual(result["info"]["environment"], ENVIRONMENT)
+                    self.assertFalse(result["lean_messages"]["errors"], name)
+                    self.assertFalse(result["tool_messages"]["errors"], name)
+                    self.assertTrue({field["name"] for field in catalog[name]["outputs"]} <= result.keys())
+                    check_fields(result, case.get("expected", {}), name)
+                    if "contains" in case:
+                        self.assertIn(case["contains"], result["content"])
+                    if "consumer" in case:
+                        source = result["documents"][case["document"]]["content"] if "document" in case else result["content"]
+                        checked = self.run_tool(base, "check", source + "\n" + case["consumer"])
+                        self.assertIs(checked["okay"], True, checked)
+                        self.assertEqual(checked["failed_declarations"], case.get("unfinished", []))
+                        self.assertEqual(checked["lean_messages"]["errors"], [])

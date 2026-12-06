@@ -1,0 +1,33 @@
+import Tests.Arguments
+import Tests.Check
+import Tests.Disprove
+import Tests.Extract
+import Tests.Lemmas
+import Tests.Merge
+import Tests.Repair
+import Tests.Verification
+import Tests.Selection
+import Tests.Source
+
+def main : IO Unit := do
+  Tests.arguments
+  Tests.checkOptions
+  Tests.deadlines
+  Tests.selection
+  Tests.sourceEdits
+  Lean.initSearchPath (← Lean.findSysroot)
+  unsafe Lean.enableInitializersExecution
+  let env ← EurekaEngine.importModulesCompat #[{ module := `Init }] {}
+  Tests.verification env
+  Tests.compareDeclarations env
+  Tests.repairEdits env
+  Tests.returnedLineEndings
+  Tests.proofHoles env
+  Tests.repairDecisions env
+  Tests.repairPasses env
+  Tests.mergeComparisons env
+  Tests.mergeDecisions env
+  Tests.mergeScopes env
+  Tests.lemmaLifting env
+  Tests.extraction env
+  Tests.disproofAttempts env

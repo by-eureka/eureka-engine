@@ -90,10 +90,12 @@ class Worker:
             self.kill()
             raise WorkerStartError(f"no ready line within {timeout:.0f}s")
         if line is None:
-            raise WorkerStartError(f"exited with code {self.wait_exit()} before becoming ready")
+            code = self.wait_exit()
+            self.kill()
+            raise WorkerStartError(f"exited with code {code} before becoming ready")
         try:
             event = json.loads(line)
-            if event.get("event") != "ready":
+            if not isinstance(event, dict) or event.get("event") != "ready":
                 raise ValueError("not a ready event")
         except ValueError as error:
             self.kill()
@@ -207,10 +209,10 @@ class EnvPool:
             with self.cond:
                 self.starting.discard(worker)
                 self.start_failures += 1
-                closed = self.closed
-            if closed:
-                return
-            delay = min(60.0, 5.0 * 2 ** (self.start_failures - 1))
+                if self.closed:
+                    return
+                delays = (5, 10, 20, 40, 60)
+                delay = delays[min(self.start_failures, len(delays)) - 1]
             log.error("%s: failed to start: %s; retrying in %.0fs", worker.name, error, delay)
             timer = threading.Timer(delay, self.fill)
             timer.daemon = True

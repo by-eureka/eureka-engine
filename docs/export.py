@@ -7,7 +7,7 @@ from pathlib import Path
 import os
 import re
 import sys
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urljoin, urlsplit, urlunsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -19,7 +19,7 @@ def export(destination):
     pages = site.listing(with_markdown=True)
     prefix = "/v1/docs/"
     paths = {p["html_url"]: Path(p["slug"] + ".html") for p in pages["pages"]}
-    paths[prefix] = Path("index.html")
+    paths[prefix] = paths[prefix.rstrip("/")] = Path("index.html")
     destination.mkdir(parents=True, exist_ok=True)
     paths["/v1/tools"] = Path("tools.json")
     (destination / "tools.json").write_bytes((ROOT / "gateway/tools.json").read_bytes())
@@ -47,7 +47,7 @@ def export(destination):
             if url.netloc not in ("offline.invalid", "by-eureka.org") or url.path not in paths:
                 return match[0]
             path = paths[url.path]
-            target = os.path.relpath(path, loc.parent) + ("#"+url.fragment if url.fragment else "")
+            target = urlunsplit(("", "", os.path.relpath(path, loc.parent), url.query, url.fragment))
             return f'href="{html.escape(target, quote=True)}"'
         doc = re.sub(r'href="([^"]+)"', relative, site.page_html(page["slug"]))
         out = destination / loc
