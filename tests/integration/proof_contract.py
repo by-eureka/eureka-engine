@@ -175,7 +175,7 @@ end Other"""
             self.assertEqual(verdict["failed_declarations"], ["Demo.two"])
 
     def test_repair_enables_implicit_binders_only_for_the_selected_declaration(self):
-        header = "set_option autoImplicit false\nnamespace Demo\n"
+        header = "import Init\nset_option autoImplicit false\nnamespace Demo\n"
         theorem = "theorem identityEq (a : α) : a = a := rfl\n"
         tail = "theorem ordinary : True := trivial\nend Demo\n"
         with core_gateway() as base:
