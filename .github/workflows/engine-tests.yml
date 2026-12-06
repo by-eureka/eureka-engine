@@ -75,10 +75,12 @@ jobs:
         run: |
           report="$RUNNER_TEMP/lean-native-unit.json"
           python3 tests/native_coverage.py "$report"
-          jq -e '.data[0].totals | .functions.percent >= 36.8 and .branches.percent >= 28.4 and .lines.percent >= 32.7' "$report"
+          jq -e '.data[0].totals | .functions.percent >= 41 and .branches.percent >= 31 and .lines.percent >= 35.5' "$report"
           jq -e '.data[0].files | INDEX(.filename | split("/") | last) |
             .["Merge.c"].summary as $merge | .["Disprove.c"].summary as $disprove |
             .["Extract.c"].summary as $extract | .["Lemmas.c"].summary as $lemmas |
+            .["EurekaEngine.c"].summary as $dispatch |
+            $dispatch.lines.percent >= 85 and $dispatch.branches.percent >= 55 and
             $lemmas.lines.percent >= 44 and $lemmas.branches.percent >= 37 and
             $extract.lines.percent >= 57 and $extract.branches.percent >= 49 and
             $merge.lines.percent >= 57 and $merge.branches.percent >= 52 and
@@ -89,8 +91,8 @@ jobs:
           name: engine-lean-native-unit-coverage
           path: ${{ runner.temp }}/lean-native-unit.json
           if-no-files-found: error
-      - name: Verify HTTP proof results against Lean
-        run: python3 -m unittest tests.integration.proof_contract tests.integration.pool_recovery -v
+      - name: Verify the worker protocol and HTTP proof results
+        run: python3 -m unittest tests.integration.worker_protocol tests.integration.proof_contract tests.integration.pool_recovery -v
       - name: Check out the pinned runtime's Plausible library
         if: matrix.toolchain == 'pinned'
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
