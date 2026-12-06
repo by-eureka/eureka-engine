@@ -54,7 +54,7 @@ jobs:
         run: |
           report="$RUNNER_TEMP/lean-native-unit.json"
           python3 tests/native_coverage.py "$report"
-          jq -e '.data[0].totals | .functions.percent >= 4.7 and .branches.percent >= 3.8 and .lines.percent >= 3.4' "$report"
+          jq -e '.data[0].totals | .functions.percent >= 5.2 and .branches.percent >= 4.1 and .lines.percent >= 3.7' "$report"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: engine-lean-native-unit-coverage

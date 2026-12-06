@@ -40,9 +40,9 @@ class ProviderContract(unittest.TestCase):
                     self.assertNotIn(request_id, seen)
                     seen.add(request_id)
 
-    def extract(self, base, source, **options):
+    def run_tool(self, base, tool, source, **options):
         payload = {"content": source, "environment": ENVIRONMENT, **options}
-        req = Request(base + "/api/v1/extract_decls", data=json.dumps(payload).encode(),
+        req = Request(f"{base}/api/v1/{tool}", data=json.dumps(payload).encode(),
                       headers={"Content-Type": "application/json"})
         with urlopen(req, timeout=60) as response:
             self.assertEqual(response.status, 200)
@@ -53,7 +53,7 @@ class ProviderContract(unittest.TestCase):
         with core_gateway() as base:
             for indices in ([-1], [-1.0]):
                 with self.subTest(indices=indices):
-                    result = self.extract(base, source, indices=indices, verbosity=1.0, global_options={"maxRecDepth": 432.0})
+                    result = self.run_tool(base, "extract_decls", source, indices=indices, verbosity=1.0, global_options={"maxRecDepth": 432.0})
                     self.assertEqual(set(result.get("documents", {})), {"last"}, result)
             for options, error in [
                 ({"verbosity": 1.5}, "invalid args: verbosity: Nat expected"),
@@ -61,7 +61,19 @@ class ProviderContract(unittest.TestCase):
                 ({"global_options": {"maxRecDepth": 3.5}}, "invalid args: global_options: option 'maxRecDepth' expects a natural number"),
             ]:
                 with self.subTest(options=options):
-                    self.assertEqual(self.extract(base, source, **options).get("user_error"), error)
+                    self.assertEqual(self.run_tool(base, "extract_decls", source, **options).get("user_error"), error)
+
+    def test_fractional_deadline_and_followup_proof(self):
+        with core_gateway() as base:
+            warm = self.run_tool(base, "check", "theorem warm : True := trivial", timeout_seconds=5)
+            self.assertIs(warm.get("okay"), True, warm)
+            source = "\n".join(f"theorem entry{i} : True := trivial" for i in range(200))
+            timed_out = self.run_tool(base, "check", source, timeout_seconds=0.0001)
+            self.assertEqual(timed_out.get("error_type"), "LeanTimeout", timed_out)
+            self.assertEqual(timed_out["error"], "lean worker timeout after 0.0s")
+            after = self.run_tool(base, "check", "theorem after : True := trivial", timeout_seconds=5)
+            self.assertIs(after.get("okay"), True, after)
+            self.assertEqual(after["failed_declarations"], [])
 
     def test_select_declarations_by_the_names_returned_by_lean(self):
         source = """namespace Outer.Inner
@@ -78,15 +90,15 @@ end Other"""
             names = ("Outer.Inner.α₁", "Outer.Inner.«dot.name»", "rootAnswer", "Other.α₁")
             for elaborate in (True, False):
                 with self.subTest(elaborate=elaborate):
-                    result = self.extract(base, source, elaborate=elaborate)
+                    result = self.run_tool(base, "extract_decls", source, elaborate=elaborate)
                     self.assertEqual(set(result.get("documents", {})), set(names), result)
                 for name in names:
                     with self.subTest(elaborate=elaborate, name=name):
-                        selected = self.extract(base, source, names=[name], elaborate=elaborate)
+                        selected = self.run_tool(base, "extract_decls", source, names=[name], elaborate=elaborate)
                         self.assertEqual(set(selected.get("documents", {})), {name}, selected)
-            ambiguous = self.extract(base, source, names=["α₁"])
+            ambiguous = self.run_tool(base, "extract_decls", source, names=["α₁"])
             self.assertEqual(ambiguous.get("user_error"), "Ambiguous name 'α₁': matches Outer.Inner.α₁, Other.α₁")
-            parsed = self.extract(base, source + "\n#check doesNotExist", elaborate=False)
+            parsed = self.run_tool(base, "extract_decls", source + "\n#check doesNotExist", elaborate=False)
             self.assertEqual(parsed["lean_messages"]["errors"], [])
 
     def test_every_tool_through_the_compiled_worker(self):
