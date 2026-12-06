@@ -220,6 +220,11 @@ def have2sorry : Tool := fun base args cancelTk? => do
 
 /-! ## rename -/
 
+private structure RecursiveRef where
+  ctx : ContextInfo
+  id : FVarId
+  command : Syntax
+
 private structure ConstantRef where
   start : RawPos
   stop : RawPos
@@ -228,7 +233,7 @@ private structure ConstantRef where
   currNamespace : Name
   /-- Only ordinary term references resolve against local hypotheses. -/
   locals : Option LocalContext
-  recursive : Bool := false
+  recursive? : Option RecursiveRef := none
 
 /-- How much of a written identifier names the constant before any field projections. -/
 private def constantStem (written target : Name) : Nat := Id.run do
@@ -275,7 +280,8 @@ private def collectConstantRefs (p : Processed) (decls : Array Decl) : Array Con
       if constantStem w (userFacingName c) == 0 || seen.contains (b.idx, e.idx) then continue
       seen := seen.insert (b.idx, e.idx)
       let inSelector := selectors.any fun (start, stop) => start.idx ≤ b.idx && e.idx ≤ stop.idx
-      out := out.push ⟨b, e, written, c, ctx.currNamespace, if inSelector then none else some ti.lctx, ti.expr.getAppFn.isFVar⟩
+      out := out.push ⟨b, e, written, c, ctx.currNamespace, if inSelector then none else some ti.lctx,
+        ti.expr.getAppFn.fvarId?.map fun id => ⟨ctx, id, cmd.stx⟩⟩
   for d in decls do
     let some n := d.name? | continue
     let some declId := d.syn.declId? | continue
@@ -283,7 +289,7 @@ private def collectConstantRefs (p : Processed) (decls : Array Decl) : Array Con
     let (some b, some e) := (id.getPos?, id.getTailPos?) | continue
     if seen.contains (b.idx, e.idx) then continue
     seen := seen.insert (b.idx, e.idx)
-    out := out.push ⟨b, e, id.getId.eraseMacroScopes, userFacingName n, d.cmd.currNamespace, none, false⟩
+    out := out.push ⟨b, e, id.getId.eraseMacroScopes, userFacingName n, d.cmd.currNamespace, none, none⟩
   return out
 
 /-- Locations, written names and resolved targets of constant references and declaration identifiers. -/
@@ -330,10 +336,55 @@ def renameSuffix (c old new : Name) : Option Name :=
     let prefix_ := keep.foldl (fun (acc : Name) comp => acc ++ comp) Name.anonymous
     some (prefix_ ++ new)
 
+/-- In `@f a b`, explicit argument mode belongs to the complete application. -/
+private partial def explicitCallAt? (s : Syntax) (pos : RawPos) : Option (RawPos × RawPos) := do
+  let b ← s.getPos?
+  let e ← s.getTailPos?
+  guard (b.idx ≤ pos.idx && pos.idx < e.idx)
+  let head := if s.getKind == ``Parser.Term.app then s[0] else s
+  if head.getKind == ``Parser.Term.explicit && head[1].isIdent && head[1].getPos? == some pos then
+    return (← head[0].getPos?, e)
+  s.getArgs.findSome? (explicitCallAt? · pos)
+
+/-- A recursive definition is still a local variable while its body elaborates. At the root
+even its full name can be hidden by a parameter. Expose the same variable in the renamed
+context and ascribe its function type so Lean can elaborate applications and named arguments. -/
+private def recursiveBinding (r : RecursiveRef) (lctx : LocalContext)
+    (mapping : Array (Name × Name)) : IO (String × String) := do
+  let mut renamed := lctx
+  for (fvar, fullName) in lctx.auxDeclToFullName.toList do
+    if let some (.str _ last) := renamedConst mapping (userFacingName fullName) then
+      renamed := renamed.setUserName fvar (.mkSimple last)
+  r.ctx.runMetaM renamed do
+    let exposed ← withExposedNames do return (← getLCtx).get! r.id
+    let mut ty ← instantiateMVars (renamed.get! r.id).type
+    -- The typed recursive reference will infer section parameters hidden by later binders.
+    for id in (collectFVars {} ty).fvarIds do
+      if !(renamed.getRoundtrippingUserName? id).any (!·.hasMacroScopes) then
+        ty := ty.replaceFVarId id (← mkFreshExprMVar (renamed.get! id).type)
+    ty := ty.replace fun
+      | .const c us => do
+        let dest ← renamedConst mapping (userFacingName c)
+        guard (dest != userFacingName c)
+        return mkConst (`_root_ ++ dest) us
+      | _ => none
+    let signature ← withOptions (fun o =>
+      o.setBool `pp.piBinderNames true |>.setBool `pp.fullNames true |>.setBool `pp.mvars false) do
+      let term ← PrettyPrinter.delab ty
+      -- Older delaborators add a root qualifier even to an already-rooted destination.
+      let term := term.raw.rewriteBottomUp fun stx =>
+        if stx.isIdent && (`_root_._root_).isPrefixOf stx.getId then
+          mkIdent (stx.getId.replacePrefix `_root_ .anonymous)
+        else stx
+      PrettyPrinter.ppTerm ⟨term⟩
+    let name := exposed.userName.toStringWithToken (isToken := fun s => ((Parser.getTokenTable r.ctx.env).find? s).isSome)
+    return (name, signature.pretty)
+
 /-- Rename resolved declarations and protect existing uses that a new name could shadow. -/
-def constantRenameEdits (p : Processed) (decls : Array Decl) (mapping : Array (Name × Name)) : Array Edit := Id.run do
+def constantRenameEdits (p : Processed) (decls : Array Decl) (mapping : Array (Name × Name)) : IO (Array Edit) := do
   if mapping.isEmpty then return #[]
   let tokens := Parser.getTokenTable p.state.env
+  let printName (n : Name) := n.toStringWithToken (isToken := fun s => (tokens.find? s).isSome)
   let mut edits := #[]
   for r in collectConstantRefs p decls do
     let c := userFacingName r.target
@@ -350,9 +401,26 @@ def constantRenameEdits (p : Processed) (decls : Array Decl) (mapping : Array (N
       -- Recursive references resolve through the elaborator's local declaration
       -- table, which stores full names without the global _root_ prefix.
       let name := rewrittenName w c dest true
-      if r.recursive then name else `_root_ ++ name
+      if r.recursive?.isSome then name else `_root_ ++ name
     else short
-    let text := spelling.toStringWithToken (isToken := fun s => (tokens.find? s).isSome)
+    let mut text := printName spelling
+    if let (some recRef, some lctx) := (r.recursive?, r.locals) then
+      if dest.isAtomic && (lctx.findFromUserName? dest).any (!·.isImplementationDetail) then
+        let (name, signature) ← recursiveBinding recRef lctx mapping
+        let body := s!"(by expose_names; exact @{name})"
+        if let some (atPos, stop) := explicitCallAt? recRef.command r.start then
+          -- Keep the original @, its arguments, comments and implicit binder modes.
+          -- Inlining the alias lets the termination checker see the recursive call.
+          let mut alias := "recursiveCall"
+          while (p.content.splitOn alias).length > 1 || mapping.any (fun (_, n) => n.getRoot == .mkSimple alias) do
+            alias := alias ++ "_"
+          edits := edits.push { start := atPos.idx, stop := atPos.idx, text := s!"(let +zeta {alias} : {signature} := {body}; " }
+          edits := edits.push { start := stop.idx, stop := stop.idx, text := ")" }
+          text := alias
+        else
+          text := s!"({body} : {signature})"
+        for field in w.components.drop (constantStem w c) do
+          text := text ++ "." ++ printName field
     edits := edits.push {start := r.start.idx, stop := r.stop.idx, text}
   return edits
 
@@ -375,7 +443,7 @@ def rename : Tool := fun base args cancelTk? => do
   let resolved := declared.filterMap fun c => do
     let dest ← renamedConst mapping c <|> mapping.findSome? fun (old, new) => renameSuffix c old new
     return (c, dest)
-  let edits := constantRenameEdits p decls resolved
+  let edits ← tryIO (constantRenameEdits p decls resolved)
   transformResponse base ta cancelTk? p (applyEdits p.content edits) tool t0
 
 /-! ## normalize -/

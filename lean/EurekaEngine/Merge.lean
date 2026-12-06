@@ -96,7 +96,7 @@ def mergeDecls (doc : Nat) (p : Processed) : IO (Array MergeDecl) := do
 /-- Source edits to constant references and declaration names in the original environment. -/
 private def renameEdits (p : Processed) (mapping : Array (Name × Name)) : IO (Array Edit) := do
   if mapping.isEmpty then return #[]
-  return constantRenameEdits p (← collectDecls p) mapping
+  constantRenameEdits p (← collectDecls p) mapping
 
 /-- Apply a renaming map to a document (constant references and declaration names). -/
 def renameDocument (p : Processed) (mapping : Array (Name × Name)) : IO String := do

@@ -98,13 +98,14 @@
     },
     "rename": {
       "args": {
-        "content": "namespace Demo\n\ndef answer : Nat × Nat := (7, 8)\ndef read (renamed : Nat × Nat) := answer.fst\n\nend Demo",
+        "content": "namespace Demo\n\ndef answer : Nat × Nat := (7, 8)\ndef read (renamed : Nat × Nat) := answer.fst\n\nend Demo\n\ndef walk {α : Type u} (step : α) : Nat → α\n  | 0 => step\n  | n + 1 => @walk α step n",
         "declarations": {
-          "Demo.answer": "Demo.renamed"
+          "Demo.answer": "Demo.renamed",
+          "walk": "step"
         }
       },
       "contains": "def renamed : Nat × Nat",
-      "consumer": "example : Demo.read (3, 4) = 7 := rfl\nexample : Demo.renamed.snd = 8 := rfl"
+      "consumer": "example : Demo.read (3, 4) = 7 := rfl\nexample : Demo.renamed.snd = 8 := rfl\nexample : @step Bool true 3 = true := rfl"
     },
     "theorem2lemma": {
       "contains": "lemma answer : True",

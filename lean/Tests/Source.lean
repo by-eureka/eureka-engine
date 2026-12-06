@@ -71,4 +71,24 @@ def declarationRenames (env : Environment) : IO Unit := do
   eqValue "import-only name does not rewrite references" untouched ("import Init\n" ++ imported ++ "\n")
   eqValue "missing declaration" errors #["Declaration 'Nat.succ' not found"]
 
+  let recursiveSrc := "def tally (count count_1 : Nat) : Nat → Nat\n" ++
+    "  | 0 => count_1\n  | n + 1 => tally count (count_1 + count) n -- preserve this comment\n"
+  let (renamed, messages) ← run recursiveSrc [("tally", "count")]
+  eqValue "recursive rename diagnostics" messages #[]
+  let consumers := "example : count (count := 2) (count_1 := 3) 4 = 11 := rfl\n" ++
+    "example : count (count := 5) (count_1 := 7) 0 = 7 := rfl\n"
+  let checked ← process base {} (renamed ++ consumers)
+  let some value := (checked.state.env.find? `count).bind constValue? | throw <| IO.userError renamed
+  unless !checked.hasErrors && !value.hasSorry && (renamed.splitOn "-- preserve this comment").length == 2 do
+    throw <| IO.userError s!"renamed recursion changed its value or lost the original comment: {renamed}"
+
+  let indexed := "structure Box {α : Type u} (v : α) where\n  item : α\n" ++
+    "def original {α : Type u} {v : α} (pick recursiveCall : Box v) : Nat → Box v\n" ++
+    "  | 0 => pick\n  | n+1 => @ /- self -/ original α v (@original α v pick recursiveCall n) recursiveCall n\n"
+  let (renamed, messages) ← run indexed [("original", "pick"), ("Box", "Crate")]
+  eqValue "indexed explicit recursive call" messages #[]
+  let checked ← process base {} (renamed ++ "example : (pick (v := true) ⟨false⟩ ⟨true⟩ 3).item = false := rfl")
+  unless !checked.hasErrors && (renamed.splitOn "/- self -/").length == 2 do
+    throw <| IO.userError s!"indexed call or its source comment changed: {renamed}"
+
 end Tests
