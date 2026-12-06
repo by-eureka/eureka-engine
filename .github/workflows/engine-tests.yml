@@ -67,7 +67,7 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: by-eureka/image-builds
-          ref: ec233a6d8a36a6eaf9ae45c25acb0e64b412d658
+          ref: d65862c676ceefd7636cbeca39811c14f07ca77b
           path: .ci/image-builds
           persist-credentials: false
           sparse-checkout-cone-mode: false
