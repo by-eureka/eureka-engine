@@ -6,6 +6,7 @@ import Tests.Extract
 import Tests.Lemmas
 import Tests.Merge
 import Tests.Repair
+import Tests.Transform
 import Tests.Verification
 import Tests.Selection
 import Tests.Source
@@ -19,6 +20,8 @@ def main : IO Unit := do
   Lean.initSearchPath (← Lean.findSysroot)
   unsafe Lean.enableInitializersExecution
   let env ← EurekaEngine.importModulesCompat #[{ module := `Init }] {}
+  Tests.sourceTransforms env
+  Tests.normalization env
   Tests.declarationRenames env
   Tests.toolDispatch env
   Tests.verification env

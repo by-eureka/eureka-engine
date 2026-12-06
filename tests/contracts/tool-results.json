@@ -113,7 +113,13 @@
       }
     },
     "theorem2sorry": {
-      "contains": "theorem answer : True := sorry"
+      "args": {
+        "content": "namespace Demo\ndef data (n : Nat) := (n, true)\ntheorem answer : True := trivial\nend Demo",
+        "theorems_only": false
+      },
+      "contains": "theorem answer : True := sorry",
+      "unfinished": ["Demo.data", "Demo.answer"],
+      "consumer": "example : Nat → Nat × Bool := Demo.data"
     },
     "merge": {
       "args": {
