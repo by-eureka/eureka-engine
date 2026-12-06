@@ -43,5 +43,8 @@ jobs:
           sudo apt-get install -y elan
           elan toolchain install "$(cat lean-toolchain)"
           lake build
+      - name: Test the native Lean argument readers
+        working-directory: lean
+        run: lake test
       - name: Verify HTTP proof results against Lean
         run: python3 -m unittest tests.integration.proof_contract tests.integration.pool_recovery -v

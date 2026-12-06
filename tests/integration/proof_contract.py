@@ -40,6 +40,29 @@ class ProviderContract(unittest.TestCase):
                     self.assertNotIn(request_id, seen)
                     seen.add(request_id)
 
+    def test_integer_arguments_through_the_compiled_worker(self):
+        source = "theorem first : True := trivial\ntheorem last : True := first"
+        with core_gateway() as base:
+            def extract(**options):
+                payload = dict(content=source, environment=ENVIRONMENT, **options)
+                req = Request(base + "/api/v1/extract_decls", data=json.dumps(payload).encode(),
+                              headers={"Content-Type": "application/json"})
+                with urlopen(req, timeout=60) as response:
+                    self.assertEqual(response.status, 200)
+                    return json.load(response)
+
+            for indices in ([-1], [-1.0]):
+                with self.subTest(indices=indices):
+                    result = extract(indices=indices, verbosity=1.0, global_options={"maxRecDepth": 432.0})
+                    self.assertEqual(set(result.get("documents", {})), {"last"}, result)
+            for options, error in [
+                ({"verbosity": 1.5}, "invalid args: verbosity: Nat expected"),
+                ({"indices": [0.5]}, "invalid args: indices: List[Int] expected"),
+                ({"global_options": {"maxRecDepth": 3.5}}, "invalid args: global_options: option 'maxRecDepth' expects a natural number"),
+            ]:
+                with self.subTest(options=options):
+                    self.assertEqual(extract(**options).get("user_error"), error)
+
     def test_every_tool_through_the_compiled_worker(self):
         contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
 
