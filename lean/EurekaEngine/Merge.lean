@@ -62,6 +62,13 @@ def sameValue (useDefEq : Bool) (a b : MergeDecl) : Bool :=
   | none, none => true
   | _, _ => false
 
+/-- Compare the meanings that names will have in the merged document. -/
+private def renamedExpr (mapping : Array (Name × Name)) (e : Expr) : Expr :=
+  if mapping.isEmpty then e else e.replace fun part => do
+    let .const n levels := part | none
+    let target ← renamedConst mapping (userFacingName n)
+    return mkConst target levels
+
 /-- Declarations of a processed document with the data the merge needs. -/
 def mergeDecls (doc : Nat) (p : Processed) : IO (Array MergeDecl) := do
   let decls ← collectDecls p
@@ -82,16 +89,29 @@ def mergeDecls (doc : Nat) (p : Processed) : IO (Array MergeDecl) := do
       text := stxText p.content d.cmd.stx, clean, deps, pos := d.cmd.startPos.idx }
   return out
 
-/-- Apply a renaming map to a document (constant references and declaration names). -/
-def renameDocument (p : Processed) (mapping : Array (Name × Name)) : IO String := do
-  if mapping.isEmpty then return p.content
+/-- Source edits to constant references and declaration names in the original environment. -/
+private def renameEdits (p : Processed) (mapping : Array (Name × Name)) : IO (Array Edit) := do
+  if mapping.isEmpty then return #[]
   let decls ← collectDecls p
   let mut edits : Array Edit := #[]
   for (b, e, written, c) in constantReferences p decls do
     let c := userFacingName c
     let some c' := renamedConst mapping c | continue
     edits := edits.push { start := b.idx, stop := e.idx, text := rewrittenIdent written c c' }
-  return applyEdits p.content edits
+  return edits
+
+/-- Apply a renaming map to a document (constant references and declaration names). -/
+def renameDocument (p : Processed) (mapping : Array (Name × Name)) : IO String := do
+  return applyEdits p.content (← renameEdits p mapping)
+
+private def renamedText (text : String) (start : Nat) (edits : Array Edit) : String := Id.run do
+  if edits.isEmpty then return text
+  let stop := start + text.utf8ByteSize
+  let localEdits := edits.filterMap fun edit =>
+    if start ≤ edit.start && edit.stop ≤ stop then
+      some {edit with start := edit.start - start, stop := edit.stop - start}
+    else none
+  return applyEdits text localEdits
 
 def merge : Tool := fun base args cancelTk? => do
   let t0 ← tryIO nowMs
@@ -103,28 +123,33 @@ def merge : Tool := fun base args cancelTk? => do
   let reparse ← Args.bool args "reparse" true
   let cfg := common.toConfig cancelTk?
   let mut tool : Msgs := {}
-  -- Phase 1: elaborate every document and decide renames and aliases, document by document.
+  -- Reserve the original public names before assigning names to conflicts.
   let mut processed : Array Processed := #[]
+  let mut originals : Array (Array MergeDecl) := #[]
+  let mut usedNames : Std.HashSet Name := {}
   for doc in documents do
-    processed := processed.push (← runProcess base cfg doc common.timeoutSeconds)
+    let p ← runProcess base cfg doc common.timeoutSeconds
+    let ds ← tryIO (mergeDecls processed.size p)
+    for d in ds do usedNames := usedNames.insert d.name
+    originals := originals.push ds
+    processed := processed.push p
   let mut seen : Array MergeDecl := #[]
   let mut docMaps : Array (Array (Name × Name)) := #[]
-  let mut usedNames : Std.HashSet Name := {}
-  for i in [:processed.size] do
-    let some p := processed[i]? | continue
-    let ds ← tryIO (mergeDecls i p)
+  for i in [:originals.size] do
+    let some ds := originals[i]? | continue
     let mut mapping : Array (Name × Name) := #[]
     for d in ds do
+      let d := { d with type := renamedExpr mapping d.type, value? := d.value?.map (renamedExpr mapping) }
       let sameName := seen.filter (·.name == d.name)
       if !sameName.isEmpty then
-        let compatible := sameName.any fun s => sameType useDefEq s d && (d.isTheorem || sameValue useDefEq s d)
+        let compatible := sameName.any fun s => s.kind == d.kind && sameType useDefEq s d && (d.isTheorem || sameValue useDefEq s d)
         if !compatible then
           -- Conflict: give this document's declaration a fresh name.
           let mut k := 1
-          let mut fresh := Name.mkSimple s!"{d.name}_{k}"
+          let mut fresh := d.name.appendAfter s!"_{k}"
           while usedNames.contains fresh do
             k := k + 1
-            fresh := Name.mkSimple s!"{d.name}_{k}"
+            fresh := d.name.appendAfter s!"_{k}"
           usedNames := usedNames.insert fresh
           mapping := mapping.push (d.name, fresh)
           tool := tool.info s!"renaming `{d.name}` -> `{fresh}` (document {i + 1})"
@@ -139,28 +164,29 @@ def merge : Tool := fun base args cancelTk? => do
           tool := tool.info s!"merging `{d.name}` into `{s.name}` (document {i + 1})"
           seen := seen.push { d with name := s.name }
         | none =>
-          usedNames := usedNames.insert d.name
           seen := seen.push d
     docMaps := docMaps.push mapping
-  -- Phase 2: apply the renames and re-elaborate the renamed documents.
-  let mut renamed : Array Processed := #[]
-  for i in [:processed.size] do
-    let some p := processed[i]? | continue
-    let text ← tryIO (renameDocument p (docMaps[i]?.getD #[]))
-    if text == p.content then renamed := renamed.push p
-    else renamed := renamed.push (← runProcess base cfg text common.timeoutSeconds)
-  -- Phase 3: collect declarations, merge same-name entries, gather other commands.
+  -- Read proof quality and dependencies from the originals. Aliases may give two
+  -- declarations the same name before their alternatives have been combined.
   let mut merged : Array MergeDecl := #[]
   let mut groups : Array (Array String) := #[]
-  for i in [:renamed.size] do
-    let some p := renamed[i]? | continue
+  for i in [:processed.size] do
+    let some p := processed[i]? | continue
+    let mapping := docMaps[i]?.getD #[]
+    let mapped := fun n => (renamedConst mapping n).getD n
+    let edits ← tryIO (renameEdits p mapping)
     let mut group : Array String := #[]
     for cmd in p.cmds do
       if (declsInCommand cmd.index cmd.stx).isEmpty && !Parser.isTerminalCommand cmd.stx then
-        let text := trim (stxText p.content cmd.stx)
+        let text := trim (renamedText (stxText p.content cmd.stx) cmd.startPos.idx edits)
         if !text.isEmpty then group := group.push text
     groups := groups.push group
-    for d in ← tryIO (mergeDecls i p) do
+    for d in originals[i]?.getD #[] do
+      let name := mapped d.name
+      let deps := d.deps.map mapped
+      let d := {d with
+        name, deps, text := renamedText d.text d.pos edits
+        clean := d.clean && !deps.contains name}
       match merged.findIdx? (·.name == d.name) with
       | some j =>
         match merged[j]? with
@@ -172,7 +198,7 @@ def merge : Tool := fun base args cancelTk? => do
             merged := merged.set! j { m with alts := m.alts.push d.text }
         | none => pure ()
       | none => merged := merged.push d
-  -- Phase 4: dependency order (declarations referring to others come after them).
+  -- Place each declaration after its dependencies.
   let names := merged.map (·.name)
   let mut order : Array Nat := #[]
   let mut placed : Std.HashSet Name := {}
@@ -196,7 +222,7 @@ def merge : Tool := fun base args cancelTk? => do
       for j in remaining do order := order.push j
       remaining := #[]
   -- Assemble.
-  let header := match renamed[0]? with
+  let header := match processed[0]? with
     | some p0 => trim (byteSlice p0.content 0 p0.bodyPos.idx)
     | none => ""
   let header := if header.isEmpty then base.headerText else header

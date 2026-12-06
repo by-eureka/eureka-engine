@@ -229,6 +229,34 @@ end Other"""
             self.assertIs(verdict["okay"], True, verdict)
             self.assertEqual(verdict["failed_declarations"], [])
 
+    def test_disproof_requires_an_independent_complete_proof(self):
+        source = ("import Init\ntheorem unfinished : False := sorry\n"
+                  "theorem inherited : False := unfinished\ntheorem certain : True := trivial\n")
+        with core_gateway() as base:
+            result = self.run_tool(base, "disprove", source, names=["certain", "unfinished"],
+                                   terminal_tactics=["exact fun _ => inherited", "skip", "decide"])
+            self.assertEqual(result["disproved_theorems"], ["unfinished"])
+            self.assertEqual(result["results"]["certain"], "Disprove: failed to prove negation.")
+            self.assertEqual(result["results"]["unfinished"], "Disprove: goal is false! Proof of negation by decide.")
+            self.assertEqual(result["negated"], {"certain": "¬True", "unfinished": "¬False"})
+
+    def test_merged_definitions_preserve_both_documents_meanings(self):
+        # The second file changes a constant used in a definition and in a later theorem's type.
+        first = "def val : Nat := 1\ndef twice := val + val\ntheorem doubles : twice = 2 := rfl"
+        next_file = ("def val : Nat := 2\ndef twice := val + val\ntheorem doubles : twice = 4 := rfl\n"
+                     "def val_1 : Nat := 7")
+        consumer = ("\nexample : val = 1 ∧ val_1 = 7 ∧ val_2 = 2 := ⟨rfl, rfl, rfl⟩\n"
+                    "example : twice = 2 := doubles\nexample : twice_1 = 4 := doubles_1\n")
+        with core_gateway() as base:
+            for reparse in (True, False):
+                with self.subTest(reparse=reparse):
+                    merged = self.run_tool(base, "merge", "", documents=[first, next_file], reparse=reparse)
+                    self.assertEqual(merged["lean_messages"]["errors"], [])
+                    self.assertEqual(merged["tool_messages"]["errors"], [])
+                    checked = self.run_tool(base, "check", merged["content"] + consumer)
+                    self.assertIs(checked["okay"], True, checked)
+                    self.assertEqual(checked["lean_messages"]["errors"], [])
+
     def test_terminal_repairs_keep_successful_sites_and_user_comments(self):
         prefix = ('import Init\n-- saved /- failed: no terminal tactic applied -/ and /- unsafe: could not replace -/\n'
                   'theorem pair (p : Prop) (h : p) : ')

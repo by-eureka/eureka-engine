@@ -18,7 +18,8 @@ ENVIRONMENT = "core-contract"
 
 
 @contextmanager
-def core_gateway(*, supabase_url=None, publishable_key=None, service_key_file=None, worker_prefix=()):
+def core_gateway(*, supabase_url=None, publishable_key=None, service_key_file=None, worker_prefix=(),
+                 imports="import Init", lean_path=None):
     worker = ROOT / "lean/.lake/build/bin/engine-worker"
     if not worker.is_file():
         raise RuntimeError("Build the Engine worker first: (cd lean && lake build)")
@@ -28,17 +29,19 @@ def core_gateway(*, supabase_url=None, publishable_key=None, service_key_file=No
         toolchain = os.environ.get("ELAN_TOOLCHAIN") or (ROOT / "lean/lean-toolchain").read_text().strip()
         catalog.write_text(json.dumps({"environments": [{
             "name": ENVIRONMENT, "lean_toolchain": toolchain,
-            "imports": "import Init", "description": "Core proof contract", "warm": 0,
+            "imports": imports, "description": "Core proof contract", "warm": 0,
         }]}))
         sysroot = subprocess.check_output(["lean", "--print-prefix"], cwd=ROOT / "lean", text=True).strip()
         env = {key: os.environ[key] for key in ("HOME", "PATH", "TMPDIR") if key in os.environ}
         env.update(HOST="127.0.0.1", PORT="0", DATA_DIR=str(state / "data"),
                    ENVIRONMENTS_FILE=str(catalog), WORKER_BACKEND="subprocess",
                    WORKER_COMMAND=shlex.join([*worker_prefix, str(worker), "--name", "{env}"]),
-                   LEAN_SYSROOT=sysroot, ENGINE_IMPORTS="import Init", MAX_WORKERS_PER_ENV="1",
+                   LEAN_SYSROOT=sysroot, ENGINE_IMPORTS=imports, MAX_WORKERS_PER_ENV="1",
                    COMPARATOR_ROOT=str(state / "unused-comparator"),
                    SUPABASE_SERVICE_KEY_FILE=str(state / "unused-service-key"),
                    ADMIN_TOKEN_FILE=str(state / "unused-admin-token"))
+        if lean_path is not None:
+            env["LEAN_PATH"] = str(lean_path)
         if supabase_url is not None:
             from urllib.parse import urlsplit
             if urlsplit(supabase_url).hostname != "127.0.0.1" or not publishable_key or not service_key_file:

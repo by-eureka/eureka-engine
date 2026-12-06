@@ -111,11 +111,11 @@
     "merge": {
       "args": {
         "documents": [
-          "theorem leftProof : True := True.intro",
-          "theorem rightProof : 1 = 1 := rfl"
+          "def val : Nat := 1\ndef twice := val + val\ntheorem doubles : twice = 2 := rfl",
+          "def val : Nat := 2\ndef twice := val + val\ntheorem doubles : twice = 4 := rfl\ndef val_1 : Nat := 7"
         ]
       },
-      "contains": "theorem rightProof : 1 = 1"
+      "contains": "theorem doubles_1 : twice_1 = 4 := rfl"
     },
     "simplify_theorems": {
       "args": {
@@ -183,8 +183,10 @@
     },
     "disprove": {
       "args": {
-        "content": "theorem impossible : False := by sorry",
+        "content": "theorem impossible : False := by sorry\ntheorem inherited : False := impossible\ntheorem certain : True := trivial",
+        "names": ["impossible", "certain"],
         "terminal_tactics": [
+          "exact fun _ => inherited",
           "decide"
         ]
       },
@@ -193,7 +195,12 @@
           "impossible"
         ],
         "negated": {
-          "impossible": "¬False"
+          "impossible": "¬False",
+          "certain": "¬True"
+        },
+        "results": {
+          "impossible": "Disprove: goal is false! Proof of negation by decide.",
+          "certain": "Disprove: failed to prove negation."
         }
       }
     },

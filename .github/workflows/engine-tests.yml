@@ -75,7 +75,11 @@ jobs:
         run: |
           report="$RUNNER_TEMP/lean-native-unit.json"
           python3 tests/native_coverage.py "$report"
-          jq -e '.data[0].totals | .functions.percent >= 17.5 and .branches.percent >= 10.4 and .lines.percent >= 11.4' "$report"
+          jq -e '.data[0].totals | .functions.percent >= 24.5 and .branches.percent >= 16.7 and .lines.percent >= 18.7' "$report"
+          jq -e '.data[0].files | INDEX(.filename | split("/") | last) |
+            .["Merge.c"].summary as $merge | .["Disprove.c"].summary as $disprove |
+            $merge.lines.percent >= 48 and $merge.branches.percent >= 40 and
+            $disprove.lines.percent >= 36 and $disprove.branches.percent >= 30' "$report"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: matrix.toolchain == 'pinned'
         with:
@@ -84,3 +88,16 @@ jobs:
           if-no-files-found: error
       - name: Verify HTTP proof results against Lean
         run: python3 -m unittest tests.integration.proof_contract tests.integration.pool_recovery -v
+      - name: Check out the pinned runtime's Plausible library
+        if: matrix.toolchain == 'pinned'
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: leanprover-community/plausible
+          ref: b7eb3304aeae834b12dda98993a37f6a41f6f0bb
+          path: .ci/plausible
+          persist-credentials: false
+      - name: Verify a real Plausible counterexample through HTTP
+        if: matrix.toolchain == 'pinned'
+        run: |
+          (cd .ci/plausible && lake build Plausible)
+          PLAUSIBLE_DIR=.ci/plausible python3 -m unittest -v tests.integration.plausible

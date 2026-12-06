@@ -1,5 +1,7 @@
 import Tests.Arguments
 import Tests.Check
+import Tests.Disprove
+import Tests.Merge
 import Tests.Repair
 import Tests.Verification
 import Tests.Selection
@@ -21,3 +23,6 @@ def main : IO Unit := do
   Tests.proofHoles env
   Tests.repairDecisions env
   Tests.repairPasses env
+  Tests.mergeComparisons env
+  Tests.mergeDecisions env
+  Tests.disproofAttempts env
