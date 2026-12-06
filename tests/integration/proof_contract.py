@@ -39,3 +39,37 @@ class ProviderContract(unittest.TestCase):
                     request_id = UUID(result["info"]["request_id"])
                     self.assertNotIn(request_id, seen)
                     seen.add(request_id)
+
+    def test_every_tool_through_the_compiled_worker(self):
+        contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+
+        def check_fields(actual, expected, path):
+            for name, value in expected.items():
+                self.assertIn(name, actual, path)
+                self.assertIs(type(actual[name]), type(value), f"{path}.{name}")
+                if isinstance(value, dict):
+                    check_fields(actual[name], value, f"{path}.{name}")
+                else:
+                    self.assertEqual(actual[name], value, f"{path}.{name}")
+
+        with core_gateway() as base:
+            with urlopen(base + "/v1/tools", timeout=10) as response:
+                catalog = json.load(response)
+            self.assertEqual(set(contract["tools"]), set(catalog))
+            for name, case in contract["tools"].items():
+                with self.subTest(tool=name):
+                    args = dict(case.get("args", {}), environment=ENVIRONMENT, timeout_seconds=30)
+                    if "documents" not in args:
+                        args.setdefault("content", contract["source"])
+                    req = Request(f"{base}/api/v1/{name}", data=json.dumps(args).encode(),
+                                  headers={"Content-Type": "application/json"})
+                    with urlopen(req, timeout=60) as response:
+                        self.assertEqual(response.status, 200)
+                        result = json.load(response)
+                    self.assertEqual(result["info"]["environment"], ENVIRONMENT)
+                    self.assertFalse(result["lean_messages"]["errors"], name)
+                    self.assertFalse(result["tool_messages"]["errors"], name)
+                    self.assertTrue({field["name"] for field in catalog[name]["outputs"]} <= result.keys())
+                    check_fields(result, case.get("expected", {}), name)
+                    if "contains" in case:
+                        self.assertIn(case["contains"], result["content"])
