@@ -112,7 +112,7 @@ def compareDecl (envC : Environment) (opts : Options) (useDefEq : Bool) (sorried
   | .defnInfo _, .defnInfo _ | .opaqueInfo _, .opaqueInfo _ =>
     if !req.sorriedDef then
       let expected := req.info.value! (allowOpaque := true)
-      let actual := cand.info.instantiateValueLevelParams! levels (allowOpaque := true)
+      let actual := (cand.info.value! (allowOpaque := true)).instantiateLevelParams cand.info.levelParams levels
       if !(← typesMatch envC opts useDefEq sorried expected actual) then
         return #[s!"Definition '{n}' does not match expected signature: expected value {← ppIn envC opts expected}, got {← ppIn envC opts actual}"]
   | .inductInfo rv, .inductInfo cv =>
