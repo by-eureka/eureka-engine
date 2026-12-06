@@ -172,9 +172,9 @@
       "args": {
         "reconstruct_callsite": true,
         "include_have_body": true,
-        "content": "macro \"lemma\" name:ident binders:bracketedBinder* \":\" ty:term \":=\" value:term : command =>\n  `(theorem $name $binders* : $ty := $value)\n\nnamespace Demo\ntheorem answer.h : ¬False := id\ntheorem answer : True := by\n  have h : True := trivial\n  exact h\nend Demo"
+        "content": "macro \"lemma\" name:ident binders:bracketedBinder* \":\" ty:term \":=\" value:term : command =>\n  `(theorem $name $binders* : $ty := $value)\n\nnamespace Demo\nnamespace Values\ndef next (n : Nat) := n + 1\nend Values\ntheorem answer.h : ¬False := id\nset_option autoImplicit false in\nopen Values in\ntheorem answer (n : Nat) : next n = n + 1 := by\n  let k := next n\n  have h : k = next n := Eq.refl k\n  exact h\nend Demo"
       },
-      "consumer": "example : True := Demo.answer.h_1\nexample : ¬False := Demo.answer.h"
+      "consumer": "example (n : Nat) : Demo.Values.next n = n + 1 := @Demo.answer.h_1 n\nexample : ¬False := Demo.answer.h"
     },
     "have2sorry": {
       "contains": "have h : True := sorry"
@@ -182,7 +182,7 @@
     "sorry2lemma": {
       "args": {
         "reconstruct_callsite": true,
-        "content": "macro \"lemma\" name:ident binders:bracketedBinder* \":\" ty:term \":=\" value:term : command =>\n  `(theorem $name $binders* : $ty := $value)\n\nnamespace Demo\ntheorem answer.sorried : ¬False := id\ntheorem answer : True ∧ True := by\n  constructor\n  · sorry\n  · trivial\nend Demo"
+        "content": "macro \"lemma\" name:ident binders:bracketedBinder* \":\" ty:term \":=\" value:term : command =>\n  `(theorem $name $binders* : $ty := $value)\n\nnamespace Demo\nnamespace Values\ndef next (n : Nat) := n + 1\nend Values\ntheorem answer.sorried : ¬False := id\nset_option autoImplicit false in\nopen Values in\ntheorem answer (n : Nat) : next n = n + 1 ∧ True := by\n  constructor\n  · sorry\n  · trivial\nend Demo"
       },
       "expected": {
         "lemma_names": [
@@ -191,7 +191,7 @@
       },
       "contains": "lemma answer.sorried_1",
       "unfinished": ["Demo.answer"],
-      "consumer": "example : True := Demo.answer.sorried_1\nexample : ¬False := Demo.answer.sorried"
+      "consumer": "example (n : Nat) : Demo.Values.next n = n + 1 := @Demo.answer.sorried_1 n\nexample : ¬False := Demo.answer.sorried"
     },
     "disprove": {
       "args": {
