@@ -122,7 +122,7 @@ def liftGoal (ctx : ContextInfo) (g : MVarId) (name : Name) (wholeContext : Bool
           let head : Term ← if levels.isEmpty then pure ⟨id.raw⟩ else do
             let ls ← levels.mapM fun n => `(level| $(mkIdent n):ident)
             `($id.{$ls,*})
-          PrettyPrinter.Delaborator.delabForallParamsWithSignature fun groups type => do
+          delabLiftedBinders fun groups type => do
             if hasShadow && !groups.isEmpty then
               -- Introduce these binders inside the copied proof, where tactics
               -- such as rename_i must see the original shadowing.

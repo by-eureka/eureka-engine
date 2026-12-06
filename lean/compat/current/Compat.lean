@@ -28,6 +28,11 @@ def nameInSource (n : Name) (tokens : Parser.TokenTable) : String :=
 def tryThisEdits (info : Meta.Tactic.TryThis.TryThisInfo) : Array Lsp.TextEdit :=
   #[info.edit]
 
+open PrettyPrinter.Delaborator SubExpr Parser.Term in
+/-- Delaborate the binders preceding the lifted goal, retaining its result type separately. -/
+def delabLiftedBinders {α : Type} (finish : TSyntaxArray ``bracketedBinder → Term → DelabM α) : DelabM α :=
+  delabForallParamsWithSignature finish
+
 /-- Set an option value of any supported type. -/
 def setOption (opts : Options) (name : Name) (v : DataValue) : Options :=
   opts.insert name v

@@ -57,6 +57,7 @@ jobs:
           elan toolchain install "$TEST_TOOLCHAIN"
           echo "ELAN_TOOLCHAIN=$TEST_TOOLCHAIN" >> "$GITHUB_ENV"
       - name: Build the real proof worker
+        id: worker
         working-directory: lean
         run: |
           variant=$(python3 ../docker/compat-variant.py "${ELAN_TOOLCHAIN##*:v}")
@@ -120,6 +121,7 @@ jobs:
           path: ${{ runner.temp }}/lean-native-unit.json
           if-no-files-found: error
       - name: Verify the worker protocol and HTTP proof results
+        if: ${{ !cancelled() && steps.worker.outcome == 'success' }}
         run: python3 -m unittest tests.integration.worker_protocol tests.integration.proof_contract tests.integration.pool_recovery -v
       - name: Check out the pinned runtime's Plausible library
         if: matrix.version == 'pinned'
