@@ -35,6 +35,13 @@ jobs:
       fail-fast: false
       matrix:
         version: [pinned, '4.21.0', '4.22.0', '4.23.0', '4.24.0', '4.25.1', '4.26.0', '4.35.0']
+        include:
+          - version: pinned
+            coverage: engine-lean-native-unit-coverage
+          - version: '4.21.0'
+            coverage: engine-lean-native-unit-coverage-4.21.0
+          - version: '4.23.0'
+            coverage: engine-lean-native-unit-coverage-4.23.0
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -45,11 +52,14 @@ jobs:
         working-directory: lean
         env:
           TEST_VERSION: ${{ matrix.version }}
+          COVERAGE_ARTIFACT: ${{ matrix.coverage }}
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y elan
-          if [ "$TEST_VERSION" = pinned ]; then
+          if [ -n "$COVERAGE_ARTIFACT" ]; then
             sudo apt-get install -y clang-18 llvm-18 libclang-rt-18-dev
+          fi
+          if [ "$TEST_VERSION" = pinned ]; then
             TEST_TOOLCHAIN="$(cat lean-toolchain)"
           else
             TEST_TOOLCHAIN="leanprover/lean4:v$TEST_VERSION"
@@ -89,14 +99,16 @@ jobs:
         working-directory: lean
         run: lake test
       - name: Measure native unit coverage across the worker
-        if: matrix.version == 'pinned'
+        if: matrix.coverage != ''
         env:
           CC: clang-18
           LLVM_COV: llvm-cov-18
           LLVM_PROFDATA: llvm-profdata-18
+        run: python3 tests/native_coverage.py "$RUNNER_TEMP/lean-native-unit.json"
+      - name: Check pinned worker coverage
+        if: matrix.version == 'pinned'
         run: |
           report="$RUNNER_TEMP/lean-native-unit.json"
-          python3 tests/native_coverage.py "$report"
           jq -e '.data[0].totals | .functions.percent >= 51 and .branches.percent >= 42 and .lines.percent >= 48' "$report"
           jq -e '.data[0].files | INDEX(.filename | split("/") | last) |
             .["Merge.c"].summary as $merge | .["Disprove.c"].summary as $disprove |
@@ -115,9 +127,9 @@ jobs:
             $merge.lines.percent >= 57 and $merge.branches.percent >= 52 and
             $disprove.lines.percent >= 36 and $disprove.branches.percent >= 30' "$report"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: matrix.version == 'pinned'
+        if: matrix.coverage != ''
         with:
-          name: engine-lean-native-unit-coverage
+          name: ${{ matrix.coverage }}
           path: ${{ runner.temp }}/lean-native-unit.json
           if-no-files-found: error
       - name: Verify the worker protocol and HTTP proof results

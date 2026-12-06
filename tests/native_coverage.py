@@ -1,4 +1,4 @@
-"""Measure the pinned Lean worker's generated C using only the native unit suite."""
+"""Measure the selected Lean worker's generated C using only the native unit suite."""
 import argparse
 import json
 import os
