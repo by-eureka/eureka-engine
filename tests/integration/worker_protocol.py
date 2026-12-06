@@ -8,7 +8,7 @@ from tests.integration.core_gateway import ROOT
 
 
 class CompiledWorkerProtocol(unittest.TestCase):
-    def exchange(self, flags, requests, imports=None):
+    def start(self, flags, requests=(), imports=None):
         lean = ROOT / "lean"
         env = os.environ.copy()
         env["LEAN_SYSROOT"] = subprocess.check_output(["lean", "--print-prefix"], cwd=lean, text=True).strip()
@@ -18,8 +18,11 @@ class CompiledWorkerProtocol(unittest.TestCase):
             env["ENGINE_IMPORTS"] = imports
         lines = [item if isinstance(item, str) else json.dumps(item) for item in requests]
         worker = lean / ".lake/build/bin/engine-worker"
-        result = subprocess.run([worker, *flags], input="\n".join(lines) + "\n", env=env, cwd=lean,
-                                text=True, capture_output=True, timeout=30)
+        return subprocess.run([worker, *flags], input="\n".join(lines) + "\n", env=env, cwd=lean,
+                              text=True, capture_output=True, timeout=30)
+
+    def exchange(self, flags, requests, imports=None):
+        result = self.start(flags, requests, imports)
         self.assertEqual(result.returncode, 0, result.stderr)
         events = [json.loads(line) for line in result.stdout.splitlines()]
         self.assertTrue(events, result.stderr)
@@ -51,6 +54,19 @@ class CompiledWorkerProtocol(unittest.TestCase):
         self.assertIs(results[5]["okay"], True)
         self.assertEqual(results[5]["failed_declarations"], [])
         self.assertEqual(results[6]["content"], source.replace("trivial", "sorry"))
+
+    def test_invalid_startup_headers_exit_before_readiness(self):
+        for header, diagnostic in [
+            ("import Init\nimport", "expected identifier"),
+            ("import Init\n#check Nat", "<header>:2:0"),
+            ("import MissingEurekaEnvironment", "MissingEurekaEnvironment"),
+        ]:
+            with self.subTest(header=header):
+                result = self.start(["--imports", "import Init"], imports=header)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, "")
+                self.assertIn(diagnostic, result.stderr)
+                self.assertNotIn("PANIC", result.stderr)
 
     def test_environment_header_overrides_cli_and_eof_stops_the_worker(self):
         ready, replies = self.exchange(["--imports", "import DoesNotExist"], [], imports=r"import Init\nimport Lean")
