@@ -94,19 +94,49 @@ def sorryBodyEdit (src : String) (d : Decl) : Option Edit := do
   let _ := src
   return { start := b.idx, stop := e.idx, text := ":= sorry" }
 
+/-- Lean elaborates an omitted result annotation as a synthetic type hole on the
+body's source span, in the context of the declaration's original binders. -/
+private def inferredResult? (cmd : CmdInfo) (edit : Edit) (opts : Options) : IO (Option String) := do
+  for (ctx, ti) in termInfos cmd do
+    unless ti.stx.isOfKind ``Parser.Term.hole &&
+        (ti.stx.getPos?.map (·.idx)) == some edit.start &&
+        (ti.stx.getTailPos?.map (·.idx)) == some edit.stop do continue
+    return ← ctx.runMetaM ti.lctx do
+      let ty ← instantiateMVars ti.expr
+      if ty.hasExprMVar || ty.hasSorry then return none
+      return some (← withOptions (fun o => mergeOptions o opts) (ppExpr ty)).pretty
+  return none
+
 def theorem2sorry : Tool := fun base args cancelTk? => do
   let t0 ← tryIO nowMs
   let ta ← TransformArgs.parse args
-  let cfg := { (ta.common.toConfig cancelTk?) with elaborate := false }
-  let p ← runProcess base cfg ta.content ta.common.timeoutSeconds
+  let cfg := ta.common.toConfig cancelTk?
+  let p ← runProcess base {cfg with elaborate := false} ta.content ta.common.timeoutSeconds
   let decls ← tryIO (collectDecls p)
   let chosen ← selectedDecls base cfg ta.content ta.sel p decls
+  let omitted (d : Decl) := d.syn.sig?.any fun sig => sig.isOfKind ``Parser.Command.optDeclSig && sig[1].getNumArgs == 0
+  -- The usual theorem-only path can erase proofs without elaborating them.
+  let cmds ← if chosen.any omitted then do
+    let typed ← runProcess base cfg ta.content ta.common.timeoutSeconds
+    pure typed.cmds
+  else pure #[]
   let mut edits : Array Edit := #[]
+  let mut tool : Msgs := {}
   for d in chosen do
     if d.syn.kind == "axiom" || d.syn.kind == "inductive" || d.syn.kind == "structure" ||
        d.syn.kind == "class" || d.syn.kind == "class inductive" then continue
-    if let some e := sorryBodyEdit p.content d then edits := edits.push e
-  transformResponse base ta cancelTk? p (applyEdits p.content edits) {} t0
+    let some e := sorryBodyEdit p.content d | continue
+    if omitted d then
+      let ty? ← tryIO do
+        let some cmd := cmds[d.cmd.index]? | return none
+        inferredResult? cmd e ta.common.ppOptions
+      let some ty := ty? | do
+        tool := tool.warning s!"Could not infer the result type of '{d.userName}'; its body was kept"
+        continue
+      edits := edits.push {e with text := ": " ++ ty ++ " := sorry"}
+    else
+      edits := edits.push e
+  transformResponse base ta cancelTk? p (applyEdits p.content edits) tool t0
 
 /-! ## have2sorry -/
 

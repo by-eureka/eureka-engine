@@ -256,6 +256,23 @@ end Other"""
                 run = subprocess.run(["lean", *args], cwd=tmp, env=env, capture_output=True, text=True, timeout=30)
                 self.assertEqual(run.returncode, 0, run.stdout + run.stderr + "\n" + source)
 
+    def test_erasing_inferred_bodies_keeps_the_exported_types(self):
+        source = ("import Init\nnamespace Forms\ndef data (n : Nat) := (n, true)\n"
+                  "def keep {α : Type} (x : α) := x\ndef pat (x : Nat) | (b : Bool) => (x, b)\n"
+                  "def inc := fun (x : Nat) => x + 1\ndef viaTactic (n : Nat) := by exact (n, true)\n"
+                  "def literal := \"remaining\"\nend Forms")
+        erased = ["Forms.data", "Forms.keep", "Forms.pat", "Forms.inc", "Forms.viaTactic"]
+        reader = ("example : Nat → Nat × Bool := Forms.data\nexample : {α : Type} → α → α := @Forms.keep\n"
+                  "example : Nat → Bool → Nat × Bool := Forms.pat\nexample : Nat → Nat := Forms.inc\n"
+                  "example : Nat → Nat × Bool := Forms.viaTactic\nexample : Forms.literal = \"remaining\" := rfl")
+        with core_gateway() as base:
+            self.assertEqual(self.run_tool(base, "check", source)["lean_messages"]["errors"], [])
+            result = self.run_tool(base, "theorem2sorry", source, names=erased, theorems_only=False)
+            self.assertEqual(result["lean_messages"]["errors"], [], result["content"])
+            self.assertEqual(result["tool_messages"]["warnings"], [])
+            self.assertEqual(result["content"].count(":= sorry"), len(erased))
+            self.assert_importable(result["content"], reader, "Erased")
+
     def test_rename_preserves_values_for_an_independent_consumer(self):
         cases = [
             ("local parameter", "def old := 7\ndef read (renamed : Nat) := old",
