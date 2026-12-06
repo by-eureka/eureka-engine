@@ -151,3 +151,52 @@ class HttpHandlerTests(unittest.TestCase):
                 if expected == 405:
                     self.assertEqual(headers["Allow"], "POST, OPTIONS" if path.startswith("/api/") else "GET, OPTIONS")
         self.gateway.run_tool.assert_not_called()
+
+    def test_json_errors_leave_the_worker_available_for_the_next_check(self):
+        for body in (b"unfinished", b"[]"):
+            with self.subTest(body=body):
+                status, _, result = self.request("POST", "/api/v1/check", body)
+                self.assertEqual(status, 400)
+                self.assertIn("Invalid JSON body", json.loads(result)["detail"])
+        self.gateway.run_tool.assert_not_called()
+        self.gateway.run_tool.return_value = {"okay": True}
+        self.gateway.settings.trust_proxy = True
+        status, _, _ = self.request("POST", "/api/v1/check", b"{}", {"X-Forwarded-For": "192.0.2.8, 192.0.2.9", "X-Request-Id": "draft"})
+        self.assertEqual(status, 200)
+        self.gateway.auth.identify.assert_called_with(None, "192.0.2.8")
+        self.assertIsNone(self.gateway.run_tool.call_args.args[-1])
+
+    def test_signed_in_and_anonymous_readers_get_the_correct_account_prompt(self):
+        self.gateway.settings.require_tacc = True
+        self.gateway.auth.tacc.return_value = False
+        for identity, expected, detail in [(self.identity, 403, "not linked"), (Identity("anon", "loopback"), 401, "Sign in")]:
+            self.gateway.auth.identify.return_value = identity
+            with self.subTest(expected=expected):
+                status, _, response = self.request("POST", "/api/v1/check", b"{}")
+                self.assertEqual(status, expected)
+                self.assertIn(detail, json.loads(response)["detail"])
+        self.gateway.run_tool.assert_not_called()
+
+    def test_request_reader_reports_length_errors_and_handles_oversized_uploads(self):
+        handler = object.__new__(Handler)
+        handler.gateway = self.gateway
+        self.gateway.settings.max_body_bytes = 10
+        handler.respond_json = Mock()
+        for headers, length, expected, consumed, close in [
+            ({"Transfer-Encoding": "chunked"}, 0, 411, 0, False),
+            ({"Content-Length": "unknown"}, 0, 400, 0, False),
+            ({"Content-Length": "11"}, 11, 413, 11, False),
+            ({"Content-Length": "41"}, 41, 413, 0, True),
+        ]:
+            with self.subTest(headers=headers):
+                handler.headers = headers
+                handler.rfile = io.BytesIO(b"x" * length)
+                handler.close_connection = False
+                self.assertIsNone(handler.read_body())
+                self.assertEqual(handler.respond_json.call_args.args[0], expected)
+                self.assertEqual(handler.rfile.tell(), consumed)
+                self.assertEqual(handler.close_connection, close)
+        self.gateway.settings.max_body_bytes = 4
+        status, _, _ = self.request("POST", "/api/v1/check", b'{"key":1}')
+        self.assertEqual(status, 413)
+        self.gateway.run_tool.assert_not_called()

@@ -149,3 +149,12 @@ class ProofRequests(unittest.TestCase):
                 self.assertIn("invalid args: " + field, result["user_error"])
                 self.assertFalse(result["info"]["cached_response"])
         self.worker_run.assert_not_called()
+
+    def test_comparator_for_a_different_environment_leaves_the_lean_verdict_available(self):
+        self.config.available.return_value = None
+        self.config.environment = "another-environment"
+        result = self.request()
+        self.judge.assert_not_called()
+        self.assertTrue(result["okay"])
+        self.assertEqual(result["comparator"]["verdict"], "unavailable")
+        self.assertIn(self.config.environment, result["tool_messages"]["warnings"][0])

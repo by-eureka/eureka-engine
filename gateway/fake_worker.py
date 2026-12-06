@@ -23,7 +23,7 @@ import re
 import sys
 import time
 
-HOOK = re.compile(r"^--\s*fake:\s*(\w+)(?:\s+(.*))?$", re.MULTILINE)
+HOOK = re.compile(r"^--[ \t]*fake:[ \t]*(\w+)(?:[ \t]+([^\r\n]*))?\r?$", re.MULTILINE)
 
 
 def respond(message: dict) -> None:

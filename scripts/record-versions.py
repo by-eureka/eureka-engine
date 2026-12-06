@@ -46,18 +46,23 @@ def main():
         manifest, toolchain, excluded = out.split("@@", 2)
         try:
             packages = json.loads(manifest)["packages"]
-        except Exception as e:
-            print(f"{env['name']}: bad manifest ({e})", file=sys.stderr); continue
-        mathlib = next((p for p in packages if p.get("name") == "mathlib"), None)
-        env["lean_version"] = toolchain.strip().split(":v", 1)[-1]
-        env["mathlib"] = {"rev": mathlib["rev"], "input_rev": mathlib.get("inputRev") or ""} if mathlib else None
-        env["dependencies"] = [{"name": p["name"], "rev": p.get("rev", "")[:12], "input_rev": p.get("inputRev") or ""} for p in packages]
-        # Umbrella libraries: modules left out of the default header because they clash with Mathlib.
-        env["excluded_modules"] = json.loads(excluded) if excluded.strip() else None
+            mathlib = next((p for p in packages if p.get("name") == "mathlib"), None)
+            metadata = {
+                "lean_version": toolchain.strip().split(":v", 1)[-1],
+                "mathlib": {"rev": mathlib["rev"], "input_rev": mathlib.get("inputRev") or ""} if mathlib else None,
+                "dependencies": [{"name": p["name"], "rev": p.get("rev", "")[:12],
+                                  "input_rev": p.get("inputRev") or ""} for p in packages],
+                "excluded_modules": json.loads(excluded) if excluded.strip() else None,
+            }
+        except (ValueError, KeyError, TypeError, AttributeError) as error:
+            print(f"{env['name']}: bad image metadata ({error})", file=sys.stderr)
+            continue
+        env.update(metadata)
         changed += 1
         ml = f"Mathlib {env['mathlib']['input_rev'] or env['mathlib']['rev'][:10]}" if mathlib else "no Mathlib"
         print(f"{env['name']:<16} Lean {env['lean_version']:<8} {ml}")
-    CATALOG.write_text(json.dumps(data, indent=1, ensure_ascii=False) + "\n")
+    if changed:
+        CATALOG.write_text(json.dumps(data, indent=1, ensure_ascii=False) + "\n")
     print(f"{changed} environment(s) recorded")
 
 if __name__ == "__main__":

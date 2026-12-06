@@ -23,6 +23,7 @@ import sys
 import threading
 import time
 import uuid
+from contextlib import ExitStack
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -432,24 +433,25 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def serve(settings: Settings) -> None:
-    gateway = Gateway(settings)
-    Handler.gateway = gateway
-    ThreadingHTTPServer.allow_reuse_address = True
-    ThreadingHTTPServer.daemon_threads = True
-    server = ThreadingHTTPServer((settings.host, settings.port), Handler)
-    stop = threading.Event()
-    for sig in (signal.SIGTERM, signal.SIGINT):
-        signal.signal(sig, lambda *_: stop.set())
-    gateway.start()
-    thread = threading.Thread(target=server.serve_forever, name="http", daemon=True)
-    thread.start()
-    log.info("listening on http://%s:%d (%s workers; %d environments, %d enabled)", settings.host,
-             server.server_address[1], settings.backend, len(settings.environments), len(gateway.pool.available()))
-    stop.wait()
-    log.info("shutting down")
-    server.shutdown()
-    server.server_close()
-    gateway.close()
+    with ExitStack() as resources:
+        gateway = Gateway(settings)
+        resources.callback(gateway.close)
+        Handler.gateway = gateway
+        ThreadingHTTPServer.allow_reuse_address = True
+        ThreadingHTTPServer.daemon_threads = True
+        server = ThreadingHTTPServer((settings.host, settings.port), Handler)
+        resources.callback(server.server_close)
+        stop = threading.Event()
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            signal.signal(sig, lambda *_: stop.set())
+        gateway.start()
+        thread = threading.Thread(target=server.serve_forever, name="http", daemon=True)
+        thread.start()
+        resources.callback(server.shutdown)
+        log.info("listening on http://%s:%d (%s workers; %d environments, %d enabled)", settings.host,
+                 server.server_address[1], settings.backend, len(settings.environments), len(gateway.pool.available()))
+        stop.wait()
+        log.info("shutting down")
     log.info("stopped")
 
 

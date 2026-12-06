@@ -188,10 +188,11 @@ def _inline(text: str) -> str:
         if code is not None:
             output.append(f"<code>{html.escape(code)}</code>")
         else:
-            scheme = urlsplit(target).scheme.lower()
+            url = urlsplit(target)
+            scheme = url.scheme.lower()
             if scheme in ("https", "http", "mailto") or (not scheme and not target.startswith("//")):
-                if not scheme:
-                    target = re.sub(r"\.md(?=#|$)", "", target)
+                if not scheme and url.path.endswith(".md") and not url.path.startswith("/v1/docs/raw/"):
+                    target = url._replace(path=url.path[:-3]).geturl()
                 output.append(f'<a href="{html.escape(target, quote=True)}">{_inline(label)}</a>')
             else:
                 output.append(_inline(label))
