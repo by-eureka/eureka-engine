@@ -326,6 +326,51 @@ end Other"""
                     refs = extracted[parent]["local_value_dependencies"]
                     self.assertTrue(any(name in refs for name in expected), (expected, refs))
 
+    def test_lifted_lemmas_keep_their_proof_scope(self):
+        catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        macro = catalog["tools"]["have2lemma"]["args"]["content"].split("\n\n", 1)[0]
+        local = ("theorem answer (n : Nat) : n + 1 = n + 1 := by\n"
+                 "  let «κ.one» := n + 1\n  have h : «κ.one» = «κ.one» := Eq.refl «κ.one»\n  exact h")
+        dependent = ("theorem answer (n : Nat) : n + 2 = n + 2 → ∀ m : Nat, n + 2 + m = n + 2 + m := by\n"
+                     "  let k := n + 1\n  let l := k + 1\n  intro hp\n"
+                     "  have h : ∀ m : Nat, l + m = l + m := by\n"
+                     "    intro m\n    exact congrArg (· + m) (show l = k + 1 from hp)\n  exact h")
+        scoped = ("namespace Other\ndef val := 7\nend Other\n"
+                  "set_option autoImplicit false in\nopen Other in\n"
+                  "theorem answer : val = 7 := by\n  have h : val = 7 := by change val = 7; rfl\n  exact h")
+        cases = [
+            ("local definition", local, "example (n : Nat) : n + 1 = n + 1 := answer.h n", {}),
+            ("dependent definitions", dependent, "example (n : Nat) (h : n+2 = n+2) (m : Nat) : "
+             "n+2+m = n+2+m := answer.h n h m", {}),
+            ("cleaned context", local, "example : 10 = 10 := answer.h 9", {"include_whole_context": False}),
+            ("definition used only in the proof",
+             "theorem answer (unused : Nat) (impossible : False) : True := by\n  let bottom := impossible\n"
+             "  have h : True := False.elim bottom\n  exact h",
+             "example (impossible : False) : True := @answer.h impossible", {"include_whole_context": False}),
+            ("hypothesis selected by a tactic",
+             "theorem answer (unused : Nat) (impossible : False) : True := by\n"
+             "  have h : True := by exfalso; assumption\n  exact h",
+             "example (impossible : False) : True := @answer.h impossible", {"include_whole_context": False}),
+            ("scoped name", scoped, "example : Other.val = 7 := @answer.h", {}),
+            ("scoped placeholder", scoped, "example : Other.val = 7 := @answer.h", {"include_have_body": False}),
+            ("scoped hole", scoped.replace("by change val = 7; rfl", "sorry"),
+             "example : Other.val = 7 := @answer.sorried", None),
+        ]
+        with core_gateway() as base:
+            for label, declarations, reader, options in cases:
+                with self.subTest(label=label):
+                    source = macro + "\n\n" + declarations
+                    self.assertEqual(self.run_tool(base, "check", source)["lean_messages"]["errors"], [])
+                    tool = "sorry2lemma" if options is None else "have2lemma"
+                    args = {} if options is None else {"include_have_body": True, **options}
+                    result = self.run_tool(base, tool, source, reconstruct_callsite=True, **args)
+                    self.assertEqual(result["tool_messages"]["errors"], [])
+                    self.assertEqual(result["lean_messages"]["errors"], [], result["content"])
+                    self.assertEqual(result["lemma_names"], ["answer.sorried" if options is None else "answer.h"])
+                    self.assert_importable(result["content"], reader, "Lifted")
+                    failed = self.run_tool(base, "check", result["content"])["failed_declarations"]
+                    self.assertEqual(failed, [] if args.get("include_have_body") else ["answer"])
+
     def test_extracted_sources_compile_for_a_separate_consumer(self):
         unused = "theorem unrelated : 2 + 2 = 4 := rfl\nattribute [simp] unrelated"
         keep = "theorem keep : True := trivial"

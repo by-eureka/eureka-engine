@@ -39,6 +39,10 @@ class MathlibLemmaContract(unittest.TestCase):
                 for tool, block, name, proof in [
                     ("have2lemma", "theorem answer.{u} (α : Type u) (x : α) : x = x := by\n"
                      "  have h : x = x := rfl\n  exact h", "h", "example : 3 = 3 := Demo.answer.h_1 Nat 3"),
+                    ("have2lemma", "namespace Other\ndef val (n : Nat) := n + 1\nend Other\n"
+                     "open Other in\ntheorem answer (n : Nat) : val n = val n := by\n"
+                     "  let k := val n\n  have h : k = val n := Eq.refl k\n  exact h", "h",
+                     "example (n : Nat) : Demo.Other.val n = n + 1 := @Demo.answer.h_1 n"),
                     ("sorry2lemma", "theorem answer : (True → True) ∧ (False → False) := by\n"
                      "  constructor <;> (intro h; sorry)", "sorried",
                      "example : True → True := Demo.answer.sorried_1\nexample : False → False := Demo.answer.sorried_2"),

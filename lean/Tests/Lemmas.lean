@@ -32,6 +32,16 @@ def lemmaLifting (env : Environment) : IO Unit := do
   let p ← process base {} nestedSource
   unless ns == #["both.outer", "both.inner"] && hasDep p `both `both.outer && hasDep p `both.outer `both.inner do
     throw <| IO.userError s!"nested calls do not use the lifted proofs: {nestedSource}"
+  let withOpen := "namespace Values\ndef successor (n : Nat) := n + 1\nend Values\n" ++
+    "set_option autoImplicit false in\nopen Values in\ntheorem task (n : Nat) : n + 2 = n + 2 := by\n" ++
+    "  let k := successor n\n  let l := successor k\n  have h : l = successor k := Eq.refl l\n  exact h"
+  for copy in [true, false] do
+    let (names, src) ← run have2lemma withOpen [("include_have_body", toJson copy), ("reconstruct_callsite", toJson true)]
+    let p ← process base {} (src ++ "\nexample (n : Nat) : n + 2 = n + 2 := @task.h n")
+    let some proof := (p.state.env.find? `task.h).bind constValue? | throw <| IO.userError src
+    unless names == #["task.h"] && hasDep p `task `task.h && proof.hasSorry == !copy &&
+        !(p.cmds.any fun c => c.messages.any (·.severity == .error)) do
+      throw <| IO.userError s!"the lifted lemma lost its local definitions or command scope: {src}"
   let two := "theorem pair (n : Nat) : n = n ∧ n = n := by\n  constructor\n  · sorry\n  · sorry"
   for (dedup, expected) in [(false, #["pair.sorried", "pair.sorried_1"]), (true, #["pair.sorried"])] do
     let (ns, src) ← run sorry2lemma two [("merge_duplicates", toJson dedup), ("reconstruct_callsite", toJson true)]

@@ -26,6 +26,8 @@ structure Lifted where
   type : Expr
   /-- Names of the explicit arguments, in order, for reconstructing the call site. -/
   explicitArgs : Array String
+  /-- Local binders that the printer left after the signature's colon. -/
+  bodyBinders : Array String := #[]
   /-- Whether an inaccessible hypothesis had to be renamed (the call site cannot pass it). -/
   hasInaccessible : Bool
   /-- A local binder shadows the first component of the written lemma name. -/
@@ -55,14 +57,25 @@ def renameInaccessible (lctx : LocalContext) : LocalContext × Bool := Id.run do
       renamed := true
   return (lctx, renamed)
 
+-- The annotation on the original goal ends the reverted context, even when
+-- the goal itself is a forall or a let.
+private def contextBinderCount : Expr → Nat
+  | .letE _ _ _ body _ | .forallE _ _ body _ => contextBinderCount body + 1
+  | _ => 0
+
 /-- Lift the goal `g` (living in `ctx`'s metavariable context) to a statement named `name`. -/
-def liftGoal (ctx : ContextInfo) (g : MVarId) (name : Name) (wholeContext : Bool) (ppOpts : Options) (scopeLevels : List Name := []) :
+def liftGoal (ctx : ContextInfo) (g : MVarId) (name : Name) (wholeContext : Bool) (ppOpts : Options)
+    (scopeLevels : List Name := []) (proof? : Option Expr := none) :
     IO (Except String Lifted) := do
   let ctx := { ctx with options := mergeOptions ctx.options ppOpts }
   ctx.runMetaM {} do
     try
       let shadowsRoot := ((← g.getDecl).lctx.findFromUserName? name.getRoot).any (!·.isImplementationDetail)
-      let g ← if wholeContext then pure g else g.cleanup
+      let g ← if wholeContext then pure g else do
+        let keep ← match proof? with
+          | some proof => pure (collectFVars {} (← instantiateMVars proof)).fvarIds
+          | none => pure #[]
+        g.cleanup keep
       let decl ← g.getDecl
       let (lctx, renamed) := renameInaccessible decl.lctx
       let target ← instantiateMVars decl.type
@@ -85,15 +98,18 @@ def liftGoal (ctx : ContextInfo) (g : MVarId) (name : Name) (wholeContext : Bool
           let d ← lctx.find? id
           guard (d.binderInfo.isExplicit && !d.isLet)
           return d.userName.toString
-        let (stx, _) ← PrettyPrinter.delabCore ty (delab := do
+        let ((stx, remaining), _) ← PrettyPrinter.delabCore ty (delab := do
           let id := mkIdent name
           let head : Term ← if levels.isEmpty then pure ⟨id.raw⟩ else do
             let ls ← levels.mapM fun n => `(level| $(mkIdent n):ident)
             `($id.{$ls,*})
-          PrettyPrinter.Delaborator.delabForallParamsWithSignature fun groups type =>
-            `(PrettyPrinter.Delaborator.declSigWithId| $head:term $groups* : $type))
+          PrettyPrinter.Delaborator.delabForallParamsWithSignature fun groups type => do
+            let stx ← `(PrettyPrinter.Delaborator.declSigWithId| $head:term $groups* : $type)
+            return (stx, contextBinderCount (← PrettyPrinter.Delaborator.SubExpr.getExpr)))
         let sig := (← PrettyPrinter.ppTerm ⟨stx⟩).pretty
-        return .ok { signature := sig, type := ty, explicitArgs, hasInaccessible := renamed, shadowsRoot }
+        let bodyBinders := (reverted.extract (reverted.size - remaining) reverted.size).filterMap fun id =>
+          (lctx.find? id).map (·.userName.toString)
+        return .ok { signature := sig, type := ty, explicitArgs, bodyBinders, hasInaccessible := renamed, shadowsRoot }
     catch e =>
       return .error (← e.toMessageData.toString)
 
@@ -129,9 +145,12 @@ private def callName (ns full : Name) (lifted : Lifted) : String :=
 /-- Insert lemma texts before the command of `d`, separated by blank lines. -/
 def insertBefore (src : String) (d : Decl) (texts : Array String) : Edit :=
   let pos := d.cmd.startPos.idx
+  -- Replay command-local opens, notation and options for each generated lemma.
+  let inner := (innerCommand d.cmd.stx).getPos?.getD d.cmd.startPos
+  let scope := byteSlice src pos inner.idx
   -- A blank line before the block unless the file already has one there.
   let lead := if pos ≥ 2 && byteSlice src (pos - 2) pos == "\n\n" then "" else "\n"
-  { start := pos, stop := pos, text := lead ++ "\n\n".intercalate texts.toList ++ "\n\n" }
+  { start := pos, stop := pos, text := lead ++ "\n\n".intercalate (texts.toList.map (scope ++ ·)) ++ "\n\n" }
 
 /-- The arguments shared by `have2lemma` and `sorry2lemma`. -/
 structure LiftArgs where
@@ -158,6 +177,7 @@ def haveBoundName? (declNode : Syntax) : Option Name :=
 
 private structure HaveLemma where
   signature : String
+  bodyBinders : Array String
   start : Nat
   stop : Nat
   call? : Option String
@@ -208,7 +228,9 @@ def have2lemma : Tool := fun base args cancelTk? => do
             match tac.goalsBefore with
             | g :: _ =>
               let decl := tac.mctxBefore.getDecl g
-              some ({ ctx0 with mctx := tac.mctxBefore },
+              -- The entry goal gives the statement. Its assignment after the
+              -- tactic also records which hypotheses the copied proof used.
+              some ({ ctx0 with mctx := tac.mctxAfter },
                 { elaborator := .anonymous, stx := tac.stx, lctx := decl.lctx, expectedType? := some decl.type, expr := .mvar g })
             | [] => none
           | none => none
@@ -226,6 +248,7 @@ def have2lemma : Tool := fun base args cancelTk? => do
         let g := (← mkFreshExprMVar (← instantiateMVars ty)).mvarId!
         let ctx' := { ctx with mctx := ← getMCtx }
         liftGoal ctx' g written la.includeWholeContext ta.common.ppOptions d.cmd.levelNames
+          (if includeBody then some ti.expr else none)
       match lifted with
       | .error e => tool := tool.warning e
       | .ok l =>
@@ -239,7 +262,7 @@ def have2lemma : Tool := fun base args cancelTk? => do
             tool := tool.error s!"'{shortName}': an inaccessible hypothesis is in scope; the call site was replaced by sorry"
           else
             call? := some (" ".intercalate (shortName :: l.explicitArgs.toList))
-        liftedHaves := liftedHaves.push {signature := l.signature, start := bb.idx, stop := be.idx, call?}
+        liftedHaves := liftedHaves.push {signature := l.signature, bodyBinders := l.bodyBinders, start := bb.idx, stop := be.idx, call?}
     -- A copied outer proof may contain an inner have. Emit the inner lemma
     -- first and apply its call-site edit inside the copied proof.
     let mut calls : Array Edit := #[]
@@ -248,7 +271,9 @@ def have2lemma : Tool := fun base args cancelTk? => do
       let body := if includeBody then
         let inner := calls.filterMap fun e => if h.start ≤ e.start && e.stop ≤ h.stop then
           some {e with start := e.start - h.start, stop := e.stop - h.start} else none
-        applyEdits (byteSlice src h.start h.stop) inner
+        let proof := applyEdits (byteSlice src h.start h.stop) inner
+        if h.bodyBinders.isEmpty then proof
+        else "by\n  intro " ++ " ".intercalate h.bodyBinders.toList ++ "\n  exact (" ++ proof ++ ")"
       else "sorry"
       texts := texts.push s!"lemma {h.signature} := {body}"
       if let some call := h.call? then calls := calls.push {start := h.start, stop := h.stop, text := call}
