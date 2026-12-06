@@ -73,4 +73,47 @@ def compareDeclarations (env : Environment) : IO Unit := do
   check "universe arity" add (some poly) (some "Definition 'Demo.item' does not match expected signature: universe parameters differ")
   check "unchanged constructors" bool (some bool) none
   check "different constructors" bool (some nat) (some "Definition 'Demo.item' does not match expected signature: constructors differ")
+
+private def verifySources (env : Environment) (formal candidate : String)
+    (options : List (String × Json) := []) : IO Json := do
+  let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
+  let args := Json.mkObj ([("formal_statement", toJson formal), ("content", toJson candidate)] ++ options)
+  match ← (verifyProof base args none).run with
+  | .ok result => return result
+  | .error e => throw <| IO.userError s!"verify_proof failed: {e.toJson}"
+
+private def expectVerdict (result : Json) (okay : Bool) (failed : Array String) : IO Unit := do
+  unless (← IO.ofExcept (result.getObjValAs? Bool "okay")) == okay &&
+      (← IO.ofExcept (result.getObjValAs? (Array String) "failed_declarations")) == failed do
+    throw <| IO.userError s!"expected {okay}, {failed}; got {result}"
+
+def verifyOpaqueValues (env : Environment) : IO Unit := do
+  let formal := "opaque amount : Nat := 2\nopaque first.{u} {α : Type u} (a b : α) : α := a"
+  let unchanged := formal.replace ".{u}" ".{v}" |>.replace "Type u" "Type v"
+  for (candidate, defEq, failed) in [
+      (unchanged, false, #[]), (unchanged.replace ":= 2" ":= 1 + 1", true, #[]),
+      (unchanged.replace ":= 2" ":= 1 + 1", false, #["amount"]),
+      (unchanged.replace ":= a" ":= b", true, #["first"])] do
+    expectVerdict (← verifySources env formal candidate [("use_def_eq", toJson defEq)]) failed.isEmpty failed
+  let result ← verifySources env "opaque amount : Nat := 2" "opaque amount : Nat := 3"
+  expectVerdict result false #["amount"]
+  let msgs ← IO.ofExcept (result.getObjVal? "tool_messages")
+  unless (← IO.ofExcept (msgs.getObjValAs? (Array String) "errors")) ==
+      #["Definition 'amount' does not match expected signature: expected value 2, got 3"] do
+    throw <| IO.userError s!"unexpected changed-value diagnostic: {msgs}"
+  expectVerdict (← verifySources env "opaque amount : Nat := sorry" "opaque amount : Nat := 3") true #[]
+
+def verifyAllowedProofs (env : Environment) : IO Unit := do
+  let formal := "namespace Demo\naxiom assumption : False\ntheorem answer : False := sorry\nend Demo"
+  let candidate := formal.replace ":= sorry" ":= assumption"
+  expectVerdict (← verifySources env formal candidate) false #["Demo.answer"]
+  expectVerdict (← verifySources env formal candidate [("allow_statement_axioms", toJson true)]) true #[]
+  let pending := "namespace Demo\ntheorem pending : True := by sorry\ntheorem finished : True := pending\nend Demo"
+  let permitted := pending.replace "by sorry" "by exact false"
+  expectVerdict (← verifySources env pending permitted [("permitted_sorries", toJson #["Demo.pending"])]) true #[]
+  let neg ← verifySources env "theorem claim : False := sorry" "theorem claim : ¬ False := id"
+    [("verify_negation", toJson true)]
+  expectVerdict neg false #["claim"]
+  expectVerdict (← IO.ofExcept (neg.getObjVal? "negation")) true #[]
+
 end Tests

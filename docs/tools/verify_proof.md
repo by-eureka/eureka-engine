@@ -106,7 +106,7 @@ See the corresponding [Github issue](https://github.com/AxiomMath/axiom-lean-eng
     ```
 
     Definitions and other declarations are also checked—if `formal_statement`
-    contains `def foo := 5`, then `content` must define `foo` with the same value.
+    contains `def foo := 5` or `opaque foo : Nat := 5`, the candidate must preserve its declaration kind and value.
 
 ??? "`content` · str · required · Candidate proof to verify"
     The Lean source code containing the proof(s) to validate against the formal statement.

@@ -9,8 +9,8 @@
     },
     "verify_proof": {
       "args": {
-        "content": "theorem checked : True := True.intro",
-        "formal_statement": "theorem checked : True := by sorry",
+        "content": "opaque token : Nat := 1 + 1\ntheorem checked : token = token := rfl",
+        "formal_statement": "opaque token : Nat := 2\ntheorem checked : token = token := by sorry",
         "use_comparator": true,
         "verify_negation": true
       },

@@ -142,6 +142,25 @@ end Other"""
             self.assertEqual(result["content"], mixed.replace("  skip\n", ""))
             self.assertEqual(result["simplification_stats"]["remove_unused_tactics"], 1)
 
+    def test_verifier_compares_opaque_bodies_and_identifies_the_changed_declaration(self):
+        formal = ("namespace Demo\nopaque amount : Nat := 2\n"
+                  "theorem downstream : amount = amount := by sorry\nend Demo")
+        with core_gateway() as base:
+            for body, def_eq, expected_diagnostic in [
+                ("3", True, "expected value 2, got 3"),
+                ("1 + 1", True, None),
+                ("1 + 1", False, "expected value 2, got 1 + 1"),
+            ]:
+                with self.subTest(body=body, def_eq=def_eq):
+                    candidate = formal.replace(":= 2", ":= " + body).replace("by sorry", "rfl")
+                    result = self.run_tool(base, "verify_proof", candidate, formal_statement=formal, use_def_eq=def_eq)
+                    self.assertEqual(result["lean_messages"]["errors"], [])
+                    self.assertIs(result["okay"], expected_diagnostic is None)
+                    self.assertEqual(result["failed_declarations"], ["Demo.amount"] if expected_diagnostic else [])
+                    expected = [] if expected_diagnostic is None else [
+                        "Definition 'Demo.amount' does not match expected signature: " + expected_diagnostic]
+                    self.assertEqual(result["tool_messages"]["errors"], expected)
+
     def test_verifier_identifies_a_changed_universe_signature(self):
         with core_gateway() as base:
             for kind, name, formal, candidate in [

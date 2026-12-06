@@ -109,11 +109,12 @@ def compareDecl (envC : Environment) (opts : Options) (useDefEq : Bool) (sorried
     return #[s!"{what} '{n}' does not match expected signature: expected type {← ppIn envC opts expectedType}, got {← ppIn envC opts candType}"]
   -- Definitions must have the same value, unless the statement left them as sorry.
   match req.info, cand.info with
-  | .defnInfo rv, .defnInfo cv =>
+  | .defnInfo _, .defnInfo _ | .opaqueInfo _, .opaqueInfo _ =>
     if !req.sorriedDef then
-      let candValue := cand.info.instantiateValueLevelParams! levels
-      if !(← typesMatch envC opts useDefEq sorried rv.value candValue) then
-        return #[s!"Definition '{n}' does not match expected signature: expected value {← ppIn envC opts rv.value}, got {← ppIn envC opts cv.value}"]
+      let expected := req.info.value! (allowOpaque := true)
+      let actual := cand.info.instantiateValueLevelParams! levels (allowOpaque := true)
+      if !(← typesMatch envC opts useDefEq sorried expected actual) then
+        return #[s!"Definition '{n}' does not match expected signature: expected value {← ppIn envC opts expected}, got {← ppIn envC opts actual}"]
   | .inductInfo rv, .inductInfo cv =>
     if rv.ctors != cv.ctors || rv.numParams != cv.numParams || rv.numIndices != cv.numIndices then
       return #[s!"Definition '{n}' does not match expected signature: constructors differ"]

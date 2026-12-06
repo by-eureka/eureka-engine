@@ -26,6 +26,8 @@ def main : IO Unit := do
   Tests.toolDispatch env
   Tests.verification env
   Tests.compareDeclarations env
+  Tests.verifyOpaqueValues env
+  Tests.verifyAllowedProofs env
   Tests.repairEdits env
   Tests.returnedLineEndings
   Tests.proofHoles env
