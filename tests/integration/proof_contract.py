@@ -518,9 +518,12 @@ end Other"""
              "theorem answer [Pick] [Pick] : Pick.value = Pick.value := by\n"
              "  have h : Pick.value = Pick.value := rfl\n  exact h",
              "example (first second : Pick) : @Pick.value second = @Pick.value second := @answer.h first second", {}),
+            # Defaults belong to the exported declaration. Some Lean versions erase
+            # that annotation from the local context used to construct the new lemma.
             ("optional parameter",
              "theorem answer (n : Nat := 7) : n = n := by\n  have h : n = n := rfl\n  exact h",
-             "example : 7 = 7 := answer.h\nexample : 9 = 9 := answer.h (n := 9)", {}),
+             "example : 7 = 7 := answer\nexample : 9 = 9 := answer (n := 9)\n"
+             "example : ∀ n : Nat, n = n := @answer.h\nexample : 9 = 9 := answer.h (n := 9)", {}),
             ("local definition", local, "example (n : Nat) : n + 1 = n + 1 := answer.h n", {}),
             ("dependent definitions", dependent, "example (n : Nat) (h : n+2 = n+2) (m : Nat) : "
              "n+2+m = n+2+m := answer.h n h m", {}),
