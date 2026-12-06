@@ -24,7 +24,8 @@ def toolDispatch (env : Environment) : IO Unit := do
     throw <| IO.userError s!"transform changed the original line endings: {changed}"
   let .ok merged ← run "merge" (Json.mkObj [("documents", toJson #["theorem result : True := trivial"])])
     | throw <| IO.userError "merge requires documents alone"
-  unless (← IO.ofExcept (merged.getObjValAs? String "content")).contains "theorem result" do
+  let lines := (← IO.ofExcept (merged.getObjValAs? String "content")).splitOn "\n"
+  unless lines.contains "theorem result : True := trivial" do
     throw <| IO.userError s!"merge lost its output: {merged}"
   let .error (.user message) ← run "check" (Json.mkObj [("content", toJson true)])
     | throw <| IO.userError "invalid content did not produce a user error"
