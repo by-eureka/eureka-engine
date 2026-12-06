@@ -448,6 +448,41 @@ private def renameUnusedBinders (s : RepairState) (base : BaseEnv) (cfg : Proces
     if ← accepts trial.p then kept := trial.bump "rename_unused_vars"
   return kept
 
+/-- Use the same text and range as Lean's editor action, including multiline replacements. -/
+private def suggestedEdits (p : Processed) (d : Decl) (body : Syntax) : IO (Array Edit) := do
+  let some bounds := body.getRange? | return #[]
+  let fm := p.inputCtx.fileMap
+  let mut suggestions := #[]
+  for m in d.cmd.messages do
+    if m.severity != .information then continue
+    let message ← m.data.toString
+    if !(message.startsWith "Try this:" || message.startsWith "Try these:") then continue
+    let pos := fm.ofPosition m.pos
+    if pos < bounds.start || pos >= bounds.stop then continue
+    suggestions := suggestions.push (pos, message)
+  if suggestions.isEmpty then return #[]
+  let infos := allInfos d.cmd
+  let mut edits := #[]
+  for (pos, message) in suggestions do
+    let mut hasAction := false
+    for (_, info) in infos do
+      let .ofCustomInfo ci := info | continue
+      if ci.stx.getPos? != some pos then continue
+      let some action := ci.value.get? Meta.Tactic.TryThis.TryThisInfo | continue
+      hasAction := true
+      let first := fm.lspPosToUtf8Pos action.edit.range.start
+      let last := fm.lspPosToUtf8Pos action.edit.range.end
+      if bounds.start ≤ first && first ≤ last && last ≤ bounds.stop then
+        edits := edits.push ⟨first.idx, last.idx, action.edit.newText⟩
+    -- Some custom tactics only log a plain one-line suggestion.
+    if !hasAction && message.startsWith "Try this:" then
+      let suggestion := trim (byteSlice message 9 message.utf8ByteSize)
+      if suggestion.isEmpty then continue
+      let some node := innermostAt body pos (fun n => n.getPos? == some pos) | continue
+      let (some first, some last) := (node.getPos?, node.getTailPos?) | continue
+      edits := edits.push ⟨first.idx, last.idx, (suggestion.splitOn "\n")[0]!⟩
+  return edits
+
 def simplifyTheorems : Tool := fun base args cancelTk? => do
   let t0 ← tryIO nowMs
   let content ← Args.str args "content"
@@ -463,14 +498,14 @@ def simplifyTheorems : Tool := fun base args cancelTk? => do
   let names := chosen.map (·.userName)
   let mut s : RepairState := { content := p.content, p, decls, stats := simplifications.map (·, 0) }
   let mut iterations := 0
-  let mut changed := true
-  while changed && iterations < 10 do
-    changed := false
+  while iterations < 10 do
+    let beforeRound := s.content
     iterations := iterations + 1
     for name in names do
       let some d := findDecl s.decls name | continue
       let some body := d.syn.body? | continue
       if (declHealth s.p d).errors > 0 then continue
+      let beforeDecl := s.content
       let env := d.cmd.envAfter
       let better (before after : DeclHealth) := after.errors == 0 && after.sorries ≤ before.sorries
       if passes.contains "remove_unused_tactics" then
@@ -494,18 +529,16 @@ def simplifyTheorems : Tool := fun base args cancelTk? => do
           let some edit := edit? | continue
           if let some s' ← tryIO (tryEdit s base cfg d edit better) then
             s := s'.bump "remove_unused_tactics"
-            changed := true
             break
-        if changed then continue
+        if s.content != beforeDecl then continue
       if passes.contains "remove_unused_haves" then
         let haves := (haveNodes body).qsort fun a b => (a.getPos?.getD 0).idx > (b.getPos?.getD 0).idx
         for h in haves do
           let some edit := deleteTacticEdit s.content h | continue
           if let some s' ← tryIO (tryEdit s base cfg d edit better) then
             s := s'.bump "remove_unused_haves"
-            changed := true
             break
-        if changed then continue
+        if s.content != beforeDecl then continue
       if passes.contains "rename_unused_vars" then
         -- Linter warnings on binders of the signature.
         let some sig := d.syn.sig? | pure ()
@@ -526,30 +559,17 @@ def simplifyTheorems : Tool := fun base args cancelTk? => do
           let s' ← tryIO (renameUnusedBinders s base cfg edits)
           if s'.content != s.content then
             s := s'
-            changed := true
             continue
       if passes.contains "apply_try_this" then
-        let mut done := false
-        for m in d.cmd.messages do
-          if done || m.severity != .information then continue
-          let text ← tryIO m.data.toString
-          if !(text.startsWith "Try this:") then continue
-          let suggestion := trim (byteSlice text 9 text.utf8ByteSize)
-          let suggestion := (suggestion.splitOn "\n")[0]!
-          let pos := s.p.inputCtx.fileMap.ofPosition m.pos
-          if !d.syn.containsPos pos then continue
-          let some t := innermostAt d.cmd.stx pos (fun n => (leafTactics env n).any (·.getPos? == some pos) || n.getPos? == some pos) | continue
-          let (some b, some e) := (t.getPos?, t.getTailPos?) | continue
-          let edit : Edit := { start := b.idx, stop := e.idx, text := suggestion }
+        for edit in ← tryIO (suggestedEdits s.p d body) do
+          if byteSlice s.content edit.start edit.stop == edit.text then continue
           if let some s' ← tryIO (tryEdit s base cfg d edit better) then
             s := s'.bump "apply_try_this"
-            changed := true
-            done := true
-        if changed then continue
+            break
+        if s.content != beforeDecl then continue
       if passes.contains "apply_linter_hints" then
-        let mut done := false
         for m in d.cmd.messages do
-          if done || m.severity != .warning then continue
+          if m.severity != .warning then continue
           let text ← tryIO m.data.toString
           if !(text.startsWith "This simp argument is unused" || (text.splitOn "unused simp arg").length > 1) then continue
           let pos := s.p.inputCtx.fileMap.ofPosition m.pos
@@ -572,9 +592,8 @@ def simplifyTheorems : Tool := fun base args cancelTk? => do
           let edit : Edit := { start, stop, text := "" }
           if let some s' ← tryIO (tryEdit s base cfg d edit better) then
             s := s'.bump "apply_linter_hints"
-            changed := true
-            done := true
-        if changed then continue
+            break
+    if s.content == beforeRound then break
   let lean ← tryIO s.p.leanMessages
   let mut tool : Msgs := {}
   tool := tool.info s!"simplify_theorems completed in {iterations} iterations"

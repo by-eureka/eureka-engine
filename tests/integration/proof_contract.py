@@ -620,6 +620,37 @@ end Other"""
                     verdict = self.run_tool(base, "verify_proof", retry["content"], formal_statement=source)
                     self.assertIs(verdict["okay"], True)
 
+    def test_simplifier_checks_alternatives_and_applies_the_full_suggested_edit(self):
+        # The first alternative fails. The second is one editor action spanning two lines.
+        source = r'''import Lean
+open Lean Elab Tactic
+elab "finish_hint" : tactic => do
+  Meta.Tactic.TryThis.addSuggestions (← getRef) #[
+    { suggestion := .string "exact false" },
+    { suggestion := .string "refine id ?_\n  exact True.intro" }]
+  evalTactic (← `(tactic| trivial))
+elab "plain_hint" : tactic => do
+  logInfo "Try this: trivial"
+  evalTactic (← `(tactic| trivial))
+elab "bad_hint" : tactic => do
+  Meta.Tactic.TryThis.addSuggestion (← getRef) { suggestion := .string "sorry" }
+  evalTactic (← `(tactic| trivial))
+theorem multi : True := by
+  finish_hint -- keep this comment
+theorem plain : True := by plain_hint
+theorem keep : True := by bad_hint
+'''
+        expected = source.replace("  finish_hint --", "  refine id ?_\n  exact True.intro --")
+        expected = expected.replace(":= by plain_hint", ":= by trivial")
+        with core_gateway(imports="import Lean") as base:
+            result = self.run_tool(base, "simplify_theorems", source,
+                                   names=["multi", "plain", "keep"], simplifications=["apply_try_this"])
+            self.assertEqual(result["content"], expected)
+            self.assertEqual(result["simplification_stats"]["apply_try_this"], 2)
+            self.assertEqual(result["lean_messages"]["errors"], [])
+            checked = self.run_tool(base, "verify_proof", result["content"], formal_statement=source)
+            self.assertIs(checked["okay"], True, checked)
+
     def test_every_tool_through_the_compiled_worker(self):
         contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
 
