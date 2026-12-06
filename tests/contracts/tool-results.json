@@ -133,20 +133,23 @@
     },
     "simplify_theorems": {
       "args": {
-        "content": "namespace Demo\n\ntheorem answer : True := by\n  skip\n  trivial\n\nend Demo",
+        "content": "set_option linter.unusedVariables true\nnamespace Demo\n\ntheorem answer (unused stable : Nat) : True := by\n  skip\n  trivial\ntheorem caller : True := answer 0 (stable := 1)\n\nend Demo",
         "names": [
           "Demo.answer"
         ],
         "simplifications": [
-          "remove_unused_tactics"
+          "remove_unused_tactics",
+          "rename_unused_vars"
         ]
       },
       "expected": {
         "simplification_stats": {
-          "remove_unused_tactics": 1
+          "remove_unused_tactics": 1,
+          "rename_unused_vars": 1
         }
       },
-      "contains": "theorem answer : True := by\n  trivial"
+      "contains": "theorem answer (_ stable : Nat) : True := by\n  trivial",
+      "consumer": "example : True := Demo.answer 2 (stable := 3)\nexample : True := Demo.caller"
     },
     "repair_proofs": {
       "args": {

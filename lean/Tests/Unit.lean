@@ -31,6 +31,7 @@ def main : IO Unit := do
   Tests.proofHoles env
   Tests.repairDecisions env
   Tests.repairPasses env
+  Tests.simplifyBinders env
   Tests.mergeComparisons env
   Tests.mergeDecisions env
   Tests.mergeScopes env

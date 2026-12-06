@@ -110,4 +110,23 @@ def repairPasses (env : Environment) : IO Unit := do
   let again ← runRepairs base {} {result with stats := repairs.map (·, 0)} #[`extra, `openPair] passes #["trivial"]
   unless again.content == expected && again.stats.all (·.2 == 0) do throw <| IO.userError "repeated repair changed a finished selection"
 
+def simplifyBinders (env : Environment) : IO Unit := do
+  let base := repairBase env
+  let header := "import Init\nset_option linter.unusedVariables true\n"
+  let decl := "theorem keep (left stable right : Nat) : True := trivial\n"
+  let call := "theorem useIt : True := keep 1 (stable := 2) 3\n"
+  for (tailText, expectedErrors) in [("", false), ("#check unknownExistingName\n", true)] do
+    let source := header ++ decl ++ call ++ tailText
+    let expected := header ++ decl.replace "left stable right" "_ stable _" ++ call ++ tailText
+    let args := Json.mkObj [("content", toJson source), ("names", toJson #["keep"]),
+      ("simplifications", toJson #["rename_unused_vars"])]
+    let .ok r ← (simplifyTheorems base args none).run | throw <| IO.userError "simplifier failed"
+    let text ← IO.ofExcept (r.getObjValAs? String "content")
+    let stats ← IO.ofExcept (r.getObjVal? "simplification_stats")
+    let count ← IO.ofExcept (stats.getObjValAs? Nat "rename_unused_vars")
+    let compiled ← process base {} text
+    let some value := (compiled.state.env.find? `useIt).bind constValue? | throw <| IO.userError "caller missing"
+    unless text == expected && count == 2 && !value.hasSorry && compiled.hasErrors == expectedErrors do
+      throw <| IO.userError s!"unexpected simplification: {r}"
+
 end Tests

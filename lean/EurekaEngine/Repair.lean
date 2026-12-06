@@ -429,6 +429,25 @@ def deleteTacticEdit (src : String) (t : Syntax) : Option Edit := do
   while start > 0 && byteAt? src (start - 1) == some 32 do start := start - 1
   return { start, stop := e.idx, text := "" }
 
+/-- A binder unused in its own declaration can still be supplied by name later in the file. -/
+private def renameUnusedBinders (s : RepairState) (base : BaseEnv) (cfg : ProcessConfig)
+    (edits : Array Edit) : IO RepairState := do
+  let accepts (p : Processed) : IO Bool := do
+    if !p.hasErrors then return true
+    if !s.p.hasErrors then return false
+    return (← p.leanMessages).errors == (← s.p.leanMessages).errors
+  let mut batch ← s.apply base cfg edits
+  if ← accepts batch.p then
+    for _ in edits do batch := batch.bump "rename_unused_vars"
+    return batch
+  if edits.size == 1 then return s
+  -- Work right to left so the remaining byte offsets refer to the original binders.
+  let mut kept := s
+  for e in edits.qsort (fun a b => a.start > b.start) do
+    let trial ← kept.apply base cfg #[e]
+    if ← accepts trial.p then kept := trial.bump "rename_unused_vars"
+  return kept
+
 def simplifyTheorems : Tool := fun base args cancelTk? => do
   let t0 ← tryIO nowMs
   let content ← Args.str args "content"
@@ -504,11 +523,11 @@ def simplifyTheorems : Tool := fun base args cancelTk? => do
           if byteSlice s.content b.idx e.idx == "_" then continue
           edits := edits.push { start := b.idx, stop := e.idx, text := "_" }
         if !edits.isEmpty then
-          let s' ← tryIO (s.apply base cfg edits)
-          for _ in edits do s := { s' with stats := s.stats } |>.bump "rename_unused_vars"
-          s := { s with content := s'.content, p := s'.p, decls := s'.decls }
-          changed := true
-          continue
+          let s' ← tryIO (renameUnusedBinders s base cfg edits)
+          if s'.content != s.content then
+            s := s'
+            changed := true
+            continue
       if passes.contains "apply_try_this" then
         let mut done := false
         for m in d.cmd.messages do

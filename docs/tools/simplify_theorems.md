@@ -135,9 +135,9 @@ The proof of `foo` becomes `by rfl`. In `simplification_stats`, `remove_unused_t
     In the above theorem, `h` is useless and should be removed.
 
 ??? "`rename_unused_vars`"
-    Cleans up unused variable names.
+    Replaces an unused parameter name with `_`. For example, `theorem triv (arg : ℕ) : True := trivial` can become `theorem triv (_ : ℕ) : True := trivial`. Both versions accept a positional call such as `triv 0`.
 
-    In `theorem triv (arg : ℕ) : True := trivial`, the variable `arg` is useless. We do *not* remove it, because that would change the signature of the theorem, but we can clean things up a bit by replacing it with an underscore, as in: `theorem triv (_ : ℕ) : True := trivial`.
+    If the submitted file calls `triv (arg := 0)`, the simplifier keeps the name `arg`. Other unused parameters can still be renamed.
 
 ??? "`apply_try_this`"
     Applies the suggestions tactics offer.
