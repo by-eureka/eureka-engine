@@ -204,18 +204,18 @@ The surrounding `section` and `end` are gone from `content`. The theorem `foo` r
     ```
 
 ??? "`remove_duplicates`"
-    Removes consecutive identical standalone `open` or `set_option` commands. A later command can change name resolution or reset an option. Reopened namespaces and repeated section boundaries keep their scope.
+    Removes consecutive identical standalone `set_option` commands and repeated `open` commands that bring the same names into scope. A later command can change name resolution or reset an option. For example, opening `A` twice can also bring `A.A` into scope. Both opens stay in that case.
 
     **Before:**
     ```lean
-    open Nat
-    open Nat
+    open _root_.Nat
+    open _root_.Nat
     open List
     ```
 
     **After:**
     ```lean
-    open Nat
+    open _root_.Nat
     open List
     ```
 

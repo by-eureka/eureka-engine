@@ -71,9 +71,9 @@ def normalization (env : Environment) : IO Unit := do
   unless (← IO.ofExcept (normalized.getObjVal? "normalize_stats")) == expected do
     throw <| IO.userError s!"wrong pass counts: {normalized}"
   unless !(← process base {} (repaired ++ "example : read = 7 := rfl")).hasErrors do throw <| IO.userError repaired
-  let docs := "import Init\n/-! Module -/\nopen Nat\nopen Nat\n/-- Claim -/\ntheorem yes : True := trivial\n"
+  let docs := "import Init\n/-! Module -/\nopen _root_.Nat\nopen _root_.Nat\n/-- Claim -/\ntheorem yes : True := trivial\n"
   let docsResult ← run docs #["normalize_doc_comments", "normalize_module_comments", "remove_duplicates"]
-  let docsExpected := docs.replace "/-!" "/-" |>.replace "/--" "/-" |>.replace "open Nat\nopen Nat" "open Nat"
+  let docsExpected := docs.replace "/-!" "/-" |>.replace "/--" "/-" |>.replace "open _root_.Nat\nopen _root_.Nat" "open _root_.Nat"
   unless (← output docsResult) == docsExpected do throw <| IO.userError s!"{docsResult}"
 
   let notationSrc := "import Init\nnamespace Choice\nscoped notation \"SEVEN\" => (7 : Nat)\nend Choice\n" ++
@@ -96,11 +96,11 @@ def normalizationScopes (env : Environment) : IO Unit := do
   let base ← initBase env
   let run (source : String) (passes : Array String) :=
     transform base normalize source [("normalizations", toJson passes)]
-  let group := "namespace Ω\nopen Nat\nopen Nat\n"
+  let group := "namespace Ω\nopen _root_.Nat\nopen _root_.Nat\n"
   let source := "import Init\n" ++ group ++ "def first := succ 0\nend Ω\n" ++ group ++
     "def second := succ first\nend Ω\n"
   let dedup ← run source #["remove_duplicates"]
-  let expected := source.replace "open Nat\nopen Nat\n" "open Nat\n"
+  let expected := source.replace "open _root_.Nat\nopen _root_.Nat\n" "open _root_.Nat\n"
   unless (← output dedup) == expected &&
       (← IO.ofExcept (dedup.getObjVal? "normalize_stats")) == Json.mkObj [("remove_duplicates", toJson 2)] do
     throw <| IO.userError s!"duplicate removal changed the scope of a declaration: {dedup}"
@@ -115,6 +115,10 @@ def normalizationScopes (env : Environment) : IO Unit := do
   let reopened := "import Init\nnamespace Ω\ndef first := 1\nend Ω\nnamespace Ω\ndef second := 2\nend Ω\n"
   unless (← output (← run reopened #["remove_duplicates"])) == reopened do
     throw <| IO.userError "deduplication silently moved the second declaration to the root namespace"
+  let nested := "import Init\nnamespace A.A\ndef deep := 8\nend A.A\nopen A\nopen A\ndef value := deep\nopen _root_.Nat\nopen _root_.Nat\n"
+  let dedup ← run nested #["remove_duplicates"]
+  unless (← output dedup) == nested.replace "open _root_.Nat\nopen _root_.Nat\n" "open _root_.Nat\n" do
+    throw <| IO.userError s!"two opens with the same spelling resolved to different namespaces: {dedup}"
   let invalid := "import Init\nopen NoSuchNamespace\nopen NoSuchNamespace\n"
   let rejected ← run invalid #["remove_duplicates"]
   let msgs ← IO.ofExcept (rejected.getObjValAs? Msgs "lean_messages")

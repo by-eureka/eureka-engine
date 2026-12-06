@@ -485,6 +485,16 @@ def commandSpan (src : String) (cmd : Syntax) : Option (Nat × Nat) := do
   if byteAt? src stop == some 10 then stop := stop + 1
   return (b.idx, stop)
 
+/-- Lean prepends the declarations introduced by an open. The same spelling can bring new
+names into scope on its second use, for example `open A` when `A.A` also exists. -/
+private def repeatsOpen (p : Processed) (cmd : CmdInfo) : Bool := Id.run do
+  if cmd.trees.isEmpty then return false
+  let after := match p.cmds[cmd.index + 1]? with
+    | some next => next.openDecls
+    | none => p.state.scopes.head!.openDecls
+  let added := after.length - cmd.openDecls.length
+  return after.take added == cmd.openDecls.take added
+
 /-- One normalization pass over a processed file. Returns the edits and how many changes were made. -/
 def normalizePass (p : Processed) (decls : Array Decl) (pass : String) (ppOpts : Options) :
     IO (Array Edit × Nat × Array String) := do
@@ -577,7 +587,7 @@ def normalizePass (p : Processed) (decls : Array Decl) (pass : String) (ppOpts :
         previous := none
         continue
       let text := stxText src cmd.stx
-      if previous == some text then
+      if previous == some text && (!cmd.stx.isOfKind ``Parser.Command.open || repeatsOpen p cmd) then
         if let some (b, e) := commandSpan src cmd.stx then
           edits := edits.push { start := b, stop := e, text := "" }
           count := count + 1
