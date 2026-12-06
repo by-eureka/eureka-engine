@@ -62,4 +62,6 @@ To measure native execution, run `python3 tests/native_coverage.py lean-native-u
 
 To check the [HTTP proof result cases](tests/contracts/proof-results.json), run `(cd lean && lake build)` and `python3 -m unittest tests.integration.proof_contract -v`. This starts a loopback gateway with a real Lean worker, private temporary state and the compiler's core library. It checks complete, incomplete, invalid and changed statements. To run a consumer against the same provider, use `python3 -m tests.integration.core_gateway COMMAND [ARGS...]`. The command receives `EUREKA_ENGINE_URL` and `EUREKA_ENGINE_ENVIRONMENT`.
 
+The compiler matrix also runs the proof checks from the pinned image release client against each newly built worker. Update its commit in the [Engine workflow](.github/workflows/engine-tests.yml) when the [image qualification tests](https://github.com/by-eureka/image-builds/blob/main/scripts/smoke.py) change.
+
 Run `python3 -m unittest tests.integration.pool_recovery -v` after building Lean to check recovery. The first worker fails during startup or exits during a request. Its replacement must finish the original HTTP request with the compiled Lean worker.

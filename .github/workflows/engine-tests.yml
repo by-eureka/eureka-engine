@@ -63,6 +63,25 @@ jobs:
       - name: Build the real proof worker
         working-directory: lean
         run: lake build
+      - name: Check out the image release client's proof checks
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: by-eureka/image-builds
+          ref: ec233a6d8a36a6eaf9ae45c25acb0e64b412d658
+          path: .ci/image-builds
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/smoke.py
+            /beam/smoke.py
+      - name: Exercise the release client against this worker
+        working-directory: lean
+        run: |
+          LEAN_SYSROOT="$(lean --print-prefix)" PYTHONPATH=../.ci/image-builds/scripts python3 - <<'PYTHON'
+          from smoke import verify_engine
+          verify_engine([".lake/build/bin/engine-worker", "--name", "core", "--imports", "import Init"],
+                        "import Init", "core", 120)
+          PYTHON
       - name: Run the native Lean unit suite
         working-directory: lean
         run: lake test
