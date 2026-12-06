@@ -149,7 +149,7 @@ This tool is partially powered by [`extract_goal`](https://leanprover-community.
     The code with `have` statements lifted to top-level lemmas. Original theorems may reference these new lemmas.
 
 ??? "`lemma_names` · list · Names of newly created lemmas"
-    Names are auto-generated based on the parent theorem.
+    The qualified names of the generated lemmas, in source order. A lifted `have h` in `Demo.answer` becomes `Demo.answer.h`. If that name already exists, the tool tries `h_1`, `h_2` and so on.
 
 ??? "`timings` · dict · Execution timing breakdown"
     Timing information in milliseconds for various stages of processing.

@@ -256,6 +256,76 @@ end Other"""
                 run = subprocess.run(["lean", *args], cwd=tmp, env=env, capture_output=True, text=True, timeout=30)
                 self.assertEqual(run.returncode, 0, run.stdout + run.stderr + "\n" + source)
 
+    def test_lifted_lemma_names_match_the_compiled_module(self):
+        catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        macro = catalog["tools"]["have2lemma"]["args"]["content"].split("\n\n", 1)[0]
+        cases = [
+            ("have collision", "have2lemma",
+             "namespace Demo\ntheorem answer.h : ¬False := id\ntheorem answer : True := by\n"
+             "  have h : True := trivial\n  exact h\ntheorem answer.h_1 : 1 = 1 := rfl\nend Demo",
+             ["Demo.answer.h_2"], "example : True := Demo.answer.h_2\nexample : ¬False := Demo.answer.h\n"
+             "example : 1 = 1 := Demo.answer.h_1", "Demo.answer"),
+            ("sorry collision", "sorry2lemma",
+             "namespace Demo\ntheorem answer.sorried : ¬False := id\ntheorem answer : True ∧ True := by\n"
+             "  constructor\n  · sorry\n  · trivial\nend Demo",
+             ["Demo.answer.sorried_1"], "example : True := Demo.answer.sorried_1\nexample : ¬False := Demo.answer.sorried",
+             "Demo.answer"),
+            ("quoted components", "have2lemma",
+             "namespace Demo\ntheorem «outer.part».answer.«h.k» : ¬False := id\n"
+             "theorem «outer.part».answer : True := by\n  have «h.k» : True := trivial\n  exact «h.k»\nend Demo",
+             ["Demo.«outer.part».answer.«h.k_1»"], "example : True := Demo.«outer.part».answer.«h.k_1»",
+             "Demo.«outer.part».answer"),
+            ("repeated name", "have2lemma", "namespace Demo\ntheorem answer : True ∧ True := by\n"
+             "  constructor\n  · have h : True := trivial\n    exact h\n  · have h : True := trivial\n    exact h\nend Demo",
+             ["Demo.answer.h", "Demo.answer.h_1"], "example : True ∧ True := ⟨Demo.answer.h, Demo.answer.h_1⟩", "Demo.answer"),
+            ("qualified parent", "sorry2lemma", "namespace Outer\ntheorem Inner.answer : True ∧ 1 = 1 := by\n"
+             "  constructor <;> sorry\nend Outer", ["Outer.Inner.answer.sorried", "Outer.Inner.answer.sorried_1"],
+             "example : True ∧ 1 = 1 := ⟨Outer.Inner.answer.sorried, Outer.Inner.answer.sorried_1⟩", "Outer.Inner.answer"),
+            ("root parent", "have2lemma", "namespace Outer\ntheorem _root_.rootAnswer : True := by\n"
+             "  have h : True := trivial\n  exact h\nend Outer", ["rootAnswer.h"], "example : True := rootAnswer.h", "rootAnswer"),
+            ("independent namespaces", "have2lemma", "\n".join("namespace " + ns + "\n"
+             "theorem answer : True := by\n  have h : True := trivial\n  exact h\nend " + ns for ns in ("A", "B")),
+             ["A.answer.h", "B.answer.h"], "example : True ∧ True := ⟨A.answer.h, B.answer.h⟩", "B.answer"),
+            ("nested haves", "have2lemma", "theorem answer : True := by\n  have outer : True := by\n"
+             "    have inner : True := trivial\n    exact inner\n  exact outer", ["answer.outer", "answer.inner"],
+             "example : True ∧ True := ⟨answer.outer, answer.inner⟩", "answer"),
+            ("quantified have", "have2lemma", "theorem answer : 0 = 0 := by\n"
+             "  have h : ∀ n : Nat, n = n := fun n => rfl\n  exact h 0", ["answer.h"],
+             "example : 3 = 3 := answer.h 3", "answer"),
+            ("quantified hole", "sorry2lemma", "theorem answer (n : Nat) : ∀ m : Nat, m + n = m + n := sorry",
+             ["answer.sorried"], "example : 3 + 2 = 3 + 2 := answer.sorried 2 3", "answer"),
+            ("separate tactic contexts", "sorry2lemma",
+             "theorem answer : (True → True) ∧ (False → False) := by\n  constructor <;> (intro h; sorry)",
+             ["answer.sorried", "answer.sorried_1"],
+             "example : True → True := answer.sorried\nexample : False → False := answer.sorried_1", "answer"),
+            ("pending sibling", "sorry2lemma",
+             "theorem answer : True ∧ 1 = 1 := by\n  constructor\n  sorry\n  rfl",
+             ["answer.sorried"], "example : True := answer.sorried", "answer"),
+            ("shadowed parent", "have2lemma", "theorem answer (answer : True) : True := by\n"
+             "  have h : True := answer\n  exact h", ["answer.h"], "example : True := answer.h trivial", "answer"),
+        ]
+        level_macro = ('macro "lemma" name:ident ".{" us:ident,* "}" bs:bracketedBinder* ":" ty:term ":=" value:term : command =>\n'
+                       '  `(theorem $name.{$us,*} $bs* : $ty := $value)\n')
+        for label, prefix, name in [("declared universe", "", "answer.{u}"), ("section universe", "universe u\n", "answer")]:
+            cases.append((label, "have2lemma", level_macro + "set_option autoImplicit false\nnamespace Demo\n" + prefix
+                          + "theorem " + name + " (α : Type u) (x : α) : x = x := by\n  have h : x = x := rfl\n  exact h\nend Demo",
+                          ["Demo.answer.h"], "example : 2 = 2 := Demo.answer.h Nat 2", "Demo.answer"))
+        with core_gateway() as base:
+            for label, tool, declarations, expected, reader, parent in cases:
+                with self.subTest(label=label):
+                    source = macro + "\n\n" + declarations
+                    original = self.run_tool(base, "check", source)
+                    self.assertEqual(original["lean_messages"]["errors"], [])
+                    options = {"include_have_body": True} if tool == "have2lemma" else {}
+                    result = self.run_tool(base, tool, source, reconstruct_callsite=True, **options)
+                    self.assertEqual(result["lemma_names"], expected)
+                    self.assertEqual(result["tool_messages"]["errors"], [])
+                    self.assertEqual(result["lean_messages"]["errors"], [], result["content"])
+                    self.assert_importable(result["content"], reader, "Lifted")
+                    extracted = self.run_tool(base, "extract_decls", result["content"])["documents"]
+                    refs = extracted[parent]["local_value_dependencies"]
+                    self.assertTrue(any(name in refs for name in expected), (expected, refs))
+
     def test_extracted_sources_compile_for_a_separate_consumer(self):
         unused = "theorem unrelated : 2 + 2 = 4 := rfl\nattribute [simp] unrelated"
         keep = "theorem keep : True := trivial"
@@ -444,4 +514,5 @@ end Other"""
                         source = result["documents"][case["document"]]["content"] if "document" in case else result["content"]
                         checked = self.run_tool(base, "check", source + "\n" + case["consumer"])
                         self.assertIs(checked["okay"], True, checked)
+                        self.assertEqual(checked["failed_declarations"], case.get("unfinished", []))
                         self.assertEqual(checked["lean_messages"]["errors"], [])

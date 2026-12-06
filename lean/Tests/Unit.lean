@@ -2,6 +2,7 @@ import Tests.Arguments
 import Tests.Check
 import Tests.Disprove
 import Tests.Extract
+import Tests.Lemmas
 import Tests.Merge
 import Tests.Repair
 import Tests.Verification
@@ -27,5 +28,6 @@ def main : IO Unit := do
   Tests.mergeComparisons env
   Tests.mergeDecisions env
   Tests.mergeScopes env
+  Tests.lemmaLifting env
   Tests.extraction env
   Tests.disproofAttempts env

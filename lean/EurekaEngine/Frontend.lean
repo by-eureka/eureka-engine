@@ -40,6 +40,7 @@ structure CmdInfo where
   /-- Namespace and open declarations in effect when the command was elaborated. -/
   currNamespace : Name
   openDecls : List OpenDecl
+  levelNames : List Name := []
   /-- Number of namespace and section frames still open after this command. -/
   scopeDepthAfter : Nat := 0
   openedScopeHeaders : Array String := #[]
@@ -332,7 +333,8 @@ def process (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO Proce
     cmds := cmds.push {
       index := idx, stx := cmd, elabStx, startPos := cmd.getPos?.getD cmdPos
       endPos := cmd.getTailPos?.getD ps.pos
-      currNamespace := scope.currNamespace, openDecls := scope.openDecls, scopeDepthAfter := st.scopes.length - 1
+      currNamespace := scope.currNamespace, openDecls := scope.openDecls, levelNames := scope.levelNames
+      scopeDepthAfter := st.scopes.length - 1
       openedScopeHeaders := ((st.scopes.take (st.scopes.length - scopeDepthBefore)).reverse.map (·.header)).toArray
       messages, trees, wallMs := w1 - w0, heartbeats := hb1 - hb0
       envBefore, envAfter := st.env, newConsts, skipped := skip, aborted?, exampleEnv? }

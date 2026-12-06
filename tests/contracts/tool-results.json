@@ -165,27 +165,33 @@
     "have2lemma": {
       "expected": {
         "lemma_names": [
-          "Demo.answer.h"
+          "Demo.answer.h_1"
         ]
       },
-      "contains": "lemma answer.h",
+      "contains": "lemma answer.h_1",
       "args": {
-        "content": "macro \"lemma\" name:ident binders:bracketedBinder* \":\" ty:term \":=\" value:term : command =>\n  `(theorem $name $binders* : $ty := $value)\n\nnamespace Demo\n\ntheorem helper : True := True.intro\n\ntheorem answer : True := by\n  have h : True := helper\n  exact h\n\nend Demo"
-      }
+        "reconstruct_callsite": true,
+        "include_have_body": true,
+        "content": "macro \"lemma\" name:ident binders:bracketedBinder* \":\" ty:term \":=\" value:term : command =>\n  `(theorem $name $binders* : $ty := $value)\n\nnamespace Demo\ntheorem answer.h : ¬False := id\ntheorem answer : True := by\n  have h : True := trivial\n  exact h\nend Demo"
+      },
+      "consumer": "example : True := Demo.answer.h_1\nexample : ¬False := Demo.answer.h"
     },
     "have2sorry": {
       "contains": "have h : True := sorry"
     },
     "sorry2lemma": {
       "args": {
-        "content": "macro \"lemma\" name:ident binders:bracketedBinder* \":\" ty:term \":=\" value:term : command =>\n  `(theorem $name $binders* : $ty := $value)\n\nnamespace Demo\n\ntheorem helper : True := True.intro\n\ntheorem answer : True := by\n  have h : True := helper\n  sorry\n\nend Demo"
+        "reconstruct_callsite": true,
+        "content": "macro \"lemma\" name:ident binders:bracketedBinder* \":\" ty:term \":=\" value:term : command =>\n  `(theorem $name $binders* : $ty := $value)\n\nnamespace Demo\ntheorem answer.sorried : ¬False := id\ntheorem answer : True ∧ True := by\n  constructor\n  · sorry\n  · trivial\nend Demo"
       },
       "expected": {
         "lemma_names": [
-          "Demo.answer.sorried"
+          "Demo.answer.sorried_1"
         ]
       },
-      "contains": "lemma answer.sorried"
+      "contains": "lemma answer.sorried_1",
+      "unfinished": ["Demo.answer"],
+      "consumer": "example : True := Demo.answer.sorried_1\nexample : ¬False := Demo.answer.sorried"
     },
     "disprove": {
       "args": {

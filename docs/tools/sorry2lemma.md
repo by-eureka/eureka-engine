@@ -154,7 +154,7 @@ This tool is partially powered by [`extract_goal`](https://leanprover-community.
     The code with `sorry` and error positions lifted to top-level lemmas with their goals as types.
 
 ??? "`lemma_names` · list · Names of newly created lemmas"
-    Names are auto-generated based on the parent theorem and position.
+    The qualified names of the generated obligations. For a placeholder in `Demo.answer`, the first available name is `Demo.answer.sorried`, then `Demo.answer.sorried_1`. With `merge_duplicates=true`, reused lemmas appear once.
 
 ??? "`timings` · dict · Execution timing breakdown"
     Timing information in milliseconds for various stages of processing.

@@ -1868,7 +1868,7 @@
     "name": "lemma_names",
     "type": "list",
     "description": "Names of newly created lemmas",
-    "details": "Names are auto-generated based on the parent theorem."
+    "details": "The qualified names of the generated lemmas, in source order. A lifted `have h` in `Demo.answer` becomes `Demo.answer.h`. If that name already exists, the tool tries `h_1`, `h_2` and so on."
    },
    {
     "name": "timings",
@@ -2212,7 +2212,7 @@
     "name": "lemma_names",
     "type": "list",
     "description": "Names of newly created lemmas",
-    "details": "Names are auto-generated based on the parent theorem and position."
+    "details": "The qualified names of the generated obligations. For a placeholder in `Demo.answer`, the first available name is `Demo.answer.sorried`, then `Demo.answer.sorried_1`. With `merge_duplicates=true`, reused lemmas appear once."
    },
    {
     "name": "timings",

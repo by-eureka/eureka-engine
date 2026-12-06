@@ -75,10 +75,11 @@ jobs:
         run: |
           report="$RUNNER_TEMP/lean-native-unit.json"
           python3 tests/native_coverage.py "$report"
-          jq -e '.data[0].totals | .functions.percent >= 31.8 and .branches.percent >= 23 and .lines.percent >= 26.3' "$report"
+          jq -e '.data[0].totals | .functions.percent >= 36.8 and .branches.percent >= 28.4 and .lines.percent >= 32.7' "$report"
           jq -e '.data[0].files | INDEX(.filename | split("/") | last) |
             .["Merge.c"].summary as $merge | .["Disprove.c"].summary as $disprove |
-            .["Extract.c"].summary as $extract |
+            .["Extract.c"].summary as $extract | .["Lemmas.c"].summary as $lemmas |
+            $lemmas.lines.percent >= 44 and $lemmas.branches.percent >= 37 and
             $extract.lines.percent >= 57 and $extract.branches.percent >= 49 and
             $merge.lines.percent >= 57 and $merge.branches.percent >= 52 and
             $disprove.lines.percent >= 36 and $disprove.branches.percent >= 30' "$report"
@@ -103,3 +104,20 @@ jobs:
         run: |
           (cd .ci/plausible && lake build Plausible)
           PLAUSIBLE_DIR=.ci/plausible python3 -m unittest -v tests.integration.plausible
+      - name: Check out the pinned Mathlib lemma syntax and its imports
+        if: matrix.toolchain == 'pinned'
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: leanprover-community/mathlib4
+          ref: db584cd6d46c92f209a44c0f1c829460d327499d
+          path: .ci/mathlib
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /lean-toolchain
+            /Mathlib/Tactic/Lemma.lean
+            /Mathlib/Tactic/Linter/Header.lean
+            /Mathlib/Tactic/Linter/DirectoryDependency.lean
+      - name: Import lifted proofs compiled with Mathlib's lemma command
+        if: matrix.toolchain == 'pinned'
+        run: MATHLIB_DIR=.ci/mathlib python3 -m unittest -v tests.integration.mathlib_lemmas
