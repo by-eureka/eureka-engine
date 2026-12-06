@@ -23,31 +23,38 @@ def core_gateway(*, supabase_url=None, publishable_key=None, service_key_file=No
     worker = ROOT / "lean/.lake/build/bin/engine-worker"
     if not worker.is_file():
         raise RuntimeError("Build the Engine worker first: (cd lean && lake build)")
+    toolchain = os.environ.get("ELAN_TOOLCHAIN") or (ROOT / "lean/lean-toolchain").read_text().strip()
+    row = {"name": ENVIRONMENT, "lean_toolchain": toolchain, "imports": imports,
+           "description": "Core proof contract", "warm": 0}
+    sysroot = subprocess.check_output(["lean", "--print-prefix"], cwd=ROOT / "lean", text=True).strip()
+    settings = dict(WORKER_BACKEND="subprocess", LEAN_SYSROOT=sysroot, ENGINE_IMPORTS=imports,
+                    WORKER_COMMAND=shlex.join([*worker_prefix, str(worker), "--name", "{env}"]))
+    if lean_path is not None:
+        settings["LEAN_PATH"] = str(lean_path)
+    if supabase_url is not None:
+        from urllib.parse import urlsplit
+        if urlsplit(supabase_url).hostname != "127.0.0.1" or not publishable_key or not service_key_file:
+            raise ValueError("Use a local Supabase test stack and its fixture keys.")
+        settings.update(REQUIRE_TACC="1", SUPABASE_URL=supabase_url, SUPABASE_ANON_KEY=publishable_key,
+                        SUPABASE_SERVICE_KEY_FILE=str(service_key_file))
+    with gateway_process(row, settings) as url:
+        yield url
+
+
+@contextmanager
+def gateway_process(environment, settings):
+    """Start one loopback gateway with its own catalog, secrets paths and data directory."""
     with tempfile.TemporaryDirectory() as directory:
         state = Path(directory)
         catalog = state / "environments.json"
-        toolchain = os.environ.get("ELAN_TOOLCHAIN") or (ROOT / "lean/lean-toolchain").read_text().strip()
-        catalog.write_text(json.dumps({"environments": [{
-            "name": ENVIRONMENT, "lean_toolchain": toolchain,
-            "imports": imports, "description": "Core proof contract", "warm": 0,
-        }]}))
-        sysroot = subprocess.check_output(["lean", "--print-prefix"], cwd=ROOT / "lean", text=True).strip()
+        catalog.write_text(json.dumps({"environments": [environment]}))
         env = {key: os.environ[key] for key in ("HOME", "PATH", "TMPDIR") if key in os.environ}
         env.update(HOST="127.0.0.1", PORT="0", DATA_DIR=str(state / "data"),
-                   ENVIRONMENTS_FILE=str(catalog), WORKER_BACKEND="subprocess",
-                   WORKER_COMMAND=shlex.join([*worker_prefix, str(worker), "--name", "{env}"]),
-                   LEAN_SYSROOT=sysroot, ENGINE_IMPORTS=imports, MAX_WORKERS_PER_ENV="1",
+                   ENVIRONMENTS_FILE=str(catalog), MAX_WORKERS_PER_ENV="1",
                    COMPARATOR_ROOT=str(state / "unused-comparator"),
                    SUPABASE_SERVICE_KEY_FILE=str(state / "unused-service-key"),
                    ADMIN_TOKEN_FILE=str(state / "unused-admin-token"))
-        if lean_path is not None:
-            env["LEAN_PATH"] = str(lean_path)
-        if supabase_url is not None:
-            from urllib.parse import urlsplit
-            if urlsplit(supabase_url).hostname != "127.0.0.1" or not publishable_key or not service_key_file:
-                raise ValueError("Use a local Supabase test stack and its fixture keys.")
-            env.update(REQUIRE_TACC="1", SUPABASE_URL=supabase_url, SUPABASE_ANON_KEY=publishable_key,
-                       SUPABASE_SERVICE_KEY_FILE=str(service_key_file))
+        env.update(settings)
         log = state / "gateway.log"
         with log.open("w") as stream:
             proc = subprocess.Popen([sys.executable, "-m", "gateway.server"], cwd=ROOT,
