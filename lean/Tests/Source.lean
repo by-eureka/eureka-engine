@@ -44,4 +44,31 @@ def sourceEdits : IO Unit := do
   eqValue "no partial suffix match" (renameSuffix `A.older `old `newName) none
   eqValue "generated lemma avoids existing names" (freshLemmaName #["h", "h_2", "h_1"] "h") "h_3"
   eqValue "free lemma name" (freshLemmaName #["h_1"] "h") "h"
+
+def declarationRenames (env : Environment) : IO Unit := do
+  let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
+  let run (body : String) (mapping : List (String × String)) := do
+    let args := Json.mkObj [("content", "import Init\n" ++ body),
+      ("declarations", Json.mkObj (mapping.map fun (a, b) => (a, toJson b)))]
+    let .ok r ← (rename base args none).run | throw <| IO.userError "rename failed"
+    let source ← IO.ofExcept (r.getObjValAs? String "content")
+    let messages ← IO.ofExcept (r.getObjVal? "tool_messages")
+    let errors ← IO.ofExcept (messages.getObjValAs? (Array String) "errors")
+    return (source, errors)
+  let original := "namespace P\ndef left := 7\ndef right := 3\n" ++
+    "def read (right : Nat) := (left, right)\ndef pair := (left, right)\nend P"
+  let (source, errors) ← run original [("P.left", "P.right"), ("P.right", "P.left")]
+  eqValue "simultaneous rename errors" errors #[]
+  let checked ← process base {} (source ++ "\nexample : P.pair = (7, 3) := rfl\nexample : P.read 1 = (7, 1) := rfl")
+  let some v := (checked.state.env.find? `P.read).bind constValue? | throw <| IO.userError source
+  unless !checked.hasErrors && v.getUsedConstants.contains `P.right && !v.getUsedConstants.contains `P.left do
+    throw <| IO.userError s!"renamed proof depends on the wrong declaration: {source}"
+  let (untouched, errors) ← run original [("P.left", "P.left")]
+  eqValue "identity rename" untouched ("import Init\n" ++ original ++ "\n")
+  eqValue "identity rename errors" errors #[]
+  let imported := "def next := Nat.succ 2"
+  let (untouched, errors) ← run imported [("Nat.succ", "other")]
+  eqValue "import-only name does not rewrite references" untouched ("import Init\n" ++ imported ++ "\n")
+  eqValue "missing declaration" errors #["Declaration 'Nat.succ' not found"]
+
 end Tests

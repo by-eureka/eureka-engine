@@ -96,16 +96,7 @@ def mergeDecls (doc : Nat) (p : Processed) : IO (Array MergeDecl) := do
 /-- Source edits to constant references and declaration names in the original environment. -/
 private def renameEdits (p : Processed) (mapping : Array (Name × Name)) : IO (Array Edit) := do
   if mapping.isEmpty then return #[]
-  let decls ← collectDecls p
-  let mut edits : Array Edit := #[]
-  for (b, e, written, c) in constantReferences p decls do
-    let c := userFacingName c
-    let some c' := renamedConst mapping c | continue
-    let text := if (`_root_).isPrefixOf written || c.getPrefix != c'.getPrefix then
-      "_root_." ++ rewrittenIdent (written.replacePrefix `_root_ .anonymous) c c' true
-    else rewrittenIdent written c c'
-    edits := edits.push { start := b.idx, stop := e.idx, text }
-  return edits
+  return constantRenameEdits p (← collectDecls p) mapping
 
 /-- Apply a renaming map to a document (constant references and declaration names). -/
 def renameDocument (p : Processed) (mapping : Array (Name × Name)) : IO String := do
