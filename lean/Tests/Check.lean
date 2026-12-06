@@ -65,8 +65,8 @@ def checkDiagnostics (base : BaseEnv) : IO Unit := do
 
   let sourceWithImport := "import MissingForProofCheck\ntheorem independent : True := trivial"
   let (okay, failed, tool, lean) ← run sourceWithImport
-  unless okay && failed.isEmpty && lean.errors.isEmpty && tool.infos.size == 1 &&
-      tool.infos[0]!.contains "default header was substituted" do
+  unless okay && failed.isEmpty && lean.errors.isEmpty && tool.infos == #[
+      "The imports did not match the environment's default header; the default header was substituted (ignore_imports=true)"] do
     throw <| IO.userError s!"default import substitution was not reported: {repr tool}, {repr lean}"
 
   let tk ← IO.CancelToken.new
