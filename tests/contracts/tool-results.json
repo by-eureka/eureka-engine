@@ -172,7 +172,7 @@
       "args": {
         "reconstruct_callsite": true,
         "include_have_body": true,
-        "content": "macro \"lemma\" name:ident binders:bracketedBinder* \":\" ty:term \":=\" value:term : command =>\n  `(theorem $name $binders* : $ty := $value)\n\nnamespace Demo\nnamespace Values\ndef next (n : Nat) := n + 1\nend Values\ntheorem answer.h : ¬False := id\nset_option autoImplicit false in\nopen Values in\ntheorem answer (n : Nat) : next n = n + 1 := by\n  let k := next n\n  have h : k = next n := Eq.refl k\n  exact h\nend Demo"
+        "content": "macro \"lemma\" name:ident binders:bracketedBinder* \":\" ty:term \":=\" value:term : command =>\n  `(theorem $name $binders* : $ty := $value)\n\nnamespace Demo\nnamespace Values\ndef next (n : Nat) := n + 1\nend Values\ntheorem answer.h : ¬False := id\nset_option autoImplicit false in\nopen Values in\ntheorem answer (n : Nat) : next n = n + 1 := by\n  let n := next n\n  have h : n = n := Eq.refl n\n  exact h\nend Demo"
       },
       "consumer": "example (n : Nat) : Demo.Values.next n = n + 1 := @Demo.answer.h_1 n\nexample : ¬False := Demo.answer.h"
     },
@@ -182,7 +182,7 @@
     "sorry2lemma": {
       "args": {
         "reconstruct_callsite": true,
-        "content": "macro \"lemma\" name:ident binders:bracketedBinder* \":\" ty:term \":=\" value:term : command =>\n  `(theorem $name $binders* : $ty := $value)\n\nnamespace Demo\nnamespace Values\ndef next (n : Nat) := n + 1\nend Values\ntheorem answer.sorried : ¬False := id\nset_option autoImplicit false in\nopen Values in\ntheorem answer (n : Nat) : next n = n + 1 ∧ True := by\n  constructor\n  · sorry\n  · trivial\nend Demo"
+        "content": "macro \"lemma\" name:ident binders:bracketedBinder* \":\" ty:term \":=\" value:term : command =>\n  `(theorem $name $binders* : $ty := $value)\n\nnamespace Demo\nnamespace Values\ndef next (n : Nat) := n + 1\nend Values\ntheorem answer.sorried : ¬False := id\nset_option autoImplicit false in\nopen Values in\ntheorem answer (n : Nat) : next n = n + 1 ∧ True := by\n  let n := \"new\"\n  constructor\n  · sorry\n  · trivial\nend Demo"
       },
       "expected": {
         "lemma_names": [

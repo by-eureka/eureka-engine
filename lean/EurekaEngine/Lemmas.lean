@@ -26,6 +26,8 @@ structure Lifted where
   type : Expr
   /-- Names of the explicit arguments, in order, for reconstructing the call site. -/
   explicitArgs : Array String
+  /-- At least one explicit argument is shadowed at the original call site. -/
+  exposeNames : Bool := false
   /-- Local binders that the printer left after the signature's colon. -/
   bodyBinders : Array String := #[]
   /-- Whether an inaccessible hypothesis had to be renamed (the call site cannot pass it). -/
@@ -57,6 +59,11 @@ def renameInaccessible (lctx : LocalContext) : LocalContext × Bool := Id.run do
       renamed := true
   return (lctx, renamed)
 
+-- An ordinary name can be inaccessible because a later binder reused it.
+private def isShadowed (source exposed : LocalContext) (id : FVarId) : Bool :=
+  let n := (source.get! id).userName
+  !n.hasMacroScopes && (exposed.get! id).userName != n
+
 -- The annotation on the original goal ends the reverted context, even when
 -- the goal itself is a forall or a let.
 private def contextBinderCount : Expr → Nat
@@ -70,14 +77,24 @@ def liftGoal (ctx : ContextInfo) (g : MVarId) (name : Name) (wholeContext : Bool
   let ctx := { ctx with options := mergeOptions ctx.options ppOpts }
   ctx.runMetaM {} do
     try
-      let shadowsRoot := ((← g.getDecl).lctx.findFromUserName? name.getRoot).any (!·.isImplementationDetail)
+      -- Compute argument spellings at the source site. Cleanup can drop a later
+      -- binder that still shadows a required argument there.
+      let original := (← g.getDecl).lctx
+      let exposed ← g.withContext <| withExposedNames getLCtx
+      let shadowsRoot := (exposed.findFromUserName? name.getRoot).any (!·.isImplementationDetail)
       let g ← if wholeContext then pure g else do
         let keep ← match proof? with
           | some proof => pure (collectFVars {} (← instantiateMVars proof)).fvarIds
           | none => pure #[]
         g.cleanup keep
       let decl ← g.getDecl
-      let (lctx, renamed) := renameInaccessible decl.lctx
+      -- Use the same names in the signature and in copied proofs. Otherwise
+      -- the printer can emit inaccessible binder names for repeated parameters.
+      let mut named := decl.lctx
+      for d in decl.lctx do
+        if isShadowed original exposed d.fvarId then
+          named := named.setUserName d.fvarId (exposed.get! d.fvarId).userName
+      let (lctx, renamed) := renameInaccessible named
       let target ← instantiateMVars decl.type
       withLCtx lctx (← getLocalInstances) do
         -- Keep binders belonging to the goal in its result type. Only reverted
@@ -94,22 +111,36 @@ def liftGoal (ctx : ContextInfo) (g : MVarId) (name : Name) (wholeContext : Bool
         if ty.hasLevelMVar then
           return .error s!"the goal for '{name}' contains universe metavariables"
         let levels := (collectLevelParams {} ty).params.filter (!scopeLevels.contains ·)
-        let explicitArgs := reverted.filterMap fun id => do
-          let d ← lctx.find? id
-          guard (d.binderInfo.isExplicit && !d.isLet)
-          return d.userName.toString
+        let explicitIds := reverted.filter fun id =>
+          let d := lctx.get! id
+          d.binderInfo.isExplicit && !d.isLet
+        let exposeNames := explicitIds.any (isShadowed original exposed)
+        let explicitArgs := explicitIds.map fun id => (exposed.get! id).userName.toString
+        let hasShadow := reverted.any (isShadowed original exposed)
         let ((stx, remaining), _) ← PrettyPrinter.delabCore ty (delab := do
           let id := mkIdent name
           let head : Term ← if levels.isEmpty then pure ⟨id.raw⟩ else do
             let ls ← levels.mapM fun n => `(level| $(mkIdent n):ident)
             `($id.{$ls,*})
           PrettyPrinter.Delaborator.delabForallParamsWithSignature fun groups type => do
+            if hasShadow && !groups.isEmpty then
+              -- Introduce these binders inside the copied proof, where tactics
+              -- such as rename_i must see the original shadowing.
+              let ty ← `(∀ $groups*, $type)
+              let stx ← `(PrettyPrinter.Delaborator.declSigWithId| $head:term : $ty)
+              return (stx, reverted.size)
             let stx ← `(PrettyPrinter.Delaborator.declSigWithId| $head:term $groups* : $type)
             return (stx, contextBinderCount (← PrettyPrinter.Delaborator.SubExpr.getExpr)))
         let sig := (← PrettyPrinter.ppTerm ⟨stx⟩).pretty
-        let bodyBinders := (reverted.extract (reverted.size - remaining) reverted.size).filterMap fun id =>
-          (lctx.find? id).map (·.userName.toString)
-        return .ok { signature := sig, type := ty, explicitArgs, bodyBinders, hasInaccessible := renamed, shadowsRoot }
+        let bodyBinders := (reverted.extract (reverted.size - remaining) reverted.size).map fun id =>
+          let d := original.get! id
+          if d.userName.hasMacroScopes then (lctx.get! id).userName.toString
+          -- Cleanup may remove the newer namesake. Introduce the hidden
+          -- argument anonymously so rename_i can still name it.
+          else if isShadowed original exposed id &&
+              (decl.lctx.findFromUserName? d.userName).any (·.fvarId == id) then "_"
+          else d.userName.toString
+        return .ok { signature := sig, type := ty, explicitArgs, exposeNames, bodyBinders, hasInaccessible := renamed, shadowsRoot }
     catch e =>
       return .error (← e.toMessageData.toString)
 
@@ -141,6 +172,10 @@ private def declarationName (ns full : Name) : Name :=
 
 private def callName (ns full : Name) (lifted : Lifted) : String :=
   if ns.isAnonymous && !lifted.shadowsRoot then full.toString else (`_root_ ++ full).toString
+
+private def Lifted.call (l : Lifted) (ref : String) : String :=
+  let term := " ".intercalate (ref :: l.explicitArgs.toList)
+  if l.exposeNames then s!"(by expose_names; exact {term})" else term
 
 /-- Insert lemma texts before the command of `d`, separated by blank lines. -/
 def insertBefore (src : String) (d : Decl) (texts : Array String) : Edit :=
@@ -261,7 +296,7 @@ def have2lemma : Tool := fun base args cancelTk? => do
             call? := some s!"sorry /- try using {shortName} here -/"
             tool := tool.error s!"'{shortName}': an inaccessible hypothesis is in scope; the call site was replaced by sorry"
           else
-            call? := some (" ".intercalate (shortName :: l.explicitArgs.toList))
+            call? := some (l.call shortName)
         liftedHaves := liftedHaves.push {signature := l.signature, bodyBinders := l.bodyBinders, start := bb.idx, stop := be.idx, call?}
     -- A copied outer proof may contain an inner have. Emit the inner lemma
     -- first and apply its call-site edit inside the copied proof.
@@ -405,7 +440,7 @@ def sorry2lemma : Tool := fun base args cancelTk? => do
             tool := tool.error s!"'{ref}': an inaccessible hypothesis is in scope; the call site cannot be reconstructed"
             calls := calls.push s!"sorry /- try using {ref} here -/"
           else
-            calls := calls.push (" ".intercalate (ref :: l.explicitArgs.toList))
+            calls := calls.push (l.call ref)
       if !calls.isEmpty then
         let text :=
           if site.isTerm then calls[0]!

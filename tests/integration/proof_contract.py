@@ -351,6 +351,20 @@ end Other"""
              "theorem answer (unused : Nat) (impossible : False) : True := by\n"
              "  have h : True := by exfalso; assumption\n  exact h",
              "example (impossible : False) : True := @answer.h impossible", {"include_whole_context": False}),
+            ("shadowed parameter",
+             'theorem answer (x : Nat) (hx : x = 0) : True := by\n  let x := "new"\n'
+             '  have h : x = "new" := Eq.refl x\n  exact True.intro',
+             'example (n : Nat) (h : n = 0) : "new" = "new" := @answer.h n h', {}),
+            ("shadow removed by context cleanup",
+             'theorem answer (x : Nat) (hx : x = 0) : x = 0 := by\n  let x := "unused"\n'
+             '  have h := hx\n  exact h',
+             "example (n : Nat) (h : n = 0) : n = 0 := @answer.h n h", {"include_whole_context": False}),
+            ("shadowed parameter in a term hole",
+             'theorem answer (x : Nat) (hx : x = 0) : True := by\n  let x := "new"\n  exact (sorry : True)',
+             "example (n : Nat) (h : n = 0) : True := @answer.sorried n h", None),
+            ("shadowed parameter in a tactic hole",
+             'theorem answer («a.b» : Nat) (h : «a.b» = 0) : True := by\n  let «a.b» := "new"\n  sorry',
+             "example (n : Nat) (h : n = 0) : True := @answer.sorried n h", None),
             ("scoped name", scoped, "example : Other.val = 7 := @answer.h", {}),
             ("scoped placeholder", scoped, "example : Other.val = 7 := @answer.h", {"include_have_body": False}),
             ("scoped hole", scoped.replace("by change val = 7; rfl", "sorry"),
@@ -370,6 +384,24 @@ end Other"""
                     self.assert_importable(result["content"], reader, "Lifted")
                     failed = self.run_tool(base, "check", result["content"])["failed_declarations"]
                     self.assertEqual(failed, [] if args.get("include_have_body") else ["answer"])
+
+    def test_nested_lift_preserves_the_context_seen_by_rename_i(self):
+        catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        macro = catalog["tools"]["have2lemma"]["args"]["content"].split("\n\n", 1)[0]
+        source = (macro + '\n\ntheorem answer (x : Nat) (hx : x = 0) : True := by\n  let x := "new"\n'
+                  '  have outer : True := by\n    rename_i old\n    have inner : old = 0 := hx\n'
+                  '    exact True.intro\n  exact outer')
+        with core_gateway() as base:
+            for whole in (True, False):
+                with self.subTest(include_whole_context=whole):
+                    result = self.run_tool(base, "have2lemma", source, include_have_body=True,
+                                           reconstruct_callsite=True, include_whole_context=whole)
+                    self.assertEqual(result["tool_messages"]["errors"], [])
+                    self.assertEqual(result["lean_messages"]["errors"], [], result["content"])
+                    self.assertEqual(result["lemma_names"], ["answer.outer", "answer.inner"])
+                    reader = ("example (n : Nat) (h : n = 0) : True := @answer.outer n h\n"
+                              "example (n : Nat) (h : n = 0) : n = 0 := @answer.inner n h")
+                    self.assert_importable(result["content"], reader, "Lifted")
 
     def test_extracted_sources_compile_for_a_separate_consumer(self):
         unused = "theorem unrelated : 2 + 2 = 4 := rfl\nattribute [simp] unrelated"

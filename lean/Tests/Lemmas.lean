@@ -32,6 +32,17 @@ def lemmaLifting (env : Environment) : IO Unit := do
   let p ← process base {} nestedSource
   unless ns == #["both.outer", "both.inner"] && hasDep p `both `both.outer && hasDep p `both.outer `both.inner do
     throw <| IO.userError s!"nested calls do not use the lifted proofs: {nestedSource}"
+  -- All four arguments have the same type, so a successful compilation alone
+  -- would also accept a call that silently used the newest x three times.
+  let repeated := "theorem repeated (x x_1 : Nat) : Nat → Nat → True := by\n  intro x x\n" ++
+    "  have h : True := trivial\n  exact h"
+  let (_, src) ← run have2lemma repeated [("include_have_body", toJson true), ("reconstruct_callsite", toJson true)]
+  let p ← process base {} src
+  let some value := (p.state.env.find? `repeated).bind constValue? | throw <| IO.userError src
+  let call := value.find? fun e => e.isAppOfArity `repeated.h 4
+  unless (call.map Expr.getAppArgs) == some #[mkBVar 3, mkBVar 2, mkBVar 1, mkBVar 0] &&
+      !(p.cmds.any fun c => c.messages.any (·.severity == .error)) do
+    throw <| IO.userError s!"reconstructed call changed the identity or order of an argument: {repr (call.map Expr.getAppArgs)}\n{src}"
   let withOpen := "namespace Values\ndef successor (n : Nat) := n + 1\nend Values\n" ++
     "set_option autoImplicit false in\nopen Values in\ntheorem task (n : Nat) : n + 2 = n + 2 := by\n" ++
     "  let k := successor n\n  let l := successor k\n  have h : l = successor k := Eq.refl l\n  exact h"
