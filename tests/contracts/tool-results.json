@@ -133,29 +133,33 @@
     },
     "simplify_theorems": {
       "args": {
-        "content": "set_option linter.unusedVariables true\nnamespace Demo\n\ntheorem answer (unused stable : Nat) : True := by\n  skip\n  trivial\ntheorem caller : True := answer 0 (stable := 1)\n\nend Demo",
+        "content": "set_option linter.unusedVariables true\nnamespace Demo\n\ntheorem answer (unused stable : Nat) : True := by\n  skip\n  trivial\ntheorem caller : True := answer 0 (stable := 1)\ntheorem sum (n : Nat) : n + 0 = n := by simp? [Nat.add_zero]\n\nend Demo",
         "names": [
-          "Demo.answer"
+          "Demo.answer",
+          "Demo.sum"
         ],
         "simplifications": [
           "remove_unused_tactics",
-          "rename_unused_vars"
+          "rename_unused_vars",
+          "apply_try_this"
         ]
       },
       "expected": {
         "simplification_stats": {
           "remove_unused_tactics": 1,
-          "rename_unused_vars": 1
+          "rename_unused_vars": 1,
+          "apply_try_this": 1
         }
       },
       "contains": "theorem answer (_ stable : Nat) : True := by\n  trivial",
-      "consumer": "example : True := Demo.answer 2 (stable := 3)\nexample : True := Demo.caller"
+      "consumer": "example : True := Demo.answer 2 (stable := 3)\nexample : True := Demo.caller\nexample : 4 + 0 = 4 := Demo.sum 4"
     },
     "repair_proofs": {
       "args": {
-        "content": "namespace Demo\n\ntheorem answer : True ∧ True := by\n  constructor\n  · sorry\n  · sorry\n\nend Demo",
+        "content": "namespace Demo\n\ntheorem answer : True ∧ True := by\n  constructor\n  · sorry\n  · sorry\ntheorem identityEq {α : Type} (a : α) : a = a := by sorry\nexample : 7 = 7 := identityEq 7\nexample : True := answer.1\n\nend Demo",
         "names": [
-          "Demo.answer"
+          "Demo.answer",
+          "Demo.identityEq"
         ],
         "repairs": [
           "apply_terminal_tactics"
@@ -168,7 +172,7 @@
       "expected": {
         "okay": true,
         "repair_stats": {
-          "apply_terminal_tactics": 2
+          "apply_terminal_tactics": 3
         }
       },
       "contains": "theorem answer : True ∧ True := by\n  constructor\n  · trivial\n  · trivial"
