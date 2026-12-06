@@ -26,7 +26,9 @@ structure Lifted where
   type : Expr
   /-- Names of the explicit arguments, in order, for reconstructing the call site. -/
   explicitArgs : Array String
-  /-- At least one explicit argument is shadowed at the original call site. -/
+  /-- Preserve the original anonymous instances, even when two share the same type. -/
+  instanceArgs : Array String := #[]
+  /-- The reconstructed call needs access to a shadowed or anonymous local name. -/
   exposeNames : Bool := false
   /-- Local binders that the printer left after the signature's colon. -/
   bodyBinders : Array String := #[]
@@ -114,15 +116,21 @@ def liftGoal (ctx : ContextInfo) (g : MVarId) (name : Name) (wholeContext : Bool
         let explicitIds := reverted.filter fun id =>
           let d := lctx.get! id
           d.binderInfo.isExplicit && !d.isLet
-        let exposeNames := explicitIds.any (isShadowed original exposed)
+        let instanceIds := reverted.filter fun id =>
+          (named.get! id).userName.hasMacroScopes && (lctx.get! id).binderInfo.isInstImplicit
+        let exposeNames := !instanceIds.isEmpty || explicitIds.any (isShadowed original exposed)
         let explicitArgs := explicitIds.map fun id => (exposed.get! id).userName.toString
+        let instanceArgs := instanceIds.map fun id =>
+          s!"({(lctx.get! id).userName} := {(exposed.get! id).userName})"
+        let hasInaccessible := renamed && reverted.any fun id =>
+          (named.get! id).userName.hasMacroScopes && !(lctx.get! id).binderInfo.isInstImplicit
         let hasShadow := reverted.any (isShadowed original exposed)
         let ((stx, remaining), _) ← PrettyPrinter.delabCore ty (delab := do
           let id := mkIdent name
           let head : Term ← if levels.isEmpty then pure ⟨id.raw⟩ else do
             let ls ← levels.mapM fun n => `(level| $(mkIdent n):ident)
             `($id.{$ls,*})
-          PrettyPrinter.Delaborator.delabForallParamsWithSignature fun groups type => do
+          delabLiftedBinders fun groups type => do
             if hasShadow && !groups.isEmpty then
               -- Introduce these binders inside the copied proof, where tactics
               -- such as rename_i must see the original shadowing.
@@ -140,7 +148,7 @@ def liftGoal (ctx : ContextInfo) (g : MVarId) (name : Name) (wholeContext : Bool
           else if isShadowed original exposed id &&
               (decl.lctx.findFromUserName? d.userName).any (·.fvarId == id) then "_"
           else d.userName.toString
-        return .ok { signature := sig, type := ty, explicitArgs, exposeNames, bodyBinders, hasInaccessible := renamed, shadowsRoot }
+        return .ok { signature := sig, type := ty, explicitArgs, instanceArgs, exposeNames, bodyBinders, hasInaccessible, shadowsRoot }
     catch e =>
       return .error (← e.toMessageData.toString)
 
@@ -174,7 +182,7 @@ private def callName (ns full : Name) (lifted : Lifted) : String :=
   if ns.isAnonymous && !lifted.shadowsRoot then full.toString else (`_root_ ++ full).toString
 
 private def Lifted.call (l : Lifted) (ref : String) : String :=
-  let term := " ".intercalate (ref :: l.explicitArgs.toList)
+  let term := " ".intercalate (ref :: (l.instanceArgs ++ l.explicitArgs).toList)
   if l.exposeNames then s!"(by expose_names; exact {term})" else term
 
 /-- Insert lemma texts before the command of `d`, separated by blank lines. -/

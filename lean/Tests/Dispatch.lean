@@ -6,7 +6,7 @@ namespace Tests
 
 def toolDispatch (env : Environment) : IO Unit := do
   let catalog ← IO.ofExcept <| Json.parse (include_str "../../gateway/tools.json")
-  let published := (← IO.ofExcept catalog.getObj?).toList.map Prod.fst
+  let published := (objEntries (← IO.ofExcept catalog.getObj?)).toList.map Prod.fst
   let registered := Tools.table.map Prod.fst
   unless registered.mergeSort == published.mergeSort && published.all (Tools.find? · |>.isSome) do
     throw <| IO.userError s!"published tools {published} differ from the worker registry {registered}"

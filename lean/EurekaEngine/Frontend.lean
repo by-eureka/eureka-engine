@@ -292,7 +292,8 @@ def process (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO Proce
     if let some action := commandAction? cfg.elaborate elabStx then
       let cmdCtx : Command.Context :=
         { cmdPos, fileName := ictx.fileName, fileMap := ictx.fileMap, snap? := none, cancelTk? := cfg.cancelTk? }
-      let st0 := { st with messages := {} }
+      -- Older compilers append each command's trees to the incoming forest.
+      let st0 := { st with messages := {}, infoState := { st.infoState with trees := {} } }
       match ← (action.run cmdCtx |>.run st0).toIO' with
       | .ok (_, st') =>
         messages := messages ++ allMessages st'.messages

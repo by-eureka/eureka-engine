@@ -174,14 +174,21 @@ def simplifySelectedProofs (env : Environment) : IO Unit := do
     throw <| IO.userError s!"an earlier proof consumed the later declarations' iterations: {many}"
   let proof := "theorem reduced (n : Nat) : n + 0 = n := by\n  have unused : True := trivial\n" ++
     "  have needed : n + 0 = n := by simp [Nat.mul_one, Nat.add_zero, Nat.one_mul]\n  exact needed\n"
-  let result ← runProofTool simplifyTheorems base ("import Init\n" ++ proof)
-    [("simplifications", toJson #["remove_unused_haves", "apply_linter_hints"])]
-  let text ← IO.ofExcept (result.getObjValAs? String "content")
-  let expected := ("import Init\n" ++ proof).replace "  have unused : True := trivial\n" ""
-  unless text == expected.replace "Nat.mul_one, Nat.add_zero, Nat.one_mul" "Nat.add_zero" &&
-      (← passCount result "simplification_stats" "remove_unused_haves") == 1 &&
-      (← passCount result "simplification_stats" "apply_linter_hints") == 2 do
-    throw <| IO.userError s!"unexpected simplification of the nested proof: {result}"
+  -- The pass applies diagnostics from the selected compiler. Lean 4.21 has no
+  -- unused-simp-argument linter, and later compilers allow the user to disable it.
+  let hasLinter := (← getOptionDecls).contains `linter.unusedSimpArgs
+  let settings := if hasLinter then [("", true), ("set_option linter.unusedSimpArgs false\n", false)]
+                 else [("", false)]
+  for (options, emitsHints) in settings do
+    let source := "import Init\n" ++ options ++ proof
+    let result ← runProofTool simplifyTheorems base source
+      [("simplifications", toJson #["remove_unused_haves", "apply_linter_hints"])]
+    let text ← IO.ofExcept (result.getObjValAs? String "content")
+    let expected := source.replace "  have unused : True := trivial\n" ""
+    let expected := if emitsHints then expected.replace "Nat.mul_one, Nat.add_zero, Nat.one_mul" "Nat.add_zero" else expected
+    unless text == expected && (← passCount result "simplification_stats" "remove_unused_haves") == 1 &&
+        (← passCount result "simplification_stats" "apply_linter_hints") == (if emitsHints then 2 else 0) do
+      throw <| IO.userError s!"unexpected simplification of the nested proof: {result}"
 
 def scopedProofRepairs (env : Environment) : IO Unit := do
   let base := repairBase env
