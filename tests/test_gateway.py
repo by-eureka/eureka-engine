@@ -199,9 +199,25 @@ class GatewayTest(unittest.TestCase):
         self.assertEqual(body, {"detail": "Method Not Allowed"})
         self.assertEqual(headers["Allow"], "POST, OPTIONS")
 
+    def test_metadata_request_after_head_on_the_same_connection(self):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        self.addCleanup(conn.close)
+        conn.request("HEAD", "/v1/tools")
+        head = conn.getresponse()
+        self.assertEqual(head.status, 405)
+        self.assertEqual(head.getheader("Allow"), "GET, OPTIONS")
+        self.assertEqual(head.read(), b"")
+        first_socket = conn.sock
+        conn.request("GET", "/v1/tools")
+        response = conn.getresponse()
+        self.assertIs(conn.sock, first_socket)
+        self.assertEqual(response.status, 200)
+        self.assertIn("check", json.loads(response.read()))
+
     def test_options_preflight_and_cors(self):
         status, headers, _ = self.request("OPTIONS", "/api/v1/check")
         self.assertEqual(status, 204)
+        self.assertIsNone(headers.get("Content-Length"))
         self.assertEqual(headers["Access-Control-Allow-Origin"], "*")
         self.assertEqual(headers["Access-Control-Allow-Methods"], "POST, OPTIONS")
         self.assertEqual(headers["Access-Control-Allow-Headers"], "Authorization, Content-Type, X-Request-Source, X-Request-Id")

@@ -402,24 +402,26 @@ class Handler(BaseHTTPRequestHandler):
     def respond(self, status: int, body: bytes | None, content_type: str = "") -> None:
         self.send_response(status)
         path = self.route()
-        if path.startswith("/api/v1/"):
-            self.send_header("Allow", "POST, OPTIONS")
         if path.startswith(("/api/v1/", "/v1/")):
+            tool_route = path.startswith("/api/v1/")
+            methods = "POST, OPTIONS" if tool_route else "GET, OPTIONS"
+            if tool_route or status == 405:
+                self.send_header("Allow", methods)
             self.send_header("Access-Control-Allow-Origin", "*")
-            self.send_header("Access-Control-Allow-Methods",
-                             "POST, OPTIONS" if path.startswith("/api/v1/") else "GET, OPTIONS")
+            self.send_header("Access-Control-Allow-Methods", methods)
             self.send_header("Access-Control-Allow-Headers", CORS_HEADERS)
             self.send_header("Access-Control-Max-Age", "86400")
         if body is not None:
             self.send_header("Content-Type", content_type)
-            self.send_header("Content-Length", str(len(body)))
-        else:
-            self.send_header("Content-Length", "0")
+            if self.command != "HEAD":
+                self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        if body:
+        sent = 0
+        if body and self.command != "HEAD":
             self.wfile.write(body)
+            sent = len(body)
         access_log.info('%s "%s %s" %d %dB %dms', self.client_ip(), self.command, self.path, status,
-                        len(body or b""), int((time.monotonic() - self.started) * 1000))
+                        sent, int((time.monotonic() - self.started) * 1000))
 
     def parse_request(self) -> bool:
         self.started = time.monotonic()
