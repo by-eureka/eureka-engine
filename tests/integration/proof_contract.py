@@ -174,6 +174,21 @@ end Other"""
             self.assertIs(verdict["okay"], False)
             self.assertEqual(verdict["failed_declarations"], ["Demo.two"])
 
+    def test_repair_enables_implicit_binders_only_for_the_selected_declaration(self):
+        header = "set_option autoImplicit false\nnamespace Demo\n"
+        theorem = "theorem identityEq (a : α) : a = a := rfl\n"
+        tail = "theorem ordinary : True := trivial\nend Demo\n"
+        with core_gateway() as base:
+            repaired = self.run_tool(base, "repair_proofs", header + theorem + tail,
+                                     names=["Demo.identityEq"], repairs=["enable_autoImplicit"])
+            self.assertIs(repaired["okay"], True, repaired)
+            self.assertEqual(repaired["repair_stats"]["enable_autoImplicit"], 1)
+            self.assertEqual(repaired["content"], header + "set_option autoImplicit true in\n" + theorem + tail)
+            consumer = "example : 7 = 7 := Demo.identityEq 7\nexample : True := Demo.ordinary\n"
+            checked = self.run_tool(base, "check", repaired["content"] + consumer)
+            self.assertIs(checked["okay"], True, checked)
+            self.assertEqual(checked["lean_messages"]["errors"], [])
+
     def test_terminal_repairs_at_separate_holes_and_unfinished_blocks(self):
         with core_gateway() as base:
             for label, body, expected, count in [

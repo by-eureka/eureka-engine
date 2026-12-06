@@ -53,6 +53,8 @@ private def passCount (result : Json) (stats pass : String) : IO Nat := do
   let counts ← IO.ofExcept (result.getObjVal? stats)
   IO.ofExcept (counts.getObjValAs? Nat pass)
 
+private def hasText (source fragment : String) : Bool := (source.splitOn fragment).length > 1
+
 def proofHoles (env : Environment) : IO Unit := do
   let src := "import Init\ntheorem firstHole : True := sorry\ntheorem secondHole : True := sorry\ndef functionHole : True → True := sorry"
   let p ← process (repairBase env) {} src
@@ -139,19 +141,19 @@ def simplifyBinders (env : Environment) : IO Unit := do
 
 def suggestedProofEdits (env : Environment) : IO Unit := do
   let base := repairBase env
-  let prefix_ := "import Init\nnamespace Ω\ntheorem sum («🪶» : Nat) : «🪶» + 0 = «🪶» := by "
+  let opening := "import Init\nnamespace Ω\ntheorem sum («🪶» : Nat) : «🪶» + 0 = «🪶» := by "
   let first := "simp? [Nat.add_zero]"
   let middle := " -- preserve this comment\ntheorem pair : True ∧ True := by\n  constructor\n  · "
   let finish := "\ntheorem untouched : True := by exact?\nend Ω\n"
-  let src := prefix_ ++ first ++ middle ++ "exact?\n  · exact?" ++ finish
+  let src := opening ++ first ++ middle ++ "exact?\n  · exact?" ++ finish
   let run (source : String) : IO (String × Nat) := do
     let r ← runProofTool simplifyTheorems base source [("names", toJson #["Ω.sum", "Ω.pair"]),
       ("simplifications", toJson #["apply_try_this"])]
     let content ← IO.ofExcept (r.getObjValAs? String "content")
     return (content, ← passCount r "simplification_stats" "apply_try_this")
   let (edited, count) ← run src
-  unless count == 3 && edited.startsWith prefix_ && edited.contains middle && edited.endsWith finish &&
-      !edited.contains first && (edited.splitOn "exact?").length == 2 do
+  unless count == 3 && edited.startsWith opening && hasText edited middle && edited.endsWith finish &&
+      !hasText edited first && (edited.splitOn "exact?").length == 2 do
     throw <| IO.userError s!"expected three selected suggestions, got {count}: {edited}"
   let checked ← process base {} (edited ++ "example : 4 + 0 = 4 := Ω.sum 4\nexample : True ∧ True := Ω.pair\n")
   unless !checked.hasErrors do throw <| IO.userError s!"suggested proof failed: {(← checked.leanMessages).errors}"
@@ -168,7 +170,7 @@ def simplifySelectedProofs (env : Environment) : IO Unit := do
     [("simplifications", toJson #["remove_unused_tactics", "apply_try_this"])]
   let contents ← IO.ofExcept (many.getObjValAs? String "content")
   unless (← passCount many "simplification_stats" "apply_try_this") == declarations.length &&
-      !contents.contains "exact?" && !(← process base {} contents).hasErrors do
+      !hasText contents "exact?" && !(← process base {} contents).hasErrors do
     throw <| IO.userError s!"an earlier proof consumed the later declarations' iterations: {many}"
   let proof := "theorem reduced (n : Nat) : n + 0 = n := by\n  have unused : True := trivial\n" ++
     "  have needed : n + 0 = n := by simp [Nat.mul_one, Nat.add_zero, Nat.one_mul]\n  exact needed\n"
@@ -201,7 +203,7 @@ def scopedProofRepairs (env : Environment) : IO Unit := do
   let finalProof ← repair guarded #["apply_terminal_tactics"]
   let finalText ← IO.ofExcept (finalProof.getObjValAs? String "content")
   let compiled ← process base {} (finalText ++ "example : 42 = 42 := keeps 42\nexample : True := pair.1\n")
-  unless !compiled.hasErrors && !finalText.contains "sorry" && (← passCount finalProof "repair_stats" "apply_terminal_tactics") == 1 do
+  unless !compiled.hasErrors && !hasText finalText "sorry" && (← passCount finalProof "repair_stats" "apply_terminal_tactics") == 1 do
     throw <| IO.userError s!"consumer of the repaired declarations: {finalProof}"
   let broken := header ++ "theorem bad : True := by exact unknownProof\n"
   let failed ← repair broken #["enable_autoImplicit", "relax_defeq_transparency"]
@@ -214,7 +216,7 @@ def scopedProofRepairs (env : Environment) : IO Unit := do
   unless remaining == mixed.replace "⟨⟨sorry, sorry⟩, by skip⟩" "⟨⟨by trivial, sorry⟩, by skip; trivial⟩" &&
       !(← IO.ofExcept (partialProof.getObjValAs? Bool "okay")) &&
       (← passCount partialProof "repair_stats" "apply_terminal_tactics") == 2 &&
-      messages.errors.size == 1 && messages.errors[0]!.contains "line 3 in 'Ω.mixed'" do
+      messages.errors.size == 1 && hasText messages.errors[0]! "line 3 in 'Ω.mixed'" do
     throw <| IO.userError s!"wrong remaining obligation: {partialProof}"
 
 end Tests

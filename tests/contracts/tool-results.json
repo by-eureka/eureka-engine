@@ -156,13 +156,12 @@
     },
     "repair_proofs": {
       "args": {
-        "content": "set_option autoImplicit false\nnamespace Demo\n\ntheorem answer : True ∧ True := by\n  constructor\n  · sorry\n  · sorry\ntheorem identityEq (a : α) : a = a := rfl\n\nend Demo",
+        "content": "namespace Demo\n\ntheorem answer : True ∧ True := by\n  constructor\n  · sorry\n  · sorry\ntheorem identityEq {α : Type} (a : α) : a = a := by sorry\nexample : 7 = 7 := identityEq 7\nexample : True := answer.1\n\nend Demo",
         "names": [
           "Demo.answer",
           "Demo.identityEq"
         ],
         "repairs": [
-          "enable_autoImplicit",
           "apply_terminal_tactics"
         ],
         "terminal_tactics": [
@@ -173,12 +172,10 @@
       "expected": {
         "okay": true,
         "repair_stats": {
-          "apply_terminal_tactics": 2,
-          "enable_autoImplicit": 1
+          "apply_terminal_tactics": 3
         }
       },
-      "contains": "theorem answer : True ∧ True := by\n  constructor\n  · trivial\n  · trivial",
-      "consumer": "example : 7 = 7 := Demo.identityEq 7\nexample : True := Demo.answer.1"
+      "contains": "theorem answer : True ∧ True := by\n  constructor\n  · trivial\n  · trivial"
     },
     "have2lemma": {
       "expected": {
