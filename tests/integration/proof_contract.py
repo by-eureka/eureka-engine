@@ -556,10 +556,6 @@ end Other"""
             ("earlier attribute", unused + "\n" + keep, "keep", "example : True := keep"),
             ("simp proof", "opaque witness : Nat\naxiom law : witness = 7\nattribute [simp] law\n"
              "theorem keep : witness + 1 = 8 := by simp", "keep", "example : witness + 1 = 8 := keep"),
-            ("conflicting recursive definition", ["def count := 9", "def count (count_1 : Nat) : Nat → Nat\n"
-                                                "  | 0 => count_1\n  | n+1 => count count_1 n + 1\n"
-                                                "def fromOther := count 2 3"],
-             "example : count = 9 := rfl\nexample : count_1 2 3 = 5 := rfl\nexample : fromOther = 5 := rfl"),
             ("dotted scope", "namespace A.«B.C»\nsection Vars\nvariable (n : Nat)\nlocal notation \"N\" => Nat\n"
              "def twice (x : N) := x + x\ntheorem keep : twice n = n + n := rfl\nend Vars\n"
              "end «B.C»\n" + unused + "\nend A", "A.«B.C».keep",
@@ -626,6 +622,10 @@ end Other"""
                                        "private def proof : True := trivial\ntheorem best : True := proof\n"
                                        "theorem pair : True ∧ True := ⟨best, best⟩\nend Second"],
              "example : True := First.old\nexample : True ∧ True := Second.pair\nexample : Second.First.old = 7 := rfl"),
+            ("conflicting recursive definition", ["def count := 9", "def count (count_1 : Nat) : Nat → Nat\n"
+                                                "  | 0 => count_1\n  | n+1 => count count_1 n + 1\n"
+                                                "def fromOther := count 2 3"],
+             "example : count = 9 := rfl\nexample : count_1 2 3 = 5 := rfl\nexample : fromOther = 5 := rfl"),
             ("dotted scope", ["namespace Outer.«A.B»\nsection Vars\nvariable (n : Nat)\ndef inc := n + 1\n"
                               "end Vars\nend «A.B»\ndef next := «A.B».inc 2\nend Outer"],
              "example : Outer.«A.B».inc 5 = 6 := rfl\nexample : Outer.next = 3 := rfl"),

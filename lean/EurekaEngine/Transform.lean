@@ -369,7 +369,14 @@ private def recursiveBinding (r : RecursiveRef) (lctx : LocalContext)
         return mkConst (`_root_ ++ dest) us
       | _ => none
     let signature ← withOptions (fun o =>
-      o.setBool `pp.piBinderNames true |>.setBool `pp.fullNames true |>.setBool `pp.mvars false) (ppExpr ty)
+      o.setBool `pp.piBinderNames true |>.setBool `pp.fullNames true |>.setBool `pp.mvars false) do
+      let term ← PrettyPrinter.delab ty
+      -- Older delaborators add a root qualifier even to an already-rooted destination.
+      let term := term.raw.rewriteBottomUp fun stx =>
+        if stx.isIdent && (`_root_._root_).isPrefixOf stx.getId then
+          mkIdent (stx.getId.replacePrefix `_root_ .anonymous)
+        else stx
+      PrettyPrinter.ppTerm ⟨term⟩
     let name := exposed.userName.toStringWithToken (isToken := fun s => ((Parser.getTokenTable r.ctx.env).find? s).isSome)
     return (name, signature.pretty)
 
