@@ -111,11 +111,12 @@
     "merge": {
       "args": {
         "documents": [
-          "def val : Nat := 1\ndef twice := val + val\ntheorem doubles : twice = 2 := rfl",
-          "def val : Nat := 2\ndef twice := val + val\ntheorem doubles : twice = 4 := rfl\ndef val_1 : Nat := 7"
+          "namespace Demo\ndef val : Nat := 1\ndef twice := val + val\ntheorem doubles : twice = 2 := rfl\nend Demo",
+          "namespace Demo\ndef val : Nat := 2\ndef twice := val + val\ntheorem doubles : twice = 4 := rfl\ndef val_1 : Nat := 7\nend Demo"
         ]
       },
-      "contains": "theorem doubles_1 : twice_1 = 4 := rfl"
+      "contains": "theorem doubles_1 : twice_1 = 4 := rfl",
+      "consumer": "example : Demo.val = 1 ∧ Demo.val_1 = 7 ∧ Demo.val_2 = 2 := ⟨rfl, rfl, rfl⟩\nexample : Demo.twice = 2 := Demo.doubles\nexample : Demo.twice_1 = 4 := Demo.doubles_1"
     },
     "simplify_theorems": {
       "args": {

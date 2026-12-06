@@ -149,148 +149,44 @@ axle merge *.lean --environment lean-4.35.0 | axle check - --environment lean-4.
 
 ## Demo
 
-This merge function is intended to be a consolidation of multiple Lean files that performs best-effort deduplication and conflict resolution. As a demonstration, we'll merge the following two files, with descriptions of features along the way.
+### Merge two files in the same namespace
 
-### File 1
-```
-import Mathlib
+Both files define `Measures.value`. The first file uses 1.
 
-open Lean
-
-theorem D : (1 = 1 ∧ 2 = 2) ∧ True := rfl
-theorem A : 2 = 2 := rfl
-
-variable (x : Nat)
-theorem E : x = 5 := trivial
-
-theorem B : 1 = 1 := rfl
-theorem C2 : 1 = 1 ∧ 2 = 2 := ⟨B, A⟩
-
-set_option maxHeartbeats 0
+```lean
+namespace Measures
+def value : Nat := 1
+end Measures
 ```
 
-### File 2
-```
-import Mathlib
+The second file uses 2 and includes a theorem about its own definition.
 
-open Lean.Elab
-set_option maxHeartbeats 200000
-
-theorem A : 4 = 4 := rfl
-theorem B : 1 = 1 := rfl
-theorem C1 : 1 = 1 ∧ 2 = 2 := ⟨B, A⟩
-theorem D : (1 = 1 ∧ 2 = 2) ∧ True := ⟨C1, trivial⟩
-
-variable (x : Nat)
-theorem E : x = 5 := sorry
+```lean
+namespace Measures
+def value : Nat := 2
+theorem second : value = 2 := rfl
+end Measures
 ```
 
-### Non-declaration commands are extracted first
+Pass the two strings in `documents`, in that order. The merge keeps `Measures.value`, renames the conflicting definition to `Measures.value_1`, and updates `Measures.second` to use it. If an input already uses that suffix, the merge chooses the next available name. Read `tool_messages.infos` for the actual renames.
 
-Any non-declaration commands (variables, open scopes, options, notations, etc.) will be extracted _first_ from all files. These commands will be placed under a comment label like `----------------------`
+### Use the merged module
 
-Note that this may break files, since many of these commands have global side effects that change how a proof is run, so it is a good idea to normalize your code first, whether manually or by calling [normalize](normalize.md).
+Save the returned `content` as `Merged.lean` in your Lean project. A second file can import both definitions and the theorem.
 
-This gives us:
-```
-----------------------
-open Lean
-variable (x : Nat)
-set_option maxHeartbeats 0
+```lean
+import Merged
 
-----------------------
-open Lean.Elab
-set_option maxHeartbeats 200000
-variable (x : Nat)
+example : Measures.value = 1 := rfl
+example : Measures.value_1 = 2 := Measures.second
 ```
 
-Pay attention to how we have conflicting commands here: at first, we set `maxHeartbeats` to 0, and then immediately reset it to 200000. Until we figure out a better way to handle this scenario, it is good to keep in mind.
+### How the merge chooses and orders declarations
 
-### Declarations are merged respecting dependencies
-
-All remaining commands will be declarations, and will be merged in topological order.
-
-### Conflict resolution via renaming
-
-Notice that both files have a theorem `A`, which assert different things. The merge function will automatically rename one of them to a globally unique identifier. Note that our renaming function is fairly robust as seen in the [rename](rename.md) endpoint.
-```
-theorem A : 2 = 2 := rfl
-
-theorem A_1 : 4 = 4 := rfl
-```
-
-### Deduplication of identical theorems
-
-Theorem `B` exists in both files here, so we merge them into a single theorem.
-
-```
-theorem B : 1 = 1 := rfl
-```
-
-Note that we also merge non-theorems (e.g., definitions and structures), but these must have the same *value* in addition to having the same type, because they *are* implementation-specific.
-
-### Deduplication merges theorems with different names
-
-Theorem `C` exists in both files, but with different names (`C1` vs. `C2`). Our merge function will automatically detect this equivalence and generate a unique name to use in the merged file.
-```
-theorem C2_1 : 1 = 1 ∧ 2 = 2 := ⟨B, A⟩
-```
-
-### Preference for error-free and sorry-free declarations
-
-Theorem `D` exists in both files, but in the first file, the proof `rfl` completely fails, so we'll prefer the implementation in the second file.
-
-```
-theorem D : (1 = 1 ∧ 2 = 2) ∧ True := ⟨C2_1, trivial⟩
-```
-
-Notice something interesting here: in the first file, `D` was declared *before* `A, B, C` existed, so there couldn't possibly be a proof of `D` that uses `A, B, C`. However, our dependency tracking figures out that since we should use the implementation in the second file, we need the dependencies from that file, where `A, B, C` *are* defined.
-
-### Unsuccessful attempts are preserved as comments
-
-If no successful proofs exist, we select one arbitrarily, but keep the others as reference. We retain the remaining unsuccessful proofs as comments following the chosen proof, with the signposting `unsuccessful attempt`.
-
-```
-theorem E : x = 5 := trivial
-
-/-
--- unsuccessful attempt
-theorem E : x = 5 := sorry
--/
-```
-
-### Final File
-```
-import Mathlib
-
-----------------------
-open Lean
-variable (x : Nat)
-set_option maxHeartbeats 0
-
-----------------------
-open Lean.Elab
-set_option maxHeartbeats 200000
-variable (x : Nat)
-
-theorem A : 2 = 2 := rfl
-
-theorem B : 1 = 1 := rfl
-
-theorem C2_1 : 1 = 1 ∧ 2 = 2 := ⟨B, A⟩
-
-theorem A_1 : 4 = 4 := rfl
-
-theorem D : (1 = 1 ∧ 2 = 2) ∧ True := ⟨C2_1, trivial⟩
-
-theorem E : x = 5 := trivial
-
-/-
--- unsuccessful attempt
-theorem E : x = 5 := sorry
--/
-```
-Note that you may get slightly different results due to the possibility of multiple topological orderings of the declarations.
+- **Equivalent declarations.** The merge compares theorem statements. For definitions it also compares their values. Set `use_def_eq=false` to require structural equality.
+- **Alternate proofs.** The merge prefers a complete proof. Set `include_alts_as_comments=true` to keep the other proofs as comments. If all attempts are incomplete, the output includes the alternatives.
+- **Scope and order.** Namespaces, section variables and open declarations stay with the code that uses them. Each mutual block stays together. A later proof can move ahead of a declaration or a `#check` that needs it. Scope-local commands such as notation and attributes can constrain this order.
+- **Diagnostics.** With the default `reparse=true`, read `lean_messages.errors` to see whether Lean accepted the merged source. Read `tool_messages.warnings` for dependency cycles. To check for unfinished proofs, run `check` on the result and inspect `failed_declarations`.
 
 ## Related guides
 

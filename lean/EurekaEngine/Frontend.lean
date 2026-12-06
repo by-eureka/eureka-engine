@@ -40,6 +40,9 @@ structure CmdInfo where
   /-- Namespace and open declarations in effect when the command was elaborated. -/
   currNamespace : Name
   openDecls : List OpenDecl
+  /-- Number of namespace and section frames still open after this command. -/
+  scopeDepthAfter : Nat := 0
+  openedScopeHeaders : Array String := #[]
   messages : Array Message
   trees : Array InfoTree
   wallMs : Nat
@@ -256,6 +259,7 @@ def process (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO Proce
   let mut idx := 0
   let mut done := false
   while !done do
+    let scopeDepthBefore := st.scopes.length
     let scope := st.scopes.head!
     let pmctx : Parser.ParserModuleContext :=
       { env := st.env, options := scope.opts, currNamespace := scope.currNamespace, openDecls := scope.openDecls }
@@ -328,7 +332,8 @@ def process (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO Proce
     cmds := cmds.push {
       index := idx, stx := cmd, elabStx, startPos := cmd.getPos?.getD cmdPos
       endPos := cmd.getTailPos?.getD ps.pos
-      currNamespace := scope.currNamespace, openDecls := scope.openDecls
+      currNamespace := scope.currNamespace, openDecls := scope.openDecls, scopeDepthAfter := st.scopes.length - 1
+      openedScopeHeaders := ((st.scopes.take (st.scopes.length - scopeDepthBefore)).reverse.map (·.header)).toArray
       messages, trees, wallMs := w1 - w0, heartbeats := hb1 - hb0
       envBefore, envAfter := st.env, newConsts, skipped := skip, aborted?, exampleEnv? }
     idx := idx + 1

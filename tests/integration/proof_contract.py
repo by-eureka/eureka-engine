@@ -1,5 +1,10 @@
 """Real provider verification of the Engine HTTP proof result contract."""
 import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
 from urllib.request import Request, urlopen
 from uuid import UUID
 import unittest
@@ -240,6 +245,83 @@ end Other"""
             self.assertEqual(result["results"]["unfinished"], "Disprove: goal is false! Proof of negation by decide.")
             self.assertEqual(result["negated"], {"certain": "¬True", "unfinished": "¬False"})
 
+    def test_scoped_merge_compiles_for_a_separate_consumer(self):
+        cases = [
+            ("namespaces", ["namespace A\ndef val : Nat := 1\nend A",
+                            "namespace A\ndef val : Nat := 2\ntheorem result : val = 2 := rfl\nend A"],
+             "example : A.val = 1 := rfl\nexample : A.val_1 = 2 := A.result"),
+            ("sections", ["section\nvariable (n : Nat)\ndef observed := n + 1\nend"],
+             "example : observed 2 = 3 := rfl"),
+            ("mutual", ["mutual\n theorem leftGoal : True := trivial\n theorem rightGoal : 1 = 1 := rfl\nend"],
+             "example : True := leftGoal\nexample : 1 = 1 := rightGoal"),
+            ("command order", ["def specific := 3\n#check specific\nexample : specific = 3 := rfl"],
+             "example : specific = 3 := rfl"),
+            ("local open", ["namespace Outer\nnamespace Inner\ndef val := 2\nend Inner\n"
+                            "section\nopen Inner\ndef saved := val\nend\nend Outer",
+                            "namespace Inner\ndef val := false\nend Inner\nopen Inner\ndef other := val"],
+             "example : Outer.saved = 2 := rfl\nexample : other = false := rfl"),
+            ("later proof", ["namespace A\ntheorem ready : True := sorry\nend A\n"
+                             "theorem useReady : True ∧ True := ⟨A.ready, A.ready⟩",
+                             "namespace A\nprivate def witness : True := trivial\ntheorem ready : True := witness\nend A"],
+             "example : True ∧ True := useReady"),
+            ("interleaved proofs", ["namespace A\ndef supporting := 7\ntheorem task : supporting = 7 := sorry\n"
+                                    "theorem result : supporting = 7 ∧ True := ⟨task, trivial⟩\nend A",
+                                    "namespace A\ndef supporting := 7\ntheorem task : supporting = 7 := rfl\nend A"],
+             "example : A.supporting = 7 ∧ True := A.result"),
+            ("query before chosen proof", ["namespace A\ntheorem a : ¬False := sorry\n#check a\n"
+                                           "theorem b : False → False := id\nend A"],
+             "example : ¬False := A.a"),
+            ("different proof scope", ["namespace First\ntheorem old : True := sorry\nend First",
+                                       "namespace Second\nnamespace First\ndef old : Nat := 7\nend First\n"
+                                       "private def proof : True := trivial\ntheorem best : True := proof\n"
+                                       "theorem pair : True ∧ True := ⟨best, best⟩\nend Second"],
+             "example : True := First.old\nexample : True ∧ True := Second.pair\nexample : Second.First.old = 7 := rfl"),
+            ("dotted scope", ["namespace Outer.«A.B»\nsection Vars\nvariable (n : Nat)\ndef inc := n + 1\n"
+                              "end Vars\nend «A.B»\ndef next := «A.B».inc 2\nend Outer"],
+             "example : Outer.«A.B».inc 5 = 6 := rfl\nexample : Outer.next = 3 := rfl"),
+            ("complete mutual alternative", ["theorem item : True := sorry", "mutual\n theorem item : True := trivial\n"
+                                             " theorem other : Nat.zero = 0 := rfl\nend"],
+             "example : True := item\nexample : Nat.zero = 0 := other"),
+            ("repeated mutual", ["mutual\n theorem firstGoal : True := trivial\n theorem nextGoal : True := trivial\nend"] * 2,
+             "example : True ∧ True := ⟨firstGoal, nextGoal⟩"),
+            ("local notation", ["namespace X\nsection\nlocal notation \"N\" => Nat\ndef value : N := 9\nend\nend X",
+                                "section\nlocal notation \"N\" => Bool\ndef other : N := true\nend"],
+             "example : X.value = 9 := rfl\nexample : other = true := rfl"),
+            ("attribute depends on later winner", ["namespace Q\ntheorem a : ¬False := sorry\nattribute [simp] a\n"
+                                                  "theorem b : False → False := id\n#print a\nend Q"],
+             "example : ¬False := Q.a"),
+        ]
+        guide = json.loads((ROOT / "gateway/tools.json").read_text())["merge"]["sections"]["Demo"]
+        first, second, reader = re.findall(r"```lean\n(.*?)\n```", guide, flags=re.DOTALL)
+        self.assertTrue(reader.startswith("import Merged\n"))
+        cases.append(("published guide", [first, second], reader.removeprefix("import Merged\n")))
+        with core_gateway() as base:
+            for label, documents, consumer in cases:
+                with self.subTest(label=label):
+                    merged = self.run_tool(base, "merge", "", documents=documents)
+                    self.assertEqual(merged["lean_messages"]["errors"], [], merged["content"])
+                    self.assertEqual(merged["tool_messages"]["errors"], [])
+                    checked = self.run_tool(base, "check", merged["content"] + "\n" + consumer)
+                    self.assertEqual(checked["lean_messages"]["errors"], [], merged["content"])
+                    self.assertEqual(checked["failed_declarations"], [], checked)
+                    # Import the compiled result from a second module, with only exported names in scope.
+                    with tempfile.TemporaryDirectory() as tmp:
+                        folder = Path(tmp)
+                        (folder / "Merged.lean").write_text(merged["content"], encoding="utf-8")
+                        (folder / "Reader.lean").write_text("import Merged\n" + consumer, encoding="utf-8")
+                        env = dict(os.environ, LEAN_PATH=tmp)
+                        env.setdefault("ELAN_TOOLCHAIN", (ROOT / "lean/lean-toolchain").read_text().strip())
+                        for args in [["-o", "Merged.olean", "Merged.lean"], ["Reader.lean"]]:
+                            run = subprocess.run(["lean", *args], cwd=tmp, env=env, capture_output=True, text=True, timeout=30)
+                            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+                    if label == "command order":
+                        self.assertIn("example : specific = 3 := rfl", merged["content"])
+                        self.assertTrue(any("specific" in msg for msg in merged["lean_messages"]["infos"]))
+                    if label in ("later proof", "interleaved proofs", "complete mutual alternative"):
+                        self.assertNotIn("sorry", merged["content"])
+                    if label == "repeated mutual":
+                        self.assertEqual(merged["content"].count("mutual"), 1)
+
     def test_merged_definitions_preserve_both_documents_meanings(self):
         # The second file changes a constant used in a definition and in a later theorem's type.
         first = "def val : Nat := 1\ndef twice := val + val\ntheorem doubles : twice = 2 := rfl"
@@ -318,3 +400,7 @@ end Other"""
                     check_fields(result, case.get("expected", {}), name)
                     if "contains" in case:
                         self.assertIn(case["contains"], result["content"])
+                    if "consumer" in case:
+                        checked = self.run_tool(base, "check", result["content"] + "\n" + case["consumer"])
+                        self.assertIs(checked["okay"], True, checked)
+                        self.assertEqual(checked["lean_messages"]["errors"], [])

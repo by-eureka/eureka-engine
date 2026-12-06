@@ -222,7 +222,7 @@ def constantReferences (p : Processed) (decls : Array Decl) : Array (RawPos × R
 
 /-- How an identifier written as `written` (referring to constant `c`) should read once the
 constant is called `c'`: the visible suffix is swapped, the field components are kept. -/
-def rewrittenIdent (written c c' : Name) : String := Id.run do
+def rewrittenIdent (written c c' : Name) (fullName := false) : String := Id.run do
   let w := written.components
   let cs := c.components
   let cs' := c'.components
@@ -233,7 +233,7 @@ def rewrittenIdent (written c c' : Name) : String := Id.run do
   if k == 0 then return c'.toString
   let fields := w.drop k
   let prefixSame := (cs.take (cs.length - k)) == (cs'.take (cs'.length - k)) && cs'.length ≥ k
-  let head := if prefixSame then cs'.drop (cs'.length - k) else cs'
+  let head := if prefixSame && !fullName then cs'.drop (cs'.length - k) else cs'
   let name := (head ++ fields).foldl (fun (acc : Name) comp => acc ++ comp) Name.anonymous
   return name.toString
 

@@ -25,4 +25,5 @@ def main : IO Unit := do
   Tests.repairPasses env
   Tests.mergeComparisons env
   Tests.mergeDecisions env
+  Tests.mergeScopes env
   Tests.disproofAttempts env
