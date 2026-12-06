@@ -67,7 +67,7 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: by-eureka/image-builds
-          ref: ec233a6d8a36a6eaf9ae45c25acb0e64b412d658
+          ref: d65862c676ceefd7636cbeca39811c14f07ca77b
           path: .ci/image-builds
           persist-credentials: false
           sparse-checkout-cone-mode: false
@@ -102,7 +102,7 @@ jobs:
             .["Repair.c"].summary as $repair | .["Verify.c"].summary as $verify |
             .["Check.c"].summary as $check | .["Worker.c"].summary as $worker |
             $check.lines.percent >= 39 and $check.branches.percent >= 31 and
-            $worker.lines.percent >= 66 and $worker.branches.percent >= 61 and
+            $worker.lines.percent >= 67 and $worker.branches.percent >= 64 and
             $verify.lines.percent >= 43 and $verify.branches.percent >= 37 and
             $repair.lines.percent >= 45 and $repair.branches.percent >= 40 and
             $transform.lines.percent >= 48 and $transform.branches.percent >= 43 and

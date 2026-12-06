@@ -53,4 +53,32 @@ def handle (base : BaseEnv) (line : String) (out : IO.FS.Stream) : IO Unit := do
       | .error e => pure (Fatal.toJson (.internal (toString e)))
   respond out id result
 
+/-- Accept only a complete Lean module header before importing the environment. -/
+def configuredImports (text : String) (err : IO.FS.Stream) : IO (Array Import) := do
+  let ictx := Parser.mkInputContext (text ++ "\n") "<header>"
+  let (header, ps, msgs) ← Parser.parseHeader ictx
+  for m in allMessages msgs do
+    err.putStrLn (← m.toString)
+  if msgs.hasErrors then
+    throw <| IO.userError "invalid worker import header"
+  unless ps.pos.idx == ictx.fileMap.source.utf8ByteSize do
+    let pos := ictx.fileMap.toPosition ps.pos
+    throw <| IO.userError s!"<header>:{pos.line}:{pos.column}: expected only import declarations in the worker header"
+  return Elab.headerToImports header
+
+/-- Announce the loaded environment, then handle requests until EOF. -/
+def serve (base : BaseEnv) (importMs : Nat) (stdin out : IO.FS.Stream) : IO Unit := do
+  out.putStrLn (Json.mkObj [("event", "ready"), ("environment", base.name),
+    ("imports", toJson (base.imports.map (toString ·.module))), ("import_ms", importMs)]).compress
+  out.flush
+  repeat
+    let line ← stdin.getLine
+    if line.isEmpty then return
+    let line := rtrim line
+    if line.isEmpty then continue
+    try
+      handle base line out
+    catch e =>
+      respond out .null (Fatal.toJson (.internal s!"worker failure: {e}"))
+
 end EurekaEngine.Worker

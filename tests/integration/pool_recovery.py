@@ -9,7 +9,7 @@ from urllib.request import Request, urlopen
 from tests.integration.core_gateway import ENVIRONMENT, ROOT, core_gateway
 
 
-# Only the first worker is a fixture. Every later start execs the normal Lean binary.
+# Inject the first-start failure, then run every replacement with its normal environment.
 FIRST_START = """
 import json, os, sys
 from pathlib import Path
@@ -20,7 +20,10 @@ try:
     (Path(state) / "first").touch(exist_ok=False)
 except FileExistsError:
     os.execv(binary, [binary, *args])
-if mode == "before-ready":
+if mode == "invalid-import-header":
+    os.environ["ENGINE_IMPORTS"] = "import Init\\n#check Nat"
+    os.execv(binary, [binary, *args])
+elif mode == "before-ready":
     print("[]", flush=True)
 else:
     print(json.dumps({"event": "ready", "environment": args[-1]}), flush=True)
@@ -34,7 +37,7 @@ class WorkerRecovery(unittest.TestCase):
         cases = json.loads((ROOT / "tests/contracts/proof-results.json").read_text())
         proof = next(row for row in cases if row["tool"] == "verify_proof" and row["okay"])
         payload = {**proof["args"], "environment": ENVIRONMENT}
-        for mode in ("before-ready", "mid-request"):
+        for mode in ("before-ready", "invalid-import-header", "mid-request"):
             with self.subTest(mode=mode), TemporaryDirectory() as directory:
                 command = (sys.executable, "-c", FIRST_START, directory, mode)
                 with core_gateway(worker_prefix=command) as url:

@@ -29,6 +29,8 @@ def main : IO Unit := do
   let base : EurekaEngine.BaseEnv := { env, name := "core", headerText := "import Init", imports := Lean.Elab.headerToImports header }
   Tests.checkDiagnostics base
   Tests.workerRequests base
+  Tests.workerStartup base
+  Tests.workerPipeFailures base
   Tests.toolDispatch env
   Tests.verification env
   Tests.compareDeclarations env
