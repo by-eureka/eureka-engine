@@ -2,6 +2,7 @@
 import os
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, patch
 from uuid import UUID
 
@@ -101,3 +102,50 @@ class ProofRequests(unittest.TestCase):
         self.assertIs(results[2]["okay"], False)
         self.assertEqual([r["info"]["execution_time_ms"] for r in results], [9, 10, 0])
         self.assertEqual([c.args[5:7] for c in self.history.call_args_list], [("error", None), ("ok", False), ("ok", False)])
+
+    def test_catalog_reports_validation_independently_from_live_capacity(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        with patch("gateway.server.ROOT", root):
+            entry, = self.gateway.catalog()
+            self.assertEqual(entry, {**self.env.public(), "available": True, "validated": False})
+            log = root / "logs/catalog-validation.tsv"
+            log.parent.mkdir()
+            header = "environment\tcompiler\tbuild\tsmoke\n"
+            log.write_text(header + "incomplete\n" + self.env.name + "\tcore\tok\tfail\n")
+            self.assertFalse(self.gateway.catalog()[0]["validated"])
+            log.write_text(header + self.env.name + "\tcore\tok\tok\n")
+            with patch.object(self.gateway.pool, "enabled", return_value=False):
+                entry, = self.gateway.catalog()
+                self.assertEqual(entry, {**self.env.public(), "available": False, "validated": True})
+                rejected = self.gateway.run_tool("check", {"environment": self.env.name, "content": "#check Nat"},
+                                                 self.identity, 45)
+                self.assertIn("Available environments: none", rejected["user_error"])
+                self.worker_run.assert_not_called()
+                status = self.gateway.status()
+                self.assertEqual(status["capacity"]["healthy_available"], 0)
+                self.assertFalse(status["environments"][self.env.name]["image_present"])
+
+    def test_live_status_counts_available_workers_and_cached_requests(self):
+        payload = {"environment": self.env.name, "content": "#check Nat", "timeout_seconds": 5}
+        first = self.gateway.run_tool("check", payload, self.identity, 60)
+        second = self.gateway.run_tool("check", payload, self.identity, 60)
+        self.assertEqual([r["info"]["cached_response"] for r in [first, second]], [False, True])
+        self.worker_run.assert_called_once()
+        status = self.gateway.status()
+        capacity = self.gateway.settings.max_workers
+        self.assertEqual((status["capacity"]["total_capacity"], status["capacity"]["healthy_available"]), (capacity, capacity))
+        self.assertEqual(status["executors"][self.gateway.hostname]["environments"], [self.env.name])
+        self.assertEqual(status["cache"]["size"], 1)
+        self.assertEqual(status["queue"]["current_size"], 0)
+
+    def test_tool_specific_field_types_are_checked_before_worker_dispatch(self):
+        for tool, field, value in [
+            ("check", "names", "Nat"), ("check", "global_options", []),
+            ("check", "run_env_linters", "true"), ("disprove", "verbosity", True),
+        ]:
+            with self.subTest(tool=tool, field=field):
+                body = {"environment": self.env.name, "content": "#check Nat", field: value}
+                result = self.gateway.run_tool(tool, body, self.identity, 80)
+                self.assertIn("invalid args: " + field, result["user_error"])
+                self.assertFalse(result["info"]["cached_response"])
+        self.worker_run.assert_not_called()

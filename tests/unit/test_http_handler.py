@@ -3,10 +3,13 @@ import io
 import json
 import unittest
 from email.parser import BytesHeaderParser
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import Mock
 from uuid import uuid4
 
 from gateway.auth import Identity, Limiter
+from gateway.docs import Docs
 from gateway.server import Handler
 
 
@@ -88,3 +91,63 @@ class HttpHandlerTests(unittest.TestCase):
         self.gateway.run_tool.return_value = {"okay": True}
         status, _, response = self.request("POST", "/api/v1/check", b"{}")
         self.assertEqual((status, json.loads(response)), (200, {"okay": True}))
+
+    def test_discovery_exposes_the_tools_catalog_and_capacity_supplied_by_the_gateway(self):
+        env = Mock()
+        env.public.return_value = {"name": "lean-core"}
+        self.gateway.pool.available.return_value = [env]
+        self.gateway.catalog.return_value = [{"name": "lean-core", "available": True, "validated": False}]
+        self.gateway.status.return_value = {"status": "healthy", "capacity": {"healthy_available": 1}}
+        for route, result in [
+            ("/", {"service": "eureka-engine", "docs": "/v1/docs/", "status": "/v1/status"}),
+            ("/v1/tools", {"check": {}}),
+            ("/v1/environments", [{"name": "lean-core"}]),
+            ("/v1/catalog", self.gateway.catalog.return_value),
+            ("/v1/status", self.gateway.status.return_value),
+        ]:
+            with self.subTest(route=route):
+                status, headers, body = self.request("GET", route)
+                self.assertEqual((status, json.loads(body)), (200, result))
+                self.assertEqual(headers["Content-Type"], "application/json")
+                self.assertEqual(int(headers["Content-Length"]), len(body))
+        self.gateway.run_tool.assert_not_called()
+
+    def test_reader_can_follow_the_published_manifest_to_matching_html_and_markdown(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        (root / "guides").mkdir()
+        source = "# Check α\n\nUse `check`."
+        (root / "guides/check.md").write_text(source)
+        self.gateway.docs = Docs(root, "engine-test")
+        for url in ("/v1/docs", "/v1/docs/"):
+            status, headers, page = self.request("GET", url)
+            self.assertEqual((status, headers["Content-Type"]), (200, "text/html; charset=utf-8"))
+            self.assertIn(b'href="/v1/docs/pages.json"', page)
+        status, _, manifest = self.request("GET", "/v1/docs/pages.json")
+        self.assertEqual(status, 200)
+        page, = json.loads(manifest)["pages"]
+        self.assertEqual(page, {"title": "Check α", "slug": "guides/check", "html_url": "/v1/docs/guides/check"})
+        status, _, expanded = self.request("GET", "/v1/docs/all.json")
+        self.assertEqual((status, json.loads(expanded)), (200, {"version": "engine-test", "pages": [{**page, "markdown": source}]}))
+        status, headers, html = self.request("GET", page["html_url"])
+        self.assertEqual((status, headers["Content-Type"]), (200, "text/html; charset=utf-8"))
+        self.assertIn("<code>check</code>", html.decode())
+        raw_url = "/v1/docs/raw/guides/check.md"
+        self.assertIn('href="' + raw_url + '"', html.decode())
+        status, headers, raw = self.request("GET", raw_url)
+        self.assertEqual((status, headers["Content-Type"], raw), (200, "text/markdown; charset=utf-8", source.encode()))
+        self.assertEqual(int(headers["Content-Length"]), len(source.encode()))
+
+    def test_unknown_discovery_pages_and_unsupported_methods_return_consistent_errors(self):
+        self.gateway.docs.page_html.return_value = None
+        self.gateway.docs.markdown.return_value = None
+        for method, path, expected in [
+            ("GET", "/v1/docs/raw/absent.md", 404), ("GET", "/v1/docs/absent", 404), ("GET", "/absent", 404),
+            ("OPTIONS", "/absent", 404), ("PATCH", "/absent", 404), ("POST", "/absent", 404),
+            ("POST", "/api/v1/absent", 404), ("POST", "/v1/tools", 405), ("GET", "/api/v1/check", 405),
+        ]:
+            with self.subTest(method=method, path=path):
+                status, headers, raw = self.request(method, path)
+                self.assertEqual((status, json.loads(raw)), (expected, {"detail": "Not found" if expected == 404 else "Method Not Allowed"}))
+                if expected == 405:
+                    self.assertEqual(headers["Allow"], "POST, OPTIONS" if path.startswith("/api/") else "GET, OPTIONS")
+        self.gateway.run_tool.assert_not_called()

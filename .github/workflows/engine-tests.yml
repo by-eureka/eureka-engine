@@ -21,7 +21,8 @@ jobs:
           "$py" -m pip install coverage==7.13.4
           "$py" -m coverage run -m unittest discover -s tests/unit
           "$py" -m coverage report
-          "$py" -m coverage report --include='gateway/auth.py,gateway/cache.py,gateway/comparator.py,gateway/config.py,gateway/pool.py,gateway/runs.py,gateway/store.py,docker/prepare-project.py' --fail-under=100
+          "$py" -m coverage report --include='gateway/auth.py,gateway/cache.py,gateway/comparator.py,gateway/config.py,gateway/docs.py,gateway/pool.py,gateway/runs.py,gateway/store.py,docker/prepare-project.py' --fail-under=100
+          "$py" -m coverage report --include=gateway/server.py --fail-under=84
           "$py" -m coverage json -o unit-coverage.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

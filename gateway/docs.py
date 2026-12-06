@@ -149,9 +149,10 @@ def render_markdown(text: str, depth: int = 0) -> str:
         if re.match(r"^(\d+\.|[-*]) ", stripped):
             flush()
             ordered = stripped[0].isdigit()
+            marker = r"^\d+\. " if ordered else r"^[-*] "
             items = []
-            while i < len(lines) and re.match(r"^(\d+\.|[-*]) ", lines[i].strip()):
-                item = re.sub(r"^(\d+\.|[-*]) ", "", lines[i].strip())
+            while i < len(lines) and re.match(marker, lines[i].strip()):
+                item = re.sub(marker, "", lines[i].strip())
                 i += 1
                 while i < len(lines) and lines[i].startswith("  ") and lines[i].strip() and not re.match(r"^(\d+\.|[-*]) ", lines[i].strip()):
                     item += " " + lines[i].strip()
@@ -205,8 +206,11 @@ def _emphasis(text: str) -> str:
 
 
 def _title(markdown: str, fallback: str) -> str:
+    fenced = False
     for line in markdown.splitlines():
-        if line.startswith("# "):
+        if line.strip().startswith("```"):
+            fenced = not fenced
+        elif not fenced and line.startswith("# "):
             return line[2:].strip()
     return fallback
 
