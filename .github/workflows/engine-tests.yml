@@ -30,17 +30,11 @@ jobs:
         run: python3 -m unittest tests.test_gateway tests.test_require_tacc
 
   lean-contract:
-    name: ${{ matrix.check }}
+    name: ${{ matrix.version == 'pinned' && 'lean-contract' || format('lean-contract ({0})', matrix.version) }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - check: lean-contract
-            toolchain: pinned
-          - check: lean-contract (4.26.0)
-            toolchain: leanprover/lean4:v4.26.0
-          - check: lean-contract (4.35.0)
-            toolchain: leanprover/lean4:v4.35.0
+        version: [pinned, '4.21.0', '4.22.0', '4.23.0', '4.24.0', '4.25.1', '4.26.0', '4.35.0']
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -50,19 +44,27 @@ jobs:
       - name: Install the Lean toolchain
         working-directory: lean
         env:
-          TEST_TOOLCHAIN: ${{ matrix.toolchain }}
+          TEST_VERSION: ${{ matrix.version }}
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y elan
-          if [ "$TEST_TOOLCHAIN" = pinned ]; then
+          if [ "$TEST_VERSION" = pinned ]; then
             sudo apt-get install -y clang-18 llvm-18 libclang-rt-18-dev
             TEST_TOOLCHAIN="$(cat lean-toolchain)"
+          else
+            TEST_TOOLCHAIN="leanprover/lean4:v$TEST_VERSION"
           fi
           elan toolchain install "$TEST_TOOLCHAIN"
           echo "ELAN_TOOLCHAIN=$TEST_TOOLCHAIN" >> "$GITHUB_ENV"
       - name: Build the real proof worker
         working-directory: lean
-        run: lake build
+        run: |
+          variant=$(python3 ../docker/compat-variant.py "${ELAN_TOOLCHAIN##*:v}")
+          if [ "$variant" = current ]; then
+            cmp EurekaEngine/Compat.lean compat/current/Compat.lean
+          fi
+          cp "compat/$variant/Compat.lean" EurekaEngine/Compat.lean
+          lake build
       - name: Check out the image release client's proof checks
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
@@ -86,7 +88,7 @@ jobs:
         working-directory: lean
         run: lake test
       - name: Measure native unit coverage across the worker
-        if: matrix.toolchain == 'pinned'
+        if: matrix.version == 'pinned'
         env:
           CC: clang-18
           LLVM_COV: llvm-cov-18
@@ -112,7 +114,7 @@ jobs:
             $merge.lines.percent >= 57 and $merge.branches.percent >= 52 and
             $disprove.lines.percent >= 36 and $disprove.branches.percent >= 30' "$report"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: matrix.toolchain == 'pinned'
+        if: matrix.version == 'pinned'
         with:
           name: engine-lean-native-unit-coverage
           path: ${{ runner.temp }}/lean-native-unit.json
@@ -120,7 +122,7 @@ jobs:
       - name: Verify the worker protocol and HTTP proof results
         run: python3 -m unittest tests.integration.worker_protocol tests.integration.proof_contract tests.integration.pool_recovery -v
       - name: Check out the pinned runtime's Plausible library
-        if: matrix.toolchain == 'pinned'
+        if: matrix.version == 'pinned'
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: leanprover-community/plausible
@@ -128,12 +130,12 @@ jobs:
           path: .ci/plausible
           persist-credentials: false
       - name: Verify a real Plausible counterexample through HTTP
-        if: matrix.toolchain == 'pinned'
+        if: matrix.version == 'pinned'
         run: |
           (cd .ci/plausible && lake build Plausible)
           PLAUSIBLE_DIR=.ci/plausible python3 -m unittest -v tests.integration.plausible
       - name: Check out the pinned Mathlib lemma syntax and its imports
-        if: matrix.toolchain == 'pinned'
+        if: matrix.version == 'pinned'
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: leanprover-community/mathlib4
@@ -147,5 +149,5 @@ jobs:
             /Mathlib/Tactic/Linter/Header.lean
             /Mathlib/Tactic/Linter/DirectoryDependency.lean
       - name: Import lifted proofs compiled with Mathlib's lemma command
-        if: matrix.toolchain == 'pinned'
+        if: matrix.version == 'pinned'
         run: MATHLIB_DIR=.ci/mathlib python3 -m unittest -v tests.integration.mathlib_lemmas
