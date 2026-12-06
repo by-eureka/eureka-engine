@@ -75,12 +75,15 @@ jobs:
         run: |
           report="$RUNNER_TEMP/lean-native-unit.json"
           python3 tests/native_coverage.py "$report"
-          jq -e '.data[0].totals | .functions.percent >= 51 and .branches.percent >= 41 and .lines.percent >= 47' "$report"
+          jq -e '.data[0].totals | .functions.percent >= 51 and .branches.percent >= 42 and .lines.percent >= 48' "$report"
           jq -e '.data[0].files | INDEX(.filename | split("/") | last) |
             .["Merge.c"].summary as $merge | .["Disprove.c"].summary as $disprove |
             .["Extract.c"].summary as $extract | .["Lemmas.c"].summary as $lemmas |
             .["EurekaEngine.c"].summary as $dispatch | .["Transform.c"].summary as $transform |
             .["Repair.c"].summary as $repair | .["Verify.c"].summary as $verify |
+            .["Check.c"].summary as $check | .["Worker.c"].summary as $worker |
+            $check.lines.percent >= 39 and $check.branches.percent >= 31 and
+            $worker.lines.percent >= 66 and $worker.branches.percent >= 61 and
             $verify.lines.percent >= 43 and $verify.branches.percent >= 37 and
             $repair.lines.percent >= 45 and $repair.branches.percent >= 40 and
             $transform.lines.percent >= 46 and $transform.branches.percent >= 41 and
