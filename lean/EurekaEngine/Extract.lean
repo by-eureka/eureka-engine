@@ -213,12 +213,14 @@ def documentOf (p : Processed) (decls : Array Decl) (d : Decl) (o : ExtractOptio
   let (lt, et) := match ci? with
     | some ci => splitConsts env ci.type
     | none => (#[], #[])
-  let (lv, ev) := match ci?.bind constValue? with
+  let bodyElaborated := o.elaborate && (o.elaborateProofs || !d.syn.isTheorem)
+  let value? := if bodyElaborated then ci?.bind constValue? else none
+  let (lv, ev) := match value? with
     | some v => splitConsts env v
     | none => (#[], #[])
   let (ls, es) := if o.elaborate then syntacticDeps d else syntacticDepsUnelaborated d
   let isSorry := match d.name? with
-    | some n => o.elaborate && o.elaborateProofs && constUsesSorry env n (d.cmd.newConsts ++ (if d.syn.kind == "example" then #[n] else #[]))
+    | some n => bodyElaborated && constUsesSorry env n (d.cmd.newConsts ++ (if d.syn.kind == "example" then #[n] else #[]))
     | none => false
   fields := fields ++ #[
     ("is_sorry", isSorry),
@@ -239,7 +241,7 @@ def documentOf (p : Processed) (decls : Array Decl) (d : Decl) (o : ExtractOptio
         let s ← runMetaIn env (mergeOptions p.opts o.ppOptions) do return (← ppExpr ci.type).pretty
         let u ← unfoldedTypeHash env ci.type
         pure (s, some ci.type.hash.toUInt32, some u, ci.type.approxDepth.toNat,
-          ((constValue? ci).map (·.approxDepth.toNat)).getD 0)
+          (value?.map (·.approxDepth.toNat)).getD 0)
       else pure ("", none, none, 0, 0)
     | none => pure ("", none, none, 0, 0)
   let bodyStx := d.syn.body?.getD Syntax.missing
@@ -262,7 +264,7 @@ def documentOf (p : Processed) (decls : Array Decl) (d : Decl) (o : ExtractOptio
     ("type", typeStr),
     ("type_hash", match typeHash with | some h => Json.num h.toNat | none => Json.null),
     ("unfolded_type_hash", match unfoldedHash with | some h => Json.num h.toNat | none => Json.null),
-    ("type_depth", typeDepth), ("term_depth", if o.elaborateProofs || !d.syn.isTheorem then termDepth else 0),
+    ("type_depth", typeDepth), ("term_depth", termDepth),
     ("proof_length", proofLength),
     ("tactic_counts", Json.mkObj (counts.map fun (k, n) => (k, Json.num n)).toList),
     ("wall_ms", if full then d.cmd.wallMs else 0), ("heartbeats", if full then d.cmd.heartbeats else 0),

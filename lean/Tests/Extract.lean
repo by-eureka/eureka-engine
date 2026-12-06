@@ -57,4 +57,28 @@ def extraction (env : Environment) : IO Unit := do
       !(← IO.ofExcept (states.getObjValAs? Bool "truncated")) do
     throw <| IO.userError s!"missing intermediate or final proof state: {rows}"
 
+/-- Skipping theorem bodies must preserve definition bodies and the theorem's statement edges. -/
+def extractionWithoutProofs (env : Environment) : IO Unit := do
+  let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{module := `Init}], env }
+  let source := "def seed : Nat := 3\ndef value : Nat := seed\ndef hole : Nat := sorry\n" ++
+    "theorem fact : value = seed := rfl\ntheorem witness : value = seed := fact"
+  for proofs in [true, false] do
+    for depsOnly in [true, false] do
+      let result ← extractResult base extractDecls source [
+        ("elaborate_proofs", toJson proofs), ("dependencies_only", toJson depsOnly)]
+      let docs ← IO.ofExcept (result.getObjVal? "documents")
+      let witness ← IO.ofExcept (docs.getObjVal? "witness")
+      let hole ← IO.ofExcept (docs.getObjVal? "hole")
+      let value ← IO.ofExcept (docs.getObjVal? "value")
+      let names (d : Json) (key : String) := IO.ofExcept (d.getObjValAs? (Array String) key)
+      let types ← names witness "local_type_dependencies"
+      let values ← names witness "local_value_dependencies"
+      unless types.size == 2 && types.contains "value" && types.contains "seed" &&
+          values == (if proofs then #["fact"] else #[]) && (← names witness "external_value_dependencies").isEmpty do
+        throw <| IO.userError s!"wrong statement or proof dependencies (proofs={proofs}, depsOnly={depsOnly}): {witness}"
+      unless (← IO.ofExcept (hole.getObjValAs? Bool "is_sorry")) &&
+          (← names hole "external_value_dependencies").contains "sorryAx" &&
+          (← names value "local_value_dependencies") == #["seed"] do
+        throw <| IO.userError s!"definition bodies changed under extraction options: {hole}, {value}"
+
 end Tests

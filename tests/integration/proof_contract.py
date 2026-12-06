@@ -588,6 +588,21 @@ end Other"""
                               "example (n : Nat) (h : n = 0) : n = 0 := @answer.inner n h")
                     self.assert_importable(result["content"], reader, "Lifted")
 
+    def test_fast_extraction_reports_definition_holes_and_omits_skipped_proof_edges(self):
+        source = ("def missing : Nat := sorry\ntheorem step : missing = missing := rfl\n"
+                  "theorem downstream : missing = missing := step")
+        with core_gateway() as base:
+            full = self.run_tool(base, "extract_decls", source)["documents"]
+            result = self.run_tool(base, "extract_decls", source, elaborate_proofs=False, dependencies_only=True)
+            fast = result["documents"]
+            self.assertEqual(full["downstream"]["local_value_dependencies"], ["step"])
+            self.assertEqual(fast["downstream"]["local_type_dependencies"], ["missing"])
+            self.assertEqual(fast["downstream"]["local_value_dependencies"], [])
+            self.assertEqual(fast["downstream"]["external_value_dependencies"], [])
+            self.assertTrue(fast["missing"]["is_sorry"])
+            self.assertEqual(fast["missing"]["external_value_dependencies"], full["missing"]["external_value_dependencies"])
+            self.assertTrue(any("elaborate_proofs=false" in msg for msg in result["tool_messages"]["warnings"]))
+
     def test_extracted_sources_compile_for_a_separate_consumer(self):
         unused = "theorem unrelated : 2 + 2 = 4 := rfl\nattribute [simp] unrelated"
         keep = "theorem keep : True := trivial"
