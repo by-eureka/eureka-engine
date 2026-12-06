@@ -101,6 +101,74 @@ end Other"""
             parsed = self.run_tool(base, "extract_decls", source + "\n#check doesNotExist", elaborate=False)
             self.assertEqual(parsed["lean_messages"]["errors"], [])
 
+    def test_crlf_edits_keep_the_source_and_parser_positions_in_sync(self):
+        with core_gateway() as base:
+            lines = ["namespace Ω", "theorem α₁ : True := by", "  skip", "  trivial", "end Ω", ""]
+            for eol in ("\n", "\r\n"):
+                for header in ("import Init", "import Other"):
+                    with self.subTest(eol=eol, header=header):
+                        source = eol.join([header, "", *lines])
+                        result = self.run_tool(base, "simplify_theorems", source,
+                                               simplifications=["remove_unused_tactics"])
+                        self.assertEqual(result["lean_messages"]["errors"], [])
+                        self.assertEqual(result["simplification_stats"]["remove_unused_tactics"], 1)
+                        expected = result["content"].split(eol)
+                        self.assertEqual(expected[0], "import Init")
+                        self.assertEqual(expected[expected.index("namespace Ω"):], [*lines[:2], *lines[3:]])
+                        self.assertEqual(result["content"].count("\n"), len(expected) - 1)
+
+                        proof = self.run_tool(base, "verify_proof", result["content"],
+                                              formal_statement=source)
+                        self.assertIs(proof.get("okay"), True, proof)
+                        self.assertEqual(proof["failed_declarations"], [])
+
+            source = "\r\n".join(["import Init", "", *lines])
+            extract = self.run_tool(base, "extract_decls", source)
+            doc = extract["documents"]["Ω.α₁"]
+            self.assertEqual((doc["line_pos"], doc["end_line_pos"]), (4, 6))
+            self.assertEqual(doc["declaration"], "\n".join(lines[1:4]))
+            broken = self.run_tool(base, "check", source.replace("  trivial", "  exact false"))
+            self.assertIs(broken["okay"], False)
+            self.assertEqual(len(broken["lean_messages"]["errors"]), 1)
+            self.assertTrue(broken["lean_messages"]["errors"][0].startswith("-:6:2-6:13: error:"))
+
+            mixed = "import Init\r\nnamespace Ω\ntheorem α₁ : True := by\r\n  skip\n  trivial\r\nend Ω\n"
+            result = self.run_tool(base, "simplify_theorems", mixed, simplifications=["remove_unused_tactics"])
+            self.assertEqual(result["content"], mixed.replace("  skip\n", ""))
+            self.assertEqual(result["simplification_stats"]["remove_unused_tactics"], 1)
+
+    def test_verifier_identifies_a_changed_universe_signature(self):
+        with core_gateway() as base:
+            for kind, name, formal, candidate in [
+                ("Definition", "Item", "def Item := Nat", "def Item.{u} (α : Type u) := α"),
+                ("Theorem", "item", "theorem item : True := trivial", "theorem item.{u} (_ : Type u) : True := trivial"),
+            ]:
+                with self.subTest(kind=kind):
+                    result = self.run_tool(base, "verify_proof", candidate, formal_statement=formal)
+                    self.assertIs(result["okay"], False)
+                    self.assertEqual(result["failed_declarations"], [name])
+                    self.assertEqual(result["tool_messages"]["errors"],
+                                     [f"{kind} '{name}' does not match expected signature: universe parameters differ"])
+
+    def test_verify_each_stage_of_a_selected_repair(self):
+        with core_gateway() as base:
+            formal = "namespace Demo\ntheorem one : True := by sorry\ntheorem two : True := by sorry\nend Demo\n"
+            candidate = formal
+            for name, remaining in [("Demo.one", ["Demo.two"]), ("Demo.two", [])]:
+                with self.subTest(name=name):
+                    repaired = self.run_tool(base, "repair_proofs", candidate, names=[name],
+                                             repairs=["apply_terminal_tactics"], terminal_tactics=["rfl", "trivial"])
+                    self.assertEqual(repaired["repair_stats"]["apply_terminal_tactics"], 1)
+                    self.assertEqual(repaired["lean_messages"]["errors"], [])
+                    candidate = repaired["content"]
+                    verdict = self.run_tool(base, "verify_proof", candidate, formal_statement=formal)
+                    self.assertEqual(verdict["failed_declarations"], remaining)
+                    self.assertIs(verdict["okay"], not remaining)
+            changed = candidate.replace("theorem two : True := by trivial", "theorem two : 0 = 0 := rfl")
+            verdict = self.run_tool(base, "verify_proof", changed, formal_statement=formal)
+            self.assertIs(verdict["okay"], False)
+            self.assertEqual(verdict["failed_declarations"], ["Demo.two"])
+
     def test_every_tool_through_the_compiled_worker(self):
         contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
 

@@ -21,3 +21,4 @@ globs = ["Tests.+"]
 [[lean_exe]]
 name = "unitTests"
 root = "Tests.Unit"
+supportInterpreter = true

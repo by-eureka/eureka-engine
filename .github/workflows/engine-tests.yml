@@ -30,23 +30,42 @@ jobs:
         run: python3 -m unittest tests.test_gateway tests.test_require_tacc
 
   lean-contract:
+    name: ${{ matrix.check }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - check: lean-contract
+            toolchain: pinned
+          - check: lean-contract (4.35.0)
+            toolchain: leanprover/lean4:v4.35.0
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
-      - name: Build the real proof worker
+      - name: Install the Lean toolchain
         working-directory: lean
+        env:
+          TEST_TOOLCHAIN: ${{ matrix.toolchain }}
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y elan clang-18 llvm-18 libclang-rt-18-dev
-          elan toolchain install "$(cat lean-toolchain)"
-          lake build
+          sudo apt-get install -y elan
+          if [ "$TEST_TOOLCHAIN" = pinned ]; then
+            sudo apt-get install -y clang-18 llvm-18 libclang-rt-18-dev
+            TEST_TOOLCHAIN="$(cat lean-toolchain)"
+          fi
+          elan toolchain install "$TEST_TOOLCHAIN"
+          echo "ELAN_TOOLCHAIN=$TEST_TOOLCHAIN" >> "$GITHUB_ENV"
+      - name: Build the real proof worker
+        working-directory: lean
+        run: lake build
       - name: Run the native Lean unit suite
         working-directory: lean
         run: lake test
       - name: Measure native unit coverage across the worker
+        if: matrix.toolchain == 'pinned'
         env:
           CC: clang-18
           LLVM_COV: llvm-cov-18
@@ -54,8 +73,9 @@ jobs:
         run: |
           report="$RUNNER_TEMP/lean-native-unit.json"
           python3 tests/native_coverage.py "$report"
-          jq -e '.data[0].totals | .functions.percent >= 5.2 and .branches.percent >= 4.1 and .lines.percent >= 3.7' "$report"
+          jq -e '.data[0].totals | .functions.percent >= 9.5 and .branches.percent >= 6.1 and .lines.percent >= 6.2' "$report"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: matrix.toolchain == 'pinned'
         with:
           name: engine-lean-native-unit-coverage
           path: ${{ runner.temp }}/lean-native-unit.json

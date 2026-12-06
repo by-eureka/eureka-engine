@@ -53,7 +53,7 @@ With pull access to the pinned Docker workers, run `python3 docs/verify_examples
 
 Run `python3 -m unittest discover -s tests/unit` for isolated unit tests. To inspect Python coverage, install the coverage.py version from the [Engine workflow](.github/workflows/engine-tests.yml), run `python3 -m coverage run -m unittest discover -s tests/unit`, then `python3 -m coverage report --fail-under=100`. CI requires every Python statement and branch in `gateway/`, `docker/`, `docs/` and `scripts/` to be covered, including files the tests never import.
 
-Run `(cd lean && lake build && lake test)` for the worker and its native unit tests. The tests check request arguments, declaration selection, and source edits at UTF-8 byte offsets.
+Run `(cd lean && lake build && lake test)` for the worker and its native unit tests. The tests check request arguments, declaration selection, proof comparisons and tactic edits at UTF-8 byte offsets. CI runs the native suite and HTTP contracts on the pinned toolchain and Lean 4.35.0.
 
 To measure native execution, run `python3 tests/native_coverage.py lean-native-unit.json` after the build. Use matching versions of Clang, llvm-cov and llvm-profdata. The report gives function, line and branch coverage of the **generated C** for every module in the pinned worker, including modules with zero hits. The test driver and HTTP suite are outside that measurement. Each file in the report maps to the Lean module of the same name. Older compatibility sources run in the image-builds matrix.
 

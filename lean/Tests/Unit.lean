@@ -1,5 +1,7 @@
 import Tests.Arguments
 import Tests.Check
+import Tests.Repair
+import Tests.Verification
 import Tests.Selection
 import Tests.Source
 
@@ -9,3 +11,10 @@ def main : IO Unit := do
   Tests.deadlines
   Tests.selection
   Tests.sourceEdits
+  Lean.initSearchPath (← Lean.findSysroot)
+  unsafe Lean.enableInitializersExecution
+  let env ← EurekaEngine.importModulesCompat #[{ module := `Init }] {}
+  Tests.verification env
+  Tests.compareDeclarations env
+  Tests.repairEdits env
+  Tests.returnedLineEndings

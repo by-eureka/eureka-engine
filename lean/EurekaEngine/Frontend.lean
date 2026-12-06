@@ -189,6 +189,8 @@ partial def exampleToDef (stx : Syntax) (name : Name) : Syntax :=
 private def prepare (base : BaseEnv) (cfg : ProcessConfig) (content : String) :
     IO (String × Parser.InputContext × Syntax × Parser.ModuleParserState × Array Message × Environment × Bool) := do
   let ictx := Parser.mkInputContext content "-"
+  -- Lean's syntax offsets index its LF-normalized source, including when slicing a header.
+  let content := ictx.fileMap.source
   trace "prepare: input context"
   let (header, ps, msgs) ← Parser.parseHeader ictx
   trace "prepare: header parsed"
@@ -207,7 +209,7 @@ private def prepare (base : BaseEnv) (cfg : ProcessConfig) (content : String) :
     let ictx' := Parser.mkInputContext content' "-"
     let (header', ps', msgs') ← Parser.parseHeader ictx'
     trace "prepare: substituted header parsed"
-    return (content', ictx', header', ps', allMessages msgs', base.env, true)
+    return (ictx'.fileMap.source, ictx', header', ps', allMessages msgs', base.env, true)
   -- Process the imports as written: slow, and the module may be missing.
   let opts := buildOptions cfg
   let (env, msgs') ← processHeader header opts msgs ictx

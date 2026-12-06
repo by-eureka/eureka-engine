@@ -118,21 +118,43 @@
       "contains": "theorem rightProof : 1 = 1"
     },
     "simplify_theorems": {
+      "args": {
+        "content": "namespace Demo\n\ntheorem answer : True := by\n  skip\n  trivial\n\nend Demo",
+        "names": [
+          "Demo.answer"
+        ],
+        "simplifications": [
+          "remove_unused_tactics"
+        ]
+      },
       "expected": {
         "simplification_stats": {
-          "remove_unused_tactics": 0
+          "remove_unused_tactics": 1
         }
       },
-      "contains": "theorem answer : True"
+      "contains": "theorem answer : True := by\n  trivial"
     },
     "repair_proofs": {
+      "args": {
+        "content": "namespace Demo\n\ntheorem answer : True := by sorry\n\nend Demo",
+        "names": [
+          "Demo.answer"
+        ],
+        "repairs": [
+          "apply_terminal_tactics"
+        ],
+        "terminal_tactics": [
+          "rfl",
+          "trivial"
+        ]
+      },
       "expected": {
         "okay": true,
         "repair_stats": {
-          "insert_sorries": 0
+          "apply_terminal_tactics": 1
         }
       },
-      "contains": "theorem answer : True"
+      "contains": "theorem answer : True := by trivial"
     },
     "have2lemma": {
       "expected": {

@@ -48,6 +48,10 @@ Every `/api/v1/` and `/v1/` response carries `Access-Control-Allow-Origin: *`, t
 and headers (`Authorization, Content-Type, X-Request-Source, X-Request-Id`) and `Access-Control-Max-Age: 86400`;
 `OPTIONS` answers 204.
 
+Single-file tools preserve LF or CRLF in the returned `content`. Lean uses LF internally for
+diagnostics and source edits. In a file with mixed line endings, unchanged lines keep their original separators.
+New lines use the surrounding convention.
+
 The gateway validates `environment` (required, must be enabled), `timeout_seconds` (number,
 0 < t ≤ cap, default 120) and the required inputs and types in `tools.json`, producing AXLE's
 wording: `{"user_error": "invalid args: content: String expected"}`,

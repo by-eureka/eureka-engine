@@ -54,7 +54,7 @@ def measure(destination):
         subprocess.run([clang, profile_flag, *objects, "-o", binary, f"-Wl,-rpath,{libs}",
                         *runtime, libs / ("libInit_shared" + suffix)], check=True)
         raw = build / "unit.profraw"
-        subprocess.run([binary], env={**os.environ, "LLVM_PROFILE_FILE": str(raw)}, check=True)
+        subprocess.run([binary], env={**os.environ, "LEAN_SYSROOT": str(prefix), "LLVM_PROFILE_FILE": str(raw)}, check=True)
         profile = build / "unit.profdata"
         subprocess.run([profdata, "merge", "-sparse", raw, "-o", profile], check=True)
         generated = [IR / src.relative_to(LEAN).with_suffix(".c") for src in sources]
