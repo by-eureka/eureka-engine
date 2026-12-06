@@ -71,9 +71,9 @@ def normalization (env : Environment) : IO Unit := do
   unless (← IO.ofExcept (normalized.getObjVal? "normalize_stats")) == expected do
     throw <| IO.userError s!"wrong pass counts: {normalized}"
   unless !(← process base {} (repaired ++ "example : read = 7 := rfl")).hasErrors do throw <| IO.userError repaired
-  let docs := "import Init\n/-! Module -/\nopen Nat\nopen Nat\n/-- Claim -/\ntheorem yes : True := trivial\n"
+  let docs := "import Init\n/-! Module -/\nopen _root_.Nat\nopen _root_.Nat\n/-- Claim -/\ntheorem yes : True := trivial\n"
   let docsResult ← run docs #["normalize_doc_comments", "normalize_module_comments", "remove_duplicates"]
-  let docsExpected := docs.replace "/-!" "/-" |>.replace "/--" "/-" |>.replace "open Nat\nopen Nat" "open Nat"
+  let docsExpected := docs.replace "/-!" "/-" |>.replace "/--" "/-" |>.replace "open _root_.Nat\nopen _root_.Nat" "open _root_.Nat"
   unless (← output docsResult) == docsExpected do throw <| IO.userError s!"{docsResult}"
 
   let notationSrc := "import Init\nnamespace Choice\nscoped notation \"SEVEN\" => (7 : Nat)\nend Choice\n" ++
@@ -91,5 +91,63 @@ def normalization (env : Environment) : IO Unit := do
   let .error (.user _) ← (normalize base invalid none).run | throw <| IO.userError "unrecognized pass accepted"
   let badTarget := Json.mkObj [("content", toJson source), ("target", toJson "def")]
   let .error (.user _) ← (theorem2lemma base badTarget none).run | throw <| IO.userError "invalid target accepted"
+
+def normalizationScopes (env : Environment) : IO Unit := do
+  let base ← initBase env
+  let run (source : String) (passes : Array String) :=
+    transform base normalize source [("normalizations", toJson passes)]
+  let group := "namespace Ω\nopen _root_.Nat\nopen _root_.Nat\n"
+  let source := "import Init\n" ++ group ++ "def first := succ 0\nend Ω\n" ++ group ++
+    "def second := succ first\nend Ω\n"
+  let dedup ← run source #["remove_duplicates"]
+  let expected := source.replace "open _root_.Nat\nopen _root_.Nat\n" "open _root_.Nat\n"
+  unless (← output dedup) == expected &&
+      (← IO.ofExcept (dedup.getObjVal? "normalize_stats")) == Json.mkObj [("remove_duplicates", toJson 2)] do
+    throw <| IO.userError s!"duplicate removal changed the scope of a declaration: {dedup}"
+
+  let disabled := "set_option autoImplicit false\n"
+  let enabled := "set_option autoImplicit true\n"
+  let options := "import Init\n" ++ disabled ++ disabled ++ enabled ++
+    "def before (x : α) := x\n" ++ disabled ++ "def after := 1\n"
+  let optionResult ← run options #["remove_duplicates"]
+  unless (← output optionResult) == options.replace (disabled ++ disabled) disabled do
+    throw <| IO.userError s!"the later option setting must take effect: {optionResult}"
+  let reopened := "import Init\nnamespace Ω\ndef first := 1\nend Ω\nnamespace Ω\ndef second := 2\nend Ω\n"
+  unless (← output (← run reopened #["remove_duplicates"])) == reopened do
+    throw <| IO.userError "deduplication silently moved the second declaration to the root namespace"
+  let nested := "import Init\nnamespace A.A\ndef deep := 8\nend A.A\nopen A\nopen A\ndef value := deep\nopen _root_.Nat\nopen _root_.Nat\n"
+  let dedup ← run nested #["remove_duplicates"]
+  unless (← output dedup) == nested.replace "open _root_.Nat\nopen _root_.Nat\n" "open _root_.Nat\n" do
+    throw <| IO.userError s!"two opens with the same spelling resolved to different namespaces: {dedup}"
+  let invalid := "import Init\nopen NoSuchNamespace\nopen NoSuchNamespace\n"
+  let rejected ← run invalid #["remove_duplicates"]
+  let msgs ← IO.ofExcept (rejected.getObjValAs? Msgs "lean_messages")
+  unless (← IO.ofExcept (rejected.getObjValAs? String "content")) == invalid && msgs.errors.size == 2 do
+    throw <| IO.userError s!"duplicate removal swallowed a diagnostic: {rejected}"
+  let noBody := "import Init\nopen Nat in open List\ndef untouched := 0\n"
+  unless (← output (← run noBody #["remove_opens"])) == noBody.replace "open Nat in open List\n" "" do
+    throw <| IO.userError "an inner open escaped into the rest of the file"
+
+  let header := "import Init\nset_option autoImplicit false\n"
+  let guardCmd := "set_option autoImplicit true in\n"
+  let body := "open Nat in\ndef keep (x : α) := x\n"
+  for outer in ["", "open List in\nopen Option in\n"] do
+    let result ← run (header ++ outer ++ guardCmd ++ body) #["remove_opens"]
+    let msgs ← IO.ofExcept (result.getObjValAs? Msgs "tool_messages")
+    let line := if outer.isEmpty then 4 else 6
+    unless (← output result) == header ++ guardCmd ++ body &&
+        msgs.warnings.any (fun w => (w.splitOn s!"line {line})").length == 2) do
+      throw <| IO.userError s!"expected to retain the command-local option and report the nested open: {result}"
+    let stats := if outer.isEmpty then Json.mkObj [] else Json.mkObj [("remove_opens", toJson 1)]
+    unless (← IO.ofExcept (result.getObjVal? "normalize_stats")) == stats do
+      throw <| IO.userError s!"wrong count for the removable outer chain: {result}"
+
+  let raw := "import Init\n/- a comment\n\n\nwith paragraphs -/\ndef text := \"α\n\n\nβ\"\n"
+  unless (← output (← run raw #[])) == raw do throw <| IO.userError "no-op normalization rewrote a string or comment"
+  let original := raw ++ "open Nat\ndef one := succ 0"
+  let rollback ← run original #["remove_opens"]
+  unless (← output rollback) == original &&
+      (← IO.ofExcept (rollback.getObjVal? "normalize_stats")) == Json.mkObj [] do
+    throw <| IO.userError s!"failed normalization did not return the original source: {rollback}"
 
 end Tests

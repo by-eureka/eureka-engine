@@ -233,12 +233,18 @@
       }
     },
     "normalize": {
+      "args": {
+        "content": "namespace Demo\nopen Nat\nopen Nat\ndef one := succ 0\nend Demo\nnamespace Demo\nset_option autoImplicit true in\nopen Nat in\ntheorem answer (x : α) : x = x := rfl\ndef text := \"first\n\n\nlast\"\nend Demo",
+        "normalizations": ["remove_sections", "expand_decl_names", "remove_opens"]
+      },
       "expected": {
         "normalize_stats": {
-          "remove_sections": 2
+          "remove_sections": 4,
+          "remove_opens": 2
         }
       },
-      "contains": "theorem Demo.answer"
+      "contains": "theorem Demo.answer",
+      "consumer": "example : Demo.one = 1 := rfl\nexample : true = true := Demo.answer true\nexample : Demo.text = \"first\\n\\n\\nlast\" := rfl"
     }
   }
 }

@@ -290,6 +290,31 @@ end Other"""
                 run = subprocess.run(["lean", *args], cwd=tmp, env=env, capture_output=True, text=True, timeout=30)
                 self.assertEqual(run.returncode, 0, run.stdout + run.stderr + "\n" + source)
 
+    def test_normalization_preserves_imported_names_options_and_literal_values(self):
+        source = (
+            "import Init\nset_option autoImplicit false\n"
+            "namespace Corpus\nopen Nat\nopen Nat\ndef one := succ 0\nend Corpus\n"
+            "namespace Corpus\nset_option autoImplicit true in\nopen Nat in\n"
+            "def keep (x : α) := x\nend Corpus\n"
+            'def paragraph := "first\n\n\nlast"\n'
+        )
+        reader = (
+            "example : Corpus.one = 1 := rfl\n"
+            "example : Corpus.keep true = true := rfl\n"
+            r'example : paragraph = "first\n\n\nlast" := rfl' + "\n"
+        )
+        with core_gateway() as base:
+            self.assert_importable(source, reader, "Original")
+            for eol in ("\n", "\r\n"):
+                with self.subTest(eol=repr(eol)):
+                    result = self.run_tool(base, "normalize", source.replace("\n", eol),
+                                           normalizations=["remove_duplicates", "remove_opens", "expand_decl_names"])
+                    self.assertEqual(result["lean_messages"]["errors"], [], result)
+                    self.assertEqual(result["normalize_stats"].get("remove_opens"), 2, result)
+                    self.assertIn("set_option autoImplicit true in" + eol + "open Nat in", result["content"])
+                    self.assertEqual(result["content"].count(eol), result["content"].count("\n"))
+                    self.assert_importable(result["content"], reader, "Normalized")
+
     def test_erasing_inferred_bodies_keeps_the_exported_types(self):
         source = ("import Init\nnamespace Forms\ndef data (n : Nat) := (n, true)\n"
                   "def keep {α : Type} (x : α) := x\ndef pat (x : Nat) | (b : Bool) => (x, b)\n"
