@@ -52,7 +52,7 @@ def measure(destination):
         runtime = sorted(libs.glob("libleanshared*" + suffix))
         binary = build / "unit-tests"
         subprocess.run([clang, profile_flag, *objects, "-o", binary, f"-Wl,-rpath,{libs}",
-                        *runtime, libs / ("libInit_shared" + suffix)], check=True)
+                        *runtime, libs / ("libInit_shared" + suffix), "-lm"], check=True)
         raw = build / "unit.profraw"
         subprocess.run([binary], env={**os.environ, "LEAN_SYSROOT": str(prefix), "LLVM_PROFILE_FILE": str(raw)}, check=True)
         profile = build / "unit.profdata"
