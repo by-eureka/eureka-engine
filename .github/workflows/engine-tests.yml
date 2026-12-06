@@ -40,11 +40,25 @@ jobs:
         working-directory: lean
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y elan
+          sudo apt-get install -y elan clang-18 llvm-18 libclang-rt-18-dev
           elan toolchain install "$(cat lean-toolchain)"
           lake build
-      - name: Test the native Lean argument readers
+      - name: Run the native Lean unit suite
         working-directory: lean
         run: lake test
+      - name: Measure native unit coverage across the worker
+        env:
+          CC: clang-18
+          LLVM_COV: llvm-cov-18
+          LLVM_PROFDATA: llvm-profdata-18
+        run: |
+          report="$RUNNER_TEMP/lean-native-unit.json"
+          python3 tests/native_coverage.py "$report"
+          jq -e '.data[0].totals | .functions.percent >= 4.7 and .branches.percent >= 3.8 and .lines.percent >= 3.4' "$report"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: engine-lean-native-unit-coverage
+          path: ${{ runner.temp }}/lean-native-unit.json
+          if-no-files-found: error
       - name: Verify HTTP proof results against Lean
         run: python3 -m unittest tests.integration.proof_contract tests.integration.pool_recovery -v

@@ -27,15 +27,13 @@
     },
     "extract_decls": {
       "args": {
-        "elaborate": true
+        "elaborate": true,
+        "names": [
+          "Demo.answer"
+        ]
       },
       "expected": {
         "documents": {
-          "Demo.helper": {
-            "kind": "theorem",
-            "line_pos": 4,
-            "end_line_pos": 4
-          },
           "Demo.answer": {
             "kind": "theorem",
             "signature": "theorem answer : True",

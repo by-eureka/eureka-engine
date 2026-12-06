@@ -51,7 +51,12 @@ With pull access to the pinned Docker workers, run `python3 docs/verify_examples
 
 ## Verify the Engine contracts
 
-Run `python3 -m unittest discover -s tests/unit` for isolated unit tests. To inspect Python coverage, install the coverage.py version from the [Engine workflow](.github/workflows/engine-tests.yml), run `python3 -m coverage run -m unittest discover -s tests/unit`, then `python3 -m coverage report --fail-under=100`. CI requires every Python statement and branch in `gateway/`, `docker/`, `docs/` and `scripts/` to be covered, including files the tests never import. Run `(cd lean && lake test)` for the native Lean unit tests. These check how the worker reads numeric arguments and options before a tool runs.
+Run `python3 -m unittest discover -s tests/unit` for isolated unit tests. To inspect Python coverage, install the coverage.py version from the [Engine workflow](.github/workflows/engine-tests.yml), run `python3 -m coverage run -m unittest discover -s tests/unit`, then `python3 -m coverage report --fail-under=100`. CI requires every Python statement and branch in `gateway/`, `docker/`, `docs/` and `scripts/` to be covered, including files the tests never import.
+
+Run `(cd lean && lake build && lake test)` for the worker and its native unit tests. The tests check request arguments, declaration selection, and source edits at UTF-8 byte offsets.
+
+To measure native execution, run `python3 tests/native_coverage.py lean-native-unit.json` after the build. Use matching versions of Clang, llvm-cov and llvm-profdata. The report gives function, line and branch coverage of the **generated C** for every module in the pinned worker, including modules with zero hits. The test driver and HTTP suite are outside that measurement. Each file in the report maps to the Lean module of the same name. Older compatibility sources run in the image-builds matrix.
+
 
 To check the [HTTP proof result cases](tests/contracts/proof-results.json), run `(cd lean && lake build)` and `python3 -m unittest tests.integration.proof_contract -v`. This starts a loopback gateway with a real Lean worker, private temporary state and the compiler's core library. It checks complete, incomplete, invalid and changed statements. To run a consumer against the same provider, use `python3 -m tests.integration.core_gateway COMMAND [ARGS...]`. The command receives `EUREKA_ENGINE_URL` and `EUREKA_ENGINE_ENVIRONMENT`.
 

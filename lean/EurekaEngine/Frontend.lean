@@ -93,7 +93,7 @@ structure ProcessConfig where
   runEnvLinters : Bool := false
   globalOptions : Options := {}
   skipProofs : SkipProofs := .none
-  /-- `false` parses only, without elaborating any command (`extract_decls` with `elaborate=false`). -/
+  /-- `false` parses declarations and tracks scope commands without elaborating the declarations. -/
   elaborate : Bool := true
   cancelTk? : Option IO.CancelToken := none
   /-- Header to substitute when ignoring imports; defaults to the base environment's. -/
@@ -231,6 +231,15 @@ def runExtraCommand (st : Command.State) (text : String) : IO (Array Message × 
 /-- Thrown when the request's cancel token fired during elaboration. -/
 def timeoutMarker := "__eureka_timeout__"
 
+/-- Parse-only scans need Lean's namespace stack to qualify declaration names.
+Only the built-in scope handlers run during a scan. -/
+private def commandAction? (elaborate : Bool) (cmd : Syntax) : Option (Command.CommandElabM Unit) :=
+  if elaborate then some (Command.elabCommandTopLevel cmd)
+  else if cmd.isOfKind ``Parser.Command.namespace then some (Command.elabNamespace cmd)
+  else if cmd.isOfKind ``Parser.Command.section then some (Command.elabSection cmd)
+  else if cmd.isOfKind ``Parser.Command.end then some (Command.elabEnd cmd)
+  else none
+
 /-- Process `content` on top of `base`. Throws an `IO.userError timeoutMarker` on cancellation. -/
 def process (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO Processed := do
   trace "process: start"
@@ -273,11 +282,11 @@ def process (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO Proce
     let mut messages := allMessages pmsgs
     let mut trees : Array InfoTree := #[]
     let mut aborted? : Option String := none
-    if cfg.elaborate then
+    if let some action := commandAction? cfg.elaborate elabStx then
       let cmdCtx : Command.Context :=
         { cmdPos, fileName := ictx.fileName, fileMap := ictx.fileMap, snap? := none, cancelTk? := cfg.cancelTk? }
       let st0 := { st with messages := {} }
-      match ← (Command.elabCommandTopLevel elabStx |>.run cmdCtx |>.run st0).toIO' with
+      match ← (action.run cmdCtx |>.run st0).toIO' with
       | .ok (_, st') =>
         messages := messages ++ allMessages st'.messages
         trees := st'.infoState.trees.toArray

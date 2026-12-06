@@ -40,20 +40,20 @@ class ProviderContract(unittest.TestCase):
                     self.assertNotIn(request_id, seen)
                     seen.add(request_id)
 
+    def extract(self, base, source, **options):
+        payload = {"content": source, "environment": ENVIRONMENT, **options}
+        req = Request(base + "/api/v1/extract_decls", data=json.dumps(payload).encode(),
+                      headers={"Content-Type": "application/json"})
+        with urlopen(req, timeout=60) as response:
+            self.assertEqual(response.status, 200)
+            return json.load(response)
+
     def test_integer_arguments_through_the_compiled_worker(self):
         source = "theorem first : True := trivial\ntheorem last : True := first"
         with core_gateway() as base:
-            def extract(**options):
-                payload = dict(content=source, environment=ENVIRONMENT, **options)
-                req = Request(base + "/api/v1/extract_decls", data=json.dumps(payload).encode(),
-                              headers={"Content-Type": "application/json"})
-                with urlopen(req, timeout=60) as response:
-                    self.assertEqual(response.status, 200)
-                    return json.load(response)
-
             for indices in ([-1], [-1.0]):
                 with self.subTest(indices=indices):
-                    result = extract(indices=indices, verbosity=1.0, global_options={"maxRecDepth": 432.0})
+                    result = self.extract(base, source, indices=indices, verbosity=1.0, global_options={"maxRecDepth": 432.0})
                     self.assertEqual(set(result.get("documents", {})), {"last"}, result)
             for options, error in [
                 ({"verbosity": 1.5}, "invalid args: verbosity: Nat expected"),
@@ -61,7 +61,33 @@ class ProviderContract(unittest.TestCase):
                 ({"global_options": {"maxRecDepth": 3.5}}, "invalid args: global_options: option 'maxRecDepth' expects a natural number"),
             ]:
                 with self.subTest(options=options):
-                    self.assertEqual(extract(**options).get("user_error"), error)
+                    self.assertEqual(self.extract(base, source, **options).get("user_error"), error)
+
+    def test_select_declarations_by_the_names_returned_by_lean(self):
+        source = """namespace Outer.Inner
+section localSection
+theorem α₁ : True := trivial
+theorem «dot.name» : True := trivial
+end localSection
+theorem _root_.rootAnswer : True := trivial
+end Outer.Inner
+namespace Other
+theorem α₁ : True := trivial
+end Other"""
+        with core_gateway() as base:
+            names = ("Outer.Inner.α₁", "Outer.Inner.«dot.name»", "rootAnswer", "Other.α₁")
+            for elaborate in (True, False):
+                with self.subTest(elaborate=elaborate):
+                    result = self.extract(base, source, elaborate=elaborate)
+                    self.assertEqual(set(result.get("documents", {})), set(names), result)
+                for name in names:
+                    with self.subTest(elaborate=elaborate, name=name):
+                        selected = self.extract(base, source, names=[name], elaborate=elaborate)
+                        self.assertEqual(set(selected.get("documents", {})), {name}, selected)
+            ambiguous = self.extract(base, source, names=["α₁"])
+            self.assertEqual(ambiguous.get("user_error"), "Ambiguous name 'α₁': matches Outer.Inner.α₁, Other.α₁")
+            parsed = self.extract(base, source + "\n#check doesNotExist", elaborate=False)
+            self.assertEqual(parsed["lean_messages"]["errors"], [])
 
     def test_every_tool_through_the_compiled_worker(self):
         contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
