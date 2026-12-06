@@ -50,4 +50,5 @@ def main : IO Unit := do
   Tests.mergeScopes env
   Tests.lemmaLifting env
   Tests.extraction env
+  Tests.extractionWithoutProofs env
   Tests.disproofAttempts env
