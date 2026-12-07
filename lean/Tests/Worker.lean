@@ -45,6 +45,10 @@ def workerRequests (base : BaseEnv) : IO Unit := do
 
 /-- Subprocess peer used by the supervisor unit test. Echo exactly what the parent supplied. -/
 def strictPeer (argv : List String) : IO Unit := do
+  match argv with
+  | ["--strict-request", _, "--name", "deadline-before-read"] => return ← exitStrictWorker 124
+  | ["--strict-request", _, "--name", "failed-before-read"] => return ← exitStrictWorker 17
+  | _ => pure ()
   let stdin ← IO.getStdin
   let request ← IO.ofExcept (Json.parse (← stdin.getLine))
   let id ← IO.ofExcept (request.getObjVal? "id")
@@ -91,6 +95,19 @@ def strictRequests (base : BaseEnv) : IO Unit := do
   let failed ← send "check" [] (some fun _ _ _ => throw <| IO.userError "could not start isolated worker")
   unless (failed.getObjValAs? String "internal_error").toOption == some "could not start isolated worker" do
     throw <| IO.userError s!"lost startup diagnostic: {failed}"
+  -- Exceed the pipe buffer so a peer that never reads must interrupt the write.
+  let large := source ++ "\n/- " ++ String.join (List.replicate 131072 "proof comment. ") ++ "-/"
+  let checkLarge (name : String) :=
+    send "check" [("content", toJson large)] (some (StrictProcess.run { base with name }))
+  let deadline ← checkLarge "deadline-before-read"
+  unless (deadline.getObjValAs? String "error_type").toOption == some "LeanTimeout" &&
+      (deadline.getObjValAs? String "error").toOption ==
+        some "lean worker timeout after 10.5s" do
+    throw <| IO.userError s!"lost the deadline during request transfer: {deadline}"
+  let failed ← checkLarge "failed-before-read"
+  unless (failed.getObjValAs? String "internal_error").toOption ==
+      some "strict-import worker exited with status 17" do
+    throw <| IO.userError s!"an unexpected child exit was misreported: {failed}"
   let checked ← send "check" [("content", toJson source)]
   let verified ← send "verify_proof" [("content", toJson source), ("formal_statement", toJson source)]
   for row in [checked, verified] do
