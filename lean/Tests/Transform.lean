@@ -227,4 +227,14 @@ def commandLocalOpens (env : Environment) : IO Unit := do
       (← IO.ofExcept (simplified.getObjVal? "normalize_stats")) == Json.mkObj [("remove_sections", toJson 2)] do
     throw <| IO.userError s!"section removal lost an open's boundary: {simplified}"
 
+  let passes := #["expand_decl_names", "remove_sections", "remove_opens"]
+  let flat ← run (header ++ bounded) passes
+  let flatSrc ← output flat
+  let stats ← IO.ofExcept (flat.getObjVal? "normalize_stats")
+  unless (stats.getObjValAs? Nat "remove_sections").toOption == some 2 &&
+      (stats.getObjValAs? Nat "remove_opens").toOption == some 1 &&
+      !(← process base {} (flatSrc ++ "example : next = 3 := rfl\n")).hasErrors &&
+      (← output (← run flatSrc passes)) == flatSrc do
+    throw <| IO.userError s!"removing the open should also remove its section: {flat}"
+
 end Tests

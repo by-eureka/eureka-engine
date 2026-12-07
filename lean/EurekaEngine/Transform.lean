@@ -559,15 +559,15 @@ private def sectionsWithOpens (p : Processed) : Std.HashSet Nat := Id.run do
   return keep
 
 /-- One normalization pass over a processed file. Returns the edits and how many changes were made. -/
-def normalizePass (p : Processed) (decls : Array Decl) (pass : String) (ppOpts : Options) :
-    IO (Array Edit × Nat × Array String) := do
+def normalizePass (p : Processed) (decls : Array Decl) (pass : String) (ppOpts : Options)
+    (removeOpens := false) : IO (Array Edit × Nat × Array String) := do
   let src := p.content
   let mut edits : Array Edit := #[]
   let mut warnings : Array String := #[]
   let mut count := 0
   match pass with
   | "remove_sections" =>
-    let keep := sectionsWithOpens p
+    let keep := if removeOpens then {} else sectionsWithOpens p
     let mut sawNoncomputable := false
     for cmd in p.cmds do
       if keep.contains cmd.index then continue
@@ -712,7 +712,7 @@ def normalize : Tool := fun base args cancelTk? => do
   for pass in normalizations do
     if !passes.contains pass then continue
     let decls ← tryIO (collectDecls current)
-    let (edits, count, warnings) ← tryIO (normalizePass current decls pass common.ppOptions)
+    let (edits, count, warnings) ← tryIO (normalizePass current decls pass common.ppOptions (passes.contains "remove_opens"))
     for w in warnings do tool := tool.warning w
     if edits.isEmpty then continue
     stats := stats.bump pass count

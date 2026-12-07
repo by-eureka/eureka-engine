@@ -1047,8 +1047,10 @@ theorem keep : True := by bad_hint
             with urlopen(base + "/v1/tools", timeout=10) as response:
                 catalog = json.load(response)
             self.assertEqual(set(contract["tools"]), set(catalog))
-            for name, case in contract["tools"].items():
-                with self.subTest(tool=name):
+            cases = list(contract["tools"].items())
+            cases.extend((case["tool"], case) for case in contract.get("additional_cases", []))
+            for name, case in cases:
+                with self.subTest(tool=name, case=case.get("name", name)):
                     args = dict(case.get("args", {}), environment=ENVIRONMENT, timeout_seconds=30)
                     if "documents" not in args:
                         args.setdefault("content", contract["source"])

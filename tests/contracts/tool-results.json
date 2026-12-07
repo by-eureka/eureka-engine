@@ -251,5 +251,23 @@
       "contains": "theorem Demo.answer",
       "consumer": "example : Demo.one = 1 := rfl\nexample : true = true := Demo.answer true\nexample : Demo.text = \"first\\n\\n\\nlast\" := rfl"
     }
-  }
+  },
+  "additional_cases": [
+    {
+      "tool": "normalize",
+      "name": "command-local scoped notation",
+      "args": {
+        "content": "import Init\nnotation (priority := low) \"SCORE\" => (2 : Nat)\nnamespace Bonus\nscoped notation (priority := high) \"SCORE\" => (7 : Nat)\nend Bonus\nopen scoped Bonus in def chosen := SCORE\ndef ambient := SCORE",
+        "normalizations": [
+          "split_open_in_commands"
+        ]
+      },
+      "expected": {
+        "normalize_stats": {
+          "split_open_in_commands": 1
+        }
+      },
+      "consumer": "example : chosen = 7 ∧ ambient = 2 := ⟨rfl, rfl⟩"
+    }
+  ]
 }
