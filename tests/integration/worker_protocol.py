@@ -163,6 +163,31 @@ class CompiledWorkerProtocol(unittest.TestCase):
                 self.assertIs(result["negation"]["okay"], not failed, result)
                 self.assertEqual(result["negation"]["failed_declarations"], failed, result)
 
+    def test_lifting_returns_only_closed_statements_from_a_where_block(self):
+        source = ("set_option autoImplicit false\ndef answer : Nat := by\n"
+                  "  have safe : True := sorry\n  have linked : val = val := sorry\n  exact val\n"
+                  "where\n  val : Nat := 7\n")
+        flags = ["--imports", "import Init"]
+        _, [lifted] = self.exchange(flags, [
+            {"id": "lift", "tool": "sorry2lemma", "args": {
+                "content": source, "theorems_only": False, "reconstruct_callsite": True, "timeout_seconds": 10,
+            }},
+        ])
+        self.assertEqual(lifted["id"], "lift")
+        result = lifted["result"]
+        self.assertEqual(result["lean_messages"]["errors"], [], result)
+        self.assertEqual(result["lemma_names"], ["answer.sorried"])
+        self.assertEqual(len(result["tool_messages"]["warnings"]), 1, result)
+        self.assertIn("local declaration 'answer.val'", result["tool_messages"]["warnings"][0])
+        self.assertIn("have linked : val = val := sorry", result["content"])
+        complete = (result["content"].replace("theorem answer.sorried : True := sorry", "theorem answer.sorried : True := trivial")
+                    .replace("have linked : val = val := sorry", "have linked : val = val := rfl")
+                    + "\nexample : answer = 7 := rfl\n")
+        _, [checked] = self.exchange(flags, [{"id": "check", "tool": "check", "args": {"content": complete}}])
+        self.assertEqual(checked["id"], "check")
+        self.assertIs(checked["result"]["okay"], True, checked)
+        self.assertEqual(checked["result"]["failed_declarations"], [])
+
     def test_extracted_local_open_replays_in_a_fresh_worker(self):
         source = ("import Init\ndef Library.seed := 7\nopen Library in\n"
                   "theorem keep : True := trivial\n")

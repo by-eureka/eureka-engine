@@ -204,4 +204,32 @@ def lemmaLifting (env : Environment) : IO Unit := do
   let (holes, _) ← run sorry2lemma bad [("extract_sorries", toJson false)]
   unless holes == #["broken.unsolved"] do throw <| IO.userError s!"missing synthetic error site: {holes}"
 
+def closedLemmaStatements (env : Environment) : IO Unit := do
+  let base : BaseEnv :=
+    { name := "core", headerText := "import Init", imports := #[{module := `Init}], env }
+  let withWhere := "set_option autoImplicit false\ndef answer : Nat := by\n" ++
+    "  have safe : True := trivial\n  have linked : val = val := rfl\n  exact val\n" ++
+    "where\n  val : Nat := 7\n"
+  let throughLet := withWhere.replace "safe : True := trivial" "safe : True := sorry"
+    |>.replace "  have linked : val = val := rfl"
+      "  let localVal := val\n  have linked : localVal = localVal := sorry"
+  let mutualDefs := "set_option autoImplicit false\nmutual\n  def answer : Nat := by\n" ++
+    "    have linked : partner = partner := sorry\n    exact 7\n" ++
+    "  def partner : Nat := 7\nend\n"
+  for (tool, source, names, localName, kept) in [
+      (have2lemma, withWhere, #["answer.safe"], "answer.val", "have linked : val = val := rfl"),
+      (sorry2lemma, throughLet, #["answer.sorried"], "answer.val", "have linked : localVal = localVal := sorry"),
+      (sorry2lemma, mutualDefs, #[], "partner", "have linked : partner = partner := sorry")] do
+    let args := Json.mkObj [("content", toJson source), ("theorems_only", toJson false),
+      ("reconstruct_callsite", toJson true), ("include_whole_context", toJson false)]
+    let .ok result ← (tool base args none).run | throw <| IO.userError "lemma lifting failed"
+    let actual ← IO.ofExcept (result.getObjValAs? (Array String) "lemma_names")
+    let msgs ← IO.ofExcept (result.getObjValAs? Msgs "tool_messages")
+    let content ← IO.ofExcept (result.getObjValAs? String "content")
+    let replay ← process base {} (content ++ "\nexample : answer = 7 := rfl\n")
+    unless actual == names && msgs.errors.isEmpty && msgs.warnings.size == 1 &&
+        (msgs.warnings[0]!.splitOn s!"local declaration '{localName}'").length == 2 &&
+        (content.splitOn kept).length == 2 && !replay.hasErrors do
+      throw <| IO.userError s!"a lifted statement escaped its scope: {result}"
+
 end Tests

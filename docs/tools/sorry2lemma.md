@@ -151,7 +151,7 @@ This tool is partially powered by [`extract_goal`](https://leanprover-community.
     If the tool allows declaration selection and a `names`/`indices` selection is given, elaboration is skipped for the proofs of unselected declarations, so this field reflects only the selected declarations and is otherwise incomplete.
 
 ??? "`content` · string · Lean code with sorries/errors extracted as lemmas"
-    The code with `sorry` and error positions lifted to top-level lemmas with their goals as types.
+    The code with `sorry` and error positions lifted to top-level lemmas with their goals as types. Goals whose statements depend on a local `where` declaration or a member of the same `mutual` block stay in place and produce a warning.
 
 ??? "`lemma_names` · list · Names of newly created lemmas"
     The qualified names of the generated obligations. For a placeholder in `Demo.answer`, the first available name is `Demo.answer.sorried`, then `Demo.answer.sorried_1`. With `merge_duplicates=true`, reused lemmas appear once.
