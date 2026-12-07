@@ -80,6 +80,27 @@ class ProviderContract(unittest.TestCase):
             self.assertIs(after.get("okay"), True, after)
             self.assertEqual(after["failed_declarations"], [])
 
+    def test_replay_anonymous_examples_and_select_them_by_returned_position(self):
+        source = ("import Init\r\nnamespace Demo\r\ndef αseed : Nat := 2\r\n"
+                  "example : Nat := αseed\r\nset_option pp.universes true in\r\n"
+                  "  example : αseed = 2 := by rfl\r\nend Demo")
+        with core_gateway() as base:
+            docs = self.run_tool(base, "extract_decls", source)["documents"]
+            examples = {name: doc for name, doc in docs.items() if doc["kind"] == "example"}
+            self.assertEqual(set(examples), {"_example_4_0", "_example_6_2"})
+            for name, doc in examples.items():
+                with self.subTest(example=name):
+                    self.assertIn("def αseed", doc["content"])
+                    self.assertIn(doc["declaration"], doc["content"])
+                    replay = self.run_tool(base, "check", doc["content"])
+                    self.assertIs(replay["okay"], True, replay)
+                    self.assertEqual(replay["lean_messages"]["errors"], [])
+                    selection = self.run_tool(base, "extract_decls", source, names=[name])["documents"]
+                    self.assertEqual(list(selection), [name])
+                    self.assertEqual(selection[name]["content"], "")
+                    self.assertEqual(selection[name]["type"], doc["type"])
+                    self.assertEqual(selection[name]["local_value_dependencies"], ["Demo.αseed"])
+
     def test_select_declarations_by_the_names_returned_by_lean(self):
         source = """namespace Outer.Inner
 section localSection
