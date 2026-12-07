@@ -53,10 +53,10 @@ def measure(destination, lcov=None):
         binary = build / "unit-tests"
         subprocess.run([clang, profile_flag, *objects, "-o", binary, f"-Wl,-rpath,{libs}",
                         *runtime, libs / ("libInit_shared" + suffix), "-lm"], check=True)
-        raw = build / "unit.profraw"
+        raw = build / "unit-%p.profraw"
         subprocess.run([binary], env={**os.environ, "LEAN_SYSROOT": str(prefix), "LLVM_PROFILE_FILE": str(raw)}, check=True)
         profile = build / "unit.profdata"
-        subprocess.run([profdata, "merge", "-sparse", raw, "-o", profile], check=True)
+        subprocess.run([profdata, "merge", "-sparse", *sorted(build.glob("unit-*.profraw")), "-o", profile], check=True)
         generated = [IR / src.relative_to(LEAN).with_suffix(".c") for src in sources]
         inputs = [binary, "-object", build / "Main.o", "-instr-profile", profile, *generated]
         data = json.loads(subprocess.check_output([cov, "export", "--summary-only", *inputs]))
