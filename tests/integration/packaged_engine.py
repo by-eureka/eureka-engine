@@ -53,6 +53,16 @@ class PackagedEngine(unittest.TestCase):
                 self.assertEqual(result["failed_declarations"], [] if okay else ["shift_zero"])
                 self.assertEqual(bool(result["lean_messages"]["errors"]), not okay)
 
+    def test_plausible_distinguishes_a_witness_from_a_setup_error(self):
+        source = (f"{self.imports}\nopaque «Found a counter-example!» : Type := Unit\n"
+                  "theorem certain (_ : «Found a counter-example!») : True := trivial\n"
+                  "theorem impossible (x : Unit) : x ≠ x := sorry\n")
+        result = self.run_tool("disprove", content=source, terminal_tactics=[], ignore_imports=False)
+        self.assertEqual(result["lean_messages"]["errors"], [], result)
+        self.assertEqual(result["disproof_outcomes"], {"certain": "inconclusive", "impossible": "counterexample"})
+        self.assertEqual(result["disproved_theorems"], ["impossible"])
+        self.assertIn("Found a counter-example!\nx := ()", result["results"]["impossible"])
+
     def test_strict_mathlib_import_from_the_candidate_image(self):
         source = ("import Mathlib.Tactic.Ring\n"
                   "theorem strict_square (x : Int) : (x + 1)^2 = x^2 + 2*x + 1 := by ring\n")

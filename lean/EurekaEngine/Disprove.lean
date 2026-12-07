@@ -108,7 +108,12 @@ def plausibleCounterexample (p : Processed) (type : Expr)
   match ← runTacticOn p type "plausible" cancelTk? context? with
   | .proved => return none
   | .failed msg =>
-    if (msg.splitOn "Found a counter-example").length > 1 then return some (trim msg) else return none
+    let report := trim msg
+    -- Match the report emitted by Plausible.formatFailure. Setup errors can quote the title.
+    if report.startsWith "===================\nFound a counter-example!\n" &&
+        report.endsWith "\n-------------------" then
+      return some report
+    return none
 
 def disprove : Tool := fun base args cancelTk? => do
   let t0 ← tryIO nowMs
