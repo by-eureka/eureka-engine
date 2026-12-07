@@ -98,7 +98,7 @@ docker run --rm -i --init --network none --read-only --tmpfs /tmp:size=1g --memo
 and the image's entrypoint is the worker; the subprocess backend runs `WORKER_COMMAND` with
 `EUREKA_ENVIRONMENT` set.
 
-1. The worker loads the header configured by `ENGINE_IMPORTS` or `--imports`, then prints `{"event": "ready", "environment": "...", "imports": [...], "import_ms": N}`. The header accepts Lean imports and comments. An invalid header or a missing module writes a diagnostic to stderr and exits before the worker reads any requests.
+1. The worker loads the header configured by `ENGINE_IMPORTS` or `--imports`, then prints `{"event": "ready", "environment": "...", "imports": [...], "import_ms": N}`. The header accepts Lean imports, `module`, `prelude`, and comments. Lean applies the configured module mode and import visibility when the worker reuses this environment. An invalid header or a missing module writes a diagnostic to stderr and exits before the worker reads any requests.
    Nothing is sent before that line; `WORKER_START_TIMEOUT` bounds the wait.
 2. Each request is one line: `{"id": "<uuid>", "tool": "check", "args": {...}}`. `args` is the
    request body minus `environment`, with `timeout_seconds` always present (the worker's

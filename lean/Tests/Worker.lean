@@ -5,7 +5,7 @@ open Lean EurekaEngine
 namespace Tests
 
 def workerRequests (base : BaseEnv) : IO Unit := do
-  let defaults := Worker.parseArgs [] {}
+  let defaults := Worker.configuredArgs [] none
   unless defaults.name == "lean" && defaults.headerText == "import Mathlib" do
     throw <| IO.userError "worker CLI defaults changed"
   let flags := ["--name", "old", "--imports", "import Init\\nimport Lean", "--unknown", "--name", "core", "--imports"]
@@ -16,6 +16,10 @@ def workerRequests (base : BaseEnv) : IO Unit := do
   let incomplete := Worker.parseArgs ["--name"] parsed
   unless incomplete.name == parsed.name && incomplete.headerText == parsed.headerText do
     throw <| IO.userError "an incomplete name option changed the configured worker"
+  let overridden := Worker.configuredArgs flags (some "module\\nimport Init")
+  unless overridden.name == "core" && overridden.headerText == "module\nimport Init" &&
+      (Worker.configuredArgs flags (some "")).headerText.isEmpty do
+    throw <| IO.userError "the environment header did not override the CLI imports"
 
   let buffer ← IO.mkRef ({} : IO.FS.Stream.Buffer)
   let out := IO.FS.Stream.ofBuffer buffer
@@ -143,37 +147,55 @@ def strictRequests (base : BaseEnv) : IO Unit := do
       content.startsWith "import Init\nimport Lean.Environment\n" do
     throw <| IO.userError s!"strict worker did not use both headers: {combined}"
 
-def workerStartup (base : BaseEnv) : IO Unit := do
+def workerStartup : IO Unit := do
+  for (args, expected) in [([], none), (["--name", "--strict-request"], none),
+      (["--strict-request", "0"], some 0), (["--strict-request", "4294967295"], some 4294967295)] do
+    let actual ← IO.ofExcept (Worker.strictDeadline? args)
+    unless actual == expected do throw <| IO.userError s!"wrong startup deadline: {args}"
+  for (args, expected) in [
+      (["--strict-request"], "missing strict-import deadline"),
+      (["--strict-request", "text"], "missing strict-import deadline"),
+      (["--strict-request", "-1"], "missing strict-import deadline"),
+      (["--strict-request", "4294967296"], "strict-import deadline exceeds 4294967295 milliseconds")] do
+    let .error error := Worker.strictDeadline? args | throw <| IO.userError s!"accepted deadline: {args}"
+    unless error == expected do throw <| IO.userError error
+
   let request := "{\"id\":12,\"tool\":\"check\",\"args\":{\"content\":\"example : True := trivial\",\"timeout_seconds\":2}}"
   let input ← IO.mkRef ({ data := ("\n  \n" ++ request).toUTF8 } : IO.FS.Stream.Buffer)
   let output ← IO.mkRef ({} : IO.FS.Stream.Buffer)
   let err ← IO.mkRef ({} : IO.FS.Stream.Buffer)
-  for (header, expected) in [("import", "invalid worker import header"),
-      ("-- Ω\nimport Init\r\n  #check Nat", "<header>:3:2")] do
-    let result ← (Worker.configuredImports header (.ofBuffer err)).toBaseIO
+  let unreadable := { IO.FS.Stream.ofBuffer input with getLine := throw (IO.userError "read before readiness") }
+  for (header, expected, diagnostic) in [("import", "invalid worker import header", "expected identifier"),
+      ("-- Ω\nimport Init\r\n  #check Nat", "<header>:3:2", ""),
+      ("import EurekaMissingStartupModule", "could not load worker import header", "EurekaMissingStartupModule")] do
+    err.set {}
+    let result ← (Worker.serveWarm { headerText := header } unreadable (.ofBuffer output) (.ofBuffer err)).toBaseIO
     let .error failure := result | throw <| IO.userError s!"accepted incomplete deployment header: {header}"
     unless ((toString failure).splitOn expected).length > 1 do
       throw <| IO.userError s!"wrong startup diagnostic: {failure}"
-  let diagnostics := String.fromUTF8? (← err.get).data
-  unless diagnostics.any (fun s => (s.splitOn "expected identifier").length > 1) do
-    throw <| IO.userError s!"missing Lean header diagnostic: {diagnostics}"
-  err.set {}
-  let headerText := "-- Ω\nimport Init -- core\n/- trailing comment -/\n"
-  let imports ← Worker.configuredImports headerText (.ofBuffer err)
-  unless base.matches imports do throw <| IO.userError "unexpected module in the deployment header"
-  Worker.serve { base with name := "reader", imports, headerText } 17 (.ofBuffer input) (.ofBuffer output)
-  let some text := String.fromUTF8? (← output.get).data | throw <| IO.userError "non-UTF-8 worker output"
-  let [first, second, ""] := text.splitOn "\n" | throw <| IO.userError s!"expected one ready event and one proof: {text}"
-  let ready ← IO.ofExcept (Json.parse first)
-  let reply ← IO.ofExcept (Json.parse second)
-  let imports ← IO.ofExcept (ready.getObjValAs? (Array String) "imports")
-  let result ← IO.ofExcept (reply.getObjVal? "result")
-  unless (← IO.ofExcept (ready.getObjValAs? String "event")) == "ready" &&
-      (← IO.ofExcept (ready.getObjValAs? String "environment")) == "reader" &&
-      (← IO.ofExcept (ready.getObjValAs? Nat "import_ms")) == 17 && imports.contains "Init" && (← err.get).data.isEmpty &&
-      (← IO.ofExcept (reply.getObjValAs? Nat "id")) == 12 &&
-      (← IO.ofExcept (result.getObjValAs? Bool "okay")) do
-    throw <| IO.userError s!"unexpected successful startup: {text}"
+    let diagnostics := String.fromUTF8? (← err.get).data
+    unless (← output.get).data.isEmpty &&
+        (diagnostic.isEmpty || diagnostics.any (fun s => (s.splitOn diagnostic).length > 1)) do
+      throw <| IO.userError s!"unexpected output from failed startup: {diagnostics}"
+  for headerText in ["-- Ω\nimport Init -- core\n/- trailing comment -/\n", "module"] do
+    input.set { data := ("\n  \n" ++ request).toUTF8 }
+    output.set {}
+    err.set {}
+    Worker.serveWarm { name := "reader", headerText } (.ofBuffer input) (.ofBuffer output) (.ofBuffer err)
+    let some text := String.fromUTF8? (← output.get).data | throw <| IO.userError "non-UTF-8 worker output"
+    let [first, second, ""] := text.splitOn "\n" | throw <| IO.userError s!"expected one ready event and one proof: {text}"
+    let ready ← IO.ofExcept (Json.parse first)
+    let reply ← IO.ofExcept (Json.parse second)
+    let imports ← IO.ofExcept (ready.getObjValAs? (Array String) "imports")
+    let result ← IO.ofExcept (reply.getObjVal? "result")
+    let content ← IO.ofExcept (result.getObjValAs? String "content")
+    discard <| IO.ofExcept (ready.getObjValAs? Nat "import_ms")
+    unless (← IO.ofExcept (ready.getObjValAs? String "event")) == "ready" &&
+        (← IO.ofExcept (ready.getObjValAs? String "environment")) == "reader" &&
+        imports.contains "Init" && (← err.get).data.isEmpty && content.startsWith headerText &&
+        (← IO.ofExcept (reply.getObjValAs? Nat "id")) == 12 &&
+        (← IO.ofExcept (result.getObjValAs? Bool "okay")) do
+      throw <| IO.userError s!"unexpected successful startup: {text}"
 
 def workerPipeFailures (base : BaseEnv) : IO Unit := do
   let request := "{\"id\":\"first\",\"tool\":\"bad\",\"args\":{\"timeout_seconds\":0.1}}\n"
@@ -200,7 +222,8 @@ def workerPipeFailures (base : BaseEnv) : IO Unit := do
     unless (← reader.getLine) == request do throw <| IO.userError "a request was consumed before readiness"
   let reader ← input ""
   expectClosed (Worker.serve base 0 { reader with getLine := throw broken } writer)
-  expectClosed (discard <| Worker.configuredImports "import" { writer with putStr := fun _ => throw broken })
+  expectClosed (Worker.serveWarm { headerText := "import" } reader writer
+    { writer with putStr := fun _ => throw broken })
 
   -- A transient write failure is reported on the same stream. A permanently
   -- closed response pipe must also stop the loop if it cannot send that error.

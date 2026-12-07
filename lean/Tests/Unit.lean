@@ -37,7 +37,7 @@ def main (args : List String) : IO Unit := do
   Tests.importOrder base
   Tests.workerRequests base
   Tests.strictRequests base
-  Tests.workerStartup base
+  Tests.workerStartup
   Tests.workerPipeFailures base
   Tests.toolDispatch env
   Tests.publishedInputErrors base

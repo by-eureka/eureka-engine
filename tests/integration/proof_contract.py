@@ -92,6 +92,78 @@ class ProviderContract(unittest.TestCase):
                 self.assertEqual(checked["content"], matching)
                 self.assertEqual(checked["tool_messages"]["infos"], [])
 
+    def test_configured_module_mode_is_used_for_cached_proofs(self):
+        header = "module\nimport Lean"
+        source = header + """
+open Lean Elab Command
+run_cmd do
+  unless (← getEnv).header.isModule do
+    throwError "expected a module environment"
+theorem ready : True := trivial
+"""
+        with core_gateway(imports=header) as base:
+            for ignore_imports in (True, False):
+                with self.subTest(ignore_imports=ignore_imports):
+                    result = self.run_tool(base, "check", source, ignore_imports=ignore_imports)
+                    self.assertIs(result["okay"], True, result)
+                    self.assertEqual(result["lean_messages"]["errors"], [], result)
+                    self.assertEqual(result["content"], source)
+
+        with core_gateway(imports="module") as base:
+            plain = "theorem ready : True := trivial\n"
+            result = self.run_tool(base, "check", plain)
+            self.assertIs(result["okay"], True, result)
+            self.assertEqual(result["content"], "module\n" + plain)
+            self.assertIn("default header was substituted", result["tool_messages"]["infos"][0])
+
+    def test_configured_private_imports_match_the_standalone_compiler(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            env = dict(os.environ, LEAN_PATH=tmp)
+            env.setdefault("ELAN_TOOLCHAIN", (ROOT / "lean/lean-toolchain").read_text().strip())
+            (folder / "WorkerVisibility.lean").write_text(
+                "module\npublic def fixtureValue : Nat := 19\n", encoding="utf-8")
+
+            options = []
+
+            def compile(*args):
+                return subprocess.run(["lean", *options, *args], cwd=folder, env=env,
+                                      text=True, capture_output=True, timeout=30)
+
+            fixture = compile("-o", "WorkerVisibility.olean", "WorkerVisibility.lean")
+            if "keyword is experimental" in fixture.stdout + fixture.stderr:
+                options.append("-Dexperimental.module=true")
+                fixture = compile("-o", "WorkerVisibility.olean", "WorkerVisibility.lean")
+            if "WorkerVisibility.lean:2:0: error: unexpected identifier; expected command" in fixture.stdout + fixture.stderr:
+                self.skipTest("This Lean version predates public declaration modifiers")
+            self.assertEqual(fixture.returncode, 0, fixture.stdout + fixture.stderr)
+
+            private_header = "module\nimport WorkerVisibility\n"
+            public_header = "module\npublic import WorkerVisibility\n"
+            claim = "theorem statement : fixtureValue = fixtureValue := rfl\n"
+            private_proof = private_header + "private " + claim
+            rejected_proof = private_header + "public " + claim
+            public_proof = public_header + "public " + claim
+            for source, valid in ((private_proof, True), (rejected_proof, False), (public_proof, True)):
+                (folder / "Submitted.lean").write_text(source, encoding="utf-8")
+                checked = compile("Submitted.lean")
+                self.assertEqual(checked.returncode == 0, valid, checked.stdout + checked.stderr)
+
+            with core_gateway(imports=private_header, lean_path=folder) as base:
+                for ignore_imports in (True, False):
+                    with self.subTest(ignore_imports=ignore_imports):
+                        rejected = self.run_tool(base, "check", rejected_proof, ignore_imports=ignore_imports)
+                        self.assertIs(rejected["okay"], False, rejected)
+                        self.assertTrue(any("Unknown identifier `fixtureValue`" in msg
+                                            for msg in rejected["lean_messages"]["errors"]), rejected)
+                        private = self.run_tool(base, "check", private_proof, ignore_imports=ignore_imports)
+                        self.assertIs(private["okay"], True, private)
+                public = self.run_tool(base, "check", public_proof, ignore_imports=False)
+                self.assertIs(public["okay"], True, public)
+            with core_gateway(imports=public_header, lean_path=folder) as base:
+                public = self.run_tool(base, "check", public_proof)
+                self.assertIs(public["okay"], True, public)
+
     def test_project_imports_are_scoped_to_the_submitted_proof(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
