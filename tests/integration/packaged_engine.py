@@ -88,6 +88,21 @@ class PackagedEngine(unittest.TestCase):
                 self.assertIs(checked["okay"], True, checked)
                 self.assertEqual(checked["failed_declarations"], [])
 
+    def test_lifted_mathlib_proof_retains_its_local_universe(self):
+        identity = "(x + 1)^2 = x^2 + 2*x + 1"
+        source = (f"{self.imports}\nset_option Elab.async false\nnamespace Packaged\n"
+                  f"theorem polymorphic.{{v}} (x : ℤ) : {identity} := by\n"
+                  f"  have step : {identity} := by\n    let T := Type v\n    ring\n  exact step\nend Packaged\n")
+        lifted = self.run_tool("have2lemma", content=source, include_have_body=True,
+                               include_whole_context=False, reconstruct_callsite=True, ignore_imports=False)
+        self.assertEqual(lifted["lean_messages"]["errors"], [], lifted["content"])
+        self.assertEqual(lifted["lemma_names"], ["Packaged.polymorphic.step"])
+        reader = f"example (x : ℤ) : {identity} := Packaged.polymorphic.step.{{1}} x\n"
+        verdict = self.run_tool("verify_proof", formal_statement=source,
+                                content=lifted["content"] + "\n" + reader, ignore_imports=False)
+        self.assertIs(verdict["okay"], True, verdict)
+        self.assertEqual(verdict["failed_declarations"], [])
+
     def test_repair_and_lift_a_transformed_mathlib_proof(self):
         identity = "(x + 1)^2 = x^2 + 2*x + 1"
         local_type = f"(have claim := {identity}; claim)"

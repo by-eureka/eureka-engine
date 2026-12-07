@@ -30,6 +30,32 @@ def coreLemmaLifting (env : Environment) : IO Unit := do
     unless lifted.hasSorry == !finished do
       throw <| IO.userError s!"the lifted declaration has the wrong proof status: {output}"
 
+def proofOnlyUniverses (env : Environment) : IO Unit := do
+  let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
+  let body := "  have h : True := by\n    let T := Type u\n    exact True.intro\n  exact h\n"
+  let mixed := "universe u\ntheorem answer.{v} (α : Type u) (x : α) : x = x := by\n" ++
+    "  have h : x = x := by\n    let T := Type v\n    rfl\n  exact h\n"
+  let nested := "theorem answer.{u} : True := by\n  have h : True := by\n    let T := Type u\n" ++
+    "    have inner : T = T := rfl\n    trivial\n  exact h\n"
+  for (source, levels, names, consumer) in [
+      ("theorem answer.{u} : True := by\n" ++ body, [`u], #["answer.h"], "example : True := answer.h.{1}"),
+      ("universe u\ntheorem answer : True := by\n" ++ body, [`u], #["answer.h"], "example : True := answer.h.{1}"),
+      (mixed, [`u, `v], #["answer.h"], "example : true = true := @answer.h.{0, 1} Bool true"),
+      (nested, [`u], #["answer.h", "answer.inner"], "example : True := answer.h.{1}")] do
+    for reconstruct in [false, true] do
+      let args := Json.mkObj [("content", toJson ("import Init\n" ++ source)),
+        ("include_have_body", toJson true), ("include_whole_context", toJson reconstruct),
+        ("reconstruct_callsite", toJson reconstruct)]
+      let .ok result ← (have2lemma base args none).run | throw <| IO.userError "universe lifting failed"
+      let output ← IO.ofExcept (result.getObjValAs? String "content")
+      let p ← process base {} (output ++ "\n" ++ consumer)
+      let some ci := p.state.env.find? `answer | throw <| IO.userError output
+      let some lifted := (p.state.env.find? `answer.h).bind constValue? | throw <| IO.userError output
+      let extracted ← IO.ofExcept (result.getObjValAs? (Array String) "lemma_names")
+      unless extracted == names && !p.hasErrors && ci.levelParams == levels && !lifted.hasSorry &&
+          ((constValue? ci).any (·.getUsedConstants.contains `answer.h)) == reconstruct do
+        throw <| IO.userError s!"universe context changed in a lifted proof: {output}\n{(← p.leanMessages).errors}"
+
 def lemmaLifting (env : Environment) : IO Unit := do
   let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{module := `Init}], env }
   let prelude := "import Init\nmacro \"lemma\" n:ident bs:bracketedBinder* \":\" t:term \":=\" v:term : command =>\n" ++

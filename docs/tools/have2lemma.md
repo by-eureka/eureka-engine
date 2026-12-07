@@ -65,7 +65,7 @@ This tool is partially powered by [`extract_goal`](https://leanprover-community.
     If `true` (default), only `theorem`/`lemma` declarations are processed. Set to `false` to process all declaration kinds (`def`/`instance`/`abbrev`/`opaque`/etc). When `false`, `names` and `indices` select over all declarations rather than just theorems.
 
 ??? "`include_have_body` · bool · default: `False` · Include proof bodies in extracted lemmas"
-    If `true`, extracted lemmas include the original proof. If `false`, they use `sorry` as placeholder. Defaults to false.
+    If `true`, extracted lemmas include the original proof and the user-declared universes it needs. If `false`, they use `sorry` as placeholder. Defaults to false.
 
 ??? "`include_whole_context` · bool · default: `True` · Include whole context when extracting"
     If `true`, lemmas include all context variables. If `false`, attempts to minimize the context. Defaults to true.

@@ -255,6 +255,22 @@
   "additional_cases": [
     {
       "tool": "have2lemma",
+      "name": "explicit and section universes in a lifted proof",
+      "args": {
+        "content": "import Init\nset_option Elab.async false\nnamespace Universes\nuniverse u\ntheorem answer.{v} (α : Type u) (x : α) : x = x := by\n  have h : x = x := by\n    let T := Type v\n    rfl\n  exact h\nend Universes\n",
+        "include_have_body": true,
+        "include_whole_context": false,
+        "reconstruct_callsite": true
+      },
+      "expected": {
+        "lemma_names": [
+          "Universes.answer.h"
+        ]
+      },
+      "consumer": "example : true = true := @Universes.answer.h.{0, 1} Bool true\nexample : false = false := @Universes.answer.{0, 2} Bool false"
+    },
+    {
+      "tool": "have2lemma",
       "name": "lift a local proof in Core Lean",
       "args": {
         "content": "import Init\nnamespace CoreProof\ntheorem answer (n : Nat) : n = n := by\n  have h : n = n := rfl\n  exact h\nend CoreProof\n",
