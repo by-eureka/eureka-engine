@@ -389,6 +389,37 @@ end Other"""
                     self.assertIs(verdict["okay"], True, verdict)
                     self.assertEqual(verdict["failed_declarations"], [])
 
+    def test_repair_removes_nested_unknown_options_in_one_call(self):
+        source = ("import Init\n"
+                  "theorem term : True := set_option fakeOuter true in "
+                  "set_option maxRecDepth 256 in set_option fakeInner true in trivial\n"
+                  "theorem tactic : True := by\n"
+                  "  set_option fakeOuter true in\n"
+                  "    set_option fakeInner true in\n"
+                  "      trivial\n")
+        expected = ("import Init\n"
+                    "theorem term : True := set_option maxRecDepth 256 in trivial\n"
+                    "theorem tactic : True := by\n"
+                    "  trivial\n")
+        with core_gateway() as base:
+            result = self.run_tool(base, "repair_proofs", source, repairs=["remove_unknown_options"])
+            self.assertEqual(result["repair_stats"]["remove_unknown_options"], 4, result)
+            self.assertEqual(result["content"], expected)
+            self.assertIs(result["okay"], True)
+            verdict = self.run_tool(base, "verify_proof", result["content"],
+                                    formal_statement="theorem term : True := sorry\ntheorem tactic : True := sorry")
+            self.assertIs(verdict["okay"], True, verdict)
+
+            failing = ("import Init\n"
+                       "theorem untouched : True := by\n"
+                       "  set_option maxRecDepth 256 in\n"
+                       "    fail \"Unknown option `pretend`\"\n")
+            untouched = self.run_tool(base, "repair_proofs", failing, repairs=["remove_unknown_options"])
+            self.assertEqual(untouched["content"], failing)
+            self.assertEqual(untouched["repair_stats"]["remove_unknown_options"], 0)
+            self.assertIs(untouched["okay"], False)
+            self.assertIn("Unknown option `pretend`", untouched["lean_messages"]["errors"][0])
+
     def test_terminal_repair_of_an_applied_hole(self):
         source = "import Init\ntheorem applied : True := (sorry : True → True) (sorry : True)\n"
         with core_gateway() as base:

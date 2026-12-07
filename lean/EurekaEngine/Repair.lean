@@ -235,8 +235,10 @@ def tryEdit (s : RepairState) (base : BaseEnv) (cfg : ProcessConfig) (d : Decl) 
 tactic level), or a bare `set_option` command. -/
 def setOptionNodeAt? (cmd : CmdInfo) (pos : RawPos) : Option Syntax :=
   let wrapper := innermostAt cmd.stx pos fun n =>
-    (n.isOfKind ``Parser.Command.in && n[0].getKind.toString.endsWith "set_option") ||
-    n.isOfKind ``Parser.Term.set_option || n.isOfKind ``Parser.Tactic.set_option
+    let isWrapper := (n.isOfKind ``Parser.Command.in && n[0].getKind.toString.endsWith "set_option") ||
+      n.isOfKind ``Parser.Term.set_option || n.isOfKind ``Parser.Tactic.set_option
+    -- A diagnostic in the wrapped term or tactic belongs to that code.
+    isWrapper && (n.getArgs.back?.bind (·.getPos?)).any (fun first => pos.idx < first.idx)
   match wrapper with
   | some w => some w
   | none => innermostAt cmd.stx pos (·.isOfKind ``Parser.Command.set_option)
@@ -314,23 +316,29 @@ def runRepairs (base : BaseEnv) (cfg : ProcessConfig) (s0 : RepairState) (names 
     if !passes.contains pass then continue
     match pass with
     | "remove_unknown_options" =>
-      let mut edits : Array Edit := #[]
-      for cmd in s.p.cmds do
-        for m in cmd.messages do
-          if m.severity != .error then continue
-          let text ← m.data.toString
-          if !(text.startsWith "unknown option" || text.startsWith "Unknown option") then continue
-          let pos := (fm s).ofPosition m.pos
-          let some node := setOptionNodeAt? cmd pos | continue
-          if node.isOfKind ``Parser.Command.set_option then
-            if let some (b, e) := commandSpan s.content node then edits := edits.push { start := b, stop := e, text := "" }
-          else
-            -- `set_option … in <inner>`: drop the prefix, keep the inner part.
-            let inner := node.getArgs.back!
-            let (some b, some ib) := (node.getPos?, inner.getPos?) | continue
-            edits := edits.push { start := b.idx, stop := ib.idx, text := "" }
-      for _ in edits do s := s.bump pass
-      s ← s.apply base cfg edits
+      -- In a term or tactic, an unknown outer option can prevent the inner
+      -- code from elaborating. Re-read the diagnostics after each batch.
+      repeat
+        let mut edits : Array Edit := #[]
+        for cmd in s.p.cmds do
+          for m in cmd.messages do
+            if m.severity != .error then continue
+            let text ← m.data.toString
+            if !(text.startsWith "unknown option" || text.startsWith "Unknown option") then continue
+            let pos := (fm s).ofPosition m.pos
+            let some node := setOptionNodeAt? cmd pos | continue
+            let span := if node.isOfKind ``Parser.Command.set_option then commandSpan s.content node
+              else do
+                let b ← node.getPos?
+                let inner ← node.getArgs.back?
+                let first ← inner.getPos?
+                return (b.idx, first.idx)
+            let some (begin, stop) := span | continue
+            if begin < stop && !edits.any (fun e => e.start == begin && e.stop == stop) then
+              edits := edits.push { start := begin, stop, text := "" }
+        if edits.isEmpty then break
+        s ← s.apply base cfg edits
+        for _ in edits do s := s.bump pass
     | "enable_autoImplicit" | "relax_defeq_transparency" =>
       let optionName := if pass == "enable_autoImplicit" then "autoImplicit true" else "backward.isDefEq.respectTransparency false"
       let available ← (do

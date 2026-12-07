@@ -141,7 +141,7 @@ The first `rfl` closes the goal. Engine removes the remaining tactics and return
 ## Available Repairs
 
 ??? "`remove_unknown_options`"
-    Strips `set_option` references with an option name Lean doesn't recognize. Bare `set_option` commands are dropped entirely; `set_option ... in <inner>` gets unwrapped to just `<inner>` so the inner declaration / tactic / term is preserved.
+    Strips `set_option` references with an option name Lean doesn't recognize. Bare `set_option` commands are dropped entirely; `set_option ... in <inner>` gets unwrapped to just `<inner>` so the inner declaration / tactic / term is preserved. The worker rechecks the source after each batch to remove unknown options that were hidden inside another wrapper.
 
     **Bare command — dropped:**
     ```lean

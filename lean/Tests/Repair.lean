@@ -138,6 +138,41 @@ def repairPasses (env : Environment) : IO Unit := do
   let again ← runRepairs base {} {result with stats := repairs.map (·, 0)} #[`extra, `openPair] passes #["trivial"]
   unless again.content == expected && again.stats.all (·.2 == 0) do throw <| IO.userError "repeated repair changed a finished selection"
 
+def nestedOptionRepairs (env : Environment) : IO Unit := do
+  let base := repairBase env
+  let broken := "set_option eurekaUnknownOuter true in"
+  let inner := "set_option eurekaUnknownInner true in"
+  let valid := "set_option maxRecDepth 256 in"
+  let repair (source : String) := runProofTool repairProofs base ("import Init\n" ++ source)
+    [("repairs", toJson #["remove_unknown_options"])]
+  for (source, expected) in [
+      (s!"{valid}\n{broken}\n{inner}\ntheorem result : True := trivial\n",
+        s!"{valid}\ntheorem result : True := trivial\n"),
+      (s!"theorem result : True := {broken} {valid} {inner} trivial\n",
+        s!"theorem result : True := {valid} trivial\n"),
+      (s!"theorem result : True := by\n  {broken}\n    {inner}\n      {valid}\n        trivial\n",
+        s!"theorem result : True := by\n  {valid}\n        trivial\n")] do
+    let repaired ← repair source
+    let content ← IO.ofExcept (repaired.getObjValAs? String "content")
+    unless content == "import Init\n" ++ expected && (← IO.ofExcept (repaired.getObjValAs? Bool "okay")) &&
+        (← passCount repaired "repair_stats" "remove_unknown_options") == 2 do
+      throw <| IO.userError s!"nested options were not removed in one pass: {repaired}"
+    let repeated ← repair expected
+    unless (← IO.ofExcept (repeated.getObjValAs? String "content")) == content &&
+        (← passCount repeated "repair_stats" "remove_unknown_options") == 0 do
+      throw <| IO.userError s!"repeating the repair changed the valid option: {repeated}"
+  let invalid ← repair s!"theorem result : False := {broken} {inner} exactNotHere\n"
+  let lean ← IO.ofExcept (invalid.getObjValAs? Msgs "lean_messages")
+  unless !(← IO.ofExcept (invalid.getObjValAs? Bool "okay")) && (← passCount invalid "repair_stats" "remove_unknown_options") == 2 &&
+      lean.errors.size == 1 && hasText lean.errors[0]! "exactNotHere" do
+    throw <| IO.userError s!"last repair lost a separate elaboration error: {invalid}"
+  let custom := s!"theorem untouched : True := by\n  {valid}\n    fail \"Unknown option `pretend`\"\n"
+  let untouched ← repair custom
+  unless !(← IO.ofExcept (untouched.getObjValAs? Bool "okay")) &&
+      (← IO.ofExcept (untouched.getObjValAs? String "content")) == "import Init\n" ++ custom &&
+      (← passCount untouched "repair_stats" "remove_unknown_options") == 0 do
+    throw <| IO.userError s!"a diagnostic inside the proof removed its valid option: {untouched}"
+
 def simplifyBinders (env : Environment) : IO Unit := do
   let base := repairBase env
   let header := "import Init\nset_option linter.unusedVariables true\n"
