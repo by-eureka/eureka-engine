@@ -138,7 +138,7 @@ jobs:
             $decls.lines.percent >= 59 and $decls.branches.percent >= 53 and
             $compat.lines.percent >= 55 and $compat.branches.percent >= 66 and
             $util.lines.percent >= 51 and $util.branches.percent >= 53 and
-            $strict.lines.percent >= 26 and $strict.branches.percent >= 22 and
+            $strict.lines.percent >= 39.5 and $strict.branches.percent >= 36 and
             $deadline.lines.percent >= 46.5 and $deadline.branches.percent >= 44' "$report"
       - name: Check pinned worker protocol coverage
         if: matrix.version == 'pinned'
@@ -147,7 +147,7 @@ jobs:
             .["Main.c"].summary as $main | .["StrictProcess.c"].summary as $strict |
             .["Deadline.c"].summary as $deadline |
             $main.lines.percent >= 50 and $main.branches.percent >= 46 and
-            $strict.lines.percent >= 35 and $strict.branches.percent >= 27 and
+            $strict.lines.percent >= 41.5 and $strict.branches.percent >= 35 and
             $deadline.lines.percent >= 43.5 and $deadline.branches.percent >= 41' "$RUNNER_TEMP/lean-native-protocol.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: matrix.coverage != ''
