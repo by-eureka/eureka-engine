@@ -4,6 +4,33 @@ open Lean EurekaEngine
 
 namespace Tests
 
+def warmDeadlines : IO Unit := Deadline.withWatchdog fun watchdog => do
+  let completed ← watchdog.withTimeout 200 pure
+  let interrupted ← IO.mkRef (none : Option IO.CancelToken)
+  let result : Except IO.Error Unit ← (watchdog.withTimeout 200 fun token => do
+    interrupted.set (some token)
+    throw (IO.userError "request interrupted")).toBaseIO
+  let .error error := result | throw <| IO.userError "deadline watcher swallowed a request failure"
+  unless toString error == "request interrupted" do throw error
+  let some failed ← interrupted.get | throw <| IO.userError "the failed request did not run"
+
+  let current ← watchdog.withTimeout 5000 fun token => do
+    IO.sleep 300
+    if ← token.isSet then throw <| IO.userError "an earlier deadline cancelled the next request"
+    return token
+  if (← completed.isSet) || (← failed.isSet) || (← current.isSet) then
+    throw <| IO.userError "a completed or failed request kept an armed deadline"
+
+  let expired ← watchdog.withTimeout 25 fun token => do
+    let limit := (← IO.monoMsNow) + 2000
+    while !(← token.isSet) && (← IO.monoMsNow) < limit do
+      IO.sleep 5
+    return ← token.isSet
+  let immediate ← watchdog.withTimeout 0 fun token => do return ← token.isSet
+  let recovered ← watchdog.withTimeout 5000 fun token => do return ← token.isSet
+  unless expired && immediate && !recovered do
+    throw <| IO.userError "the deadline watcher did not cancel and recover across requests"
+
 def workerRequests (base : BaseEnv) : IO Unit := do
   let defaults := Worker.configuredArgs [] none
   unless defaults.name == "lean" && defaults.headerText == "import Mathlib" do
@@ -48,6 +75,24 @@ def workerRequests (base : BaseEnv) : IO Unit := do
       (← IO.ofExcept (result.getObjValAs? Bool "okay")) && (← IO.ofExcept (result.getObjValAs? String "content")) == src &&
       (← IO.ofExcept (result.getObjValAs? (Array String) "failed_declarations")).isEmpty do
     throw <| IO.userError checked
+
+  for (id, timeout) in [("submillisecond", toJson (0.0001 : Float)), ("invalid-timeout", Json.str "fast")] do
+    buffer.set {}
+    let args := Json.mkObj [("content", toJson src), ("ignore_imports", toJson true), ("timeout_seconds", timeout)]
+    let line := (Json.mkObj [("id", toJson id), ("tool", "check"), ("args", args)]).compress
+    Worker.handle base line out
+    let some response := String.fromUTF8? (← buffer.get).data | throw <| IO.userError "non-UTF-8 worker output"
+    let row ← IO.ofExcept (Json.parse response)
+    let result ← IO.ofExcept (row.getObjVal? "result")
+    unless (row.getObjValAs? String "id").toOption == some id do
+      throw <| IO.userError s!"a deadline error lost the request ID: {row}"
+    if id == "submillisecond" then
+      unless (result.getObjValAs? String "error_type").toOption == some "LeanTimeout" do
+        throw <| IO.userError s!"a submillisecond request budget was accepted: {result}"
+    else
+      unless (result.getObjValAs? String "user_error").toOption ==
+          some "invalid args: timeout_seconds: Float expected" do
+        throw <| IO.userError s!"an invalid timeout was accepted: {result}"
 
 /-- Subprocess peer used by the supervisor unit test. Echo exactly what the parent supplied. -/
 def strictPeer (argv : List String) : IO Unit := do

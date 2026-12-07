@@ -1,4 +1,5 @@
 import EurekaEngine
+import EurekaEngine.Deadline
 import EurekaEngine.StrictProcess
 
 open Lean
@@ -48,8 +49,8 @@ private def loadRequestHeaders (base : BaseEnv) (opts : Options) (tool : String)
   let formal := if tool == "verify_proof" then (args.getObjValAs? String "formal_statement").toOption.toList else []
   loadStrictHeaders base opts (formal ++ content).toArray
 
-/-- Handle one request line. Only a disposable worker passes `none` to load strict imports here. -/
-def handle (base : BaseEnv) (line : String) (out : IO.FS.Stream) (runStrict? : Option StrictRunner := some (StrictProcess.run base)) : IO Unit := do
+private def handleWithWatchdog (watchdog : Deadline.Watchdog) (base : BaseEnv) (line : String)
+    (out : IO.FS.Stream) (runStrict? : Option StrictRunner) : IO Unit := do
   let req ← match Json.parse line with
     | .ok j => pure j
     | .error e =>
@@ -70,29 +71,26 @@ def handle (base : BaseEnv) (line : String) (out : IO.FS.Stream) (runStrict? : O
                    catch e => pure (Fatal.toJson (.internal (toString e)))
       respond out id result
       return
-  let tk ← IO.CancelToken.new
-  -- A deadline thread per request: it sleeps until the timeout and then sets the cancel token,
-  -- which elaboration checks at every heartbeat check. Nothing is shared between threads but the
-  -- token (which `IO.asTask` marks for multi-threaded use); a shared `IO.Ref` polled by a
-  -- long-lived thread corrupted memory on Lean 4.21 to 4.24. The thread lingers (asleep) after
-  -- an early answer, at no cost; the stale token is never read again.
-  let ms := (timeout * 1000).toUInt32
-  let _ ← IO.asTask (prio := .dedicated) do
-    IO.sleep ms
-    tk.set
   let result ← match Tools.find? tool with
     | none => pure (Fatal.toJson (.user s!"Unknown tool: {tool}"))
-    | some run =>
-      let base ← if strict then do
-        match ← (CommonArgs.parse args).run with
-        | .ok common => loadRequestHeaders base (buildOptions (common.toConfig (some tk))) tool args
-        | .error _ => pure base
-      else pure base
-      match ← (run base args (some tk)).run.toBaseIO with
+    | some run => do
+      let outcome ← (watchdog.withTimeout (timeout * 1000).toUInt32 fun tk => do
+        let base ← if strict then do
+          match ← (CommonArgs.parse args).run with
+          | .ok common => loadRequestHeaders base (buildOptions (common.toConfig (some tk))) tool args
+          | .error _ => pure base
+        else pure base
+        (run base args (some tk)).run).toBaseIO
+      match outcome with
       | .ok (.ok j) => pure j
       | .ok (.error f) => pure (Fatal.toJson f)
       | .error e => pure (Fatal.toJson (.internal (toString e)))
   respond out id result
+
+/-- Handle a single request. A disposable worker passes `none` to load strict imports here. -/
+def handle (base : BaseEnv) (line : String) (out : IO.FS.Stream)
+    (runStrict? : Option StrictRunner := some (StrictProcess.run base)) : IO Unit :=
+  Deadline.withWatchdog fun watchdog => handleWithWatchdog watchdog base line out runStrict?
 
 /-- Load a complete configured header using Lean's import visibility and module mode. -/
 private def loadConfiguredEnvironment (args : WorkerArgs) (err : IO.FS.Stream) : IO BaseEnv := do
@@ -114,19 +112,20 @@ private def loadConfiguredEnvironment (args : WorkerArgs) (err : IO.FS.Stream) :
   return { name := args.name, headerText := args.headerText, imports := Elab.headerToImports header, env }
 
 /-- Announce the loaded environment, then handle requests until EOF. -/
-def serve (base : BaseEnv) (importMs : Nat) (stdin out : IO.FS.Stream) : IO Unit := do
-  out.putStrLn (Json.mkObj [("event", "ready"), ("environment", base.name),
-    ("imports", toJson (base.imports.map (toString ·.module))), ("import_ms", importMs)]).compress
-  out.flush
-  repeat
-    let line ← stdin.getLine
-    if line.isEmpty then return
-    let line := rtrim line
-    if line.isEmpty then continue
-    try
-      handle base line out
-    catch e =>
-      respond out .null (Fatal.toJson (.internal s!"worker failure: {e}"))
+def serve (base : BaseEnv) (importMs : Nat) (stdin out : IO.FS.Stream) : IO Unit :=
+  Deadline.withWatchdog fun watchdog => do
+    out.putStrLn (Json.mkObj [("event", "ready"), ("environment", base.name),
+      ("imports", toJson (base.imports.map (toString ·.module))), ("import_ms", importMs)]).compress
+    out.flush
+    repeat
+      let line ← stdin.getLine
+      if line.isEmpty then return
+      let line := rtrim line
+      if line.isEmpty then continue
+      try
+        handleWithWatchdog watchdog base line out (some (StrictProcess.run base))
+      catch e =>
+        respond out .null (Fatal.toJson (.internal s!"worker failure: {e}"))
 
 /-- Load the configured environment before announcing readiness or reading a request. -/
 def serveWarm (args : WorkerArgs) (stdin out err : IO.FS.Stream) : IO Unit := do

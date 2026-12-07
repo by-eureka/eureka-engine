@@ -116,7 +116,8 @@ What the gateway does when things go wrong:
 | no worker ready within `QUEUE_TIMEOUT` (600 s) | `{"error": "No executor became available for <env> within Ns"}` | |
 
 After every request the worker is recycled (`RECYCLE_WORKERS=always`): killed, and a fresh one
-started in the background so the warm count is restored. Each environment keeps
+started in the background so the warm count is restored. With `RECYCLE_WORKERS=never`, the warm
+worker reuses one deadline watcher and releases each request's deadline before replying. Each environment keeps
 `max(warm, queued requests)` workers idle or starting, up to `MAX_WORKERS_PER_ENV`; requests
 queue FIFO when all workers are busy.
 
