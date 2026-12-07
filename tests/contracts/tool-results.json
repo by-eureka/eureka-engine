@@ -371,6 +371,31 @@
       }
     },
     {
+      "tool": "disprove",
+      "name": "kernel-checked disproof fallback",
+      "args": {
+        "content": "import Lean\nopen Lean Elab Tactic\nelab \"illTypedAssignment\" : tactic => do\n  let goal ← getMainGoal\n  goal.assign (mkConst ``True.intro)\n  replaceMainGoal []\ntheorem certain : True := trivial\ntheorem impossible : (0 : Nat) < 0 := sorry\n",
+        "ignore_imports": false,
+        "global_options": { "debug.skipKernelTC": true },
+        "terminal_tactics": ["illTypedAssignment", "decide"]
+      },
+      "expected": {
+        "disproved_theorems": ["impossible"],
+        "negated": {
+          "certain": "¬True",
+          "impossible": "¬0 < 0"
+        },
+        "results": {
+          "certain": "Disprove: failed to prove negation.",
+          "impossible": "Disprove: goal is false! Proof of negation by decide."
+        },
+        "disproof_outcomes": {
+          "certain": "inconclusive",
+          "impossible": "negation_proved"
+        }
+      }
+    },
+    {
       "tool": "verify_proof",
       "name": "symbolic answer through a definition",
       "args": {

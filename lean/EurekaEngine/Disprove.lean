@@ -18,7 +18,7 @@ namespace EurekaEngine
 
 /-- Outcome of running one tactic against a goal. -/
 inductive TacticOutcome where
-  /-- The tactic closed the goal without sorry. -/
+  /-- The tactic produced a complete proof accepted by the kernel. -/
   | proved
   /-- The tactic failed; the message it produced. -/
   | failed (msg : String)
@@ -89,6 +89,13 @@ def runTacticOn (p : Processed) (type : Expr) (tac : String)
               let s : String ← m.data.toString
               msgs := msgs ++ [s]
           return .failed ("\n".intercalate msgs)
+        -- Closing the tactic goal does not type-check the expression assigned to it.
+        -- Add a temporary theorem in the scratch environment, with synchronous kernel checking.
+        let proof ← Term.levelMVarToParam proof
+        let levelParams := (collectLevelParams (collectLevelParams {} type) proof).params.toList
+        let name ← Core.mkFreshUserName `_eureka_disproof
+        withOptions (fun opts => disableAsync (opts.setBool `debug.skipKernelTC false)) do
+          Lean.addDecl (.thmDecl { name, levelParams, type, value := proof })
         return .proved
   catch e =>
     if toString e == timeoutMarker then throw e

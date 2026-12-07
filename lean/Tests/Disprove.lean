@@ -12,6 +12,8 @@ def disproofAttempts (env : Environment) : IO Unit := do
   let p ← process base {} source
   for (goal, tactic, failure) in [
       (mkConst ``True, "exact honest", none), (mkNot (mkConst ``False), "decide", none),
+      (mkConst ``True, "as_aux_lemma => exact honest", none),
+      (mkConst ``True, "exact (fun (_ : Type _) => True.intro) PUnit", none),
       (mkConst ``True, "exact Classical.choice (Nonempty.intro True.intro)", none),
       (mkConst ``True, "exact assumed", some "nonstandard axiom 'assumed'"),
       (mkConst ``True, "exact conditional", some "nonstandard axiom 'assumed'"),
@@ -79,7 +81,10 @@ def disproofTacticDiagnostics (env : Environment) : IO Unit := do
     "  evalTactic (← `(tactic| exact True.intro))\n" ++
     "  logError \"first proof diagnostic\"\n  logWarning \"fixture warning\"\n" ++
     "  logError \"second proof diagnostic\"\n" ++
-    "elab \"interruptedProof\" : tactic => Lean.throwInterruptException\n"
+    "elab \"interruptedProof\" : tactic => Lean.throwInterruptException\n" ++
+    "elab \"droppedGoal\" : tactic => replaceMainGoal []\n" ++
+    "elab \"illTypedAssignment\" : tactic => do\n" ++
+    "  let goal ← getMainGoal\n  goal.assign (mkConst ``True.intro)\n  replaceMainGoal []\n"
   let base ← loadStrictHeaders base {} #[source]
   let p ← process base { ignoreImports := false } source
   unless !p.hasErrors do
@@ -88,6 +93,16 @@ def disproofTacticDiagnostics (env : Environment) : IO Unit := do
     | throw <| IO.userError "disproof accepted a proof with logged errors"
   unless reason == "first proof diagnostic\nsecond proof diagnostic" do
     throw <| IO.userError s!"wrong diagnostics from the tactic: {reason}"
+  let .failed "proof is incomplete" ← runTacticOn p (mkConst ``True) "droppedGoal"
+    | throw <| IO.userError "disproof accepted an unassigned goal"
+  for skipKernelTC in [false, true] do
+    let candidate := { p with opts := p.opts.setBool `debug.skipKernelTC skipKernelTC }
+    let .failed message ← runTacticOn candidate (mkNot (mkConst ``True)) "illTypedAssignment"
+      | throw <| IO.userError "disproof accepted a tactic with an ill-typed assignment"
+    unless (message.toLower.splitOn "kernel").length > 1 do
+      throw <| IO.userError s!"missing kernel diagnostic: {message}"
+    let .proved ← runTacticOn candidate (mkNot (mkConst ``False)) "decide"
+      | throw <| IO.userError "disproof rejected a valid proof after an ill-typed assignment"
   let .error (.runtime "lean worker timeout after 1.0s" (some "LeanTimeout")) ←
     (tryLeanIO 1 (runTacticOn p (mkConst ``True) "interruptedProof")).run
     | throw <| IO.userError "tactic evaluation consumed the interrupt"

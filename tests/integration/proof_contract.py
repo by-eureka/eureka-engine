@@ -1006,6 +1006,30 @@ end Other"""
             self.assert_importable(result["content"], f"open Refutations in\nexample : {negation} := by exact impossible\n",
                                    "ScopedDisproof")
 
+    def test_disproof_rejects_ill_typed_terminal_proofs_and_tries_the_next_tactic(self):
+        contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        case, = (case for case in contract["additional_cases"] if case["name"] == "kernel-checked disproof fallback")
+        options = case["args"].copy()
+        source = options.pop("content")
+        with core_gateway(imports="import Lean") as base:
+            for strict in (False, True):
+                with self.subTest(strict=strict):
+                    options["ignore_imports"] = not strict
+                    first_tactic = {**options, "terminal_tactics": options["terminal_tactics"][:1]}
+                    invalid = self.run_tool(base, "disprove", source, **first_tactic)
+                    self.assertEqual(invalid["lean_messages"]["errors"], [], invalid)
+                    self.assertEqual(invalid["disproved_theorems"], [], invalid)
+                    self.assertEqual(invalid["disproof_outcomes"], {
+                        "certain": "inconclusive", "impossible": "inconclusive",
+                    }, invalid)
+
+                    result = self.run_tool(base, "disprove", source, **options)
+                    self.assertEqual(result["lean_messages"]["errors"], [], result)
+                    for field, expected in case["expected"].items():
+                        self.assertEqual(result[field], expected, field)
+                    self.assert_importable(source, f"example : {result['negated']['impossible']} := by decide\n",
+                                           "CheckedDisproof")
+
     def test_disproof_skips_a_tactic_that_depends_on_an_assumption(self):
         source = ("import Init\naxiom assumedNegation : ¬((2 : Nat) = 3)\n"
                   "theorem conditional : ¬((2 : Nat) = 3) := assumedNegation\n"
