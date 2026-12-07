@@ -57,7 +57,15 @@ Run `(cd lean && lake build && lake test)` for the worker and its native unit te
 
 The pinned job also builds the Plausible revision in the runtime catalog and checks that the HTTP response contains the counterexample witness. To repeat it with an existing checkout, run `lake build Plausible` there, then run `PLAUSIBLE_DIR=/path/to/plausible python3 -m unittest tests.integration.plausible` from the Engine repository.
 
-To measure native execution, run `python3 tests/native_coverage.py lean-native-unit.json` after the build. Use matching versions of Clang, llvm-cov and llvm-profdata. The report gives function, line and branch coverage of the **generated C** for every module in the selected worker, including modules with zero hits. CI publishes separate reports for the pinned compiler and one compiler per older compatibility module. Compare results for the same compiler because each version generates different C. The test driver and HTTP suite are outside that measurement. Each file in the report maps to the Lean module of the same name. Image-builds also tests its own vendored worker revision before qualifying an image.
+To measure native unit coverage after the build, use matching versions of Clang, llvm-cov and llvm-profdata.
+
+```sh
+python3 tests/native_coverage.py lean-native-unit.json --lcov lean-native-unit.lcov
+```
+
+The JSON summary measures functions, branches and lines in the **generated C** for every worker module, including modules with zero hits. Each C filename matches its Lean module. The measurement covers the native unit suite. HTTP tests run separately, and image-builds qualifies its vendored worker.
+
+To find a test gap, open the LCOV report at the module's `SF:` record. `FNDA:` gives the call count for each generated function and `DA:` gives the hit count for each line. CI publishes both files for the pinned compiler and one compiler per older compatibility module. Compare runs of the same compiler because Lean versions generate different C.
 
 
 To check the [HTTP proof result cases](tests/contracts/proof-results.json), run `(cd lean && lake build)` and `python3 -m unittest tests.integration.proof_contract -v`. This starts a loopback gateway with a real Lean worker, private temporary state and the compiler's core library. It checks complete, incomplete, invalid and changed statements. To run a consumer against the same provider, use `python3 -m tests.integration.core_gateway COMMAND [ARGS...]`. The command receives `EUREKA_ENGINE_URL` and `EUREKA_ENGINE_ENVIRONMENT`.

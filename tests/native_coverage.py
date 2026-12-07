@@ -22,7 +22,7 @@ def tool(variable, name):
     raise SystemExit(f"Install {name} or set {variable} to its executable")
 
 
-def measure(destination):
+def measure(destination, lcov=None):
     clang = tool("CC", "clang")
     profdata = tool("LLVM_PROFDATA", "llvm-profdata")
     cov = tool("LLVM_COV", "llvm-cov")
@@ -58,8 +58,11 @@ def measure(destination):
         profile = build / "unit.profdata"
         subprocess.run([profdata, "merge", "-sparse", raw, "-o", profile], check=True)
         generated = [IR / src.relative_to(LEAN).with_suffix(".c") for src in sources]
-        data = json.loads(subprocess.check_output([cov, "export", "--summary-only", binary,
-            "-object", build / "Main.o", "-instr-profile", profile, *generated]))
+        inputs = [binary, "-object", build / "Main.o", "-instr-profile", profile, *generated]
+        data = json.loads(subprocess.check_output([cov, "export", "--summary-only", *inputs]))
+        if lcov is not None:
+            with lcov.open("wb") as stream:
+                subprocess.run([cov, "export", "--format=lcov", *inputs], stdout=stream, check=True)
     report = data["data"][0]
     measured = {Path(f["filename"]) for f in report["files"]}
     if measured != set(generated):
@@ -78,8 +81,9 @@ def measure(destination):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("report", type=Path, help="destination for the LLVM JSON summary")
+    parser.add_argument("--lcov", type=Path, help="write generated function, line and branch hit counts")
     args = parser.parse_args()
-    totals = measure(args.report)
+    totals = measure(args.report, args.lcov)
     for label in ("functions", "branches", "lines"):
         metric = totals[label]
         print(f"Native generated C {label}: {metric['covered']}/{metric['count']} ({metric['percent']:.2f}%)")

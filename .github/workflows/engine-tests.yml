@@ -104,7 +104,7 @@ jobs:
           CC: clang-18
           LLVM_COV: llvm-cov-18
           LLVM_PROFDATA: llvm-profdata-18
-        run: python3 tests/native_coverage.py "$RUNNER_TEMP/lean-native-unit.json"
+        run: python3 tests/native_coverage.py "$RUNNER_TEMP/lean-native-unit.json" --lcov "$RUNNER_TEMP/lean-native-unit.lcov"
       - name: Check pinned worker coverage
         if: matrix.version == 'pinned'
         run: |
@@ -130,7 +130,9 @@ jobs:
         if: matrix.coverage != ''
         with:
           name: ${{ matrix.coverage }}
-          path: ${{ runner.temp }}/lean-native-unit.json
+          path: |
+            ${{ runner.temp }}/lean-native-unit.json
+            ${{ runner.temp }}/lean-native-unit.lcov
           if-no-files-found: error
       - name: Verify the worker protocol and HTTP proof results
         if: ${{ !cancelled() && steps.worker.outcome == 'success' }}
