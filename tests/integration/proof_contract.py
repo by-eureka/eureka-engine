@@ -572,7 +572,7 @@ end Other"""
             self.assertEqual(result["negated"], {"certain": "¬True", "unfinished": "¬False"})
 
     def test_mutual_check_and_extraction_select_only_the_requested_member(self):
-        source = ("import Init\nnamespace Tasks\nmutual\n"
+        source = ("import Init\nnamespace Tasks\n/- Ω -/\nmutual\n"
                   "  theorem pending : True := by exact Nat.zero\n"
                   "  theorem finished : (1 : Nat) = 1 := rfl\nend\nend Tasks\n")
         with core_gateway() as base:

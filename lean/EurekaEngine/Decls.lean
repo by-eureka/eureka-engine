@@ -246,14 +246,17 @@ def Selection.isActive (s : Selection) : Bool := s.names?.isSome || s.indices?.i
 
 structure ResolvedSelection where
   commands : Std.HashSet Nat
-  declarations : Std.HashSet (Nat × Name)
+  /-- Sorted byte offsets of declaration starts in the processed source. -/
+  declarationStarts : Array Nat
 
-def ResolvedSelection.includes (selection : ResolvedSelection) (fm : FileMap)
-    (ns : Name) (d : SynDecl) : Bool :=
-  selection.declarations.contains (d.cmdIndex, syntacticName fm ns d)
+def ResolvedSelection.includesStart (selection : ResolvedSelection) (start : RawPos) : Bool :=
+  selection.declarationStarts.binSearchContains start.idx (· < ·)
+
+def ResolvedSelection.includes (selection : ResolvedSelection) (d : SynDecl) : Bool :=
+  selection.includesStart d.startPos
 
 /-- Resolve a selection against the declarations found by a parse-only pass.
-Returns the selected command indices and the selected names, or a user error. -/
+Returns the selected command indices and declaration starts, or a user error. -/
 def resolveSelection (sel : Selection) (decls : Array (SynDecl × Name)) :
     Except String ResolvedSelection := do
   let pool := decls.filter fun (d, _) => !sel.theoremsOnly || d.isTheorem
@@ -276,8 +279,8 @@ def resolveSelection (sel : Selection) (decls : Array (SynDecl × Name)) :
         throw s!"Index {i} out of range: the file has {pool.size} selectable declarations"
       chosen := chosen.push pool[j.toNat]!
   let cmds := chosen.foldl (fun (s : Std.HashSet Nat) (d, _) => s.insert d.cmdIndex) {}
-  let entries := chosen.foldl (fun (s : Std.HashSet (Nat × Name)) (d, n) => s.insert (d.cmdIndex, n)) {}
-  return { commands := cmds, declarations := entries }
+  let starts := (chosen.map (·.1.startPos.idx)).qsort
+  return { commands := cmds, declarationStarts := starts }
 
 /-- Parse-only pass listing declarations with their syntactic names. -/
 def scanDecls (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO (Array (SynDecl × Name)) := do
@@ -297,7 +300,8 @@ def applySelection (base : BaseEnv) (cfg : ProcessConfig) (content : String) (se
   match resolveSelection sel decls with
   | .error e => userError e
   | .ok selected =>
-    let skip i n := !selected.declarations.contains (i, n)
+    let skip (_ : Name) (decl : Syntax) :=
+      decl.getPos?.any (!selected.includesStart ·)
     return ({ cfg with skipProofs := .some skip }, some selected)
 
 /-! ## Info trees -/
@@ -488,18 +492,13 @@ def validationMessages (reports : Array DeclReport) : Array String := Id.run do
 
 /-- `-:L:C: info: unsolved goals at sorry:\n…` for each sorry, and
 `-:L:C: info: unsolved goals at error:\n…` for each error. -/
-def goalInfos (p : Processed) (only? : Option ResolvedSelection := none) : IO (Array String) := do
+def goalInfos (p : Processed) (onlyCmds : Option (Std.HashSet Nat) := none)
+    (visible : RawPos → Bool := fun _ => true) : IO (Array String) := do
   let fm := p.inputCtx.fileMap
   let mut out := #[]
   for cmd in p.cmds do
-    if only?.any (fun only => !only.commands.contains cmd.index) then continue
-    let visible : RawPos → Bool :=
-      match only? with
-      | none => fun _ => true
-      | some only =>
-        let selected := (declsInCommand cmd.index cmd.stx).filter
-          (only.includes fm cmd.currNamespace)
-        fun pos => selected.any (·.containsPos pos)
+    if let some only := onlyCmds then
+      if !only.contains cmd.index then continue
     let mut seen : Std.HashSet Nat := {}
     -- Tactic sorries first (the `sorry` tactic expands to `exact sorry`, whose term we skip).
     for (ctx, ti) in tacticInfos cmd do

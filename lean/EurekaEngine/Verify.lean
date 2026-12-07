@@ -194,7 +194,9 @@ def verifyProof (base : BaseEnv) (args : Json) (cancelTk? : Option IO.CancelToke
   let permittedNames := permitted.map String.toName
   let cfgC :=
     if permitted.isEmpty then cfg
-    else { cfg with skipProofs := .some fun _ n => permittedNames.any (nameEndsWith n) }
+    else { cfg with skipProofs := .some fun ns decl =>
+      let name := qualifyDeclName ns decl[1][1][0].getId
+      permittedNames.any (nameEndsWith name) }
   let tc0 ← tryIO nowMs
   let pc ← runProcess base cfgC content common.timeoutSeconds
   let tc1 ← tryIO nowMs

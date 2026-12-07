@@ -100,8 +100,8 @@ inductive SkipProofs where
   | none
   /-- Skip every theorem proof (`elaborate_proofs=false`). -/
   | all
-  /-- Skip a theorem when its command index and qualified name satisfy the predicate. -/
-  | some (skip : Nat → Name → Bool)
+  /-- Skip a theorem using its enclosing namespace and declaration syntax. -/
+  | some (skip : Name → Syntax → Bool)
 
 structure ProcessConfig where
   ignoreImports : Bool := true
@@ -326,8 +326,7 @@ def process (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO Proce
     let skipped? := match cfg.skipProofs with
       | .none => none
       | .all => sorryTheoremProof st.env cmd
-      | .some p => sorryTheoremProof st.env cmd fun decl =>
-        p idx (qualifyDeclName scope.currNamespace decl[1][1][0].getId)
+      | .some p => sorryTheoremProof st.env cmd (p scope.currNamespace)
     let elabStx := skipped?.getD cmd
     let envBefore := st.env
     let hb0 ← IO.getNumHeartbeats

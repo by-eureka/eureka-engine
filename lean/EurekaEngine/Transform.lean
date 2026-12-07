@@ -33,15 +33,14 @@ def TransformArgs.parse (args : Json) (theoremsOnlyDefault := true) : EngineM Tr
 /-- The selected declarations of a parsed file: all theorems (or all declarations) unless
 `names`/`indices` restrict them. -/
 def selectedDecls (base : BaseEnv) (cfg : ProcessConfig) (content : String) (sel : Selection)
-    (p : Processed) (decls : Array Decl) : EngineM (Array Decl) := do
+    (_p : Processed) (decls : Array Decl) : EngineM (Array Decl) := do
   if !sel.isActive then
     return decls.filter fun d => (!sel.theoremsOnly || d.syn.isTheorem) && d.syn.kind != "unknown"
   let scanned ← tryIO (scanDecls base cfg content)
   match resolveSelection sel scanned with
   | .error e => userError e
   | .ok selected =>
-    return decls.filter fun d => (!sel.theoremsOnly || d.syn.isTheorem) &&
-      selected.includes p.inputCtx.fileMap d.cmd.currNamespace d.syn
+    return decls.filter fun d => (!sel.theoremsOnly || d.syn.isTheorem) && selected.includes d.syn
 
 /-- Build the response of a transformation: the new content, re-elaborated when `reparse`. -/
 def transformResponse (base : BaseEnv) (ta : TransformArgs) (cancelTk? : Option IO.CancelToken)
