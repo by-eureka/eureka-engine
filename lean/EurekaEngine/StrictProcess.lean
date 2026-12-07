@@ -36,13 +36,13 @@ def run (base : BaseEnv) (line : String) (id : Json) (timeout : Float) : IO Json
 def readOwnedRequest (milliseconds : UInt32) : IO String := do
   let _ ← IO.asTask (prio := .dedicated) do
     IO.sleep milliseconds
-    (IO.Process.exit 124 : IO Unit)
+    exitStrictWorker 124
   let stdin ← IO.getStdin
   let line ← stdin.getLine
   -- The parent holds its end open for the lifetime of this request.
   let _ ← IO.asTask (prio := .dedicated) do
     discard <| stdin.read 1
-    (IO.Process.exit 1 : IO Unit)
+    exitStrictWorker 1
   return line
 
 end EurekaEngine.StrictProcess

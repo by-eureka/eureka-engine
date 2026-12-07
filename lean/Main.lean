@@ -27,7 +27,8 @@ def main (argv : List String) : IO UInt32 := do
     let line ← StrictProcess.readOwnedRequest milliseconds.toUInt32
     let base : BaseEnv := { name := wargs.name, headerText, imports := #[], env := ← Lean.mkEmptyEnvironment }
     handle base line (← IO.getStdout) none
-    IO.Process.exit 0
+    exitStrictWorker 0
+    return 0
   unsafe Lean.enableInitializersExecution
   let t0 ← IO.monoMsNow
   let imports ← configuredImports headerText (← IO.getStderr)

@@ -202,17 +202,21 @@ partial def exampleToDef (stx : Syntax) (name : Name) : Syntax :=
 
 /-- Load all input headers before any of the submitted commands can run. The caller owns a
 single-request process with immutable module files. Its exit releases the imported regions. -/
-def loadStrictHeaders (base : BaseEnv) (opts : Options) (sources : Array String) : IO BaseEnv := do
-  let mut loaded := #[]
-  for source in sources do
+def loadStrictHeaders (base : BaseEnv) (opts : Options) (sources : Array String)
+    (useMergeFallback := false) : IO BaseEnv := do
+  let load (loaded : Array LoadedHeader) (source : String) := do
     let ictx := Parser.mkInputContext source "-"
     let (header, ps, _) ← Parser.parseHeader ictx
     let text := byteSlice ictx.fileMap.source 0 ps.pos.idx
-    unless loaded.any (fun (entry : LoadedHeader) => entry.matches header text) do
-      -- Lean clears this flag after each import. No elaboration is running during this phase.
-      unsafe Lean.enableInitializersExecution
-      let (env, msgs) ← processHeader header opts {} ictx
-      loaded := loaded.push { syntaxTree := header, text, env, messages := allMessages msgs }
+    if loaded.any (·.matches header text) then return loaded
+    -- Lean clears this flag after each import. No elaboration is running during this phase.
+    unsafe Lean.enableInitializersExecution
+    let (env, msgs) ← processHeader header opts {} ictx
+    return loaded.push { syntaxTree := header, text, env, messages := allMessages msgs }
+  let mut loaded ← sources.foldlM load #[]
+  -- Merge inserts the configured header when reparsing a first document without a header.
+  if useMergeFallback && loaded[0]?.any (fun entry => (trim entry.text).isEmpty) then
+    loaded ← load loaded base.headerText
   return { base with strictHeaders := loaded }
 
 /-- Parse the header of `content` and decide which environment to use. -/

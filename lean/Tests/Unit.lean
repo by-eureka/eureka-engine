@@ -12,7 +12,8 @@ import Tests.Selection
 import Tests.Source
 import Tests.Worker
 
-def main : IO Unit := do
+def main (args : List String) : IO Unit := do
+  if args.head? == some "--strict-request" then return ← Tests.strictPeer args
   Tests.arguments
   Tests.checkOptions
   Tests.deadlines
