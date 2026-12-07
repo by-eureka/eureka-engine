@@ -50,6 +50,7 @@ def main (args : List String) : IO Unit := do
   Tests.verifyQuantifiedNegations env
   Tests.verifyIndexedConstructors env
   Tests.verifyDependentNegation env
+  Tests.verifyNegationWithAnswerAliases env
   Tests.permittedMutualProofs env
   Tests.repairEdits env
   Tests.simplifyTacticCandidates env

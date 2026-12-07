@@ -34,6 +34,9 @@ class ProviderContract(unittest.TestCase):
                         self.assertTrue(result["lean_messages"]["errors"])
                     if case["tool"] == "verify_proof":
                         self.assertNotIn("_formal_declarations", result)
+                    if "negation" in case:
+                        self.assertEqual(result["lean_messages"]["errors"], [])
+                        self.assertEqual(result["negation"], case["negation"])
                     if "comparator_verdict" in case:
                         self.assertEqual(result["comparator"]["verdict"], case["comparator_verdict"])
                         self.assertIs(result["comparator"]["okay"], False)
@@ -501,6 +504,31 @@ end Other"""
                     self.assertIs(negation["okay"], not failed)
                     self.assertEqual(negation["failed_declarations"], failed)
                     self.assertEqual(len(negation["tool_messages"]["errors"]), len(failed))
+
+    def test_disproof_uses_formal_aliases_and_retains_answer_independent_definitions(self):
+        fixed = "def step (n : Nat) := n + 1\n"
+        formal = (fixed + "def bound : Nat := sorry\nprivate def offset := step bound\n"
+                  "abbrev index := offset\ndef item : Fin index := sorry\nabbrev element := item\n"
+                  "theorem claim : element.val ≠ element.val := sorry\n")
+        proposition = "∀ (n : Nat) (x : Fin (step n)), ¬ (x.val ≠ x.val)"
+        proof = f"theorem claim : {proposition} := fun _ _ h => h rfl\n"
+        with core_gateway() as base:
+            for candidate, failed in (
+                (fixed + proof, []),
+                (fixed + proof.replace("step n", "step (n + 1)"), ["claim"]),
+                (fixed.replace("+ 1", "+ 2") + proof, ["step"]),
+            ):
+                with self.subTest(candidate=candidate):
+                    result = self.run_tool(base, "verify_proof", candidate, formal_statement=formal, verify_negation=True)
+                    self.assertEqual(result["lean_messages"]["errors"], [], result)
+                    self.assertIs(result["okay"], False, result)
+                    self.assertIn("bound", result["failed_declarations"])
+                    negation = result["negation"]
+                    self.assertIs(negation["okay"], not failed, result)
+                    self.assertEqual(negation["failed_declarations"], failed, result)
+                    self.assertEqual(len(negation["tool_messages"]["errors"]), len(failed), result)
+                    if not failed:
+                        self.assert_importable(result["content"], f"example : {proposition} := claim\n", "Disproof")
 
     def test_statement_axioms_used_indirectly_must_retain_their_exact_types(self):
         formal = ("abbrev AnswerSort := Type\naxiom Input : AnswerSort\naxiom point : Input\n"

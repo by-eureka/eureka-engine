@@ -6,5 +6,17 @@
   { "name": "verified against original", "tool": "verify_proof", "args": {"formal_statement": "theorem demo : 1 + 1 = 2 := sorry", "content": "theorem demo : 1 + 1 = 2 := by decide"}, "okay": true },
   { "name": "optional Comparator unavailable", "tool": "verify_proof", "args": {"formal_statement": "theorem demo : 1 + 1 = 2 := sorry", "content": "theorem demo : 1 + 1 = 2 := by decide", "use_comparator": true}, "okay": true, "comparator_verdict": "unavailable" },
   { "name": "placeholder fails verification", "tool": "verify_proof", "args": {"formal_statement": "theorem demo : 1 + 1 = 2 := sorry", "content": "theorem demo : 1 + 1 = 2 := sorry"}, "okay": false },
-  { "name": "changed statement fails verification", "tool": "verify_proof", "args": {"formal_statement": "theorem demo : 1 + 1 = 2 := sorry", "content": "theorem demo : True := by trivial"}, "okay": false }
+  { "name": "changed statement fails verification", "tool": "verify_proof", "args": {"formal_statement": "theorem demo : 1 + 1 = 2 := sorry", "content": "theorem demo : True := by trivial"}, "okay": false },
+  {
+    "name": "disproof quantifies an aliased answer",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "def answer : Nat := sorry\nabbrev aliasedAnswer := answer\ntheorem demo : aliasedAnswer < aliasedAnswer := sorry",
+      "content": "theorem demo : ∀ n : Nat, ¬ n < n := Nat.lt_irrefl",
+      "verify_negation": true
+    },
+    "okay": false,
+    "failed_declarations": ["answer", "aliasedAnswer", "demo"],
+    "negation": {"okay": true, "failed_declarations": [], "tool_messages": {"errors": [], "warnings": [], "infos": []}}
+  }
 ]

@@ -43,22 +43,34 @@ def requiredDecls (p : Processed) (decls : Array Decl) : IO (Array Required) := 
 /-- Kind word of a constant, for "Kind mismatch" messages. -/
 def kindWord (d : Decl) : String := d.syn.kind
 
-/-- Replace the sorried definitions by free variables so neither side unfolds them. Returns the
-local context holding the variables and the rewritten expressions. -/
-def abstractSorried (env : Environment) (sorried : Array Name) (es : Array Expr) : MetaM (LocalContext × Array Expr) := do
-  let mut lctx ← getLCtx
-  let mut subst : Array (Name × Expr) := #[]
-  let rewrite (bindings : Array (Name × Expr)) (e : Expr) : Expr := e.replace fun
-    | .const c _ => (bindings.find? (·.1 == c)).map (·.2)
-    | _ => none
-  for n in sorried do
-    let some ci := env.find? n | continue
-    -- Only non-polymorphic constants can become variables; others stay constants.
-    if !ci.levelParams.isEmpty then continue
-    let fvarId ← mkFreshFVarId
-    lctx := lctx.mkLocalDecl fvarId n (rewrite subst ci.type)
-    subst := subst.push (n, .fvar fvarId)
-  return (lctx, es.map (rewrite subst))
+/-- Follow transparent local definitions to the answers that can become variables. Imported
+declarations and fixed opaque constants stay folded. Cache results across the file's definitions. -/
+private partial def dependsOnAnswer (env : Environment) (answers : NameSet) (name : Name)
+    : StateM (Std.HashMap Name Bool) Bool := do
+  if answers.contains name then return true
+  if let some result := (← get)[name]? then return result
+  if !isLocalConstant env name then return false
+  let some (.defnInfo info) := env.find? name | return false
+  modify (·.insert name false)
+  let deps := info.value.getUsedConstants ++ info.type.getUsedConstants
+  let result ← deps.anyM (dependsOnAnswer env answers)
+  modify (·.insert name result)
+  return result
+
+/-- Transparent definitions to expand in a disproof because they depend on quantified answers. -/
+private def derivedAnswerDefs (env : Environment) (sorried : Array Name) : NameSet := Id.run do
+  let answers := sorried.foldl (fun (acc : NameSet) name =>
+    match env.find? name with
+    | some info => if info.levelParams.isEmpty then acc.insert name else acc
+    | none => acc) {}
+  if answers.isEmpty then return {}
+  let collect : StateM (Std.HashMap Name Bool) NameSet := do
+    let mut derived : NameSet := {}
+    for name in localConstants env do
+      if sorried.contains name then continue
+      if ← dependsOnAnswer env answers name then derived := derived.insert name
+    return derived
+  return (collect.run {}).1
 
 /-- Check kernel equality in the candidate's environment. When the statement has answer holes,
 also require equality without unfolding those definitions, even through aliases or at other universes. -/
@@ -81,21 +93,36 @@ def ppIn (env : Environment) (opts : Options) (e : Expr) : IO String := do
   runMetaIn env opts do
     return (← ppExpr e).pretty
 
-/-- The negation of a theorem statement for `verify_negation`: sorried definitions that occur
-in the type or its answer binders are universally quantified, in declaration order. -/
-def negatedType (env : Environment) (opts : Options) (sorried : Array Name) (type : Expr) : IO Expr := do
+/-- The negation of a theorem statement for `verify_negation`: expand derived definitions
+and quantify the answers used by the theorem or its answer binders in declaration order. -/
+def negatedType (env : Environment) (opts : Options) (sorried : Array Name) (type : Expr)
+    (derived : NameSet := {}) : IO Expr := do
   runMetaIn env opts do
-    let (lctx, es) ← abstractSorried env sorried #[type]
-    let body := mkNot es[0]!
+    let mut lctx ← getLCtx
+    let mut bindings : Std.HashMap Name Expr := {}
+    let mut fvars := #[]
+    let rewrite (bindings : Std.HashMap Name Expr) (e : Expr) : MetaM Expr := do
+      let e ← if derived.isEmpty then pure e else deltaExpand e derived.contains
+      return e.replace fun
+        | .const n _ => bindings[n]?
+        | _ => none
+    for name in sorried do
+      let some info := env.find? name | continue
+      -- A local variable has a fixed universe; polymorphic answers stay constants.
+      if !info.levelParams.isEmpty then continue
+      let id ← mkFreshFVarId
+      lctx := lctx.mkLocalDecl id name (← rewrite bindings info.type)
+      bindings := bindings.insert name (.fvar id)
+      fvars := fvars.push (.fvar id)
+    let body := mkNot (← rewrite bindings type)
     withLCtx lctx (← getLocalInstances) do
-      let fvars := sorried.filterMap fun n => lctx.findFromUserName? n |>.map (.fvar ·.fvarId)
       mkForallFVars fvars body (usedOnly := true)
 
 /-- Compare one required declaration against the candidate. Returns tool errors. -/
 def compareDecl (envC : Environment) (opts : Options) (useDefEq : Bool) (sorried : Array Name)
-    (req : Required) (cand? : Option Required) (negate : Bool) : IO (Array String) := do
+    (req : Required) (cand? : Option Required) (negate : Bool) (derived : NameSet := {}) : IO (Array String) := do
   let n := req.decl.userName
-  if negate && req.sorriedDef then return #[]
+  if negate && (req.sorriedDef || (cand?.isNone && derived.contains req.name)) then return #[]
   let some cand := cand? | return #[s!"Missing required declaration '{n}'"]
   if req.decl.syn.kind != cand.decl.syn.kind && !(req.decl.syn.kind == "theorem" && cand.decl.syn.kind == "theorem") then
     return #[s!"Kind mismatch for '{n}': candidate has {kindWord cand.decl} but expected {kindWord req.decl}"]
@@ -106,7 +133,7 @@ def compareDecl (envC : Environment) (opts : Options) (useDefEq : Bool) (sorried
   let levels := req.info.levelParams.map Level.param
   let candType := cand.info.instantiateTypeLevelParams levels
   let expectedType ← if negate && req.decl.syn.isTheorem then
-    negatedType req.decl.env opts sorried req.info.type
+    negatedType req.decl.env opts sorried req.info.type derived
   else pure req.info.type
   if !(← typesMatch envC opts useDefEq sorried expectedType candType) then
     return #[s!"{what} '{n}' does not match expected signature: expected type {← ppIn envC opts expectedType}, got {← ppIn envC opts candType}"]
@@ -141,13 +168,13 @@ structure VerifyOutcome where
 /-- Run the comparison of every statement declaration plus the candidate validation. -/
 def verifyAgainst (pc : Processed) (formal : Array Required) (candidate : Array Required)
     (candDecls : Array Decl) (opts : Options) (useDefEq : Bool) (sorried : Array Name)
-    (reports : Array DeclReport) (negate : Bool) : IO VerifyOutcome := do
+    (reports : Array DeclReport) (negate : Bool) (derived : NameSet := {}) : IO VerifyOutcome := do
   let envC := pc.state.env
   let mut tool : Msgs := {}
   let mut failed : Array Name := #[]
   for req in formal do
     let cand? := candidate.find? fun c => c.decl.userName == req.decl.userName
-    let errs ← compareDecl envC opts useDefEq sorried req cand? negate
+    let errs ← compareDecl envC opts useDefEq sorried req cand? negate derived
     for e in errs do
       tool := tool.error e
     if !errs.isEmpty then failed := failed.push req.decl.userName
@@ -217,7 +244,8 @@ def verifyProof (base : BaseEnv) (args : Json) (cancelTk? : Option IO.CancelToke
   let outcome ← tryIO <| verifyAgainst pc obligations candidate candDecls pc.opts useDefEq sorried reports false
   let negation? ←
     if verifyNegation then
-      let neg ← tryIO <| verifyAgainst pc obligations candidate candDecls pc.opts useDefEq sorried reports true
+      let derived := derivedAnswerDefs pf.state.env sorried
+      let neg ← tryIO <| verifyAgainst pc obligations candidate candDecls pc.opts useDefEq sorried reports true derived
       pure (some neg)
     else pure none
   let td1 ← tryIO nowMs

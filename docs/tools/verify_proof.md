@@ -175,13 +175,14 @@ See the corresponding [Github issue](https://github.com/AxiomMath/axiom-lean-eng
     universally quantifies over them: for `def answer : T := sorry` and
     `theorem main : P answer`, the disproof must prove `theorem main : ∀ answer : T, ¬ P answer`.
     The quantifiers follow declaration order. If one answer has type `Fin (bound + 1)` and `bound` is an earlier answer, the disproof quantifies over `bound` first.
-    The disproof does not need to declare the sorried defs; they are skipped in the
-    negation check (the main verification still requires them).
+    The verifier expands local transparent definitions that depend on quantified answers in the theorem statement and in answer types. For example, if `abbrev chosen := answer`, the disproof of `P chosen` proves `∀ answer : T, ¬ P answer`.
+
+    The disproof can omit the answer definitions and transparent definitions derived from them. It must preserve answer-independent definitions and any derived definitions it supplies.
 
     Limitations:
 
     - A universe-polymorphic sorried def is not quantified over. It remains a constant in the negated type.
-    - A sorried def is quantified over when the theorem type or another required answer's type mentions it. If it is reachable only through the body of another local def, it remains a constant in the negated type.
+    - The verifier leaves fixed opaque definitions folded.
     - When `formal_statement` contains several theorems, each is negated independently. This may be logically inconsistent but is out of the scope of `verify_proof`.
 
 ??? "`allow_statement_axioms` · bool · default: `False` · Allow `content` to use axioms declared in `formal_statement`"
