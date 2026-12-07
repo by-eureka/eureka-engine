@@ -425,13 +425,17 @@ def Processed.leanMessages (p : Processed) : IO Msgs := do
 def Processed.hasErrors (p : Processed) : Bool :=
   p.allMessages.any (·.severity == .error)
 
-/-- Run a `CommandElabM` computation on the final state (read-only: the state is discarded).
-The scopes are reset to the root scope with the request's options, so names pretty-print fully
-qualified. -/
+/-- Run a scratch `CommandElabM` computation. Use the final environment and root scope for
+fully qualified output, or restore the environment and scope captured for a declaration. -/
 def Processed.runCmd (p : Processed) (x : Command.CommandElabM α) (extraOpts : Options := {})
-    (cancelTk? : Option IO.CancelToken := none) : IO α := do
-  let opts := mergeOptions p.opts extraOpts
-  let st := { p.state with messages := {}, scopes := [{ header := "", opts }] }
+    (cancelTk? : Option IO.CancelToken := none) (context? : Option ContextInfo := none) : IO α := do
+  let env := (context?.map (·.env)).getD p.state.env
+  let opts := mergeOptions ((context?.map (·.options)).getD p.opts) extraOpts
+  let scope : Command.Scope := {
+    header := "", opts
+    currNamespace := (context?.map (·.currNamespace)).getD .anonymous
+    openDecls := (context?.map (·.openDecls)).getD [] }
+  let st := { p.state with env, messages := {}, scopes := [scope] }
   let ctx : Command.Context :=
     { fileName := p.inputCtx.fileName, fileMap := p.inputCtx.fileMap, snap? := none, cancelTk? }
   match ← runScratchCommand ctx st x with

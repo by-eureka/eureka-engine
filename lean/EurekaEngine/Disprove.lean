@@ -37,16 +37,34 @@ def DisproofOutcome.describe : DisproofOutcome → String × String
     ("counterexample", s!"Disprove: Plausible reported a counterexample.\n\n{report}")
   | .inconclusive => ("inconclusive", "Disprove: failed to prove negation.")
 
-/-- Run tactic `tac` (source text) on a fresh goal of type `type` in the final environment. -/
+/-- Find the context at the declaration, including any command-local opens or options. -/
+private partial def declarationContext? (stx : Syntax) (name : Name) (tree : InfoTree)
+    (ctx? : Option ContextInfo := none) : Option ContextInfo := do
+  match tree with
+  | .context inner child => declarationContext? stx name child (inner.mergeIntoOuter? ctx?)
+  | .node info children =>
+    if let some ctx := ctx? then
+      let isDeclaration := match info with
+        | .ofCommandInfo command =>
+          command.stx.getKind == stx.getKind && command.stx.getPos? == stx.getPos?
+        -- The members of a mutual block have term contexts and share a command node.
+        | .ofTermInfo _ => ctx.parentDecl? == some name
+        | _ => false
+      if isDeclaration then return ctx
+    children.findSome? fun child => declarationContext? stx name child ctx?
+  | .hole _ => none
+
+/-- Run tactic `tac` on a fresh goal in the final environment or a recorded declaration context. -/
 def runTacticOn (p : Processed) (type : Expr) (tac : String)
-    (cancelTk? : Option IO.CancelToken := none) : IO TacticOutcome := do
+    (cancelTk? : Option IO.CancelToken := none) (context? : Option ContextInfo := none)
+    : IO TacticOutcome := do
   checkCancellation cancelTk?
-  let env := p.state.env
+  let env := (context?.map (·.env)).getD p.state.env
   let stx ← match Parser.runParserCategory env `tactic tac with
     | .ok stx => pure stx
     | .error e => return .failed s!"could not parse tactic '{tac}': {e}"
   try
-    p.runCmd (cancelTk? := cancelTk?) <| Command.liftTermElabM do
+    p.runCmd (cancelTk? := cancelTk?) (context? := context?) <| Command.liftTermElabM do
       let levelNames := (collectLevelParams {} type).params.toList
       Term.withLevelNames levelNames <| Term.withoutErrToSorry do
         let goal ← mkFreshExprMVar type
@@ -78,8 +96,9 @@ def runTacticOn (p : Processed) (type : Expr) (tac : String)
 
 /-- Run `plausible` on the statement; returns the counterexample report if one was found. -/
 def plausibleCounterexample (p : Processed) (type : Expr)
-    (cancelTk? : Option IO.CancelToken := none) : IO (Option String) := do
-  match ← runTacticOn p type "plausible" cancelTk? with
+    (cancelTk? : Option IO.CancelToken := none) (context? : Option ContextInfo := none)
+    : IO (Option String) := do
+  match ← runTacticOn p type "plausible" cancelTk? context? with
   | .proved => return none
   | .failed msg =>
     if (msg.splitOn "Found a counter-example").length > 1 then return some (trim msg) else return none
@@ -108,18 +127,22 @@ def disprove : Tool := fun base args cancelTk? => do
     let negStr ← tryIO <| runMetaIn p.state.env (mergeOptions p.opts common.ppOptions) do
       return (← ppExpr negType).pretty
     negated := negated.push (toString d.userName, Json.str negStr)
+    let scope? := d.cmd.trees.findSome? (declarationContext? d.syn.decl n ·)
+    let contexts := none :: scope?.toList.map some
     let mut outcome := DisproofOutcome.inconclusive
     -- A counterexample search first, then the terminal tactics on the negation.
-    if let some report ← tryLeanIO common.timeoutSeconds
-        (plausibleCounterexample p ci.type cancelTk?) then
+    if let some report ← tryLeanIO common.timeoutSeconds (contexts.findSomeM? fun context =>
+        plausibleCounterexample p ci.type cancelTk? context) then
       outcome := .counterexample report
     else
       for tac in tactics do
-        match ← tryLeanIO common.timeoutSeconds (runTacticOn p negType tac cancelTk?) with
-        | .proved =>
+        let proved ← tryLeanIO common.timeoutSeconds (contexts.anyM fun context => do
+          match ← runTacticOn p negType tac cancelTk? context with
+          | .proved => return true
+          | .failed _ => return false)
+        if proved then
           outcome := .negationProved tac
           break
-        | .failed _ => pure ()
     let (kind, message) := outcome.describe
     results := results.push (toString d.userName, Json.str message)
     outcomes := outcomes.push (toString d.userName, Json.str kind)

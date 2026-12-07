@@ -181,6 +181,24 @@ class CompiledWorkerProtocol(unittest.TestCase):
         self.assertEqual(simplified["simplification_stats"]["remove_unused_tactics"], 1, simplified)
         self.assertIs(checked["okay"], True, checked)
 
+    def test_disproof_replays_local_notation_without_leaking_to_the_next_request(self):
+        claim = "theorem claim : 0 < 0 := sorry\n"
+        local = ("namespace Scoped\nprivate theorem witness : ¬ (0 < 0) := Nat.lt_irrefl 0\n"
+                 'local notation "proofHere" => witness\n' + claim + "end Scoped\n")
+        _, replies = self.exchange(["--imports", "import Init"], [
+            {"id": name, "tool": "disprove", "args": {
+                "content": source, "names": [name], "terminal_tactics": ["exact proofHere"],
+                "timeout_seconds": 10,
+            }}
+            for name, source in (("Scoped.claim", local), ("claim", claim))
+        ])
+        self.assertEqual([reply["id"] for reply in replies], ["Scoped.claim", "claim"])
+        for reply, verdict in zip(replies, ("negation_proved", "inconclusive")):
+            with self.subTest(request_id=reply["id"]):
+                result = reply["result"]
+                self.assertEqual(result["lean_messages"]["errors"], [], result)
+                self.assertEqual(result["disproof_outcomes"], {reply["id"]: verdict}, result)
+
     def test_disproof_deadline_interrupts_tactics_on_the_warm_worker(self):
         with tempfile.TemporaryDirectory() as folder:
             started = Path(folder) / "started"
