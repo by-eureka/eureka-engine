@@ -115,7 +115,7 @@ The surrounding `section` and `end` are gone from `content`. The theorem `foo` r
 ## Available Normalizations
 
 ??? "`remove_sections`"
-    Removes `section`, `namespace`, and `end` commands. Declaration names are fully qualified to preserve semantics. If a `noncomputable section` is removed, `noncomputable section` is re-inserted at the top of the file to preserve semantics.
+    Removes `section`, `namespace`, and `end` commands. A section that directly contains a standalone `open` keeps its delimiters so its names, notation and instances stay local. Request `remove_opens` as well to remove both the open and its section. Declaration names are fully qualified to preserve semantics. If a `noncomputable section` is removed, `noncomputable section` is re-inserted at the top of the file to preserve semantics.
 
     **Before:**
     ```lean
@@ -220,7 +220,7 @@ The surrounding `section` and `end` are gone from `content`. The theorem `foo` r
     ```
 
 ??? "`split_open_in_commands`"
-    Splits `open [modules] in [decl]` syntax into separate `open` and declaration commands. This makes the structure more explicit and easier to process.
+    Splits a chain of command-local opens into separate commands inside one section. The opens apply only to the original command, including when they enable scoped notation or instances. Each removed `in` counts as one split.
 
     **Before:**
     ```lean
@@ -230,8 +230,10 @@ The surrounding `section` and `end` are gone from `content`. The theorem `foo` r
 
     **After:**
     ```lean
+    section
     open Nat
     theorem foo : succ 0 = 1 := rfl
+    end
     ```
 
 ??? "`normalize_module_comments`"

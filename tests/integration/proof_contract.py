@@ -437,12 +437,13 @@ end Other"""
             self.assertEqual(result["results"]["unfinished"], "Disprove: goal is false! Proof of negation by decide.")
             self.assertEqual(result["negated"], {"certain": "¬True", "unfinished": "¬False"})
 
-    def assert_importable(self, source, consumer, module):
+    def assert_importable(self, source, consumer, module, *, dependency_path=None):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
             (folder / f"{module}.lean").write_text(source, encoding="utf-8")
             (folder / "Reader.lean").write_text(f"import {module}\n" + consumer, encoding="utf-8")
-            env = dict(os.environ, LEAN_PATH=tmp)
+            search_path = tmp if dependency_path is None else os.pathsep.join((tmp, str(dependency_path)))
+            env = dict(os.environ, LEAN_PATH=search_path)
             env.setdefault("ELAN_TOOLCHAIN", (ROOT / "lean/lean-toolchain").read_text().strip())
             for args in (["-o", f"{module}.olean", f"{module}.lean"], ["Reader.lean"]):
                 run = subprocess.run(["lean", *args], cwd=tmp, env=env, capture_output=True, text=True, timeout=30)
@@ -472,6 +473,37 @@ end Other"""
                     self.assertIn("set_option autoImplicit true in" + eol + "open Nat in", result["content"])
                     self.assertEqual(result["content"].count(eol), result["content"].count("\n"))
                     self.assert_importable(result["content"], reader, "Normalized")
+
+    def test_normalization_keeps_scoped_instances_local_across_repeated_requests(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            fixture = ("import Init\nclass Rating where\n  score : Nat\n"
+                       "instance (priority := low) : Rating := ⟨2⟩\nnamespace Bonus\n"
+                       "scoped instance (priority := high) : Rating := ⟨7⟩\nend Bonus\n")
+            (folder / "Ratings.lean").write_text(fixture, encoding="utf-8")
+            env = dict(os.environ)
+            env.setdefault("ELAN_TOOLCHAIN", (ROOT / "lean/lean-toolchain").read_text().strip())
+            subprocess.run(["lean", "-o", "Ratings.olean", "Ratings.lean"], cwd=tmp, env=env, check=True, timeout=30)
+            source = ("import Ratings\nopen Nat /- keep α -/ in open scoped Bonus in\n"
+                      "def selected := succ Rating.score -- local score\n"
+                      "/-- Uses the ambient instance. -/\ndef ambient := Rating.score\n")
+            reader = "example : selected = 8 ∧ ambient = 2 := ⟨rfl, rfl⟩\n"
+            self.assert_importable(source, reader, "Before", dependency_path=folder)
+            with core_gateway(imports="import Ratings", lean_path=folder) as base:
+                for eol in ("\n", "\r\n"):
+                    with self.subTest(eol=repr(eol)):
+                        result = self.run_tool(base, "normalize", source.replace("\n", eol))
+                        self.assertEqual(result["lean_messages"]["errors"], [], result)
+                        self.assertEqual(result["normalize_stats"], {"split_open_in_commands": 2})
+                        returned = result["content"]
+                        self.assertEqual(returned.count(eol), returned.count("\n"))
+                        for comment in ("/- keep α -/", "-- local score", "/-- Uses the ambient instance. -/"):
+                            self.assertEqual(returned.count(comment), 1)
+                        self.assert_importable(returned, reader, "After", dependency_path=folder)
+                        again = self.run_tool(base, "normalize", returned)
+                        self.assertEqual(again["lean_messages"]["errors"], [], again)
+                        self.assertEqual(again["normalize_stats"], {})
+                        self.assertEqual(again["content"], returned)
 
     def test_erasing_local_proofs_preserves_types_for_an_importing_module(self):
         contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
@@ -1015,8 +1047,10 @@ theorem keep : True := by bad_hint
             with urlopen(base + "/v1/tools", timeout=10) as response:
                 catalog = json.load(response)
             self.assertEqual(set(contract["tools"]), set(catalog))
-            for name, case in contract["tools"].items():
-                with self.subTest(tool=name):
+            cases = list(contract["tools"].items())
+            cases.extend((case["tool"], case) for case in contract.get("additional_cases", []))
+            for name, case in cases:
+                with self.subTest(tool=name, case=case.get("name", name)):
                     args = dict(case.get("args", {}), environment=ENVIRONMENT, timeout_seconds=30)
                     if "documents" not in args:
                         args.setdefault("content", contract["source"])

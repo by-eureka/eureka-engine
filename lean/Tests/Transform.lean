@@ -108,7 +108,7 @@ def normalization (env : Environment) : IO Unit := do
     throw <| IO.userError s!"scoped notation lost its meaning: {expanded}"
   let scopedOpen := "import Init\nnamespace V\ndef x := 7\nend V\nopen V in def read := x\n"
   let split ← run scopedOpen #["split_open_in_commands"]
-  unless (← output split) == scopedOpen.replace "open V in " "open V\n" do throw <| IO.userError s!"{split}"
+  unless (← output split) == (scopedOpen.replace "open V in " "section\nopen V\n") ++ "end\n" do throw <| IO.userError s!"{split}"
   let invalid := Json.mkObj [("content", toJson source), ("normalizations", toJson #["typo"])]
   let .error (.user _) ← (normalize base invalid none).run | throw <| IO.userError "unrecognized pass accepted"
   let badTarget := Json.mkObj [("content", toJson source), ("target", toJson "def")]
@@ -171,5 +171,70 @@ def normalizationScopes (env : Environment) : IO Unit := do
   unless (← output rollback) == original &&
       (← IO.ofExcept (rollback.getObjVal? "normalize_stats")) == Json.mkObj [] do
     throw <| IO.userError s!"failed normalization did not return the original source: {rollback}"
+
+def commandLocalOpens (env : Environment) : IO Unit := do
+  let base ← initBase env
+  let header := "import Init\n"
+  let run (source : String) (passes : Array String) :=
+    transform base normalize source [("normalizations", toJson passes)]
+  let split := #["split_open_in_commands"]
+  let source := header ++
+    "namespace Levels\ndef next := Nat.succ\nend Levels\n" ++
+    "open Levels /- before -/ in -- α\nopen Nat in def first := next (succ 0) -- explanation\n" ++
+    "open Nat in /-- Second value. -/\ndef second := succ 3\n" ++
+    "/-- Combined value. -/\ndef third := first + second\n"
+  let result ← run source split
+  let rewritten ← output result
+  let counts ← IO.ofExcept (result.getObjVal? "normalize_stats")
+  unless counts == Json.mkObj [("split_open_in_commands", toJson 3)] &&
+      (rewritten.splitOn "section\n").length == 3 &&
+      (rewritten.splitOn "/- before -/").length == 2 && (rewritten.splitOn "-- α").length == 2 &&
+      (rewritten.splitOn "-- explanation\nend\nsection\n").length == 2 &&
+      (rewritten.splitOn "end\n/-- Combined value. -/").length == 2 do
+    throw <| IO.userError s!"scoped opens lost their boundaries or comments: {result}"
+  let reader := "example : first = 2 ∧ second = 4 ∧ third = 6 := ⟨rfl, rfl, rfl⟩\n"
+  unless !(← process base {} (rewritten ++ reader)).hasErrors do throw <| IO.userError rewritten
+  unless (← output (← run rewritten split)) == rewritten do throw <| IO.userError "split changed on a second pass"
+
+  let adjacent := header ++ "  open Nat in def a := succ 0 /- adjacent -/ def b := a"
+  let later ← output (← run adjacent split)
+  unless (later.splitOn "/- adjacent -/").length == 2 &&
+      !(← process base {} (later ++ "example : b = 1 := rfl\n")).hasErrors do
+    throw <| IO.userError s!"an adjacent command was lost: {later}"
+  let final := header ++ "open Nat in /-- Final value. -/\ndef value := succ 0 -- final comment"
+  let closed ← output (← run final split)
+  unless closed.endsWith "def value := succ 0 -- final comment\nend\n" do
+    throw <| IO.userError s!"a trailing line comment swallowed the section end: {closed}"
+
+  -- An option around an open still owns its body. It must not be pulled out with a nested open.
+  let guarded := header ++ "set_option autoImplicit false in open Nat in def guarded := succ 2\n"
+  let unchanged ← run guarded split
+  unless (← output unchanged) == guarded && (← IO.ofExcept (unchanged.getObjVal? "normalize_stats")) == Json.mkObj [] do
+    throw <| IO.userError s!"split crossed an enclosing option: {unchanged}"
+
+  let fixture := header ++ "class Rating where\n  score : Nat\ninstance (priority := low) : Rating := ⟨2⟩\n" ++
+    "namespace Bonus\nscoped instance (priority := high) : Rating := ⟨7⟩\nend Bonus\n"
+  let proof := "open scoped Bonus in def inside := Rating.score\ndef outside := Rating.score\n"
+  let normalized ← output (← run (fixture ++ proof) split)
+  let values := "example : inside = 7 ∧ outside = 2 := ⟨rfl, rfl⟩\n"
+  unless !(← process base {} (normalized ++ values)).hasErrors do
+    throw <| IO.userError s!"a local instance escaped its declaration: {normalized}"
+
+  let emptySection := "section Other\ndef untouched := 2\nend Other\n"
+  let bounded := "section WithOpen\nopen Nat\ndef next := succ 2\nend WithOpen\n"
+  let simplified ← run (header ++ bounded ++ emptySection) #["remove_sections"]
+  unless (← output simplified) == header ++ bounded ++ "def untouched := 2\n" &&
+      (← IO.ofExcept (simplified.getObjVal? "normalize_stats")) == Json.mkObj [("remove_sections", toJson 2)] do
+    throw <| IO.userError s!"section removal lost an open's boundary: {simplified}"
+
+  let passes := #["expand_decl_names", "remove_sections", "remove_opens"]
+  let flat ← run (header ++ bounded) passes
+  let flatSrc ← output flat
+  let stats ← IO.ofExcept (flat.getObjVal? "normalize_stats")
+  unless (stats.getObjValAs? Nat "remove_sections").toOption == some 2 &&
+      (stats.getObjValAs? Nat "remove_opens").toOption == some 1 &&
+      !(← process base {} (flatSrc ++ "example : next = 3 := rfl\n")).hasErrors &&
+      (← output (← run flatSrc passes)) == flatSrc do
+    throw <| IO.userError s!"removing the open should also remove its section: {flat}"
 
 end Tests
