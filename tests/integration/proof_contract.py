@@ -783,6 +783,33 @@ end Other"""
             self.assert_importable(repaired["content"],
                                    "example (n : Nat) : n = n ∧ True := CoreProof.answer n", "CoreRepair")
 
+    def test_lifted_lemma_preserves_typed_local_definitions(self):
+        prefix = ("import Init\nnamespace TypedLocal\ntheorem answer (n : Nat) : (0 : Nat) = 0 := by\n"
+                  "  let e : Fin (n + 1) := ⟨0, Nat.zero_lt_succ _⟩\n  have h : e.val = 0 := ")
+        suffix = "\n  exact h\nend TypedLocal\n"
+        formal = prefix + "rfl" + suffix
+        with core_gateway() as base:
+            for tool, body, name in (("have2lemma", "rfl", "TypedLocal.answer.h"),
+                                     ("sorry2lemma", "sorry", "TypedLocal.answer.sorried")):
+                with self.subTest(tool=tool):
+                    lifted = self.run_tool(base, tool, prefix + body + suffix, reconstruct_callsite=True,
+                                           include_have_body=True, include_whole_context=False)
+                    self.assertEqual(lifted["lemma_names"], [name])
+                    self.assertEqual(lifted["tool_messages"]["errors"], [])
+                    self.assertEqual(lifted["lean_messages"]["errors"], [], lifted["content"])
+                    output = lifted["content"]
+                    if tool == "sorry2lemma":
+                        repaired = self.run_tool(base, "repair_proofs", output, names=[name],
+                                                 repairs=["apply_terminal_tactics"], terminal_tactics=["rfl"])
+                        self.assertEqual(repaired["repair_stats"]["apply_terminal_tactics"], 1)
+                        output = repaired["content"]
+                    verdict = self.run_tool(base, "verify_proof", output, formal_statement=formal)
+                    self.assertIs(verdict["okay"], True, verdict)
+                    self.assert_importable(output, f"example (n : Nat) : (0 : Nat) = 0 := {name} n", "TypedLocalLift")
+            overridden = self.run_tool(base, "have2lemma", formal, include_have_body=True, reparse=False,
+                                       delab_options={"pp.letVarTypes": False})
+            self.assertIn("let e :=", overridden["content"])
+
     def test_lifted_proof_preserves_explicit_and_section_universes(self):
         source = ("import Init\nset_option Elab.async false\nnamespace Universes\nuniverse u\n"
                   "theorem answer.{v} (α : Type u) (x : α) : x = x := by\n"
