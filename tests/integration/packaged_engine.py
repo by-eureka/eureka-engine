@@ -120,6 +120,14 @@ class PackagedEngine(unittest.TestCase):
                 self.assertIs(checked["okay"], True, checked)
                 self.assertEqual(checked["failed_declarations"], [])
 
+    def test_disproof_checks_the_proof_from_the_candidate_image(self):
+        contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        case, = (case for case in contract["additional_cases"] if case["name"] == "kernel-checked disproof fallback")
+        result = self.run_tool(case["tool"], **case["args"])
+        self.assertEqual(result["lean_messages"]["errors"], [], result)
+        for field, expected in case["expected"].items():
+            self.assertEqual(result[field], expected, field)
+
     def test_lifted_mathlib_proof_retains_its_local_universe(self):
         identity = "(x + 1)^2 = x^2 + 2*x + 1"
         source = (f"{self.imports}\nset_option Elab.async false\nnamespace Packaged\n"
