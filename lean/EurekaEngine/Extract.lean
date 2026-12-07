@@ -142,6 +142,32 @@ structure ExtractionIndex where
   producer : Std.HashMap Name Nat
   commandDeps : Array (Array Nat)
 
+/-- Namespace references in the elaborated command's scope, including `open … in` commands. -/
+private def usedNamespaces (ctx : ContextInfo) (stx : Syntax) : List Name :=
+  let resolve (id : Ident) : List Name := match id.raw with
+    | .ident _ _ name pre =>
+      let resolved := pre.filterMap fun
+        | .namespace ns => some ns
+        | _ => none
+      if resolved.isEmpty then
+        ResolveName.resolveNamespace ctx.env ctx.currNamespace ctx.openDecls name
+      else resolved
+    | _ => []
+  match stx with
+  | `(export $ns ($_ids*)) => resolve ns
+  | `(open $decl:openDecl) =>
+    match decl with
+    | `(Parser.Command.openDecl| scoped $nss*) => nss.toList.flatMap resolve
+    | `(Parser.Command.openDecl| $ns ($_ids*)) => resolve ns
+    | `(Parser.Command.openDecl| $ns renaming $[$_froms -> $_tos],*) => resolve ns
+    | _ =>
+      -- Simple opens are already in the recorded scope. Resolving their spelling again could
+      -- pick up a namespace that only became visible because of this open.
+      ctx.openDecls.filterMap fun
+        | .simple ns _ => some ns
+        | .explicit .. => none
+  | _ => []
+
 /-- Earlier commands needed to replay each source command. Compute this once
 per full extraction, including references erased from the kernel expression. -/
 def sourceDependencies (p : Processed) : ExtractionIndex := Id.run do
@@ -155,16 +181,18 @@ def sourceDependencies (p : Processed) : ExtractionIndex := Id.run do
       if let some ci := env.find? n then
         refs := refs ++ ci.type.getUsedConstants
         if let some v := constValue? ci then refs := refs ++ v.getUsedConstants
-    for (_, ti) in termInfos cmd do
-      if let .const c _ := ti.expr.getAppFn then refs := refs.push c
     let mut required : Std.HashSet Nat := {}
     for n in refs do
       if let some i := producer[n]? then required := required.insert i
-    let inner := innerCommand cmd.stx
-    if inner.isOfKind ``Parser.Command.open || inner.isOfKind ``Parser.Command.«export» then
-      for (_, id) in identsOf inner do
-        for ns in ResolveName.resolveNamespace cmd.envBefore cmd.currNamespace cmd.openDecls id do
+    for (ctx, info) in allInfos cmd do
+      match info with
+      | .ofTermInfo ti =>
+        if let .const c _ := ti.expr.getAppFn then
+          if let some i := producer[c]? then required := required.insert i
+      | .ofCommandInfo command =>
+        for ns in usedNamespaces ctx command.stx do
           if let some i := namespaceProducer[ns]? then required := required.insert i
+      | _ => pure ()
     deps := deps.push required.toArray
     for n in cmd.newConsts do
       producer := producer.insert n cmd.index

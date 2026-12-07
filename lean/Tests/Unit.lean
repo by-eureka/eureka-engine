@@ -74,6 +74,7 @@ def main (args : List String) : IO Unit := do
   Tests.recursiveLemmaBodies env
   Tests.lemmaLifting env
   Tests.extractionTypeHashes base
+  Tests.extractionLocalOpens base
   Tests.extractAnonymousExamples base
   Tests.extraction env
   Tests.extractionWithoutProofs env
