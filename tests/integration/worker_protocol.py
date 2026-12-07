@@ -60,6 +60,29 @@ class CompiledWorkerProtocol(unittest.TestCase):
         self.assertEqual(results[5]["failed_declarations"], [])
         self.assertEqual(results[6]["content"], source.replace("trivial", "sorry"))
 
+    def test_strict_merge_replays_the_combined_header_in_the_isolated_worker(self):
+        left = "import Lean.Environment\ndef mergedEnvironment := Lean.Environment\n"
+        right = "import Lean.Parser\ndef mergedParser := Lean.Parser.Parser\n"
+        reverse = "import Lean.Parser\nimport Lean.Environment\n"
+        forward = "import Lean.Environment\nimport Lean.Parser\n"
+        proof = "import Init\ntheorem nextProof : True := trivial\n"
+        args = {"ignore_imports": False, "timeout_seconds": 10}
+        _, replies = self.exchange(["--imports", "import Init"], [
+            {"id": "merged", "tool": "merge", "args": {**args, "documents": [left, right]}},
+            {"id": "unchecked", "tool": "merge",
+             "args": {**args, "documents": [left, right], "reparse": False}},
+            {"id": "conflict", "tool": "merge", "args": {**args, "documents": [forward, reverse]}},
+            {"id": "next", "tool": "check", "args": {"content": proof}},
+        ])
+        self.assertEqual([reply["id"] for reply in replies], ["merged", "unchecked", "conflict", "next"])
+        checked, unchecked, conflict, following = [reply["result"] for reply in replies]
+        self.assertEqual(checked["lean_messages"]["errors"], [], checked)
+        self.assertEqual(checked["tool_messages"]["errors"], [], checked)
+        self.assertTrue(checked["content"].startswith(forward), checked)
+        self.assertEqual(unchecked["content"], checked["content"])
+        self.assertEqual(conflict, {"user_error": "cannot merge documents with conflicting import order"})
+        self.assertIs(following["okay"], True, following)
+
     def test_strict_worker_rejects_a_missing_or_malformed_deadline(self):
         for flags in (["--strict-request"], ["--strict-request", "not-a-number"]):
             with self.subTest(flags=flags):

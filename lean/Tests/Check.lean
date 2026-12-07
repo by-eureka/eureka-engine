@@ -180,5 +180,9 @@ def importHandling (base : BaseEnv) : IO Unit := do
   unless !rejected.headerSubstituted && rejected.content == missing && rejected.hasErrors &&
       messages.errors.any (fun message => (message.splitOn "EurekaTestMissingHeader").length > 1) do
     throw <| IO.userError s!"missing strict import did not identify its module: {repr messages}"
+  let some entry := loaded.strictHeaders[1]? | throw <| IO.userError "missing cached import diagnostics"
+  unless !entry.messages.isEmpty && entry.matches entry.syntaxTree (missing ++ "\n") &&
+      !entry.matches entry.syntaxTree ("\n" ++ missing) do
+    throw <| IO.userError "reparsing must keep import diagnostics at their original positions"
 
 end Tests

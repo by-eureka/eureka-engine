@@ -4,6 +4,31 @@ open Lean EurekaEngine
 
 namespace Tests
 
+def mergeHeaders : IO Unit := do
+  let check (documents : Array String) (text : String) (combinesImports : Bool) := do
+    let .ok result ← (strictMergeHeader documents).run
+      | throw <| IO.userError s!"could not combine headers: {documents}"
+    unless result.text == text && result.combinesImports == combinesImports do
+      throw <| IO.userError s!"unexpected combined header: {repr result.text}"
+  check #["def a := 1", "def b := 2"] "" false
+  check #["-- α\r\nimport   First -- keep\r\ndef a := 1", "import First\ndef b := 2"]
+    "-- α\nimport   First -- keep" false
+  check #["module\nprelude\nimport all First  -- keep all\ndef a := 1",
+      "module\nprelude\nimport First\nimport Second\ndef b := 2"]
+    "module\nprelude\nimport all First  -- keep all\nimport First\nimport Second" true
+  check #["import First\nimport Second\ndef a := 1",
+      "import Third\nimport First\nimport First\ndef b := 2"]
+    "import Third\nimport First\nimport Second" true
+  for (documents, diagnostic) in [
+      (#["import First\nimport Second", "import Second\nimport First"], "conflicting import order"),
+      (#["module\nimport First", "import First"], "module and prelude directives"),
+      (#["prelude\nimport First", "import First"], "module and prelude directives"),
+      (#["import First", "import"], "document 2")] do
+    let .error error ← (strictMergeHeader documents).run
+      | throw <| IO.userError s!"accepted incompatible headers: {documents}"
+    unless (error.splitOn diagnostic).length > 1 do
+      throw <| IO.userError s!"unexpected header error: {error}"
+
 def mergeComparisons (env : Environment) : IO Unit := do
   let t := mkConst ``True
   let f := mkConst ``False

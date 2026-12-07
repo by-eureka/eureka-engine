@@ -160,6 +160,61 @@ private def orderMergeUnits (units : Array MergeUnit) : MergeOrder := Id.run do
     for n in units[i]!.provides do providers := providers.insert n i
   return ((List.range units.size).forM (emitMergeUnit units providers)).run {} |>.2
 
+structure StrictMergeHeader where
+  text : String
+  combinesImports : Bool := false
+
+/-- Keep the first occurrence of each import directive, including its modifiers,
+and preserve the ordering constraints of every submitted header. -/
+def strictMergeHeader (documents : Array String) : ExceptT String IO StrictMergeHeader := do
+  let mut style? : Option (Bool × Bool) := none
+  let mut firstHeader := ""
+  let mut headerPrefix := ""
+  let mut imports : Array MergeUnit := #[]
+  let mut indices : Std.HashMap String Nat := {}
+  let mut sequences : Array (Array Name) := #[]
+  for i in [:documents.size] do
+    let input := Parser.mkInputContext documents[i]! s!"document {i + 1}"
+    let (header, state, messages) ← Parser.parseHeader input
+    if let some error := (allMessages messages).find? (·.severity == .error) then
+      throw (← error.toString)
+    let `(Parser.Module.header| $[module%$moduleTk]? $[prelude%$preludeTk]? $directives*) := header
+      | throw s!"invalid import header in document {i + 1}"
+    let style := (moduleTk.isSome, preludeTk.isSome)
+    if let some firstStyle := style? then
+      unless style == firstStyle do
+        throw s!"cannot merge document {i + 1}: all strict inputs must agree on the module and prelude directives"
+    else
+      style? := some style
+      firstHeader := trim (byteSlice input.fileMap.source 0 state.pos.idx)
+      let first := directives[0]?.bind (·.raw.getPos?)
+      headerPrefix := trim (byteSlice input.fileMap.source 0 (first.getD state.pos).idx)
+    let allImports := headerToImports header
+    let explicit := allImports.extract (allImports.size - directives.size) allImports.size
+    let mut sequence := #[]
+    for j in [:explicit.size] do
+      let key := (toJson explicit[j]!).compress
+      let index := (indices[key]?).getD imports.size
+      let id := Name.num .anonymous index
+      if sequence.contains id then continue
+      let needs := sequence.back?.toArray
+      if index == imports.size then
+        let start := directives[j]!.raw.getPos?.getD state.pos
+        let stop := directives[j + 1]?.bind (·.raw.getPos?)
+        let text := trim (byteSlice input.fileMap.source start.idx (stop.getD state.pos).idx)
+        imports := imports.push { text, provides := #[id], needs }
+        indices := indices.insert key index
+      else
+        imports := imports.modify index fun entry => { entry with needs := entry.needs ++ needs }
+      sequence := sequence.push id
+    sequences := sequences.push sequence
+  let order := orderMergeUnits imports
+  if order.cycle then throw "cannot merge documents with conflicting import order"
+  let combined := order.ordered.flatMap (·.provides)
+  let text := if sequences[0]? == some combined then firstHeader
+    else "\n".intercalate ((#[headerPrefix] ++ order.ordered.map (·.text)).filter (!·.isEmpty)).toList
+  return { text, combinesImports := sequences.any (· != combined) }
+
 private def combineMergeUnits (scopes : Array MergeScope) (pieces : Array MergeUnit) : MergeUnit :=
   let result := orderMergeUnits pieces
   { scopes, text := "\n\n".intercalate (result.ordered.map (·.text)).toList
@@ -259,7 +314,7 @@ private def mergeUnits (doc : Nat) (p : Processed) (originals winners : Array Me
 /-- Keep common scope frames open. When execution returns to a source frame,
 restore its original options, variables and open declarations. -/
 private def renderMergeUnits (units : Array MergeUnit) (header : String) : String := Id.run do
-  let mut parts := #[header]
+  let mut parts := if header.isEmpty then #[] else #[header]
   let mut active : Array MergeScope := #[]
   for u in units.push {} do
     let mut keep := 0
@@ -291,6 +346,11 @@ def merge : Tool := fun base args cancelTk? => do
   let includeAlts ← Args.bool args "include_alts_as_comments" false
   let reparse ← Args.bool args "reparse" true
   let cfg := common.toConfig cancelTk?
+  let mut header : StrictMergeHeader := { text := "" }
+  if !common.ignoreImports then
+    match ← tryIO (strictMergeHeader documents).run with
+    | .ok result => header := result
+    | .error error => userError error
   let mut tool : Msgs := {}
   -- Reserve the original public names before assigning names to conflicts.
   let mut processed : Array Processed := #[]
@@ -381,19 +441,34 @@ def merge : Tool := fun base args cancelTk? => do
     let some p := processed[i]? | continue
     units := units ++ mergeUnits i p (originals[i]?.getD #[]) merged (docMaps[i]?.getD #[])
       (docEdits[i]?.getD #[]) includeAlts
-  let header := match processed[0]? with
-    | some p0 => trim (byteSlice p0.content 0 p0.bodyPos.idx)
-    | none => ""
-  let header := if header.isEmpty then base.headerText else header
+  if common.ignoreImports then
+    let source := processed[0]?.map (fun p => trim (byteSlice p.content 0 p.bodyPos.idx)) |>.getD ""
+    header := { text := if source.isEmpty then base.headerText else source }
   let order := orderMergeUnits units
   if order.cycle then
     tool := tool.warning "Some command groups depend on one another. Check the merged file's Lean diagnostics."
-  let out := renderMergeUnits order.ordered header
-  let lean ← tryLeanIO common.timeoutSeconds <|
+  let out := renderMergeUnits order.ordered header.text
+  let (lean, changed) ← tryLeanIO common.timeoutSeconds <|
     if reparse then do
       let p' ← process base cfg out
-      p'.leanMessages
-    else pure ({} : Msgs)
+      let messages ← p'.leanMessages
+      let mut changed := #[]
+      if header.combinesImports && !p'.hasErrors then
+        let actual := (← mergeDecls 0 p').foldl
+          (fun entries decl => entries.insert decl.name decl) ({} : Std.HashMap Name MergeDecl)
+        for entry in merged do
+          checkCancellation cancelTk?
+          unless entry.clean do continue
+          let mapping := docMaps[entry.doc]?.getD #[]
+          let expected := { entry with
+            type := renamedExpr mapping entry.type, value? := entry.value?.map (renamedExpr mapping) }
+          unless (actual[entry.name]?).any (fun candidate =>
+              candidate.clean && compatibleDecls true candidate expected) do
+            changed := changed.push entry.name
+      pure (messages, changed)
+    else pure (({} : Msgs), #[])
+  for name in changed do
+    tool := tool.error s!"Combined imports changed the elaboration of `{name}`."
   let t1 ← tryIO nowMs
   let elabMs : Nat := processed.foldl (fun (n : Nat) p => n + p.elabMs) 0
   return Json.mkObj [

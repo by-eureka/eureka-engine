@@ -22,7 +22,8 @@ structure LoadedHeader where
   messages : Array Message
 
 def LoadedHeader.matches (entry : LoadedHeader) (header : Syntax) (text : String) : Bool :=
-  entry.syntaxTree == header && (entry.messages.isEmpty || entry.text == text)
+  -- Reparsed bodies can add trailing space after exactly the same header and diagnostics.
+  entry.syntaxTree == header && (entry.messages.isEmpty || rtrim entry.text == rtrim text)
 
 /-- An imported environment that requests run on top of. -/
 structure BaseEnv where
@@ -214,8 +215,7 @@ partial def exampleToDef (stx : Syntax) (name : Name) : Syntax :=
 
 /-- Load all input headers before any of the submitted commands can run. The caller owns a
 single-request process with immutable module files. Its exit releases the imported regions. -/
-def loadStrictHeaders (base : BaseEnv) (opts : Options) (sources : Array String)
-    (useMergeFallback := false) : IO BaseEnv := do
+def loadStrictHeaders (base : BaseEnv) (opts : Options) (sources : Array String) : IO BaseEnv := do
   let load (loaded : Array LoadedHeader) (source : String) := do
     let ictx := Parser.mkInputContext source "-"
     let (header, ps, _) ← Parser.parseHeader ictx
@@ -225,11 +225,7 @@ def loadStrictHeaders (base : BaseEnv) (opts : Options) (sources : Array String)
     unsafe Lean.enableInitializersExecution
     let (env, msgs) ← processHeader header opts {} ictx
     return loaded.push { syntaxTree := header, text, env, messages := allMessages msgs }
-  let mut loaded ← sources.foldlM load #[]
-  -- Merge inserts the configured header when reparsing a first document without a header.
-  if useMergeFallback && loaded[0]?.any (fun entry => (trim entry.text).isEmpty) then
-    loaded ← load loaded base.headerText
-  return { base with strictHeaders := loaded }
+  return { base with strictHeaders := ← sources.foldlM load #[] }
 
 /-- Parse the header of `content` and decide which environment to use. -/
 private def prepare (base : BaseEnv) (cfg : ProcessConfig) (content : String) :

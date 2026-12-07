@@ -27,7 +27,10 @@ private def loadRequestHeaders (base : BaseEnv) (opts : Options) (tool : String)
   if tool == "merge" then
     let docs := (args.getObjValAs? (Array String) "documents").toOption.getD #[]
     let reparse := (args.getObjValAs? Bool "reparse").toOption.getD true
-    return ← loadStrictHeaders base opts docs reparse
+    if reparse then
+      let .ok header ← (strictMergeHeader docs).run | return base
+      return ← loadStrictHeaders base opts (docs.push header.text)
+    return ← loadStrictHeaders base opts docs
   let content := (args.getObjValAs? String "content").toOption.toList
   let formal := if tool == "verify_proof" then (args.getObjValAs? String "formal_statement").toOption.toList else []
   loadStrictHeaders base opts (formal ++ content).toArray
