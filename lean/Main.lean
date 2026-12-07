@@ -29,5 +29,5 @@ def main (argv : List String) : IO Unit := do
     exitStrictWorker 0
   | none =>
     serveWarm wargs (← IO.getStdin) (← IO.getStdout) (← IO.getStderr)
-    -- Do not wait for sleeping request deadline threads after stdin closes.
+    -- Do not wait for tasks started during elaboration after stdin closes.
     IO.Process.exit 0

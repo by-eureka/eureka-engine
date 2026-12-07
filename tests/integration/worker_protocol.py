@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import select
 import signal
 import subprocess
 import tempfile
@@ -14,6 +15,41 @@ WORKER = Path(os.environ.get("EUREKA_TEST_WORKER", ROOT / "lean/.lake/build/bin/
 
 
 class CompiledWorkerProtocol(unittest.TestCase):
+    @unittest.skipUnless(Path("/proc/self/task").is_dir(), "requires Linux process thread counts")
+    def test_warm_worker_reuses_its_deadline_thread_after_successful_requests(self):
+        lean = ROOT / "lean"
+        env = dict(os.environ, ENGINE_IMPORTS="import Init",
+                   LEAN_SYSROOT=subprocess.check_output(["lean", "--print-prefix"], cwd=lean, text=True).strip())
+        with tempfile.TemporaryFile(mode="w+") as stderr, subprocess.Popen(
+                [WORKER], cwd=lean, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr,
+                text=True) as worker:
+            try:
+                def read_reply():
+                    self.assertTrue(select.select([worker.stdout], [], [], 15)[0], "worker did not reply")
+                    return json.loads(worker.stdout.readline())
+
+                self.assertEqual(read_reply()["event"], "ready")
+                threads = Path(f"/proc/{worker.pid}/task")
+                for number in range(49):
+                    source = f"import Init\ntheorem proof{number} : True := trivial\n"
+                    worker.stdin.write(json.dumps({"id": number, "tool": "check", "args": {
+                        "content": source, "timeout_seconds": 120,
+                    }}) + "\n")
+                    worker.stdin.flush()
+                    reply = read_reply()
+                    self.assertEqual(reply["id"], number)
+                    self.assertIs(reply["result"]["okay"], True, reply)
+                    if number == 0:
+                        initial = len(list(threads.iterdir()))
+                after_batch = len(list(threads.iterdir()))
+                self.assertLessEqual(after_batch, initial + 2, f"threads grew from {initial} to {after_batch}")
+                worker.stdin.close()
+                self.assertEqual(worker.wait(timeout=5), 0)
+            finally:
+                if worker.poll() is None:
+                    worker.kill()
+                    worker.wait(timeout=5)
+
     def start(self, flags, requests=(), imports=None):
         lean = ROOT / "lean"
         env = os.environ.copy()

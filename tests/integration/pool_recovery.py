@@ -1,4 +1,4 @@
-"""An interrupted worker must be replaceable without a second HTTP request from the client."""
+"""Exercise compiled worker recovery and reuse through the HTTP pool."""
 import json
 from pathlib import Path
 import sys
@@ -9,13 +9,15 @@ from urllib.request import Request, urlopen
 from tests.integration.core_gateway import ENVIRONMENT, ROOT, core_gateway
 
 
-# Inject the first-start failure, then run every replacement with its normal environment.
-FIRST_START = """
+# Record worker starts and inject a failure when the case requests one.
+WORKER_PROBE = """
 import json, os, sys
 from pathlib import Path
 state, mode, binary, *args = sys.argv[1:]
 with (Path(state) / "starts").open("a") as f:
     print(os.getpid(), file=f)
+if mode == "observe":
+    os.execv(binary, [binary, *args])
 try:
     (Path(state) / "first").touch(exist_ok=False)
 except FileExistsError:
@@ -33,13 +35,46 @@ else:
 
 
 class WorkerRecovery(unittest.TestCase):
+    @unittest.skipUnless(Path("/proc/self/task").is_dir(), "requires Linux process thread counts")
+    def test_http_pool_reuses_one_worker_without_accumulating_deadline_threads(self):
+        with TemporaryDirectory() as directory:
+            starts = Path(directory) / "starts"
+            command = (sys.executable, "-c", WORKER_PROBE, directory, "observe")
+            with core_gateway(worker_prefix=command, reuse_worker=True) as url:
+                def check(number, *, expires=False):
+                    source = f"import Init\ntheorem poolProof{number} : True := trivial\n"
+                    timeout = 0.0001 if expires else 120
+                    payload = {"content": source, "environment": ENVIRONMENT, "timeout_seconds": timeout}
+                    request = Request(url + "/api/v1/check", data=json.dumps(payload).encode(),
+                                      headers={"Content-Type": "application/json"})
+                    with urlopen(request, timeout=15) as response:
+                        result = json.load(response)
+                    self.assertIs(result["info"]["cached_response"], False)
+                    if expires:
+                        self.assertEqual(result["error_type"], "LeanTimeout", result)
+                    else:
+                        self.assertIs(result["okay"], True, result)
+                        self.assertEqual(result["content"], source)
+
+                check(0)
+                pid, = starts.read_text().splitlines()
+                threads = Path(f"/proc/{pid}/task")
+                initial = len(list(threads.iterdir()))
+                for number in range(1, 33):
+                    check(number)
+                current = len(list(threads.iterdir()))
+                self.assertLessEqual(current, initial + 2, f"threads grew from {initial} to {current}")
+                check(33, expires=True)
+                check(34)
+                self.assertEqual(starts.read_text().splitlines(), [pid])
+
     def test_original_request_completes_on_a_fresh_lean_worker(self):
         cases = json.loads((ROOT / "tests/contracts/proof-results.json").read_text())
         proof = next(row for row in cases if row["tool"] == "verify_proof" and row["okay"])
         payload = {**proof["args"], "environment": ENVIRONMENT}
         for mode in ("before-ready", "invalid-import-header", "mid-request"):
             with self.subTest(mode=mode), TemporaryDirectory() as directory:
-                command = (sys.executable, "-c", FIRST_START, directory, mode)
+                command = (sys.executable, "-c", WORKER_PROBE, directory, mode)
                 with core_gateway(worker_prefix=command) as url:
                     request = Request(url + "/api/v1/verify_proof", data=json.dumps(payload).encode(),
                                       headers={"Content-Type": "application/json"})

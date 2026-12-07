@@ -17,6 +17,7 @@ def main (args : List String) : IO Unit := do
   Tests.arguments
   Tests.checkOptions
   Tests.deadlines
+  Tests.warmDeadlines
   Tests.selection
   Tests.sourceEdits
   Lean.initSearchPath (← Lean.findSysroot)

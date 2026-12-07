@@ -123,7 +123,7 @@ jobs:
             .["Check.c"].summary as $check | .["Worker.c"].summary as $worker |
             .["Frontend.c"].summary as $frontend | .["Decls.c"].summary as $decls |
             .["Compat.c"].summary as $compat | .["Util.c"].summary as $util |
-            .["StrictProcess.c"].summary as $strict |
+            .["StrictProcess.c"].summary as $strict | .["Deadline.c"].summary as $deadline |
             $check.lines.percent >= 47 and $check.branches.percent >= 41 and
             $worker.lines.percent >= 69 and $worker.branches.percent >= 65.5 and
             $verify.lines.percent >= 49.5 and $verify.branches.percent >= 44.5 and
@@ -138,14 +138,17 @@ jobs:
             $decls.lines.percent >= 59 and $decls.branches.percent >= 53 and
             $compat.lines.percent >= 55 and $compat.branches.percent >= 66 and
             $util.lines.percent >= 51 and $util.branches.percent >= 53 and
-            $strict.lines.percent >= 26 and $strict.branches.percent >= 22' "$report"
+            $strict.lines.percent >= 26 and $strict.branches.percent >= 22 and
+            $deadline.lines.percent >= 46.5 and $deadline.branches.percent >= 44' "$report"
       - name: Check pinned worker protocol coverage
         if: matrix.version == 'pinned'
         run: |
           jq -e '.data[0].files | INDEX(.filename | split("/") | last) |
             .["Main.c"].summary as $main | .["StrictProcess.c"].summary as $strict |
+            .["Deadline.c"].summary as $deadline |
             $main.lines.percent >= 50 and $main.branches.percent >= 46 and
-            $strict.lines.percent >= 35 and $strict.branches.percent >= 27' "$RUNNER_TEMP/lean-native-protocol.json"
+            $strict.lines.percent >= 35 and $strict.branches.percent >= 27 and
+            $deadline.lines.percent >= 43.5 and $deadline.branches.percent >= 41' "$RUNNER_TEMP/lean-native-protocol.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: matrix.coverage != ''
         with:
