@@ -332,7 +332,7 @@
     "name": "failed_declarations",
     "type": "list",
     "description": "Declaration names that failed validation",
-    "details": "List of declaration names that have compilation or validation errors. These are declarations that do not compile, use `sorry`, use disallowed axioms, etc. A file-level validation finding (e.g. use of `open private`) marks every declaration in the file as failed.\n\nIf the tool allows declaration selection and a `names`/`indices` selection is given, elaboration is skipped for the proofs of unselected declarations, so this field reflects only the selected declarations and is otherwise incomplete."
+    "details": "List of declaration names that have compilation or validation errors. These are declarations that do not compile, use `sorry`, use disallowed axioms, etc. A name that conflicts with an imported or earlier declaration is reported here. Use the location in `lean_messages.errors` to find the rejected declaration. A file-level validation finding (e.g. use of `open private`) marks every declaration in the file as failed.\n\nIf the tool allows declaration selection and a `names`/`indices` selection is given, elaboration is skipped for the proofs of unselected declarations, so this field reflects only the selected declarations and is otherwise incomplete."
    },
    {
     "name": "timings",
@@ -485,7 +485,7 @@
     "name": "documents",
     "type": "dict",
     "description": "Theorem names mapped to self-contained documents",
-    "details": "Dictionary mapping theorem names to self-contained Lean code documents. Each key is a theorem name, and the value is a self-contained breakdown of the theorem, including a content field containing that theorem plus all dependencies it needs (imports, definitions, etc.). The source includes declarations needed to introduce namespaces used by command-local opens."
+    "details": "Dictionary mapping theorem names to self-contained Lean code documents. Each key is a theorem name, and the value is a self-contained breakdown of the theorem, including a content field containing that theorem plus all dependencies it needs (imports, definitions, etc.). The source includes declarations needed to introduce namespaces used by command-local opens. If Lean rejects a declaration because its name is already in use, its document includes the source and diagnostic, an empty `type`, and null type hashes."
    },
    {
     "name": "timings",
@@ -667,7 +667,7 @@
     "name": "documents",
     "type": "dict",
     "description": "Declaration names mapped to self-contained documents",
-    "details": "Dictionary mapping declaration names to self-contained Lean code documents. Each key is a declaration name, and the value is a self-contained breakdown of the declaration, including a content field containing that declaration plus all dependencies it needs (imports, definitions, etc.). The source includes declarations needed to introduce namespaces used by command-local opens. For an anonymous `example`, use the returned `_example_<line>_<column>` key in `names`. Its line starts at 1 and its column at 0 in the processed source."
+    "details": "Dictionary mapping declaration names to self-contained Lean code documents. Each key is a declaration name, and the value is a self-contained breakdown of the declaration, including a content field containing that declaration plus all dependencies it needs (imports, definitions, etc.). The source includes declarations needed to introduce namespaces used by command-local opens. If Lean rejects a declaration because its name is already in use, its document includes the source and diagnostic, an empty `type`, and null type hashes. For an anonymous `example`, use the returned `_example_<line>_<column>` key in `names`. Its line starts at 1 and its column at 0 in the processed source."
    },
    {
     "name": "timings",
@@ -2381,7 +2381,7 @@
     "name": "results",
     "type": "dict",
     "description": "Map from theorem name to disprove result",
-    "details": "Each theorem maps to a string indicating the outcome of the disprove attempt."
+    "details": "Each theorem maps to a string indicating the outcome of the disprove attempt. A theorem Lean rejects because its name is already in use is skipped. Look in `lean_messages.errors` for the diagnostic."
    },
    {
     "name": "disproof_outcomes",

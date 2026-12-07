@@ -30,7 +30,7 @@ class ProviderContract(unittest.TestCase):
                     self.assertIs(result["okay"], case["okay"], result)
                     if "failed_declarations" in case:
                         self.assertEqual(result["failed_declarations"], case["failed_declarations"])
-                    if case["name"] == "type error":
+                    if case["tool"] == "check" and not case["okay"]:
                         self.assertTrue(result["lean_messages"]["errors"])
                     if case["tool"] == "verify_proof":
                         self.assertNotIn("_formal_declarations", result)
@@ -55,6 +55,42 @@ class ProviderContract(unittest.TestCase):
         with urlopen(req, timeout=60) as response:
             self.assertEqual(response.status, 200)
             return json.load(response)
+
+    def test_rejected_declarations_keep_source_without_inheriting_proof_metadata(self):
+        imported = "import Init\ntheorem Nat.add_comm : False := by decide\n"
+        repeated = ("import Init\nprivate theorem claim : True := trivial\n"
+                    "private theorem claim : False := by decide\n")
+        cases = [(imported, "Nat.add_comm", []), (repeated, "claim", [1])]
+        with core_gateway() as base:
+            for source, name, indices in cases:
+                for ignore_imports in (True, False):
+                    with self.subTest(name=name, ignore_imports=ignore_imports):
+                        selection = {"indices": indices} if indices else {}
+                        extracted = self.run_tool(base, "extract_theorems", source,
+                                                  ignore_imports=ignore_imports, **selection)
+                        doc = extracted["documents"][name]
+                        self.assertEqual(doc["declaration"], source.splitlines()[-1])
+                        self.assertTrue(doc["declaration_messages"]["errors"], doc)
+                        self.assertEqual(doc["type"], "")
+                        self.assertIsNone(doc["type_hash"])
+                        self.assertIsNone(doc["unfolded_type_hash"])
+                        for kind in ("type", "value"):
+                            for origin in ("local", "external"):
+                                self.assertEqual(doc[f"{origin}_{kind}_dependencies"], [], doc)
+
+                        disproof = self.run_tool(base, "disprove", source, terminal_tactics=["decide"],
+                                                 ignore_imports=ignore_imports, **selection)
+                        self.assertTrue(disproof["lean_messages"]["errors"], disproof)
+                        for field in ("negated", "disproof_outcomes", "results"):
+                            self.assertEqual(disproof[field], {})
+                        self.assertEqual(disproof["disproved_theorems"], [])
+
+            first = self.run_tool(base, "extract_theorems", repeated, indices=[0])
+            self.assertEqual(first["documents"]["claim"]["type"], "True")
+            self.assertEqual(first["documents"]["claim"]["declaration_messages"]["errors"], [])
+            checked = self.run_tool(base, "check", repeated, indices=[1])
+            self.assertIs(checked["okay"], False, checked)
+            self.assertEqual(checked["failed_declarations"], ["claim"])
 
     def test_worker_reports_the_import_order_it_used(self):
         modules = [
