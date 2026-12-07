@@ -48,17 +48,17 @@ local context holding the variables and the rewritten expressions. -/
 def abstractSorried (env : Environment) (sorried : Array Name) (es : Array Expr) : MetaM (LocalContext × Array Expr) := do
   let mut lctx ← getLCtx
   let mut subst : Array (Name × Expr) := #[]
+  let rewrite (bindings : Array (Name × Expr)) (e : Expr) : Expr := e.replace fun
+    | .const c _ => (bindings.find? (·.1 == c)).map (·.2)
+    | _ => none
   for n in sorried do
     let some ci := env.find? n | continue
     -- Only non-polymorphic constants can become variables; others stay constants.
     if !ci.levelParams.isEmpty then continue
     let fvarId ← mkFreshFVarId
-    lctx := lctx.mkLocalDecl fvarId n ci.type
+    lctx := lctx.mkLocalDecl fvarId n (rewrite subst ci.type)
     subst := subst.push (n, .fvar fvarId)
-  let rewrite (e : Expr) : Expr := e.replace fun
-    | .const c _ => (subst.find? (·.1 == c)).map (·.2)
-    | _ => none
-  return (lctx, es.map rewrite)
+  return (lctx, es.map (rewrite subst))
 
 /-- Are the two types the same, up to `use_def_eq`? Both are checked in `env` (the candidate's
 environment), with the sorried definitions of the statement treated as opaque variables. -/
@@ -80,22 +80,21 @@ def ppIn (env : Environment) (opts : Options) (e : Expr) : IO String := do
     return (← ppExpr e).pretty
 
 /-- The negation of a theorem statement for `verify_negation`: sorried definitions that occur
-directly in the type are universally quantified, in declaration order. -/
+in the type or its answer binders are universally quantified, in declaration order. -/
 def negatedType (env : Environment) (opts : Options) (sorried : Array Name) (type : Expr) : IO Expr := do
   runMetaIn env opts do
-    let occurring := sorried.filter fun n => (type.find? fun e => e.isConstOf n).isSome
-    let (lctx, es) ← abstractSorried env occurring #[type]
+    let (lctx, es) ← abstractSorried env sorried #[type]
     let body := mkNot es[0]!
     withLCtx lctx (← getLocalInstances) do
-      let fvars := occurring.filterMap fun n => lctx.findFromUserName? n |>.map (.fvar ·.fvarId)
-      mkForallFVars fvars body
+      let fvars := sorried.filterMap fun n => lctx.findFromUserName? n |>.map (.fvar ·.fvarId)
+      mkForallFVars fvars body (usedOnly := true)
 
 /-- Compare one required declaration against the candidate. Returns tool errors. -/
 def compareDecl (envC : Environment) (opts : Options) (useDefEq : Bool) (sorried : Array Name)
     (req : Required) (cand? : Option Required) (negate : Bool) : IO (Array String) := do
   let n := req.decl.userName
-  let some cand := cand? | return #[s!"Missing required declaration '{n}'"]
   if negate && req.sorriedDef then return #[]
+  let some cand := cand? | return #[s!"Missing required declaration '{n}'"]
   if req.decl.syn.kind != cand.decl.syn.kind && !(req.decl.syn.kind == "theorem" && cand.decl.syn.kind == "theorem") then
     return #[s!"Kind mismatch for '{n}': candidate has {kindWord cand.decl} but expected {kindWord req.decl}"]
   -- Instantiate the candidate's universe parameters with the statement's names.
@@ -104,7 +103,9 @@ def compareDecl (envC : Environment) (opts : Options) (useDefEq : Bool) (sorried
     return #[s!"{what} '{n}' does not match expected signature: universe parameters differ"]
   let levels := req.info.levelParams.map Level.param
   let candType := cand.info.instantiateTypeLevelParams levels
-  let expectedType ← if negate then negatedType envC opts sorried req.info.type else pure req.info.type
+  let expectedType ← if negate && req.decl.syn.isTheorem then
+    negatedType req.decl.env opts sorried req.info.type
+  else pure req.info.type
   if !(← typesMatch envC opts useDefEq sorried expectedType candType) then
     return #[s!"{what} '{n}' does not match expected signature: expected type {← ppIn envC opts expectedType}, got {← ppIn envC opts candType}"]
   -- Definitions must have the same value, unless the statement left them as sorry.
