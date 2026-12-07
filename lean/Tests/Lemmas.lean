@@ -30,6 +30,28 @@ def coreLemmaLifting (env : Environment) : IO Unit := do
     unless lifted.hasSorry == !finished do
       throw <| IO.userError s!"the lifted declaration has the wrong proof status: {output}"
 
+def typedLocalDefinitions (env : Environment) : IO Unit := do
+  let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
+  let sourceStart := "import Init\ntheorem answer (n : Nat) : (0 : Nat) = 0 := by\n" ++
+    "  let e : Fin (n + 1) := ⟨0, Nat.zero_lt_succ _⟩\n  have h : e.val = 0 := "
+  for (tool, body, name, hasHole) in
+      [(have2lemma, "rfl", `answer.h, false), (sorry2lemma, "sorry", `answer.sorried, true)] do
+    for whole in [false, true] do
+      let source := sourceStart ++ body ++ "\n  exact h\n"
+      let args := Json.mkObj [("content", toJson source), ("include_have_body", toJson true),
+        ("include_whole_context", toJson whole), ("reconstruct_callsite", toJson true)]
+      let result ← (tool base args none).run
+      let .ok row := result | throw <| IO.userError "could not lift a goal using a typed local definition"
+      let output ← IO.ofExcept (row.getObjValAs? String "content")
+      let names ← IO.ofExcept (row.getObjValAs? (Array String) "lemma_names")
+      let p ← process base {} (output ++ s!"\nexample (n : Nat) : (0 : Nat) = 0 := {name} n")
+      unless !p.hasErrors && names == #[name.toString] do
+        throw <| IO.userError s!"a typed local definition changed during lifting: {output}\n{(← p.leanMessages).errors}"
+      let some parent := (p.state.env.find? `answer).bind constValue? | throw <| IO.userError output
+      let some lifted := (p.state.env.find? name).bind constValue? | throw <| IO.userError output
+      unless parent.getUsedConstants.contains name && !parent.hasSorry && lifted.hasSorry == hasHole do
+        throw <| IO.userError s!"the original proof did not use the lifted lemma: {output}"
+
 def proofOnlyUniverses (env : Environment) : IO Unit := do
   let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
   let body := "  have h : True := by\n    let T := Type u\n    exact True.intro\n  exact h\n"

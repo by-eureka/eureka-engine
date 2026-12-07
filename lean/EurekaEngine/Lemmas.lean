@@ -142,7 +142,15 @@ def liftGoal (ctx : ContextInfo) (g : MVarId) (name : Name) (wholeContext : Bool
         let hasInaccessible := renamed && reverted.any fun id =>
           (named.get! id).userName.hasMacroScopes && !(lctx.get! id).binderInfo.isInstImplicit
         let hasShadow := reverted.any (isShadowed original exposed)
-        let ((stx, remaining), _) ← PrettyPrinter.delabCore ty (delab := do
+        -- Reverted lets become part of the new signature. Keep their type and
+        -- proof fields, and annotate coercions that could otherwise be inferred away.
+        let signatureOptions (opts : Options) :=
+          if reverted.any (fun id => (lctx.get! id).isLet) then
+            let defaults := ({} : Options).setBool `pp.letVarTypes true
+              |>.setBool `pp.proofs true |>.setBool `pp.coercions.types true
+            mergeOptions defaults opts
+          else opts
+        let ((stx, remaining), _) ← withOptions signatureOptions <| PrettyPrinter.delabCore ty (delab := do
           let id := mkIdent name
           let head : Term ← if levels.isEmpty then pure ⟨id.raw⟩ else do
             let ls ← levels.mapM fun n => `(level| $(mkIdent n):ident)
