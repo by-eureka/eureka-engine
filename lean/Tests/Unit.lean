@@ -22,6 +22,7 @@ def main : IO Unit := do
   unsafe Lean.enableInitializersExecution
   let env ← EurekaEngine.importModulesCompat #[{ module := `Init }] {}
   Tests.sourceTransforms env
+  Tests.eraseLocalProofs env
   Tests.normalization env
   Tests.normalizationScopes env
   Tests.declarationRenames env

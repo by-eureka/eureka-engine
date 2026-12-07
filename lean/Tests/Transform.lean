@@ -53,6 +53,28 @@ def sourceTransforms (env : Environment) : IO Unit := do
     let actual ← output (← transform base have2sorry src)
     unless actual == expected do throw <| IO.userError actual
 
+def eraseLocalProofs (env : Environment) : IO Unit := do
+  let base ← initBase env
+  let header := "import Init\ntheorem demo : True := "
+  let signature := "(have P := True; P)"
+  let cases := [
+    ("by\n  have h : " ++ signature ++ " := trivial\n  exact h",
+     "by\n  have h : " ++ signature ++ " := sorry\n  exact h"),
+    ("have h : " ++ signature ++ " := trivial; have j : True := h; j",
+     "have h : " ++ signature ++ " := sorry; have j : True := sorry; j"),
+    ("by\n  have f (h : " ++ signature ++ ") : True := h\n  exact f trivial",
+     "by\n  have f (h : " ++ signature ++ ") : True := sorry\n  exact f trivial"),
+    ("by\n  have ⟨h, _⟩ : " ++ signature ++ " ∧ True := ⟨trivial, trivial⟩\n  exact h",
+     "by\n  have ⟨h, _⟩ : " ++ signature ++ " ∧ True := sorry\n  exact h"),
+    ("by\n  have f : Bool → " ++ signature ++ "\n    | true => trivial\n    | false => trivial\n  exact f true",
+     "by\n  have f : Bool → " ++ signature ++ "\n    := sorry\n  exact f true"),
+    ("have h : True := (by have inner := trivial; exact inner); h",
+     "have h : True := sorry; h")]
+  for (body, expected) in cases do
+    let actual ← output (← transform base have2sorry (header ++ body ++ "\n"))
+    unless actual == header ++ expected ++ "\n" do
+      throw <| IO.userError s!"unexpected local proof replacement:\n{actual}"
+
 def normalization (env : Environment) : IO Unit := do
   let base ← initBase env
   let source := "import Init\nnamespace A\ndef seven := 7\nend A\nopen A\ndef read := seven\n"

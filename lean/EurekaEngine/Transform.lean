@@ -212,9 +212,16 @@ def have2sorry : Tool := fun base args cancelTk? => do
   let mut tool : Msgs := {}
   for d in chosen do
     let some body := d.syn.body? | continue
+    let mut bindingEnd := 0
     for h in haveNodes body do
+      -- Nodes arrive in source order. Keep the binders and type of an erased
+      -- binding intact, then resume at the continuation after its value.
+      if let some pos := h.getPos? then
+        if pos.idx < bindingEnd then continue
       let (edit?, warn?) ← tryIO (haveSorryEdit p.content d.cmd h ta.common.ppOptions)
-      if let some e := edit? then edits := edits.push e
+      if let some e := edit? then
+        edits := edits.push e
+        bindingEnd := e.stop
       if let some w := warn? then tool := tool.warning w
   transformResponse base ta cancelTk? p (applyEdits p.content edits) tool t0
 
