@@ -57,6 +57,33 @@ def extraction (env : Environment) : IO Unit := do
       !(← IO.ofExcept (states.getObjValAs? Bool "truncated")) do
     throw <| IO.userError s!"missing intermediate or final proof state: {rows}"
 
+def extractionLocalOpens (base : BaseEnv) : IO Unit := do
+  let source := "import Init\ndef Library.seed := 7\ndef Library.Nested.entry := 8\n" ++
+    "def Library.Library.unrelated := 9\ndef unused := 10\n" ++
+    "open Library in theorem simple : True := trivial\n" ++
+    "open Library in open Nested in theorem nested : True := trivial\n" ++
+    "open Library in open scoped Nested in theorem scopedOpen : True := trivial\n" ++
+    "open Library (seed) in theorem explicitOpen : True := trivial\n" ++
+    "open Library renaming seed → renamed in theorem renamedOpen : True := trivial\n" ++
+    "open Library hiding seed in theorem hidingOpen : True := trivial\n" ++
+    "theorem outside : True := trivial\n"
+  for tool in [extractDecls, extractTheorems] do
+    let result ← extractResult base tool source
+    let docs ← IO.ofExcept (result.getObjVal? "documents")
+    for (name, needsLibrary, needsNested) in [
+        ("simple", true, false), ("nested", true, true), ("scopedOpen", true, true),
+        ("explicitOpen", true, false), ("renamedOpen", true, false), ("hidingOpen", true, false),
+        ("outside", false, false)] do
+      let doc ← IO.ofExcept (docs.getObjVal? name)
+      let content ← IO.ofExcept (doc.getObjValAs? String "content")
+      let replay ← process base {} content
+      let env := replay.state.env
+      unless !replay.hasErrors && env.contains (Name.mkSimple name) &&
+          env.contains `Library.seed == needsLibrary &&
+          env.contains `Library.Nested.entry == needsNested && !env.contains `Library.Library.unrelated &&
+          !env.contains `unused do
+        throw <| IO.userError s!"the extracted source for {name} lost its scope: {content}"
+
 /-- Test the public hashes without relying on a compiler-specific hash value. -/
 def extractionTypeHashes (base : BaseEnv) : IO Unit := do
   let signature := "axiom sample.{u,v} (α : Type u) (β : Type v) (x : α) : x = x"

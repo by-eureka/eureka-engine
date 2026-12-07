@@ -1483,6 +1483,30 @@ end Other"""
                     result = self.run_tool(base, tool, keep, **options)
                     self.assertEqual(result["documents"]["keep"]["content"], "")
 
+    def test_extraction_preserves_namespaces_referenced_only_by_local_opens(self):
+        library = ("def Library.seed := 7\ndef Library.Nested.entry := 8\n"
+                   "def Library.Library.unrelated := 9\ndef unused := 10\n")
+        with core_gateway() as base:
+            for opening in ("open Library in", "open Library in open Nested in", "open Library in open scoped Nested in"):
+                source = library + opening + "\ntheorem keep : True := trivial\n"
+                for tool in ("extract_decls", "extract_theorems"):
+                    with self.subTest(opening=opening, tool=tool):
+                        result = self.run_tool(base, tool, source)
+                        self.assertEqual(result["lean_messages"]["errors"], [], result)
+                        document = result["documents"]["keep"]
+                        self.assertNotIn("Library.seed", document["local_type_dependencies"])
+                        self.assertNotIn("Library.seed", document["local_value_dependencies"])
+                        body = document["content"]
+                        self.assertIn(opening, body)
+                        self.assertNotIn("Library.Library.unrelated", body)
+                        self.assertNotIn("def unused", body)
+                        consumer = "example : True := keep\nexample : Library.seed = 7 := rfl\n"
+                        if "Nested" in opening:
+                            consumer += "example : Library.Nested.entry = 8 := rfl\n"
+                        else:
+                            self.assertNotIn("Library.Nested.entry", body)
+                        self.assert_importable(body, consumer, "OpenExtraction")
+
     def test_scoped_merge_compiles_for_a_separate_consumer(self):
         cases = [
             ("namespaces", ["namespace A\ndef val : Nat := 1\nend A",

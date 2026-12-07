@@ -254,6 +254,27 @@
   },
   "additional_cases": [
     {
+      "tool": "extract_theorems",
+      "name": "extraction with a command-local open",
+      "args": {
+        "content": "import Init\ndef Library.seed := 7\nnamespace Demo\nopen Library in\ntheorem answer : True := by\n  have h : True := trivial\n  exact h\nend Demo\n"
+      },
+      "expected": {
+        "documents": {
+          "Demo.answer": {
+            "kind": "theorem",
+            "signature": "theorem answer : True",
+            "line_pos": 5,
+            "end_line_pos": 7,
+            "local_type_dependencies": [],
+            "local_value_dependencies": []
+          }
+        }
+      },
+      "document": "Demo.answer",
+      "consumer": "example : True := Demo.answer\nexample : Library.seed = 7 := rfl"
+    },
+    {
       "tool": "disprove",
       "name": "disproof with local notation",
       "args": {

@@ -163,6 +163,27 @@ class CompiledWorkerProtocol(unittest.TestCase):
                 self.assertIs(result["negation"]["okay"], not failed, result)
                 self.assertEqual(result["negation"]["failed_declarations"], failed, result)
 
+    def test_extracted_local_open_replays_in_a_fresh_worker(self):
+        source = ("import Init\ndef Library.seed := 7\nopen Library in\n"
+                  "theorem keep : True := trivial\n")
+        flags = ["--imports", "import Init"]
+        _, [extraction] = self.exchange(flags, [
+            {"id": "extract", "tool": "extract_theorems", "args": {"content": source, "timeout_seconds": 10}},
+        ])
+        self.assertEqual(extraction["id"], "extract")
+        self.assertEqual(extraction["result"]["lean_messages"]["errors"], [], extraction)
+        document = extraction["result"]["documents"]["keep"]
+        self.assertEqual(document["local_type_dependencies"], [])
+        self.assertEqual(document["local_value_dependencies"], [])
+        content = document["content"] + "\nexample : Library.seed = 7 := rfl\nexample : True := keep\n"
+        _, [checked] = self.exchange(flags, [
+            {"id": "check", "tool": "check", "args": {"content": content, "timeout_seconds": 10}},
+        ])
+        self.assertEqual(checked["id"], "check")
+        self.assertEqual(checked["result"]["lean_messages"]["errors"], [], checked)
+        self.assertIs(checked["result"]["okay"], True, checked)
+        self.assertEqual(checked["result"]["failed_declarations"], [])
+
     def test_nested_inline_simplification_preserves_the_warm_worker(self):
         proof = "focus " * 36 + "exact True.intro"
         source = f"import Init\ntheorem inlineProof : True := by {{ skip /- note -/; {proof} }}\n"

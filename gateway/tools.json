@@ -485,7 +485,7 @@
     "name": "documents",
     "type": "dict",
     "description": "Theorem names mapped to self-contained documents",
-    "details": "Dictionary mapping theorem names to self-contained Lean code documents. Each key is a theorem name, and the value is a self-contained breakdown of the theorem, including a content field containing that theorem plus all dependencies it needs (imports, definitions, etc.)."
+    "details": "Dictionary mapping theorem names to self-contained Lean code documents. Each key is a theorem name, and the value is a self-contained breakdown of the theorem, including a content field containing that theorem plus all dependencies it needs (imports, definitions, etc.). The source includes declarations needed to introduce namespaces used by command-local opens."
    },
    {
     "name": "timings",
@@ -667,7 +667,7 @@
     "name": "documents",
     "type": "dict",
     "description": "Declaration names mapped to self-contained documents",
-    "details": "Dictionary mapping declaration names to self-contained Lean code documents. Each key is a declaration name, and the value is a self-contained breakdown of the declaration, including a content field containing that declaration plus all dependencies it needs (imports, definitions, etc.). For an anonymous `example`, use the returned `_example_<line>_<column>` key in `names`. Its line starts at 1 and its column at 0 in the processed source."
+    "details": "Dictionary mapping declaration names to self-contained Lean code documents. Each key is a declaration name, and the value is a self-contained breakdown of the declaration, including a content field containing that declaration plus all dependencies it needs (imports, definitions, etc.). The source includes declarations needed to introduce namespaces used by command-local opens. For an anonymous `example`, use the returned `_example_<line>_<column>` key in `names`. Its line starts at 1 and its column at 0 in the processed source."
    },
    {
     "name": "timings",
