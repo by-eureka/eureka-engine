@@ -92,7 +92,10 @@ def checkDiagnostics (base : BaseEnv) : IO Unit := do
 def importHandling (base : BaseEnv) : IO Unit := do
   let body := "def SelectedEnv := Lean.Environment\n"
   let source := "import Lean.Environment\n" ++ body
-  let strict ← process base { ignoreImports := false } source
+  let missing := "import EurekaTestMissingHeader\n"
+  let loaded ← loadStrictHeaders base {} #[source, missing, source]
+  unless loaded.strictHeaders.size == 2 do throw <| IO.userError "duplicate imports loaded twice"
+  let strict ← process loaded { ignoreImports := false } source
   unless !strict.headerSubstituted && strict.content == source && !strict.hasErrors &&
       strict.importEnv.contains ``Lean.Environment && strict.state.env.contains `SelectedEnv do
     throw <| IO.userError s!"strict imports did not elaborate the submitted source: {repr (← strict.leanMessages)}"
@@ -102,8 +105,7 @@ def importHandling (base : BaseEnv) : IO Unit := do
       !substituted.importEnv.contains ``Lean.Environment && substituted.hasErrors do
     throw <| IO.userError "the default import policy used an environment from a previous request"
 
-  let missing := "import EurekaTestMissingHeader\n"
-  let rejected ← process base { ignoreImports := false } missing
+  let rejected ← process loaded { ignoreImports := false } missing
   let messages ← rejected.leanMessages
   unless !rejected.headerSubstituted && rejected.content == missing && rejected.hasErrors &&
       messages.errors.any (fun message => (message.splitOn "EurekaTestMissingHeader").length > 1) do

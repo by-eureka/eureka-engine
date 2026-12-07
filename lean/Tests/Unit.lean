@@ -31,6 +31,7 @@ def main : IO Unit := do
   Tests.checkDiagnostics base
   Tests.importHandling base
   Tests.workerRequests base
+  Tests.strictRequests base
   Tests.workerStartup base
   Tests.workerPipeFailures base
   Tests.toolDispatch env

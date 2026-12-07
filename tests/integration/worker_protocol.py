@@ -1,7 +1,11 @@
 """The gateway and other subprocess clients depend on this JSON-lines protocol."""
 import json
 import os
+from pathlib import Path
+import signal
 import subprocess
+import tempfile
+import time
 import unittest
 
 from tests.integration.core_gateway import ROOT
@@ -54,6 +58,47 @@ class CompiledWorkerProtocol(unittest.TestCase):
         self.assertIs(results[5]["okay"], True)
         self.assertEqual(results[5]["failed_declarations"], [])
         self.assertEqual(results[6]["content"], source.replace("trivial", "sorry"))
+
+    def test_strict_import_deadline_preserves_the_warm_worker(self):
+        slow = "import Init.System.IO\n#eval IO.sleep 15000\n"
+        _, replies = self.exchange(["--imports", "import Init"], [
+            {"id": "deadline", "tool": "check", "args": {"content": slow, "timeout_seconds": 0.25,
+                                                          "ignore_imports": False}},
+            {"id": "next", "tool": "check", "args": {"content": "import Init\nexample : True := trivial"}},
+        ])
+        self.assertEqual([reply["id"] for reply in replies], ["deadline", "next"])
+        self.assertEqual(replies[0]["result"]["error_type"], "LeanTimeout")
+        self.assertIn("0.25", replies[0]["result"]["error"])
+        self.assertIs(replies[1]["result"]["okay"], True, replies[1])
+
+    def test_terminating_a_warm_worker_stops_its_active_strict_import(self):
+        lean = ROOT / "lean"
+        env = dict(os.environ, ENGINE_IMPORTS="import Init",
+                   LEAN_SYSROOT=subprocess.check_output(["lean", "--print-prefix"], cwd=lean, text=True).strip())
+        source = ('import Init.System.IO\n#eval (do\n  IO.FS.writeFile "started" "ready"\n'
+                  '  IO.sleep 30000 : IO Unit)\n')
+        with tempfile.TemporaryDirectory() as folder:
+            worker = subprocess.Popen([lean / ".lake/build/bin/engine-worker"], cwd=folder, env=env,
+                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                      start_new_session=True, text=True)
+            try:
+                req = {"id": "wait", "tool": "check", "args": {"content": source, "ignore_imports": False}}
+                worker.stdin.write(json.dumps(req) + "\n")
+                worker.stdin.flush()
+                started = Path(folder) / "started"
+                deadline = time.monotonic() + 20
+                while not started.exists() and worker.poll() is None and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                self.assertTrue(started.exists(), "strict worker never entered the slow command")
+                worker.kill()
+                # The child inherits stderr. EOF here proves it exited before the slow command finished.
+                worker.communicate(timeout=5)
+            finally:
+                try:
+                    os.killpg(worker.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                worker.communicate(timeout=5)
 
     def test_invalid_startup_headers_exit_before_readiness(self):
         for header, diagnostic in [

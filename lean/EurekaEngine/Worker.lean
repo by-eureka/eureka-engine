@@ -1,4 +1,5 @@
 import EurekaEngine
+import EurekaEngine.StrictProcess
 
 open Lean
 
@@ -19,8 +20,25 @@ def respond (out : IO.FS.Stream) (id : Json) (result : Json) : IO Unit := do
   out.putStrLn (Json.mkObj [("id", id), ("result", result)]).compress
   out.flush
 
-/-- Handle one request line. -/
-def handle (base : BaseEnv) (line : String) (out : IO.FS.Stream) : IO Unit := do
+/-- A line submitted to an isolated frontend returns one tool result. -/
+abbrev StrictRunner := String → Json → Float → IO Json
+
+private def strictSources (tool : String) (args : Json) (defaultHeader : String) : IO (Array String) := do
+  if tool == "merge" then
+    let docs := (args.getObjValAs? (Array String) "documents").toOption.getD #[]
+    -- Merge may insert the configured header when its first input has none.
+    if (args.getObjValAs? Bool "reparse").toOption == some false then return docs
+    if let some first := docs[0]? then
+      let ictx := Parser.mkInputContext first "-"
+      let (_, ps, _) ← Parser.parseHeader ictx
+      if trim (byteSlice ictx.fileMap.source 0 ps.pos.idx) == "" then return docs.push defaultHeader
+    return docs
+  let content := (args.getObjValAs? String "content").toOption.toList
+  let formal := if tool == "verify_proof" then (args.getObjValAs? String "formal_statement").toOption.toList else []
+  return (formal ++ content).toArray
+
+/-- Handle one request line. Only a disposable worker passes `none` to load strict imports here. -/
+def handle (base : BaseEnv) (line : String) (out : IO.FS.Stream) (runStrict? : Option StrictRunner := some (StrictProcess.run base)) : IO Unit := do
   let req ← match Json.parse line with
     | .ok j => pure j
     | .error e =>
@@ -34,6 +52,13 @@ def handle (base : BaseEnv) (line : String) (out : IO.FS.Stream) : IO Unit := do
   let timeout := match args.getObjVal? "timeout_seconds" with
     | .ok (.num n) => n.toFloat
     | _ => 120.0
+  let strict := (args.getObjValAs? Bool "ignore_imports").toOption == some false
+  if strict then
+    if let some run := runStrict? then
+      let result ← try run line id timeout
+                   catch e => pure (Fatal.toJson (.internal (toString e)))
+      respond out id result
+      return
   let tk ← IO.CancelToken.new
   -- A deadline thread per request: it sleeps until the timeout and then sets the cancel token,
   -- which elaboration checks at every heartbeat check. Nothing is shared between threads but the
@@ -47,6 +72,11 @@ def handle (base : BaseEnv) (line : String) (out : IO.FS.Stream) : IO Unit := do
   let result ← match Tools.find? tool with
     | none => pure (Fatal.toJson (.user s!"Unknown tool: {tool}"))
     | some run =>
+      let base ← if strict then do
+        match ← (CommonArgs.parse args).run with
+        | .ok common => loadStrictHeaders base (buildOptions (common.toConfig (some tk))) (← strictSources tool args base.headerText)
+        | .error _ => pure base
+      else pure base
       match ← (run base args (some tk)).run.toBaseIO with
       | .ok (.ok j) => pure j
       | .ok (.error f) => pure (Fatal.toJson f)

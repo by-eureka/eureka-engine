@@ -52,6 +52,15 @@ class PackagedEngine(unittest.TestCase):
                 self.assertEqual(result["failed_declarations"], [] if okay else ["shift_zero"])
                 self.assertEqual(bool(result["lean_messages"]["errors"]), not okay)
 
+    def test_strict_mathlib_import_from_the_candidate_image(self):
+        source = ("import Mathlib.Tactic.Ring\n"
+                  "theorem strict_square (x : Int) : (x + 1)^2 = x^2 + 2*x + 1 := by ring\n")
+        verified = self.run_tool("verify_proof", formal_statement=source.replace("by ring", "sorry"),
+                                 content=source, ignore_imports=False)
+        self.assertIs(verified["okay"], True, verified)
+        self.assertEqual(verified["failed_declarations"], [])
+        self.assertEqual(verified["content"], source)
+
     def test_repair_and_lift_a_transformed_mathlib_proof(self):
         identity = "(x + 1)^2 = x^2 + 2*x + 1"
         local_type = f"(have claim := {identity}; claim)"

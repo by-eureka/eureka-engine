@@ -39,6 +39,49 @@ def workerRequests (base : BaseEnv) : IO Unit := do
       (← IO.ofExcept (result.getObjValAs? (Array String) "failed_declarations")).isEmpty do
     throw <| IO.userError checked
 
+def strictRequests (base : BaseEnv) : IO Unit := do
+  let send (tool : String) (fields : List (String × Json)) (runner : Option Worker.StrictRunner := none) := do
+    let args := Json.mkObj (("ignore_imports", toJson false) :: ("timeout_seconds", toJson 10.5) :: fields)
+    let req := Json.mkObj [("id", toJson 17), ("tool", toJson tool), ("args", args)]
+    let buffer ← IO.mkRef ({} : IO.FS.Stream.Buffer)
+    Worker.handle base req.compress (.ofBuffer buffer) runner
+    let some text := String.fromUTF8? (← buffer.get).data | throw <| IO.userError "invalid response"
+    let row ← IO.ofExcept (Json.parse text)
+    unless (row.getObjValAs? Nat "id").toOption == some 17 do throw <| IO.userError s!"lost request ID: {row}"
+    IO.ofExcept (row.getObjVal? "result")
+
+  let returned := Json.mkObj [("id", toJson 17), ("result", toJson "checked")]
+  unless (← StrictProcess.decodeResult 0 returned.compress (toJson 17) 1) == toJson "checked" do
+    throw <| IO.userError "valid child reply rejected"
+  let timed ← StrictProcess.decodeResult 124 "" (toJson 17) 1.25
+  unless (timed.getObjValAs? String "error_type").toOption == some "LeanTimeout" do
+    throw <| IO.userError s!"wrong deadline verdict: {timed}"
+  for (status, output) in [(1, ""), (0, "invalid"), (0, "{\"id\":8}"), (0, "{\"id\":17}")] do
+    let reply ← (StrictProcess.decodeResult status output (toJson 17) 1).toBaseIO
+    if reply.isOk then throw <| IO.userError s!"accepted broken child reply: {output}"
+  let source := "import Init\ntheorem a : True := trivial"
+  let routed ← send "check" [("content", toJson source)] (some fun line id limit => do
+    let request ← IO.ofExcept (Json.parse line)
+    unless id == toJson 17 && limit == 10.5 && (request.getObjValAs? String "tool").toOption == some "check" do
+      throw <| IO.userError "wrong isolated request"
+    return toJson "isolated")
+  unless routed == toJson "isolated" do throw <| IO.userError s!"wrong dispatch: {routed}"
+  let failed ← send "check" [] (some fun _ _ _ => throw <| IO.userError "could not start isolated worker")
+  unless (failed.getObjValAs? String "internal_error").toOption == some "could not start isolated worker" do
+    throw <| IO.userError s!"lost startup diagnostic: {failed}"
+  let checked ← send "check" [("content", toJson source)]
+  let verified ← send "verify_proof" [("content", toJson source), ("formal_statement", toJson source)]
+  for row in [checked, verified] do
+    unless (row.getObjValAs? Bool "okay").toOption == some true do throw <| IO.userError s!"strict verdict: {row}"
+  let invalid ← send "check" [("content", toJson source), ("verbosity", Json.str "high")]
+  unless (invalid.getObjVal? "user_error").isOk do throw <| IO.userError s!"bad options accepted: {invalid}"
+  let empty ← send "merge" [("documents", toJson (#[] : Array String))]
+  unless (empty.getObjVal? "user_error").isOk do throw <| IO.userError s!"empty merge accepted: {empty}"
+  for text in [source, "theorem a : True := trivial"] do
+    let merged ← send "merge" [("documents", toJson #[text])]
+    let messages ← IO.ofExcept (merged.getObjValAs? Msgs "lean_messages")
+    unless messages.errors.isEmpty do throw <| IO.userError s!"bad merge header: {repr messages}"
+
 def workerStartup (base : BaseEnv) : IO Unit := do
   let request := "{\"id\":12,\"tool\":\"check\",\"args\":{\"content\":\"example : True := trivial\",\"timeout_seconds\":2}}"
   let input ← IO.mkRef ({ data := ("\n  \n" ++ request).toUTF8 } : IO.FS.Stream.Buffer)

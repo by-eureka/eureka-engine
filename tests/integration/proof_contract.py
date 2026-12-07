@@ -63,7 +63,10 @@ class ProviderContract(unittest.TestCase):
             declaration = "theorem answer : fixtureAnswer = 37 := rfl\n"
             source = "import CatalogFixture\n" + declaration
             (folder / "Reader.lean").write_text(source, encoding="utf-8")
-            for args in (["-o", "CatalogFixture.olean", "CatalogFixture.lean"], ["Reader.lean"]):
+            (folder / "CatalogExtra.lean").write_text(
+                "import CatalogFixture\ntheorem fixtureProof : fixtureAnswer = 37 := rfl\n", encoding="utf-8")
+            for args in (["-o", "CatalogFixture.olean", "CatalogFixture.lean"],
+                         ["-o", "CatalogExtra.olean", "CatalogExtra.lean"], ["Reader.lean"]):
                 compiled = subprocess.run(["lean", *args], cwd=folder, env=env, capture_output=True,
                                           text=True, timeout=30)
                 self.assertEqual(compiled.returncode, 0, compiled.stdout + compiled.stderr)
@@ -83,10 +86,25 @@ class ProviderContract(unittest.TestCase):
                 missing = self.run_tool(base, "check", "import EurekaTestMissingHeader\n", ignore_imports=False)
                 self.assertIs(missing["okay"], False, missing)
                 self.assertTrue(any("EurekaTestMissingHeader" in msg for msg in missing["lean_messages"]["errors"]))
-                followup = self.run_tool(base, "verify_proof", source, formal_statement=source.replace("rfl", "sorry"),
+                candidate = "import CatalogExtra\n" + declaration.replace(":= rfl", ":= fixtureProof")
+                followup = self.run_tool(base, "verify_proof", candidate, formal_statement=source.replace("rfl", "sorry"),
                                          ignore_imports=False)
                 self.assertIs(followup["okay"], True, followup)
                 self.assertEqual(followup["failed_declarations"], [])
+
+                narrow = candidate.replace("import CatalogExtra", "import CatalogFixture")
+                leaked = self.run_tool(base, "verify_proof", narrow, formal_statement=candidate,
+                                       ignore_imports=False)
+                self.assertIs(leaked["okay"], False, leaked)
+                self.assertEqual(leaked["failed_declarations"], ["answer"])
+
+                documents = [candidate, "import CatalogFixture\ndef downstream := fixtureAnswer + 1\n"]
+                merged = self.run_tool(base, "merge", "", documents=documents, ignore_imports=False)
+                self.assertEqual(merged["lean_messages"]["errors"], [], merged)
+                consumer = merged["content"] + "\nexample : downstream = 38 := rfl\nexample := answer\n"
+                read = self.run_tool(base, "check", consumer, ignore_imports=False)
+                self.assertIs(read["okay"], True, read)
+                self.assertEqual(read["failed_declarations"], [])
 
     def test_each_published_input_reports_its_own_validation_error(self):
         cases = json.loads((ROOT / "tests/contracts/invalid-tool-inputs.json").read_text())

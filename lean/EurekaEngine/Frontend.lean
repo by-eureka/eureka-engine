@@ -14,6 +14,16 @@ open Lean Elab
 
 namespace EurekaEngine
 
+/-- One submitted header, loaded before elaboration in a single-request worker. -/
+structure LoadedHeader where
+  syntaxTree : Syntax
+  text : String
+  env : Environment
+  messages : Array Message
+
+def LoadedHeader.matches (entry : LoadedHeader) (header : Syntax) (text : String) : Bool :=
+  entry.syntaxTree == header && (entry.messages.isEmpty || entry.text == text)
+
 /-- An imported environment that requests run on top of. -/
 structure BaseEnv where
   name : String
@@ -21,6 +31,7 @@ structure BaseEnv where
   headerText : String
   imports : Array Import
   env : Environment
+  strictHeaders : Array LoadedHeader := #[]
 
 /-- Does this header's import list match the base environment's? -/
 def BaseEnv.matches (base : BaseEnv) (imports : Array Import) : Bool :=
@@ -189,6 +200,21 @@ partial def exampleToDef (stx : Syntax) (name : Name) : Syntax :=
 
 /-! ## Processing -/
 
+/-- Load all input headers before any of the submitted commands can run. The caller owns a
+single-request process with immutable module files. Its exit releases the imported regions. -/
+def loadStrictHeaders (base : BaseEnv) (opts : Options) (sources : Array String) : IO BaseEnv := do
+  let mut loaded := #[]
+  for source in sources do
+    let ictx := Parser.mkInputContext source "-"
+    let (header, ps, _) ← Parser.parseHeader ictx
+    let text := byteSlice ictx.fileMap.source 0 ps.pos.idx
+    unless loaded.any (fun (entry : LoadedHeader) => entry.matches header text) do
+      -- Lean clears this flag after each import. No elaboration is running during this phase.
+      unsafe Lean.enableInitializersExecution
+      let (env, msgs) ← processHeader header opts {} ictx
+      loaded := loaded.push { syntaxTree := header, text, env, messages := allMessages msgs }
+  return { base with strictHeaders := loaded }
+
 /-- Parse the header of `content` and decide which environment to use. -/
 private def prepare (base : BaseEnv) (cfg : ProcessConfig) (content : String) :
     IO (String × Parser.InputContext × Syntax × Parser.ModuleParserState × Array Message × Environment × Bool) := do
@@ -200,6 +226,9 @@ private def prepare (base : BaseEnv) (cfg : ProcessConfig) (content : String) :
   trace "prepare: header parsed"
   let imports := headerToImports header
   trace s!"prepare: {imports.size} imports"
+  if !cfg.ignoreImports then
+    if let some entry := base.strictHeaders.find? (·.matches header (byteSlice content 0 ps.pos.idx)) then
+      return (content, ictx, header, ps, allMessages msgs ++ entry.messages, entry.env, false)
   if base.matches imports then
     trace "prepare: header matches"
     return (content, ictx, header, ps, allMessages msgs, base.env, false)
