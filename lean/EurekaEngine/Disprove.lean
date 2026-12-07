@@ -23,10 +23,19 @@ inductive TacticOutcome where
   /-- The tactic failed; the message it produced. -/
   | failed (msg : String)
 
-private inductive DisproofOutcome where
+/-- The evidence obtained while trying to disprove a theorem. -/
+inductive DisproofOutcome where
   | negationProved (tactic : String)
   | counterexample (report : String)
   | inconclusive
+
+/-- The outcome string and diagnostic returned to clients. -/
+def DisproofOutcome.describe : DisproofOutcome → String × String
+  | .negationProved tac =>
+    ("negation_proved", s!"Disprove: goal is false! Proof of negation by {tac}.")
+  | .counterexample report =>
+    ("counterexample", s!"Disprove: Plausible reported a counterexample.\n\n{report}")
+  | .inconclusive => ("inconclusive", "Disprove: failed to prove negation.")
 
 /-- Run tactic `tac` (source text) on a fresh goal of type `type` in the final environment. -/
 def runTacticOn (p : Processed) (type : Expr) (tac : String) : IO TacticOutcome := do
@@ -110,12 +119,7 @@ def disprove : Tool := fun base args cancelTk? => do
           outcome := .negationProved tac
           break
         | .failed _ => pure ()
-    let (kind, message) := match outcome with
-      | .negationProved tac =>
-        ("negation_proved", s!"Disprove: goal is false! Proof of negation by {tac}.")
-      | .counterexample report =>
-        ("counterexample", s!"Disprove: Plausible reported a counterexample.\n\n{report}")
-      | .inconclusive => ("inconclusive", "Disprove: failed to prove negation.")
+    let (kind, message) := outcome.describe
     results := results.push (toString d.userName, Json.str message)
     outcomes := outcomes.push (toString d.userName, Json.str kind)
     if kind != "inconclusive" then disproved := disproved.push (toString d.userName)

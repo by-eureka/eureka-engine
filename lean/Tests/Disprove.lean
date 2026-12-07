@@ -53,7 +53,11 @@ def disproofAttempts (env : Environment) : IO Unit := do
       inherited == "Disprove: goal is false! Proof of negation by decide." && (verdicts.getObjVal? "irrelevant").isOk == false do
     throw <| IO.userError s!"unexpected verdicts: {verdicts.compress}"
   unless outcomes == Json.mkObj [("unfinished", toJson "negation_proved"),
-      ("inherited", toJson "negation_proved"), ("honest", toJson "inconclusive")] do
+      ("inherited", toJson "negation_proved"), ("honest", toJson "inconclusive"),
+      ("conditional", toJson "inconclusive")] do
     throw <| IO.userError s!"unexpected disproof outcomes: {outcomes.compress}"
+  unless (DisproofOutcome.counterexample "x := ()").describe ==
+      ("counterexample", "Disprove: Plausible reported a counterexample.\n\nx := ()") do
+    throw <| IO.userError "the response lost the counterexample report"
 
 end Tests
