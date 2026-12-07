@@ -31,4 +31,34 @@ def toolDispatch (env : Environment) : IO Unit := do
     | throw <| IO.userError "invalid content did not produce a user error"
   unless message == "invalid args: content: String expected" do throw <| IO.userError message
 
+/-- Every advertised worker input must reject a value of the wrong type as a user error. -/
+def publishedInputErrors (base : BaseEnv) : IO Unit := do
+  let catalog ← IO.ofExcept <| Json.parse (include_str "../../gateway/tools.json")
+  let cases ← IO.ofExcept <| Json.parse (include_str "../../tests/contracts/invalid-tool-inputs.json")
+  let required ← IO.ofExcept (cases.getObjVal? "requiredValues")
+  let fields ← IO.ofExcept (cases.getObjVal? "fields")
+  let types ← IO.ofExcept (cases.getObjVal? "types")
+  let gatewayOnly ← IO.ofExcept (cases.getObjValAs? (Array String) "gatewayOnly")
+  for (name, spec) in objEntries (← IO.ofExcept catalog.getObj?) do
+    let some tool := Tools.find? name | throw <| IO.userError s!"unregistered tool {name}"
+    let inputs ← IO.ofExcept (spec.getObjValAs? (Array Json) "inputs")
+    let mut args := Json.mkObj []
+    for input in inputs do
+      let field ← IO.ofExcept (input.getObjValAs? String "name")
+      if !gatewayOnly.contains field && (input.getObjValAs? Bool "required").toOption == some true then
+        args := args.setObjVal! field (← IO.ofExcept (required.getObjVal? field))
+    for input in inputs do
+      let field ← IO.ofExcept (input.getObjValAs? String "name")
+      if gatewayOnly.contains field then continue
+      let kind ← IO.ofExcept (input.getObjValAs? String "type")
+      let ex ← match fields.getObjVal? field with
+        | .ok value => pure value
+        | .error _ => IO.ofExcept (types.getObjVal? kind)
+      let invalid := args.setObjVal! field (← IO.ofExcept (ex.getObjVal? "value"))
+      let expected := "invalid args: " ++ field ++ ": " ++ (← IO.ofExcept (ex.getObjValAs? String "error"))
+      match ← (tool base invalid none).run with
+      | .error (.user msg) => unless msg == expected do throw <| IO.userError s!"{name}.{field}: {msg}"
+      | .error err => throw <| IO.userError s!"{name}.{field}: {err.toJson}"
+      | .ok _ => throw <| IO.userError s!"{name} accepted invalid {field}"
+
 end Tests

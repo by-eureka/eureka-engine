@@ -53,6 +53,30 @@ class ProviderContract(unittest.TestCase):
             self.assertEqual(response.status, 200)
             return json.load(response)
 
+    def test_each_published_input_reports_its_own_validation_error(self):
+        cases = json.loads((ROOT / "tests/contracts/invalid-tool-inputs.json").read_text())
+        with core_gateway(anon_rate_limit=300) as base:
+            with urlopen(base + "/v1/tools", timeout=10) as response:
+                tools = json.load(response)
+            for tool, spec in tools.items():
+                inputs = spec["inputs"]
+                valid = {f["name"]: cases["requiredValues"][f["name"]] for f in inputs
+                         if f.get("required") and f["name"] != "environment"}
+                for field in inputs:
+                    name = field["name"]
+                    with self.subTest(tool=tool, field=name):
+                        case = cases["fields"].get(name) or cases["types"][field["type"]]
+                        payload = {**valid, "environment": ENVIRONMENT, name: case["value"]}
+                        req = Request(f"{base}/api/v1/{tool}", data=json.dumps(payload).encode(),
+                                      headers={"Content-Type": "application/json"})
+                        with urlopen(req, timeout=30) as response:
+                            self.assertEqual(response.status, 200)
+                            result = json.load(response)
+                        self.assertEqual(result.get("user_error"), "invalid args: " + name + ": " +
+                                         case.get("http", case["error"]), result)
+            accepted = self.run_tool(base, "check", "theorem stillReady : True := trivial")
+            self.assertIs(accepted.get("okay"), True, accepted)
+
     def test_integer_arguments_through_the_compiled_worker(self):
         source = "theorem first : True := trivial\ntheorem last : True := first"
         with core_gateway() as base:
@@ -887,7 +911,7 @@ theorem keep : True := by bad_hint
                 else:
                     self.assertEqual(actual[name], value, f"{path}.{name}")
 
-        with core_gateway() as base:
+        with core_gateway(anon_rate_limit=300) as base:
             with urlopen(base + "/v1/tools", timeout=10) as response:
                 catalog = json.load(response)
             self.assertEqual(set(contract["tools"]), set(catalog))
