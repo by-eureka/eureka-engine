@@ -243,7 +243,7 @@ The first `rfl` closes the goal. Engine removes the remaining tactics and return
     A block aborted by a failing tactic is left unchanged.
 
 ??? "`remove_extraneous_tactics`"
-    When a proof is already complete but has extra tactics afterward, this repair removes the extraneous tactics.
+    When a proof is already complete but has extra tactics afterward, this repair removes the extraneous tactics. Comments on retained tactics stay in place. Comments on the same line as a removed tactic are removed with it.
 
     **Before:**
     ```lean
@@ -260,7 +260,7 @@ The first `rfl` closes the goal. Engine removes the remaining tactics and return
     ```
 
 ??? "`apply_terminal_tactics`"
-    Tries terminal tactics wherever a proof is unfinished: in place of a `sorry`, and at the end of a tactic block that ran out of tactics with goals still open.
+    Tries terminal tactics wherever a proof is unfinished: in place of a `sorry`, and at the end of a tactic block that ran out of tactics with goals still open. In a multiline block, a new tactic is appended after any comments attached to the preceding tactic.
 
     In `theorem foo : 1 = 1 := by sorry`, the proof is incomplete. This repair attempts to apply terminal tactics to complete the proof. The tactics to try can be customized via the `terminal_tactics` parameter (default: `["grind"]`).
 
