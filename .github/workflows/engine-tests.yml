@@ -140,7 +140,7 @@ jobs:
             $decls.lines.percent >= 62 and $decls.branches.percent >= 56 and
             $compat.lines.percent >= 55 and $compat.branches.percent >= 66 and
             $util.lines.percent >= 51 and $util.branches.percent >= 53 and
-            $strict.lines.percent >= 41 and $strict.branches.percent >= 37 and
+            $strict.lines.percent >= 49 and $strict.branches.percent >= 42.5 and
             $deadline.lines.percent >= 46.5 and $deadline.branches.percent >= 44' "$report"
       - name: Check pinned worker protocol coverage
         if: matrix.version == 'pinned'
