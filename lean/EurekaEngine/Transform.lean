@@ -501,6 +501,63 @@ private def repeatsOpen (p : Processed) (cmd : CmdInfo) : Bool := Id.run do
   let added := after.length - cmd.openDecls.length
   return after.take added == cmd.openDecls.take added
 
+/-- Split a chain of command-local opens into a single section. Keep the next
+command, including its doc comment and indentation, outside that section. -/
+private def splitOpenCommand (p : Processed) (cmd : CmdInfo) : Option (Edit × Nat) := do
+  let src := p.content
+  let isOpenIn := fun (s : Syntax) => s.isOfKind ``Parser.Command.in && s[0].isOfKind ``Parser.Command.open
+  guard (isOpenIn cmd.stx)
+  let start ← cmd.stx.getPos?
+  let fm := p.inputCtx.fileMap
+  let lineStart := fun pos => (fm.ofPosition { line := (fm.toPosition pos).line, column := 0 }).idx
+  let leading := byteSlice src (lineStart start) start.idx
+  let indent := if (trim leading).isEmpty then leading else ""
+  let mut text := "section\n" ++ indent
+  let mut inner := cmd.stx
+  let mut count := 0
+  while isOpenIn inner do
+    let opened := inner[0]
+    let openEnd ← opened.getTailPos?
+    let inStart ← inner[1].getPos?
+    let inEnd ← inner[1].getTailPos?
+    inner := inner[2]
+    let bodyStart ← inner.getPos?
+    -- Only the keyword is discarded. Comments on either side belong to the source.
+    let trivia := sliceStr src openEnd inStart ++ sliceStr src inEnd bodyStart
+    text := text ++ stxText src opened
+    if !(trim trivia).isEmpty then text := text ++ trivia
+    text := text ++ "\n" ++ indent
+    count := count + 1
+  let bodyStart ← inner.getPos?
+  let bodyEnd ← inner.getTailPos?
+  let stop ← match p.cmds[cmd.index + 1]? with
+    | none => pure src.utf8ByteSize
+    | some next => do
+      let nextStart ← next.stx.getPos?
+      let first := lineStart nextStart
+      if bodyEnd.idx ≤ first && (trim (byteSlice src first nextStart.idx)).isEmpty then
+        pure first
+      else pure nextStart.idx
+  text := text ++ byteSlice src bodyStart.idx stop
+  if !text.endsWith "\n" then text := text ++ "\n"
+  return ({ start := start.idx, stop, text := text ++ indent ++ "end\n" }, count)
+
+/-- Removing a section with a standalone open would extend its names, notation
+and instances past its original end. Record both delimiters from the elaborated scopes. -/
+private def sectionsWithOpens (p : Processed) : Std.HashSet Nat := Id.run do
+  let mut scopes : Array (Option Nat) := #[]
+  let mut keep : Std.HashSet Nat := {}
+  for cmd in p.cmds do
+    while scopes.size > cmd.scopeDepthAfter do
+      if let some (some start) := scopes.back? then
+        if keep.contains start then keep := keep.insert cmd.index
+      scopes := scopes.pop
+    while scopes.size < cmd.scopeDepthAfter do
+      scopes := scopes.push (if cmd.stx.isOfKind ``Parser.Command.section then some cmd.index else none)
+    if cmd.stx.isOfKind ``Parser.Command.open then
+      if let some (some start) := scopes.back? then keep := keep.insert start
+  return keep
+
 /-- One normalization pass over a processed file. Returns the edits and how many changes were made. -/
 def normalizePass (p : Processed) (decls : Array Decl) (pass : String) (ppOpts : Options) :
     IO (Array Edit × Nat × Array String) := do
@@ -510,8 +567,10 @@ def normalizePass (p : Processed) (decls : Array Decl) (pass : String) (ppOpts :
   let mut count := 0
   match pass with
   | "remove_sections" =>
+    let keep := sectionsWithOpens p
     let mut sawNoncomputable := false
     for cmd in p.cmds do
+      if keep.contains cmd.index then continue
       let k := cmd.stx.getKind
       if k == ``Parser.Command.namespace || k == ``Parser.Command.section || k == ``Parser.Command.end ||
          k.toString.endsWith "noncomputableSection" then
@@ -600,11 +659,9 @@ def normalizePass (p : Processed) (decls : Array Decl) (pass : String) (ppOpts :
       previous := some text
   | "split_open_in_commands" =>
     for cmd in p.cmds do
-      if cmd.stx.isOfKind ``Parser.Command.in && cmd.stx[0].getKind == ``Parser.Command.open then
-        -- `open X in` → `open X\n`: replace ` in` and the following whitespace by a newline.
-        let (some b, some ie) := (cmd.stx[0].getTailPos?, cmd.stx[2].getPos?) | continue
-        edits := edits.push { start := b.idx, stop := ie.idx, text := "\n" }
-        count := count + 1
+      if let some (edit, n) := splitOpenCommand p cmd then
+        edits := edits.push edit
+        count := count + n
   | "normalize_module_comments" =>
     for cmd in p.cmds do
       if cmd.stx.getKind == ``Parser.Command.moduleDoc then
