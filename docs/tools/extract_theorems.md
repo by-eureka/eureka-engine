@@ -202,7 +202,7 @@ Each document in the `documents` dictionary contains:
     The type of the declaration as pretty-printed by Lean.
 
 ??? "`type_hash` · int | None · Hash of the canonical type expression"
-    Hash of the canonical, alpha-invariant type expression. Useful for deduplication.
+    Hash of the type expression with term and universe binders compared by position. Renaming a bound variable preserves its hash. For comparisons with earlier Engine builds, re-extract polymorphic declarations to use the same universe naming convention.
 
 ??? "`unfolded_type_hash` · int | None · Hash after unfolding local elaboration auxiliaries"
     Hash of the type after unfolding module-local elaboration auxiliaries; useful for deduplication.

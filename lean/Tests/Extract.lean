@@ -57,6 +57,25 @@ def extraction (env : Environment) : IO Unit := do
       !(← IO.ofExcept (states.getObjValAs? Bool "truncated")) do
     throw <| IO.userError s!"missing intermediate or final proof state: {rows}"
 
+/-- Test the public hashes without relying on a compiler-specific hash value. -/
+def extractionTypeHashes (base : BaseEnv) : IO Unit := do
+  let signature := "axiom sample.{u,v} (α : Type u) (β : Type v) (x : α) : x = x"
+  let getHashes (src : String) := do
+    let r ← extractResult base extractDecls src
+    let docs ← IO.ofExcept (r.getObjVal? "documents")
+    let d ← IO.ofExcept (docs.getObjVal? "sample")
+    let raw ← IO.ofExcept (d.getObjValAs? Nat "type_hash")
+    let unfolded ← IO.ofExcept (d.getObjValAs? Nat "unfolded_type_hash")
+    return (raw, unfolded)
+  let original ← getHashes signature
+  let renamed := "axiom sample.{v,u} (α : Type v) (β : Type u) (a : α) : a = a"
+  unless (← getHashes renamed) == original do throw <| IO.userError "renaming a bound universe changed the type hashes"
+  for changed in [signature.replace "{u,v}" "{v,u}", signature.replace "Type u)" "Type (u+1))",
+      signature.replace "(x : α) : x = x" "(x : β) : x = x"] do
+    let (raw, unfolded) ← getHashes changed
+    unless raw != original.1 && unfolded != original.2 do
+      throw <| IO.userError s!"lost a type distinction in {changed}"
+
 /-- Anonymous examples need kernel metadata without introducing names into the user's file. -/
 def extractAnonymousExamples (base : BaseEnv) : IO Unit := do
   let src := "import Init\nnamespace Samples\ndef answer : Nat := 1\n" ++
