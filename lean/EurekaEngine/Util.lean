@@ -299,13 +299,30 @@ structure Edit where
   text : String
 deriving Repr, Inhabited
 
+/-- Edits in source order, keeping the earliest edit when ranges overlap. -/
+def orderedEdits (edits : Array Edit) : Array Edit := Id.run do
+  let mut kept := #[]
+  let mut stop := 0
+  for edit in edits.qsort (fun a b => a.start < b.start || (a.start == b.start && a.stop < b.stop)) do
+    if edit.start < stop then continue
+    kept := kept.push edit
+    stop := edit.stop
+  return kept
+
+/-- Map a surviving source position through edits in the order returned by `orderedEdits`. -/
+def editedPosition? (edits : Array Edit) (pos : Nat) : Option Nat := Id.run do
+  let mut shifted := pos
+  for edit in edits do
+    if pos < edit.start then break
+    if pos < edit.stop then return none
+    shifted := shifted + edit.text.utf8ByteSize - (edit.stop - edit.start)
+  return some shifted
+
 /-- Apply non-overlapping edits (any order) to `src`. Overlapping edits keep the earliest. -/
 def applyEdits (src : String) (edits : Array Edit) : String := Id.run do
-  let sorted := edits.qsort (fun a b => a.start < b.start || (a.start == b.start && a.stop < b.stop))
   let mut out := ""
   let mut cur := 0
-  for e in sorted do
-    if e.start < cur then continue
+  for e in orderedEdits edits do
     out := out ++ byteSlice src cur e.start ++ e.text
     cur := e.stop
   out := out ++ byteSlice src cur src.utf8ByteSize

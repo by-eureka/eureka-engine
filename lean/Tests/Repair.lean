@@ -116,11 +116,12 @@ def repairDecisions (env : Environment) : IO Unit := do
   let header := "import Init\nnamespace Ω\ntheorem pair : True ∧ True := "
   let tailText := "\nend Ω\n"
   let source := header ++ "⟨sorry, sorry⟩" ++ tailText
-  let (p, decls, status) ← measure base {} source `Ω.pair
-  let some health := status | throw <| IO.userError "pair missing"
+  let p ← process base {} source
+  let decls ← collectDecls p
+  let some d := decls.find? (·.userName == `Ω.pair) | throw <| IO.userError "pair missing"
+  let health := declHealth p d
   unless health.sorries == 2 && health.errors == 0 && !health.clean do
     throw <| IO.userError s!"two holes: {repr health}"
-  let some d := findDecl decls `Ω.pair | throw <| IO.userError "pair disappeared"
   let state : RepairState := { content := p.content, p, decls }
   let start := (header ++ "⟨").utf8ByteSize
   let replaceFirst (text : String) : Edit := ⟨start, start + "sorry".utf8ByteSize, text⟩
@@ -128,13 +129,14 @@ def repairDecisions (env : Environment) : IO Unit := do
   let some accepted ← tryEdit state base {} d (replaceFirst "True.intro") better
     | throw <| IO.userError "repair of the first independent hole was discarded"
   unless accepted.content == header ++ "⟨True.intro, sorry⟩" ++ tailText do throw <| IO.userError "wrong edited source"
-  let some changed := findDecl accepted.decls `Ω.pair | throw <| IO.userError "edited declaration missing"
+  let some changed := accepted.decls.find? (·.userName == `Ω.pair) | throw <| IO.userError "edited declaration missing"
   unless (declHealth accepted.p changed).sorries == 1 do throw <| IO.userError "expected one remaining hole"
   for edit in [replaceFirst "sorry", replaceFirst "false", ⟨0, source.utf8ByteSize, "import Init\n"⟩] do
     if (← tryEdit state base {} d edit better).isSome then throw <| IO.userError s!"accepted edit: {repr edit}"
 
-  let (pending, ds, _) ← measure base {} (header ++ "by constructor" ++ tailText) `Ω.pair
-  let some openDecl := findDecl ds `Ω.pair | throw <| IO.userError "missing unfinished declaration"
+  let pending ← process base {} (header ++ "by constructor" ++ tailText)
+  let some openDecl := (← collectDecls pending).find? (·.userName == `Ω.pair)
+    | throw <| IO.userError "missing unfinished declaration"
   let blocks ← openGoalBlocks pending openDecl
   unless blocks.size == 1 && blocks[0]!.2 == 2 do throw <| IO.userError "expected a block with two open goals"
   unless (← openGoalBlocks p d).isEmpty do throw <| IO.userError "explicit holes were counted as open blocks"
@@ -146,8 +148,9 @@ def repairPasses (env : Environment) : IO Unit := do
     "theorem untouched : True := sorry\n"
   let p ← process base {} src
   let original : RepairState := { content := p.content, p, decls := ← collectDecls p }
+  let selected := original.select (original.decls.filter (·.userName != `untouched))
   let passes := #["apply_terminal_tactics", "remove_extraneous_tactics", "insert_sorries", "remove_unknown_options"]
-  let result ← runRepairs base {} original #[`extra, `openPair] passes #["skip", "trivial"]
+  let result ← runRepairs base {} selected passes #["skip", "trivial"]
   let expected := "import Init\ntheorem extra : True := by\n  trivial\n" ++
     "theorem openPair : True ∧ True := by constructor; all_goals trivial\ntheorem untouched : True := sorry\n"
   unless result.content == expected && result.tool.errors.isEmpty && !result.p.hasErrors do
@@ -155,8 +158,31 @@ def repairPasses (env : Environment) : IO Unit := do
   for (k, n) in result.stats do
     let count := if k == "remove_unknown_options" then 2 else if passes.contains k then 1 else 0
     unless n == count do throw <| IO.userError s!"{k}: expected {count}, got {n}"
-  let again ← runRepairs base {} {result with stats := repairs.map (·, 0)} #[`extra, `openPair] passes #["trivial"]
+  let again ← runRepairs base {} {result with stats := repairs.map (·, 0)} passes #["trivial"]
   unless again.content == expected && again.stats.all (·.2 == 0) do throw <| IO.userError "repeated repair changed a finished selection"
+
+def repairSelection (env : Environment) : IO Unit := do
+  let base := repairBase env
+  let header := "import Init\n"
+  let indices := ("indices", toJson #[1])
+  for (tool, body, options) in [
+      (repairProofs, "sorry", [("repairs", toJson #["apply_terminal_tactics"]), ("terminal_tactics", toJson #["trivial"])]),
+      (simplifyTheorems, "by\n  skip\n  trivial", [("simplifications", toJson #["remove_unused_tactics"])])] do
+    let decl := s!"theorem duplicate : True := {body}\n"
+    let result ← runProofTool tool base (header ++ decl ++ decl) (indices :: options)
+    let content ← IO.ofExcept (result.getObjValAs? String "content")
+    unless content.startsWith (header ++ decl) do
+      throw <| IO.userError s!"the first declaration changed when index 1 was selected: {content}"
+
+  let exampleSource := "example : True := sorry\n"
+  let source := header ++ "set_option eurekaUnknownExampleOption true\n" ++ exampleSource ++ exampleSource
+  let result ← runProofTool repairProofs base source [indices, ("theorems_only", toJson false),
+    ("repairs", toJson #["remove_unknown_options", "apply_terminal_tactics"]), ("terminal_tactics", toJson #["trivial"])]
+  let content ← IO.ofExcept (result.getObjValAs? String "content")
+  unless content == header ++ exampleSource ++ "example : True := by trivial\n" &&
+      (← passCount result "repair_stats" "remove_unknown_options") == 1 &&
+      (← passCount result "repair_stats" "apply_terminal_tactics") == 1 do
+    throw <| IO.userError s!"the selected example did not survive an earlier edit: {result}"
 
 def nestedOptionRepairs (env : Environment) : IO Unit := do
   let base := repairBase env

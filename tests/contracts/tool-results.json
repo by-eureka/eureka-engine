@@ -254,6 +254,24 @@
   },
   "additional_cases": [
     {
+      "tool": "repair_proofs",
+      "name": "repair two selected examples across a multiline edit",
+      "args": {
+        "content": "import Init\nexample : True := sorry\nexample : True := sorry\n",
+        "theorems_only": false,
+        "indices": [0, 1],
+        "repairs": ["apply_terminal_tactics"],
+        "terminal_tactics": ["exact (\n  True.intro)"]
+      },
+      "expected": {
+        "okay": true,
+        "content": "import Init\nexample : True := by exact (\n  True.intro)\nexample : True := by exact (\n  True.intro)\n",
+        "repair_stats": {
+          "apply_terminal_tactics": 2
+        }
+      }
+    },
+    {
       "tool": "extract_theorems",
       "name": "keep namespaces from a proof-local open",
       "args": {
