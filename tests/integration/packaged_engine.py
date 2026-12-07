@@ -9,40 +9,75 @@ from tests.integration.core_gateway import ROOT, gateway_process
 
 
 class PackagedEngine(unittest.TestCase):
-    def test_mathlib_verification_from_the_candidate_image(self):
-        name = os.environ["EUREKA_ENGINE_ENVIRONMENT"]
+    @classmethod
+    def setUpClass(cls):
+        cls.name = os.environ["EUREKA_ENGINE_ENVIRONMENT"]
         image = os.environ["EUREKA_ENGINE_IMAGE"]
-        image_id = subprocess.check_output(["docker", "image", "inspect", "--format", "{{.Id}}", image],
-                                           text=True).strip()
-        self.assertRegex(image_id, r"^sha256:[0-9a-f]{64}$")
+        cls.image_id = subprocess.check_output(["docker", "image", "inspect", "--format", "{{.Id}}", image],
+                                               text=True).strip()
         catalog = json.loads((ROOT / "environments.json").read_text())
-        environment = next(row for row in catalog["environments"] if row["name"] == name)
-        declaration = environment["imports"] + "\ntheorem square_shift (x : ℤ) : (x + 1)^2 = x^2 + 2*x + 1 := "
+        environment = next(row for row in catalog["environments"] if row["name"] == cls.name)
+        cls.imports = environment["imports"]
+        cls.base = cls.enterClassContext(gateway_process(dict(environment, image=image, warm=0),
+                                                         {"WORKER_BACKEND": "docker"}))
+
+    def run_tool(self, tool, **args):
+        body = dict(environment=self.name, **args)
+        req = Request(f"{self.base}/api/v1/{tool}", data=json.dumps(body).encode(),
+                      headers={"Content-Type": "application/json"})
+        with urlopen(req, timeout=360) as response:
+            result = json.load(response)
+        self.assertRegex(self.image_id, r"^sha256:[0-9a-f]{64}$")
+        self.assertEqual(result["info"]["environment"], self.name)
+        self.assertEqual(result["info"]["_executor_docker_image_id"], self.image_id)
+        return result
+
+    def test_mathlib_verification_from_the_candidate_image(self):
+        with urlopen(self.base + "/v1/environments", timeout=10) as response:
+            self.assertEqual([row["name"] for row in json.load(response)], [self.name])
+        declaration = self.imports + "\ntheorem square_shift (x : ℤ) : (x + 1)^2 = x^2 + 2*x + 1 := "
         formal = declaration + "by sorry"
-        with gateway_process(dict(environment, image=image, warm=0), {"WORKER_BACKEND": "docker"}) as base:
-            with urlopen(base + "/v1/environments", timeout=10) as response:
-                self.assertEqual([row["name"] for row in json.load(response)], [name])
-            def run(tool, **args):
-                body = dict(environment=name, **args)
-                req = Request(f"{base}/api/v1/{tool}", data=json.dumps(body).encode(),
-                              headers={"Content-Type": "application/json"})
-                with urlopen(req, timeout=360) as response:
-                    result = json.load(response)
-                self.assertEqual(result["info"]["environment"], name)
-                self.assertEqual(result["info"]["_executor_docker_image_id"], image_id)
-                return result
+        for proof, okay, failed in [("by ring", True, []), ("by sorry", False, ["square_shift"])]:
+            with self.subTest(proof=proof):
+                result = self.run_tool("verify_proof", formal_statement=formal, content=declaration + proof)
+                self.assertIs(result.get("okay"), okay, result)
+                self.assertEqual(result["failed_declarations"], failed)
 
-            for proof, okay, failed in [("by ring", True, []), ("by sorry", False, ["square_shift"])]:
-                with self.subTest(proof=proof):
-                    result = run("verify_proof", formal_statement=formal, content=declaration + proof)
-                    self.assertIs(result.get("okay"), okay, result)
-                    self.assertEqual(result["failed_declarations"], failed)
+        source = (self.imports + "\ntheorem shift_zero (f : α → ℤ) (x : α) : "
+                  "f x + 0 = f x := by ring")
+        for overrides, okay in [({}, False), ({"autoImplicit": True}, True)]:
+            with self.subTest(overrides=overrides):
+                result = self.run_tool("check", content=source, mathlib_options=True, global_options=overrides)
+                self.assertIs(result["okay"], okay, result)
+                self.assertEqual(result["failed_declarations"], [] if okay else ["shift_zero"])
+                self.assertEqual(bool(result["lean_messages"]["errors"]), not okay)
 
-            source = (environment["imports"] + "\ntheorem shift_zero (f : α → ℤ) (x : α) : "
-                      "f x + 0 = f x := by ring")
-            for overrides, okay in [({}, False), ({"autoImplicit": True}, True)]:
-                with self.subTest(overrides=overrides):
-                    result = run("check", content=source, mathlib_options=True, global_options=overrides)
-                    self.assertIs(result["okay"], okay, result)
-                    self.assertEqual(result["failed_declarations"], [] if okay else ["shift_zero"])
-                    self.assertEqual(bool(result["lean_messages"]["errors"]), not okay)
+    def test_repair_and_lift_a_transformed_mathlib_proof(self):
+        identity = "(x + 1)^2 = x^2 + 2*x + 1"
+        local_type = f"(have claim := {identity}; claim)"
+        source = (f"{self.imports}\nnamespace Packaged\ntheorem shift (x : ℤ) : {identity} := by\n"
+                  f"  have h : {local_type} := by ring\n  exact h\nend Packaged\n")
+
+        erased = self.run_tool("have2sorry", content=source)
+        self.assertEqual(erased["lean_messages"]["errors"], [])
+        self.assertEqual(erased["content"], source.replace(":= by ring", ":= sorry"))
+        unfinished = self.run_tool("verify_proof", formal_statement=source, content=erased["content"])
+        self.assertIs(unfinished["okay"], False)
+        self.assertEqual(unfinished["failed_declarations"], ["Packaged.shift"])
+
+        repaired = self.run_tool("repair_proofs", content=erased["content"],
+                                 repairs=["apply_terminal_tactics"], terminal_tactics=["ring"])
+        self.assertIs(repaired["okay"], True, repaired)
+        self.assertEqual(repaired["repair_stats"]["apply_terminal_tactics"], 1)
+        lifted = self.run_tool("have2lemma", content=repaired["content"], include_have_body=True,
+                               include_whole_context=False, reconstruct_callsite=True)
+        self.assertEqual(lifted["lemma_names"], ["Packaged.shift.h"])
+        self.assertEqual(lifted["lean_messages"]["errors"], [], lifted["content"])
+        self.assertTrue(any("data-valued goal" in warning for warning in lifted["tool_messages"]["warnings"]))
+        reader = f"example (x : ℤ) : {identity} := Packaged.shift.h x\n"
+        checked = self.run_tool("check", content=lifted["content"] + "\n" + reader)
+        self.assertIs(checked["okay"], True, checked)
+        self.assertEqual(checked["failed_declarations"], [])
+        verdict = self.run_tool("verify_proof", formal_statement=source, content=lifted["content"])
+        self.assertIs(verdict["okay"], True, verdict)
+        self.assertEqual(verdict["failed_declarations"], [])
