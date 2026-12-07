@@ -159,11 +159,6 @@ def isAuxiliaryName (env : Environment) (n : Name) : Bool :=
         s == "mk.injEq" || s == "mk.inj" || s == "mk.sizeOf_spec"
     | _ => false)
 
-/-- Qualify a written declaration name in its command scope. -/
-private def qualifyDeclName (ns written : Name) : Name :=
-  if `_root_ |>.isPrefixOf written then written.replacePrefix `_root_ .anonymous
-  else ns ++ written
-
 /-- The constant a declaration defines, by its written name and namespace, if it exists. -/
 def resolveByName (env : Environment) (currNamespace : Name) (d : SynDecl) : Option Name := do
   let short ← d.shortName?
@@ -249,10 +244,18 @@ structure Selection where
 
 def Selection.isActive (s : Selection) : Bool := s.names?.isSome || s.indices?.isSome
 
+structure ResolvedSelection where
+  commands : Std.HashSet Nat
+  declarations : Std.HashSet (Nat × Name)
+
+def ResolvedSelection.includes (selection : ResolvedSelection) (fm : FileMap)
+    (ns : Name) (d : SynDecl) : Bool :=
+  selection.declarations.contains (d.cmdIndex, syntacticName fm ns d)
+
 /-- Resolve a selection against the declarations found by a parse-only pass.
 Returns the selected command indices and the selected names, or a user error. -/
 def resolveSelection (sel : Selection) (decls : Array (SynDecl × Name)) :
-    Except String (Std.HashSet Nat × Array Name) := do
+    Except String ResolvedSelection := do
   let pool := decls.filter fun (d, _) => !sel.theoremsOnly || d.isTheorem
   let mut chosen : Array (SynDecl × Name) := #[]
   if let some names := sel.names? then
@@ -273,7 +276,8 @@ def resolveSelection (sel : Selection) (decls : Array (SynDecl × Name)) :
         throw s!"Index {i} out of range: the file has {pool.size} selectable declarations"
       chosen := chosen.push pool[j.toNat]!
   let cmds := chosen.foldl (fun (s : Std.HashSet Nat) (d, _) => s.insert d.cmdIndex) {}
-  return (cmds, chosen.map (·.2))
+  let entries := chosen.foldl (fun (s : Std.HashSet (Nat × Name)) (d, n) => s.insert (d.cmdIndex, n)) {}
+  return { commands := cmds, declarations := entries }
 
 /-- Parse-only pass listing declarations with their syntactic names. -/
 def scanDecls (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO (Array (SynDecl × Name)) := do
@@ -287,13 +291,14 @@ def scanDecls (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO (Ar
 
 /-- Set up the selection: pre-scan when needed and build the `skipProofs` predicate. -/
 def applySelection (base : BaseEnv) (cfg : ProcessConfig) (content : String) (sel : Selection) :
-    EngineM (ProcessConfig × Option (Std.HashSet Nat)) := do
+    EngineM (ProcessConfig × Option ResolvedSelection) := do
   if !sel.isActive then return (cfg, none)
   let decls ← tryIO (scanDecls base cfg content)
   match resolveSelection sel decls with
   | .error e => userError e
-  | .ok (cmds, _) =>
-    return ({ cfg with skipProofs := .some fun i => !cmds.contains i }, some cmds)
+  | .ok selected =>
+    let skip i n := !selected.declarations.contains (i, n)
+    return ({ cfg with skipProofs := .some skip }, some selected)
 
 /-! ## Info trees -/
 
@@ -483,18 +488,24 @@ def validationMessages (reports : Array DeclReport) : Array String := Id.run do
 
 /-- `-:L:C: info: unsolved goals at sorry:\n…` for each sorry, and
 `-:L:C: info: unsolved goals at error:\n…` for each error. -/
-def goalInfos (p : Processed) (onlyCmds : Option (Std.HashSet Nat) := none) : IO (Array String) := do
+def goalInfos (p : Processed) (only? : Option ResolvedSelection := none) : IO (Array String) := do
   let fm := p.inputCtx.fileMap
   let mut out := #[]
   for cmd in p.cmds do
-    if let some only := onlyCmds then
-      if !only.contains cmd.index then continue
+    if only?.any (fun only => !only.commands.contains cmd.index) then continue
+    let visible : RawPos → Bool :=
+      match only? with
+      | none => fun _ => true
+      | some only =>
+        let selected := (declsInCommand cmd.index cmd.stx).filter
+          (only.includes fm cmd.currNamespace)
+        fun pos => selected.any (·.containsPos pos)
     let mut seen : Std.HashSet Nat := {}
     -- Tactic sorries first (the `sorry` tactic expands to `exact sorry`, whose term we skip).
     for (ctx, ti) in tacticInfos cmd do
       if ti.stx.isOfKind ``Parser.Tactic.tacticSorry then
         let some pos := ti.stx.getPos? | continue
-        if seen.contains pos.idx then continue
+        if !visible pos || seen.contains pos.idx then continue
         seen := seen.insert pos.idx
         let goals ← ppGoals ctx ti.goalsBefore
         let lc := fm.toPosition pos
@@ -503,7 +514,7 @@ def goalInfos (p : Processed) (onlyCmds : Option (Std.HashSet Nat) := none) : IO
       if ti.stx.isOfKind ``Parser.Term.sorry then
         let some pos := ti.stx.getPos? | continue
         -- A term-level `sorry` nested in the `sorry` tactic shares its position.
-        if seen.contains pos.idx || (tacticAt? cmd pos).isSome then continue
+        if !visible pos || seen.contains pos.idx || (tacticAt? cmd pos).isSome then continue
         seen := seen.insert pos.idx
         let goals ← match ti.expectedType? with
           | some ty => ppGoalOf ctx ti.lctx ty
@@ -513,6 +524,7 @@ def goalInfos (p : Processed) (onlyCmds : Option (Std.HashSet Nat) := none) : IO
     for m in cmd.messages do
       if m.severity != .error then continue
       let pos := fm.ofPosition m.pos
+      if !visible pos then continue
       let goals ← match tacticAt? cmd pos with
         | some (ctx, ti) => ppGoals ctx ti.goalsBefore
         | none => pure ""

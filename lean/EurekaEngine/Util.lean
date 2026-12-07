@@ -236,6 +236,11 @@ def nowMs : IO Nat := IO.monoMsNow
 def userFacingName (n : Name) : Name :=
   (privateToUserName? n).getD n
 
+/-- Qualify a written declaration name in its command scope. -/
+def qualifyDeclName (ns written : Name) : Name :=
+  if `_root_ |>.isPrefixOf written then written.replacePrefix `_root_ .anonymous
+  else ns ++ written
+
 /-- Does `n` end with the components of `suffix`? (`Foo.bar` ends with `bar`.) -/
 partial def nameEndsWith (n suffix : Name) : Bool :=
   if n == suffix then true

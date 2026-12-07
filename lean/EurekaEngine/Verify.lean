@@ -192,13 +192,9 @@ def verifyProof (base : BaseEnv) (args : Json) (cancelTk? : Option IO.CancelToke
   let formal ← tryIO (requiredDecls pf formalDecls)
   -- The candidate; the proofs of permitted sorries are not elaborated.
   let permittedNames := permitted.map String.toName
-  let cfgC ←
-    if permitted.isEmpty then pure cfg
-    else do
-      let decls ← tryIO (scanDecls base cfg content)
-      let skip : Std.HashSet Nat := decls.foldl (fun s (d, n) =>
-        if d.isTheorem && permittedNames.any (fun p => p == n || nameEndsWith n p) then s.insert d.cmdIndex else s) {}
-      pure { cfg with skipProofs := .some fun i => skip.contains i }
+  let cfgC :=
+    if permitted.isEmpty then cfg
+    else { cfg with skipProofs := .some fun _ n => permittedNames.any (nameEndsWith n) }
   let tc0 ← tryIO nowMs
   let pc ← runProcess base cfgC content common.timeoutSeconds
   let tc1 ← tryIO nowMs

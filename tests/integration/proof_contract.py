@@ -524,6 +524,41 @@ end Other"""
             self.assertIs(verdict["okay"], True, verdict)
             self.assertEqual(verdict["failed_declarations"], [])
 
+    def test_mutual_proof_skipping_keeps_checking_the_other_declarations(self):
+        formal = ("import Init\nnamespace Tasks\nmutual\n"
+                  "  theorem pending : (1 : Nat) = 1 := sorry\n"
+                  "  theorem finished : True := sorry\nend\nend Tasks\n")
+        candidate = (formal.replace("1 := sorry", "1 := by exact Nat.zero")
+                     .replace("True := sorry", "True := trivial"))
+        with core_gateway() as base:
+            extracted = self.run_tool(base, "extract_decls", candidate, elaborate_proofs=False)
+            self.assertEqual(extracted["lean_messages"]["errors"], [])
+            self.assertEqual(set(extracted["documents"]), {"Tasks.pending", "Tasks.finished"})
+            self.assertEqual(extracted["documents"]["Tasks.finished"]["type"], "True")
+            self.assertEqual(extracted["content"], candidate)
+
+            for name in ("pending", "Tasks.pending"):
+                with self.subTest(name=name):
+                    verified = self.run_tool(base, "verify_proof", candidate, formal_statement=formal,
+                                             permitted_sorries=[name])
+                    self.assertIs(verified["okay"], True, verified)
+                    self.assertEqual(verified["failed_declarations"], [])
+                    self.assertEqual(verified["content"], candidate)
+
+            bad_neighbor = candidate.replace("True := trivial", "True := by exact Nat.zero")
+            rejected = self.run_tool(base, "verify_proof", bad_neighbor, formal_statement=formal,
+                                     permitted_sorries=["Tasks.pending"])
+            self.assertIs(rejected["okay"], False, rejected)
+            self.assertEqual(len(rejected["lean_messages"]["errors"]), 1)
+            self.assertIn("Nat.zero", rejected["lean_messages"]["errors"][0])
+
+            changed = candidate.replace("(1 : Nat) = 1", "(2 : Nat) = 2")
+            rejected = self.run_tool(base, "verify_proof", changed, formal_statement=formal,
+                                     permitted_sorries=["Tasks.pending"])
+            self.assertIs(rejected["okay"], False, rejected)
+            self.assertEqual(rejected["lean_messages"]["errors"], [])
+            self.assertEqual(rejected["failed_declarations"], ["Tasks.pending"])
+
     def test_disproof_requires_an_independent_complete_proof(self):
         source = ("import Init\ntheorem unfinished : False := sorry\n"
                   "theorem inherited : False := unfinished\ntheorem certain : True := trivial\n")
@@ -535,6 +570,37 @@ end Other"""
             self.assertEqual(result["results"]["certain"], "Disprove: failed to prove negation.")
             self.assertEqual(result["results"]["unfinished"], "Disprove: goal is false! Proof of negation by decide.")
             self.assertEqual(result["negated"], {"certain": "¬True", "unfinished": "¬False"})
+
+    def test_mutual_check_and_extraction_select_only_the_requested_member(self):
+        source = ("import Init\nnamespace Tasks\nmutual\n"
+                  "  theorem pending : True := by exact Nat.zero\n"
+                  "  theorem finished : (1 : Nat) = 1 := rfl\nend\nend Tasks\n")
+        with core_gateway() as base:
+            for selection in ({"names": ["Tasks.finished"]}, {"indices": [-1]}):
+                with self.subTest(selection=selection):
+                    checked = self.run_tool(base, "check", source, **selection)
+                    self.assertIs(checked["okay"], True, checked)
+                    self.assertEqual(checked["failed_declarations"], [])
+                    self.assertEqual(checked["lean_messages"]["errors"], [])
+                    self.assertEqual(checked["lean_messages"]["warnings"], [])
+                    self.assertEqual(checked["tool_messages"]["infos"], [])
+
+                    for tool in ("extract_decls", "extract_theorems"):
+                        extracted = self.run_tool(base, tool, source, **selection)
+                        self.assertEqual(list(extracted["documents"]), ["Tasks.finished"])
+                        self.assertEqual(extracted["lean_messages"]["errors"], [])
+                        self.assertEqual(extracted["lean_messages"]["warnings"], [])
+
+            broken = self.run_tool(base, "check", source, names=["pending"])
+            self.assertIs(broken["okay"], False, broken)
+            self.assertEqual(broken["failed_declarations"], ["Tasks.pending"])
+            self.assertEqual(len(broken["lean_messages"]["errors"]), 1)
+            self.assertIn("Nat.zero", broken["lean_messages"]["errors"][0])
+
+            bad_statement = source.replace("pending : True", "pending : Nat.zero")
+            checked = self.run_tool(base, "check", bad_statement, names=["finished"])
+            self.assertIs(checked["okay"], False, checked)
+            self.assertTrue(checked["lean_messages"]["errors"])
 
     def test_disproof_preserves_universe_parameters(self):
         source = ("import Init\nnamespace Universes\n"

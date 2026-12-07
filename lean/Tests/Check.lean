@@ -113,6 +113,19 @@ def checkDiagnostics (base : BaseEnv) : IO Unit := do
       tool.infos == #["-:3:26: info: unsolved goals at error:\n⊢ False"] do
     throw <| IO.userError s!"selected error lost its goal: {failed}, {repr tool}, {repr lean}"
 
+  let src := "import Init\nmutual\n  theorem pending : True := by exact Nat.zero\n" ++
+    "  theorem neighbor : (1 : Nat) = 1 := rfl\nend\ntheorem selected : True := trivial"
+  let (okay, failed, tool, lean) ← run src [("names", toJson #["selected"])]
+  unless okay && failed.isEmpty && tool.isEmpty && lean.isEmpty do
+    throw <| IO.userError s!"unselected mutual proofs leaked into the check: {repr tool}, {repr lean}"
+  let (okay, failed, tool, lean) ← run src [("names", toJson #["neighbor"])]
+  unless okay && failed.isEmpty && tool.isEmpty && lean.isEmpty do
+    throw <| IO.userError s!"checking one mutual member included another: {repr tool}, {repr lean}"
+  let (okay, failed, tool, lean) ← run src [("indices", toJson #[0])]
+  unless !okay && failed == #["pending"] && !lean.errors.isEmpty &&
+      tool.infos.any (fun info => (info.splitOn "⊢ True").length > 1) do
+    throw <| IO.userError s!"the selected mutual member lost its proof error: {repr tool}, {repr lean}"
+
   let sourceWithImport := "import MissingForProofCheck\ntheorem independent : True := trivial"
   let (okay, failed, tool, lean) ← run sourceWithImport
   unless okay && failed.isEmpty && lean.errors.isEmpty && tool.infos == #[

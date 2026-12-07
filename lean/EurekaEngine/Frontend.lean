@@ -100,8 +100,8 @@ inductive SkipProofs where
   | none
   /-- Skip every theorem proof (`elaborate_proofs=false`). -/
   | all
-  /-- Skip the proofs of the theorem commands whose index satisfies the predicate. -/
-  | some (skip : Nat → Bool)
+  /-- Skip a theorem when its command index and qualified name satisfy the predicate. -/
+  | some (skip : Nat → Name → Bool)
 
 structure ProcessConfig where
   ignoreImports : Bool := true
@@ -164,10 +164,22 @@ def parseSorryDeclVal (env : Environment) : Option Syntax :=
   if s.hasError || s.stxStack.size == 0 then none else some s.stxStack.back
 
 /-- Replace the proof of the theorem command `stx` by `sorry`. -/
-partial def sorryTheoremProof (env : Environment) (stx : Syntax) : Syntax :=
+partial def sorryTheoremProof (env : Environment) (stx : Syntax)
+    (skip : Syntax → Bool := fun _ => true) : Option Syntax :=
   if stx.isOfKind ``Parser.Command.in then
-    stx.setArg 2 (sorryTheoremProof env stx[2])
-  else
+    (sorryTheoremProof env stx[2] skip).map (stx.setArg 2 ·)
+  else if stx.isOfKind ``Parser.Command.mutual then
+    match stx[1] with
+    | .node info kind decls => Id.run do
+      let mut updated := decls
+      let mut changed := false
+      for i in [:decls.size] do
+        if let some decl := sorryTheoremProof env decls[i]! skip then
+          updated := updated.set! i decl
+          changed := true
+      return if changed then some (stx.setArg 1 (.node info kind updated)) else none
+    | _ => none
+  else if (theoremCommand? stx).isSome && skip stx then
     -- Both `declaration` and `lemma` have the decl core at index 1; the body is its last
     -- argument for `theorem` (`theorem declId declSig declVal`) and `lemma`.
     let core := stx[1]
@@ -175,9 +187,8 @@ partial def sorryTheoremProof (env : Environment) (stx : Syntax) : Syntax :=
     let body := core[bodyIdx]
     let b := body.getPos?.getD (stx.getPos?.getD 0)
     let e := body.getTailPos?.getD b
-    match parseSorryDeclVal env with
-    | some val => stx.setArg 1 (core.setArg bodyIdx (setSyntheticRange val b e))
-    | none => stx
+    (parseSorryDeclVal env).map fun val => stx.setArg 1 (core.setArg bodyIdx (setSyntheticRange val b e))
+  else none
 
 /-- The `example` declaration node in a command, if any (through `in` wrappers). -/
 partial def exampleDecl? (stx : Syntax) : Option Syntax :=
@@ -312,11 +323,12 @@ def process (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO Proce
           messages := allMessages pmsgs, trees := #[], wallMs := 0, heartbeats := 0
           envBefore := st.env, envAfter := st.env, newConsts := #[] }
       continue
-    let skip := match cfg.skipProofs with
-      | .none => false
-      | .all => (theoremCommand? cmd).isSome
-      | .some p => (theoremCommand? cmd).isSome && p idx
-    let elabStx := if skip then sorryTheoremProof st.env cmd else cmd
+    let skipped? := match cfg.skipProofs with
+      | .none => none
+      | .all => sorryTheoremProof st.env cmd
+      | .some p => sorryTheoremProof st.env cmd fun decl =>
+        p idx (qualifyDeclName scope.currNamespace decl[1][1][0].getId)
+    let elabStx := skipped?.getD cmd
     let envBefore := st.env
     let hb0 ← IO.getNumHeartbeats
     let w0 ← IO.monoMsNow
@@ -372,7 +384,7 @@ def process (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO Proce
       scopeDepthAfter := st.scopes.length - 1
       openedScopeHeaders := ((st.scopes.take (st.scopes.length - scopeDepthBefore)).reverse.map (·.header)).toArray
       messages, trees, wallMs := w1 - w0, heartbeats := hb1 - hb0
-      envBefore, envAfter := st.env, newConsts, skipped := skip, aborted?, exampleEnv? }
+      envBefore, envAfter := st.env, newConsts, skipped := skipped?.isSome, aborted?, exampleEnv? }
     idx := idx + 1
   let t1 ← IO.monoMsNow
   let mut lintMsgs : Array String := #[]

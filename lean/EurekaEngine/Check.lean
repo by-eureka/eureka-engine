@@ -96,12 +96,21 @@ def baseResponse (p : Processed) (toolMsgs : Msgs) (timings : Array (String × J
     ("timings", Json.mkObj timings.toList)].toArray
 
 /-- Filter messages of unselected commands out of a processed file. -/
-def restrictToSelection (p : Processed) (only? : Option (Std.HashSet Nat)) : Processed :=
+def restrictToSelection (p : Processed) (only? : Option ResolvedSelection) : Processed :=
   match only? with
   | none => p
   | some only =>
+    let fm := p.inputCtx.fileMap
     { p with cmds := p.cmds.map fun c =>
-        if only.contains c.index || !c.skipped then c else { c with messages := #[] } }
+        if !c.skipped then c
+        else if !only.commands.contains c.index then { c with messages := #[] }
+        else
+          let unselected := (declsInCommand c.index c.stx).filter
+            (!only.includes fm c.currNamespace ·)
+          -- A skipped proof can warn at its declaration. Keep errors from the
+          -- shared command, including errors in the statements that still elaborate.
+          { c with messages := c.messages.filter fun m => m.severity == .error ||
+              !unselected.any (·.containsPos (fm.ofPosition m.pos)) } }
 
 /-! ## check -/
 
@@ -120,7 +129,7 @@ def check (base : BaseEnv) (args : Json) (cancelTk? : Option IO.CancelToken) : E
   let decls ← tryIO (collectDecls p)
   tryIO (trace "check: decls collected")
   let decls := match only? with
-    | some only => decls.filter fun d => only.contains d.cmd.index
+    | some only => decls.filter fun d => only.includes p.inputCtx.fileMap d.cmd.currNamespace d.syn
     | none => decls
   let reports ← tryIO (reportDecls p decls)
   tryIO (trace "check: decls reported")
