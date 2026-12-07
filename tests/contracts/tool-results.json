@@ -254,6 +254,28 @@
   },
   "additional_cases": [
     {
+      "tool": "extract_decls",
+      "name": "select an anonymous instance by its generated name",
+      "args": {
+        "content": "import Init\nnamespace Demo\ninstance : Inhabited (Option Nat) := ⟨some 11⟩\nend Demo\n",
+        "names": ["Demo.instInhabitedOptionNat"]
+      },
+      "expected": {
+        "documents": {
+          "Demo.instInhabitedOptionNat": {
+            "kind": "instance",
+            "line_pos": 3,
+            "end_line_pos": 3,
+            "type": "Inhabited (Option Nat)",
+            "content": "",
+            "local_type_dependencies": [],
+            "local_value_dependencies": []
+          }
+        }
+      },
+      "document": "Demo.instInhabitedOptionNat"
+    },
+    {
       "tool": "sorry2lemma",
       "name": "lifting around a local where declaration",
       "args": {

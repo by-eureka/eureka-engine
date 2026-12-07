@@ -150,17 +150,11 @@ There are two entries in `documents`. The entry for `bar` lists `foo` in `local_
 ??? "`content` · str · required · Lean source code"
     The Lean source code to be processed by this tool.
 
-??? "`names` · list · Theorem names to process"
-    Optional list of theorem names to process. If not specified, all theorems are processed.
-    Performs a best-effort name resolution (e.g. `bar` resolves to `Foo.bar`) when no declaration
-    matches the given name. When multiple declarations match, returns an error message listing the candidates.
-    When `theorems_only` is `false`, these select over all declarations (not just theorems).
+??? "`names` · list · Declaration names to extract"
+    Optional list of declaration names. Use a key from the response's `documents` field, including Lean's generated name for an anonymous instance. The tool looks for an exact match first, then tries qualified names ending in the requested name. An ambiguous name returns the matching candidates. Omit both `names` and `indices` to extract every declaration.
 
-??? "`indices` · list · Theorem indices to process"
-    Optional list of theorem indices to process (0-based). Supports negative indices:
-    `-1` is the last theorem, `-2` is second-to-last, etc.
-    If not specified, all theorems are processed.
-    When `theorems_only` is `false`, these select over all declarations (not just theorems).
+??? "`indices` · list · Declaration indices to extract"
+    Optional list of zero-based declaration indices in source order. Negative indices count from the end of the file, with `-1` selecting the last declaration. If you also supply `names`, the tool returns the union of both selections.
 
 ??? "`verbosity` · number · default: `0` · Pretty-printer verbosity level (0-2)"
     Preset buckets of pretty-printer options, addressing the ambiguity problem described under `delab_options`:
@@ -242,16 +236,16 @@ There are two entries in `documents`. The entry for `bar` lists `foo` in `local_
     Messages from the Lean compiler with `errors`, `warnings`, and `infos` lists.
     Errors here indicate invalid Lean code (syntax errors, type errors, etc.); an empty `errors` list means the code compiles.
 
-    If the tool allows declaration selection and a `names`/`indices` selection is given, elaboration is skipped for the proofs of unselected declarations, so this field reflects only the selected declarations and is otherwise incomplete.
+    With `names` or `indices`, the response omits diagnostics from skipped proofs and proof diagnostics outside the final selection. Lean can still report errors in statements, definitions, and supporting commands.
 
 ??? "`tool_messages` · dict · Messages from extraction tool"
     Messages from the extraction tool with `errors`, `warnings`, and `infos` lists.
     Errors here indicate tool-specific issues (not Lean compilation errors).
 
-    If the tool allows declaration selection and a `names`/`indices` selection is given, elaboration is skipped for the proofs of unselected declarations, so this field reflects only the selected declarations and is otherwise incomplete.
+    With `names` or `indices`, the response omits diagnostics from skipped proofs and proof diagnostics outside the final selection. Lean can still report errors in statements, definitions, and supporting commands.
 
 ??? "`documents` · dict · Declaration names mapped to self-contained documents"
-    Dictionary mapping declaration names to self-contained Lean code documents. Each key is a declaration name, and the value is a self-contained breakdown of the declaration, including a content field containing that declaration plus all dependencies it needs (imports, definitions, etc.). The source includes declarations needed to introduce namespaces used by command-local opens. If Lean rejects a declaration because its name is already in use, its document includes the source and diagnostic, an empty `type`, and null type hashes. For an anonymous `example`, use the returned `_example_<line>_<column>` key in `names`. Its line starts at 1 and its column at 0 in the processed source.
+    Dictionary mapping declaration names to self-contained Lean code documents. Each key is a declaration name, and the value is a self-contained breakdown of the declaration, including a content field containing that declaration plus all dependencies it needs (imports, definitions, etc.). The source includes declarations needed to introduce namespaces used by command-local opens. If Lean rejects a declaration because its name is already in use, its document includes the source and diagnostic, an empty `type`, and null type hashes. For anonymous declarations, use the returned key in `names`. An anonymous instance can also be selected by `_instance_<line>_<column>`. Lines start at 1 and columns at 0 in the processed source.
 
 ??? "`timings` · dict · Execution timing breakdown"
     Timing information in milliseconds for various stages of processing.

@@ -100,21 +100,31 @@ def baseResponse (p : Processed) (toolMsgs : Msgs) (timings : Array (String × J
   return [("content", Json.str content), ("lean_messages", toJson lean), ("tool_messages", toJson tool),
     ("timings", Json.mkObj timings.toList)].toArray
 
-/-- Filter messages of unselected commands out of a processed file. -/
-def restrictToSelection (p : Processed) (only? : Option ResolvedSelection) : Processed :=
+/-- Filter messages from skipped proofs and provisional proofs excluded by the final selection. -/
+def restrictToSelection (p : Processed) (only? : Option ResolvedSelection)
+    (provisional? : Option ResolvedSelection := none) : Processed :=
   match only? with
   | none => p
   | some only =>
     let fm := p.inputCtx.fileMap
     { p with cmds := p.cmds.map fun c =>
-        if !c.skipped then c
-        else if !only.commands.contains c.index then { c with messages := #[] }
+        if c.skipped && !only.commands.contains c.index then { c with messages := #[] }
+        else if !c.skipped && !provisional?.any (·.commands.contains c.index) then c
         else
           let unselected := (declsInCommand c.index c.stx).filter (!only.includes ·)
-          -- A skipped proof can warn at its declaration. Keep errors from the
-          -- shared command, including errors in the statements that still elaborate.
-          { c with messages := c.messages.filter fun m => m.severity == .error ||
-              !unselected.any (·.containsPos (fm.ofPosition m.pos)) } }
+          let provisionalProofs := unselected.filter fun d => d.isTheorem && provisional?.any (·.includes d)
+          { c with messages := c.messages.filter fun m =>
+              let pos := fm.ofPosition m.pos
+              if m.severity == .error then
+                !provisionalProofs.any (proofContains · pos)
+              else !unselected.any (·.containsPos pos) } }
+where
+  proofContains (decl : SynDecl) (pos : RawPos) : Bool :=
+    (do
+      let body ← decl.body?
+      let start ← body.getPos?
+      let stop ← body.getTailPos?
+      return start.idx ≤ pos.idx && pos.idx ≤ stop.idx).getD false
 
 /-! ## check -/
 
@@ -125,9 +135,10 @@ def check (base : BaseEnv) (args : Json) (cancelTk? : Option IO.CancelToken) : E
   let sel ← Selection.parse args
   let cfg := common.toConfig cancelTk?
   tryIO (trace "check: args parsed")
-  let (cfg, only?) ← applySelection base cfg content sel
+  let selection ← prepareSelection base cfg content sel
+  let only? := selection.selected?
   tryIO (trace "check: selection applied")
-  let p ← runProcess base cfg content common.timeoutSeconds
+  let p ← runProcess base selection.config content common.timeoutSeconds
   tryIO (trace "check: processed")
   let p := restrictToSelection p only?
   let decls ← tryIO (collectDecls p)

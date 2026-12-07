@@ -226,7 +226,7 @@ def Decl.selectable (d : Decl) (theoremsOnly : Bool) : Bool :=
   !theoremsOnly || d.syn.isTheorem
 
 /-- The syntactic name of a declaration before elaboration (for selection): namespace plus
-the written name, `_root_` honoured. Instances without a name get `_instance_<line>`. -/
+the written name, `_root_` honoured. Instances without a name get `_instance_<line>_<column>`. -/
 def syntacticName (fm : FileMap) (currNamespace : Name) (d : SynDecl) : Name :=
   match d.shortName? with
   | some short => qualifyDeclName currNamespace short
@@ -255,17 +255,27 @@ def ResolvedSelection.includesStart (selection : ResolvedSelection) (start : Raw
 def ResolvedSelection.includes (selection : ResolvedSelection) (d : SynDecl) : Bool :=
   selection.includesStart d.startPos
 
-/-- Resolve a selection against the declarations found by a parse-only pass.
-Returns the selected command indices and declaration starts, or a user error. -/
-def resolveSelection (sel : Selection) (decls : Array (SynDecl × Name)) :
+private def findNamedDecls (pool : Array (SynDecl × Name)) (reportedNames : Std.HashMap Nat Name)
+    (accept : Name → Bool) : Array (SynDecl × Name) :=
+  pool.filterMap fun (decl, written) =>
+    if let some reported := reportedNames[decl.startPos.idx]?.filter accept then
+      some (decl, reported)
+    else if accept written then some (decl, written)
+    else none
+
+/-- Resolve names and indices against the source order. Reported names add selectors for the
+same declarations, so they do not add entries to the index or duplicate name matches. -/
+def resolveSelection (sel : Selection) (decls : Array (SynDecl × Name))
+    (reportedNames : Std.HashMap Nat Name := {}) (deferName : Name → Bool := fun _ => false) :
     Except String ResolvedSelection := do
   let pool := decls.filter fun (d, _) => !sel.theoremsOnly || d.isTheorem
   let mut chosen : Array (SynDecl × Name) := #[]
   if let some names := sel.names? then
     for n in names do
       let target := n.toName
-      let exact := pool.filter fun (_, full) => full == target
-      let found := if exact.isEmpty then pool.filter (fun (_, full) => nameEndsWith full target) else exact
+      let exact := findNamedDecls pool reportedNames (· == target)
+      let found := if exact.isEmpty then findNamedDecls pool reportedNames (nameEndsWith · target) else exact
+      if found.size != 1 && deferName target then continue
       if found.isEmpty then
         throw s!"No declaration named '{n}' found"
       if found.size > 1 then
@@ -292,17 +302,47 @@ def scanDecls (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO (Ar
       out := out.push (d, syntacticName fm cmd.currNamespace d)
   return out
 
-/-- Set up the selection: pre-scan when needed and build the `skipProofs` predicate. -/
-def applySelection (base : BaseEnv) (cfg : ProcessConfig) (content : String) (sel : Selection) :
-    EngineM (ProcessConfig × Option ResolvedSelection) := do
-  if !sel.isActive then return (cfg, none)
+structure PreparedSelection where
+  config : ProcessConfig
+  selected? : Option ResolvedSelection := none
+  scanned? : Option (Array (SynDecl × Name)) := none
+
+private def isAnonymousInstance (decl : SynDecl) : Bool :=
+  decl.kind == "instance" && decl.shortName?.isNone
+
+/-- Lean's instance name generator uses the stem `inst`. Extraction can also report a
+source-position name when there is no elaborated constant. -/
+private def couldBeReportedInstanceName : Name → Bool
+  | .str ns stem => stem.startsWith "inst" || (ns.isAnonymous && stem.startsWith "_decl_")
+  | _ => false
+
+/-- Pre-scan the declarations to decide which theorem bodies to elaborate. Extraction can
+finish matching instance names after the same elaboration pass has generated them. -/
+def prepareSelection (base : BaseEnv) (cfg : ProcessConfig) (content : String) (sel : Selection)
+    (allowReportedInstances : Bool := false) : EngineM PreparedSelection := do
+  if !sel.isActive then return { config := cfg }
   let decls ← tryIO (scanDecls base cfg content)
-  match resolveSelection sel decls with
+  let pending := allowReportedInstances &&
+    (sel.names?.any fun names => names.any (couldBeReportedInstanceName ·.toName)) &&
+    decls.any (isAnonymousInstance ·.1)
+  match resolveSelection sel decls (deferName := fun name => pending && couldBeReportedInstanceName name) with
   | .error e => userError e
   | .ok selected =>
     let skip (_ : Name) (decl : Syntax) :=
       decl.getPos?.any (!selected.includesStart ·)
-    return ({ cfg with skipProofs := .some skip }, some selected)
+    return {
+      config := { cfg with skipProofs := .some skip }
+      selected? := some selected
+      scanned? := if pending then some decls else none }
+
+def PreparedSelection.resolve (prepared : PreparedSelection) (sel : Selection) (decls : Array Decl) :
+    EngineM (Option ResolvedSelection) := do
+  let some scanned := prepared.scanned? | return prepared.selected?
+  let reportedNames := decls.foldl (init := ({} : Std.HashMap Nat Name)) fun names decl =>
+    if isAnonymousInstance decl.syn then names.insert decl.syn.startPos.idx decl.userName else names
+  match resolveSelection sel scanned reportedNames with
+  | .error e => userError e
+  | .ok selected => return some selected
 
 /-! ## Info trees -/
 

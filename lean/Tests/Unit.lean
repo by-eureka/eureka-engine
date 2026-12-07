@@ -81,6 +81,7 @@ def main (args : List String) : IO Unit := do
   Tests.extractionTypeHashes base
   Tests.extractionLocalOpens base
   Tests.extractAnonymousExamples base
+  Tests.extractAnonymousInstance base
   Tests.extraction env
   Tests.extractionWithoutProofs env
   Tests.extractMutualWithoutProofs env

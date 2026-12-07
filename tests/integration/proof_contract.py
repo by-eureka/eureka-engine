@@ -387,6 +387,55 @@ class ProviderContract(unittest.TestCase):
             self.assertIs(after.get("okay"), True, after)
             self.assertEqual(after["failed_declarations"], [])
 
+    def test_extract_anonymous_instance_by_returned_name(self):
+        definition = "instance : Inhabited (Option Nat) := ⟨some 11⟩\n"
+        source = f"import Init\nnamespace Left\n{definition}end Left\nnamespace Right\n{definition}end Right\n"
+        with core_gateway() as base:
+            extracted = self.run_tool(base, "extract_decls", source)
+            self.assertEqual(extracted["lean_messages"]["errors"], [])
+            documents = extracted["documents"]
+            left, right = sorted(documents, key=lambda name: documents[name]["line_pos"])
+            self.assertTrue(left.startswith("Left."), left)
+            self.assertTrue(right.startswith("Right."), right)
+            short = left.rsplit(".", 1)[1]
+            self.assertEqual(right.rsplit(".", 1)[1], short)
+
+            cases = [
+                ({"names": [left]}, {left}),
+                ({"names": ["_instance_3_0"]}, {left}),
+                ({"indices": [0]}, {left}),
+                ({"names": [left], "indices": [-1]}, {left, right}),
+            ]
+            for options, expected in cases:
+                with self.subTest(options=options):
+                    result = self.run_tool(base, "extract_decls", source, **options)
+                    self.assertEqual(set(result.get("documents", {})), expected, result)
+                    doc = result["documents"][left]
+                    self.assertEqual(doc["type"], extracted["documents"][left]["type"])
+                    self.assertEqual(doc["local_type_dependencies"], [])
+            ambiguous = self.run_tool(base, "extract_decls", source, names=[short])
+            self.assertEqual(ambiguous.get("user_error"), f"Ambiguous name '{short}': matches {left}, {right}")
+
+            parsed = self.run_tool(base, "extract_decls", source, elaborate=False)
+            parsed_name = next(name for name, doc in parsed["documents"].items() if doc["line_pos"] == 3)
+            selected = self.run_tool(base, "extract_decls", source, elaborate=False, names=[parsed_name])
+            self.assertEqual(set(selected.get("documents", {})), {parsed_name}, selected)
+
+            mixed = source + "theorem witness : True := trivial\ntheorem unrelated : True := by exact Nat.zero\n"
+            selected = self.run_tool(base, "extract_decls", mixed, names=[left, "witness"])
+            self.assertEqual(set(selected.get("documents", {})), {left, "witness"}, selected)
+            self.assertEqual(selected["lean_messages"]["errors"], [])
+            self.assertFalse(selected["documents"]["witness"]["is_sorry"])
+
+            collision = (f"import Init\nnamespace Helpers\ntheorem {short} : True := by exact Nat.zero\n"
+                         f"end Helpers\n{definition}")
+            exact = self.run_tool(base, "extract_decls", collision, names=[short], ignore_imports=False)
+            self.assertEqual(set(exact.get("documents", {})), {short}, exact)
+            self.assertEqual(exact["lean_messages"]["errors"], [], exact)
+            qualified = self.run_tool(base, "extract_decls", collision, names=[f"Helpers.{short}"])
+            self.assertEqual(set(qualified.get("documents", {})), {f"Helpers.{short}"}, qualified)
+            self.assertTrue(qualified["lean_messages"]["errors"], qualified)
+
     def test_replay_anonymous_examples_and_select_them_by_returned_position(self):
         source = ("import Init\r\nnamespace Demo\r\ndef αseed : Nat := 2\r\n"
                   "example : Nat := αseed\r\nset_option pp.universes true in\r\n"

@@ -129,6 +129,35 @@ def extractAnonymousExamples (base : BaseEnv) : IO Unit := do
         (← IO.ofExcept (d.getObjValAs? Bool "is_sorry")) == hasSorry do
       throw <| IO.userError s!"wrong metadata for {name}: {d}"
 
+def extractAnonymousInstance (base : BaseEnv) : IO Unit := do
+  let source := "import Init\nnamespace Samples\n" ++
+    "instance : Inhabited (Option Nat) := ⟨some 11⟩\nend Samples\n" ++
+    "theorem chosen : True := trivial\ntheorem skipped : True := by exact Nat.zero\n"
+  let instanceName := "Samples.instInhabitedOptionNat"
+  let sel : Selection := { names? := some #[instanceName], indices? := some #[1], theoremsOnly := false }
+  let .ok plan ← (prepareSelection base {} source sel (allowReportedInstances := true)).run
+    | throw <| IO.userError "a generated instance name could not be deferred"
+  let processed ← process base plan.config source
+  let decls ← collectDecls processed
+  let .ok (some selected) ← (plan.resolve sel decls).run
+    | throw <| IO.userError "the reported instance name could not be resolved"
+  let chosen := decls.filter (selected.includes ·.syn)
+  unless chosen.map (toString ·.userName) == #[instanceName, "chosen"] &&
+      !processed.hasErrors && chosen.all (!·.cmd.skipped) do
+    throw <| IO.userError "resolving an instance alias changed which theorem was checked"
+
+  let collision := "import Init\nnamespace Other\n" ++
+    "theorem instInhabitedOptionNat : True := by exact Nat.zero\nend Other\n" ++
+    "instance : Inhabited (Option Nat) := ⟨some 11⟩\n"
+  for (name, kind, hasErrors) in [
+      ("instInhabitedOptionNat", "instance", false), ("Other.instInhabitedOptionNat", "theorem", true)] do
+    let result ← extractResult base extractDecls collision [("names", toJson #[name])]
+    let docs ← IO.ofExcept (result.getObjVal? "documents")
+    let doc ← IO.ofExcept (docs.getObjVal? name)
+    let messages ← IO.ofExcept (result.getObjValAs? Msgs "lean_messages")
+    unless (← IO.ofExcept (doc.getObjValAs? String "kind")) == kind && !messages.errors.isEmpty == hasErrors do
+      throw <| IO.userError s!"incorrect declaration or proof diagnostics for {name}: {result}"
+
 /-- Skipping theorem bodies must preserve definition bodies and the theorem's statement edges. -/
 def extractionWithoutProofs (env : Environment) : IO Unit := do
   let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{module := `Init}], env }
