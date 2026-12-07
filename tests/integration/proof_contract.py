@@ -200,6 +200,25 @@ end Other"""
                     self.assertEqual(negation["failed_declarations"], failed)
                     self.assertEqual(len(negation["tool_messages"]["errors"]), len(failed))
 
+    def test_statement_axioms_used_indirectly_must_retain_their_exact_types(self):
+        formal = ("abbrev AnswerSort := Type\naxiom Input : AnswerSort\naxiom point : Input\n"
+                  "axiom impossible : Input → False\ntheorem claim : False := sorry")
+        with core_gateway() as base:
+            for carrier, accepted in [("AnswerSort", True), ("Type", False)]:
+                with self.subTest(carrier=carrier):
+                    candidate = formal.replace("Input : AnswerSort", "Input : " + carrier).replace(":= sorry", ":= impossible point")
+                    result = self.run_tool(base, "verify_proof", candidate, formal_statement=formal, allow_statement_axioms=True)
+                    self.assertEqual(result["lean_messages"]["errors"], [])
+                    self.assertIs(result["okay"], accepted, result)
+                    self.assertEqual(result["failed_declarations"], [] if accepted else ["claim"])
+                    if not accepted:
+                        self.assertTrue(any("Axiom 'Input'" in e for e in result["tool_messages"]["errors"]))
+            unrelated = self.run_tool(base, "verify_proof", "axiom other : False\ntheorem claim : False := other",
+                                      formal_statement="axiom declared : False\ntheorem claim : False := sorry",
+                                      allow_statement_axioms=True)
+            self.assertIs(unrelated["okay"], False)
+            self.assertEqual(unrelated["failed_declarations"], ["claim"])
+
     def test_verifier_identifies_a_changed_universe_signature(self):
         with core_gateway() as base:
             for kind, name, formal, candidate in [

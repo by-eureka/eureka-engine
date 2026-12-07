@@ -135,4 +135,33 @@ def verifyQuantifiedNegations (env : Environment) : IO Unit := do
     expectVerdict result false #["count", "unused", "flag", "claim"]
     expectVerdict (← IO.ofExcept (result.getObjVal? "negation")) valid (if valid then #[] else #["claim"])
 
+def verifyStatementAxioms (env : Environment) : IO Unit := do
+  let allow := [("allow_statement_axioms", toJson true)]
+  let formal := "abbrev Label := True\naxiom premise : Label\ntheorem claim : True := sorry"
+  let header := "abbrev Label := True\n"
+  for options in [[], allow] do
+    expectVerdict (← verifySources env formal (header ++ "theorem claim : True := trivial") options) true #[]
+  expectVerdict (← verifySources env formal (header ++ "axiom premise : False\ntheorem claim : True := trivial") allow) true #[]
+  for defEq in [false, true] do
+    let options := ("use_def_eq", toJson defEq) :: allow
+    for (ty, accepted) in [("Label", true), ("True", false)] do
+      let src := header ++ "axiom premise : " ++ ty ++ "\ntheorem claim : True := premise"
+      expectVerdict (← verifySources env formal src options) accepted (if accepted then #[] else #["claim"])
+  let neg ← verifySources env "axiom unused : False\ntheorem claim : False := sorry"
+    "theorem claim : ¬ False := id" (("verify_negation", toJson true) :: allow)
+  expectVerdict neg false #["claim"]
+  expectVerdict (← IO.ofExcept (neg.getObjVal? "negation")) true #[]
+  let generic := "axiom Input : Type\ntheorem claim (x : Input) : x = x := sorry"
+  let specialized := "def Input := Nat\ntheorem claim (x : Input) : x = x := rfl"
+  expectVerdict (← verifySources env generic specialized allow) false #["Input"]
+  let payload := "abbrev AnswerSort := Type\naxiom Input : AnswerSort\ninductive Payload where\n  | wrap : Input → Payload"
+  expectVerdict (← verifySources env payload payload allow) true #[]
+  expectVerdict (← verifySources env payload (payload.replace "Input : AnswerSort" "Input : Type") allow) false #["Payload"]
+  let poly := "axiom choose.{u} {α : Type u} (x : α) : α\ntheorem chosen : ∃ _n : Nat, True := sorry"
+  let proof := poly.replace "sorry" "⟨choose 0, trivial⟩"
+  let renamed := (proof.replace ".{u}" ".{v}").replace "Type u" "Type v"
+  let monomorphic := (proof.replace ".{u}" "").replace "Type u" "Type"
+  expectVerdict (← verifySources env poly renamed allow) true #[]
+  expectVerdict (← verifySources env poly monomorphic allow) false #["chosen"]
+
 end Tests
