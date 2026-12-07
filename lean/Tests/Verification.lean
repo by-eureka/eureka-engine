@@ -163,6 +163,23 @@ def verifyDependentNegation (env : Environment) : IO Unit := do
     expectVerdict result false #["Answer", "witness", "claim"]
     expectVerdict (← IO.ofExcept (result.getObjVal? "negation")) okay (if okay then #[] else #["claim"])
 
+def permittedMutualProofs (env : Environment) : IO Unit := do
+  let formal := "namespace Tasks\nmutual\n  theorem pending : (1 : Nat) = 1 := sorry\n" ++
+    "  theorem finished : True := sorry\nend\nend Tasks"
+  let candidate := formal.replace "1 := sorry" "1 := by exact Nat.zero"
+    |>.replace "True := sorry" "True := trivial"
+    |>.replace "mutual" "set_option pp.universes true in\nmutual"
+  let opts := [("permitted_sorries", toJson #["Tasks.pending"])]
+  expectVerdict (← verifySources env formal candidate opts) true #[]
+  let rejected ← verifySources env formal
+    (candidate.replace "True := trivial" "True := by exact Nat.zero") opts
+  let errors ← IO.ofExcept (rejected.getObjValAs? Msgs "lean_messages")
+  unless (← IO.ofExcept (rejected.getObjValAs? Bool "okay")) == false &&
+      errors.errors.any (fun s => (s.splitOn "Nat.zero").length > 1) do
+    throw <| IO.userError s!"the other proof was skipped with its neighbor: {rejected}"
+  expectVerdict (← verifySources env formal (candidate.replace "(1 : Nat) = 1" "(2 : Nat) = 2") opts)
+    false #["Tasks.pending"]
+
 def verifyStatementAxioms (env : Environment) : IO Unit := do
   let allow := [("allow_statement_axioms", toJson true)]
   let formal := "abbrev Label := True\naxiom premise : Label\ntheorem claim : True := sorry"

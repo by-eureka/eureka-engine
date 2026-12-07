@@ -96,12 +96,20 @@ def baseResponse (p : Processed) (toolMsgs : Msgs) (timings : Array (String × J
     ("timings", Json.mkObj timings.toList)].toArray
 
 /-- Filter messages of unselected commands out of a processed file. -/
-def restrictToSelection (p : Processed) (only? : Option (Std.HashSet Nat)) : Processed :=
+def restrictToSelection (p : Processed) (only? : Option ResolvedSelection) : Processed :=
   match only? with
   | none => p
   | some only =>
+    let fm := p.inputCtx.fileMap
     { p with cmds := p.cmds.map fun c =>
-        if only.contains c.index || !c.skipped then c else { c with messages := #[] } }
+        if !c.skipped then c
+        else if !only.commands.contains c.index then { c with messages := #[] }
+        else
+          let unselected := (declsInCommand c.index c.stx).filter (!only.includes ·)
+          -- A skipped proof can warn at its declaration. Keep errors from the
+          -- shared command, including errors in the statements that still elaborate.
+          { c with messages := c.messages.filter fun m => m.severity == .error ||
+              !unselected.any (·.containsPos (fm.ofPosition m.pos)) } }
 
 /-! ## check -/
 
@@ -120,7 +128,7 @@ def check (base : BaseEnv) (args : Json) (cancelTk? : Option IO.CancelToken) : E
   let decls ← tryIO (collectDecls p)
   tryIO (trace "check: decls collected")
   let decls := match only? with
-    | some only => decls.filter fun d => only.contains d.cmd.index
+    | some only => decls.filter (only.includes ·.syn)
     | none => decls
   let reports ← tryIO (reportDecls p decls)
   tryIO (trace "check: decls reported")
@@ -129,7 +137,10 @@ def check (base : BaseEnv) (args : Json) (cancelTk? : Option IO.CancelToken) : E
     tool := tool.warning w
   if usesOpenPrivate p then
     tool := tool.warning "Candidate uses banned 'open private' command"
-  for i in ← tryIO (goalInfos p only?) do
+  let visible : RawPos → Bool := match only? with
+    | none => fun _ => true
+    | some _ => fun pos => decls.any (·.syn.containsPos pos)
+  for i in ← tryIO (goalInfos p (only?.map (·.commands)) visible) do
     tool := tool.info i
   let failed := reports.filter (·.failed) |>.map (toString ·.decl.userName)
   let failed := if usesOpenPrivate p then reports.map (toString ·.decl.userName) else failed

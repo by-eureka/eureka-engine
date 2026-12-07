@@ -126,4 +126,20 @@ def extractionWithoutProofs (env : Environment) : IO Unit := do
           (← names value "local_value_dependencies") == #["seed"] do
         throw <| IO.userError s!"definition bodies changed under extraction options: {hole}, {value}"
 
+def extractMutualWithoutProofs (env : Environment) : IO Unit := do
+  let base : BaseEnv :=
+    { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
+  let source := "import Init\ndef seed : Nat := 0\nmutual\n" ++
+    "  theorem pending : True := by exact Nat.zero\n" ++
+    "  theorem finished : seed = 0 := rfl\nend\n"
+  let result ← extractResult base extractDecls source [("elaborate_proofs", toJson false)]
+  let lean ← IO.ofExcept (result.getObjValAs? Msgs "lean_messages")
+  let docs ← IO.ofExcept (result.getObjVal? "documents")
+  let pending ← IO.ofExcept (docs.getObjVal? "pending")
+  let finished ← IO.ofExcept (docs.getObjVal? "finished")
+  let statement ← IO.ofExcept (pending.getObjValAs? String "type")
+  let deps ← IO.ofExcept (finished.getObjValAs? (Array String) "local_type_dependencies")
+  unless lean.errors.isEmpty && statement == "True" && deps == #["seed"] do
+    throw <| IO.userError s!"mutual extraction changed the statements or elaborated a body: {result}"
+
 end Tests

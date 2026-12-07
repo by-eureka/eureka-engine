@@ -49,6 +49,7 @@ def main (args : List String) : IO Unit := do
   Tests.verifyQuantifiedNegations env
   Tests.verifyIndexedConstructors env
   Tests.verifyDependentNegation env
+  Tests.permittedMutualProofs env
   Tests.repairEdits env
   Tests.returnedLineEndings
   Tests.proofHoles env
@@ -72,5 +73,6 @@ def main (args : List String) : IO Unit := do
   Tests.extractAnonymousExamples base
   Tests.extraction env
   Tests.extractionWithoutProofs env
+  Tests.extractMutualWithoutProofs env
   Tests.disproofAttempts env
   Tests.disproofUniverses env

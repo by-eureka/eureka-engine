@@ -318,7 +318,9 @@ def extractImpl (base : BaseEnv) (args : Json) (cancelTk? : Option IO.CancelToke
   let decls ← tryIO (collectDecls p)
   let chosen := decls.filter fun d =>
     (!theoremsOnlyTool || d.syn.isTheorem) && d.syn.kind != "unknown" &&
-    (match only? with | some only => only.contains d.cmd.index | none => true)
+    (match only? with
+    | some only => only.includes d.syn
+    | none => true)
   let index? := if only?.isNone && elaborate && elaborateProofs && !dependenciesOnly then some (sourceDependencies p) else none
   let mut docs : Array (String × Json) := #[]
   for d in chosen do
