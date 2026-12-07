@@ -254,6 +254,24 @@
   },
   "additional_cases": [
     {
+      "tool": "sorry2lemma",
+      "name": "lifting around a local where declaration",
+      "args": {
+        "content": "import Init\nset_option autoImplicit false\ndef answer : Nat := by\n  have safe : True := sorry\n  have linked : val = val := sorry\n  exact val\nwhere\n  val : Nat := 7\n",
+        "theorems_only": false,
+        "reconstruct_callsite": true
+      },
+      "expected": {
+        "lemma_names": ["answer.sorried"],
+        "tool_messages": {
+          "warnings": ["kept the goal for 'answer.sorried_1' in place: its statement depends on local declaration 'answer.val'"]
+        }
+      },
+      "contains": "have linked : val = val := sorry",
+      "consumer": "example : answer = 7 := rfl",
+      "unfinished": ["answer.sorried", "answer"]
+    },
+    {
       "tool": "extract_theorems",
       "name": "extraction with a command-local open",
       "args": {

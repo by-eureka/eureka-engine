@@ -113,6 +113,16 @@ def liftGoal (ctx : ContextInfo) (g : MVarId) (name : Name) (wholeContext : Bool
           | none => false
         let (reverted, g'') ← g'.revert fvars (clearAuxDeclsInsteadOfRevert := true)
         let ty ← instantiateMVars (← g''.getType)
+        -- Reverting the ordinary locals can leave a reference to a mutually defined or
+        -- `where` declaration in the result, including inside the type or value of a let.
+        -- Printing it at the insertion site could turn its name into an implicit parameter.
+        if ty.hasFVar then
+          let remaining := (collectFVars {} ty).fvarIds
+          if let some localName := remaining.findSome? (recursiveNames.lookup ·) then
+            let reason := s!"its statement depends on local declaration '{userFacingName localName}'"
+            return .error s!"kept the goal for '{name}' in place: {reason}"
+          return .error
+            s!"kept the goal for '{name}' in place: its statement contains a free local variable"
         if ty.hasExprMVar then
           return .error s!"the goal for '{name}' contains metavariables"
         if ty.hasLevelMVar then

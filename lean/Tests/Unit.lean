@@ -72,6 +72,7 @@ def main (args : List String) : IO Unit := do
   Tests.typedLocalDefinitions env
   Tests.proofOnlyUniverses env
   Tests.recursiveLemmaBodies env
+  Tests.closedLemmaStatements env
   Tests.lemmaLifting env
   Tests.extractionTypeHashes base
   Tests.extractionLocalOpens base

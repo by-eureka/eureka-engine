@@ -1238,6 +1238,34 @@ end Other"""
             self.assert_importable(lifted["content"], "example : True := RecursiveLift.first.independent",
                                    "MutualLift")
 
+    def test_lifting_preserves_goals_that_depend_on_a_where_declaration(self):
+        for strict in (True, False):
+            header = "set_option autoImplicit false\n" if strict else ""
+            base_source = (header + "def answer : Nat := by\n  have safe : True := trivial\n"
+                           "  have linked : val = val := rfl\n  exact val\nwhere\n  val : Nat := 7\n")
+            cases = (
+                ("have2lemma", base_source, "answer.safe", "have linked : val = val := rfl"),
+                ("sorry2lemma", base_source.replace(":= trivial", ":= sorry").replace(":= rfl", ":= sorry"),
+                 "answer.sorried", "have linked : val = val := sorry"),
+            )
+            with core_gateway() as base:
+                for tool, source, name, kept in cases:
+                    with self.subTest(tool=tool, strict=strict):
+                        result = self.run_tool(base, tool, source, theorems_only=False, reconstruct_callsite=True)
+                        self.assertEqual(result["lean_messages"]["errors"], [], result)
+                        self.assertEqual(result["tool_messages"]["errors"], [], result)
+                        self.assertEqual(result["lemma_names"], [name], result)
+                        self.assertEqual(len(result["tool_messages"]["warnings"]), 1, result)
+                        self.assertIn("local declaration 'answer.val'", result["tool_messages"]["warnings"][0])
+                        self.assertIn(kept, result["content"])
+                        ready = result["content"].replace(f"theorem {name} : True := sorry", f"theorem {name} : True := trivial")
+                        ready = ready.replace("have linked : val = val := sorry", "have linked : val = val := rfl")
+                        checked = self.run_tool(base, "check", ready)
+                        self.assertIs(checked["okay"], True, checked)
+                        self.assertEqual(checked["failed_declarations"], [], checked)
+                        consumer = f"example : True := {name}\nexample : answer = 7 := rfl\n"
+                        self.assert_importable(ready, consumer, "ScopedLift")
+
     def test_lifted_lemma_names_match_the_compiled_module(self):
         catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
         macro = catalog["tools"]["have2lemma"]["args"]["content"].split("\n\n", 1)[0]

@@ -148,7 +148,7 @@ This tool is partially powered by [`extract_goal`](https://leanprover-community.
     If the tool allows declaration selection and a `names`/`indices` selection is given, elaboration is skipped for the proofs of unselected declarations, so this field reflects only the selected declarations and is otherwise incomplete.
 
 ??? "`content` · string · Lean code with have statements extracted as lemmas"
-    The code with `have` statements lifted to top-level lemmas. Original theorems may reference these new lemmas.
+    The code with `have` statements lifted to top-level lemmas. Original theorems may reference these new lemmas. Goals whose statements depend on a local `where` declaration or a member of the same `mutual` block stay in place and produce a warning.
 
 ??? "`lemma_names` · list · Names of newly created lemmas"
     The qualified names of the generated lemmas, in source order. A lifted `have h` in `Demo.answer` becomes `Demo.answer.h`. If that name already exists, the tool tries `h_1`, `h_2` and so on.

@@ -1862,7 +1862,7 @@
     "name": "content",
     "type": "string",
     "description": "Lean code with have statements extracted as lemmas",
-    "details": "The code with `have` statements lifted to top-level lemmas. Original theorems may reference these new lemmas."
+    "details": "The code with `have` statements lifted to top-level lemmas. Original theorems may reference these new lemmas. Goals whose statements depend on a local `where` declaration or a member of the same `mutual` block stay in place and produce a warning."
    },
    {
     "name": "lemma_names",
@@ -2206,7 +2206,7 @@
     "name": "content",
     "type": "string",
     "description": "Lean code with sorries/errors extracted as lemmas",
-    "details": "The code with `sorry` and error positions lifted to top-level lemmas with their goals as types."
+    "details": "The code with `sorry` and error positions lifted to top-level lemmas with their goals as types. Goals whose statements depend on a local `where` declaration or a member of the same `mutual` block stay in place and produce a warning."
    },
    {
     "name": "lemma_names",
