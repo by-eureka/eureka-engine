@@ -22,17 +22,19 @@ def workerRequests (base : BaseEnv) : IO Unit := do
   let request (id : Json) (tool : Json) (options : List (String × Json)) :=
     (Json.mkObj [("id", id), ("tool", tool), ("args", Json.mkObj (("timeout_seconds", toJson 2) :: options))]).compress
   let src := "import Init\ntheorem proof : True := trivial\n"
-  for line in ["{", request (toJson 0) Json.null [], request (toJson "bad") "check" [("content", toJson 7)],
+  let incomplete := (Json.mkObj [("args", Json.mkObj [("timeout_seconds", toJson 2)])]).compress
+  for line in ["{", request (toJson 0) Json.null [], incomplete, request (toJson "bad") "check" [("content", toJson 7)],
                request (toJson "next") "check" [("content", src)]] do
     Worker.handle base line out
   let some text := String.fromUTF8? (← buffer.get).data | throw <| IO.userError "non-UTF-8 worker output"
-  let [broken, unknown, invalid, checked, ""] := text.splitOn "\n" | throw <| IO.userError text
+  let [broken, unknown, missing, invalid, checked, ""] := text.splitOn "\n" | throw <| IO.userError text
   let broken ← IO.ofExcept (Json.parse broken)
   let brokenId ← IO.ofExcept (broken.getObjVal? "id")
   let result ← IO.ofExcept (broken.getObjVal? "result")
   unless brokenId == .null && (← IO.ofExcept (result.getObjValAs? String "user_error")).startsWith "invalid request JSON" do
     throw <| IO.userError s!"wrong error for malformed JSON: {broken}"
-  for (line, id, msg) in [(unknown, toJson 0, "Unknown tool: "), (invalid, toJson "bad", "invalid args: content: String expected")] do
+  for (line, id, msg) in [(unknown, toJson 0, "Unknown tool: "), (missing, .null, "Unknown tool: "),
+      (invalid, toJson "bad", "invalid args: content: String expected")] do
     let row ← IO.ofExcept (Json.parse line)
     unless row == Json.mkObj [("id", id), ("result", Json.mkObj [("user_error", msg)])] do
       throw <| IO.userError line
@@ -127,6 +129,19 @@ def strictRequests (base : BaseEnv) : IO Unit := do
     let merged ← send "merge" [("documents", toJson #[text])]
     let messages ← IO.ofExcept (merged.getObjValAs? Msgs "lean_messages")
     unless messages.errors.isEmpty do throw <| IO.userError s!"bad merge header: {repr messages}"
+  let incompatible := #["import Init\nimport Lean", "import Lean\nimport Init"]
+  let rejected ← send "merge" [("documents", toJson incompatible)]
+  unless (rejected.getObjValAs? String "user_error").toOption ==
+      some "cannot merge documents with conflicting import order" do
+    throw <| IO.userError s!"conflicting imports reached elaboration: {rejected}"
+  let other := "import Lean.Environment\ndef mergedEnvironment := Lean.Environment"
+  let combined ← send "merge" [("documents", toJson #[source, other]), ("reparse", toJson true)]
+  let messages ← IO.ofExcept (combined.getObjValAs? Msgs "lean_messages")
+  let tool ← IO.ofExcept (combined.getObjValAs? Msgs "tool_messages")
+  let content ← IO.ofExcept (combined.getObjValAs? String "content")
+  unless messages.errors.isEmpty && tool.errors.isEmpty &&
+      content.startsWith "import Init\nimport Lean.Environment\n" do
+    throw <| IO.userError s!"strict worker did not use both headers: {combined}"
 
 def workerStartup (base : BaseEnv) : IO Unit := do
   let request := "{\"id\":12,\"tool\":\"check\",\"args\":{\"content\":\"example : True := trivial\",\"timeout_seconds\":2}}"

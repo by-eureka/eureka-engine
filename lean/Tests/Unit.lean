@@ -61,6 +61,7 @@ def main (args : List String) : IO Unit := do
   Tests.suggestedProofEdits env
   Tests.simplifySelectedProofs env
   Tests.scopedProofRepairs env
+  Tests.mergeHeaders
   Tests.mergeComparisons env
   Tests.mergeDecisions env
   Tests.mergeScopes env

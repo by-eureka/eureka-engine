@@ -145,6 +145,79 @@ class ProviderContract(unittest.TestCase):
                 self.assertIs(read["okay"], True, read)
                 self.assertEqual(read["failed_declarations"], [])
 
+    def test_strict_merge_keeps_imports_and_their_order_for_a_separate_consumer(self):
+        modules = {
+            "MergeShared": "class MergeScore where\n  number : Nat\n",
+            "MergeLeft": "import MergeShared\ndef leftAnswer := 19\n"
+                         "instance leftScore : MergeScore := ⟨1⟩\n",
+            "MergeRight": "import MergeShared\ndef rightAnswer := 23\n"
+                          "instance rightScore : MergeScore := ⟨2⟩\n",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            env = dict(os.environ, LEAN_PATH=tmp)
+            env.setdefault("ELAN_TOOLCHAIN", (ROOT / "lean/lean-toolchain").read_text().strip())
+            for name, source in modules.items():
+                (folder / f"{name}.lean").write_text(source, encoding="utf-8")
+                compiled = subprocess.run(["lean", "-o", f"{name}.olean", f"{name}.lean"], cwd=folder, env=env,
+                                          capture_output=True, text=True, timeout=30)
+                self.assertEqual(compiled.returncode, 0, compiled.stdout + compiled.stderr)
+
+            left = ("import MergeLeft\nimport MergeRight\n"
+                    "def mergedLeft := leftAnswer\n"
+                    "theorem chosenScore : MergeScore.number = 2 := rfl\n")
+            right = ("-- Project imports\nimport MergeRight /- keep right -/\nimport MergeShared\n"
+                     "def mergedRight := rightAnswer\n")
+            reader = ("example : mergedLeft + mergedRight = 42 := rfl\n"
+                      "example : MergeScore.number = 2 := chosenScore\n")
+            with core_gateway(imports="import Lean", lean_path=folder) as base:
+                for source in (left, right):
+                    checked = self.run_tool(base, "check", source, ignore_imports=False)
+                    self.assertIs(checked["okay"], True, checked)
+                for documents in ([right, left], [left, right]):
+                    for reparse in (True, False):
+                        with self.subTest(first=documents[0].splitlines()[0], reparse=reparse):
+                            result = self.run_tool(base, "merge", "", documents=documents,
+                                                   ignore_imports=False, reparse=reparse)
+                            self.assertEqual(result["lean_messages"]["errors"], [], result)
+                            self.assertEqual(result["tool_messages"]["errors"], [], result)
+                            content = result["content"]
+                            self.assertEqual([line.split()[:2] for line in content.splitlines()
+                                              if line.startswith("import ")],
+                                             [["import", name] for name in ("MergeLeft", "MergeRight", "MergeShared")])
+                            if documents[0] == right:
+                                self.assertIn("import MergeRight /- keep right -/", content)
+                                self.assertTrue(content.startswith("-- Project imports\n"), content)
+                            self.assert_importable(content, reader, "MergedStrict", dependency_path=folder)
+
+                with self.subTest("conflicting order"):
+                    conflicting_order = ("import MergeRight\nimport MergeLeft\ndef reversed := rightAnswer\n")
+                    rejected = self.run_tool(base, "merge", "", documents=[left, conflicting_order],
+                                             ignore_imports=False)
+                    self.assertIn("conflicting import order", rejected.get("user_error", ""), rejected)
+
+                with self.subTest("changed typeclass instance"):
+                    single_import = ("import MergeLeft\ndef originalScore := MergeScore.number\n"
+                                     "theorem originalType : MergeScore.number = MergeScore.number := rfl\n")
+                    self.assert_importable(single_import, "example : originalScore = 1 := rfl\n",
+                                           "OriginalScore", dependency_path=folder)
+                    changed = self.run_tool(base, "merge", "", documents=[single_import, right],
+                                            ignore_imports=False)
+                    self.assertEqual(changed["lean_messages"]["errors"], [], changed)
+                    self.assertEqual(changed["tool_messages"]["errors"],
+                                     [f"Combined imports changed the elaboration of `{name}`."
+                                      for name in ("originalScore", "originalType")], changed)
+                    self.assert_importable(changed["content"], "example : originalScore = 2 := rfl\n",
+                                           "ChangedScore", dependency_path=folder)
+
+                with self.subTest("no submitted imports"):
+                    headerless = self.run_tool(base, "merge", "", documents=["def first := 19", "def second := 23"],
+                                               ignore_imports=False)
+                    self.assertEqual(headerless["lean_messages"]["errors"], [], headerless)
+                    self.assertTrue(headerless["content"].startswith("def first"), headerless)
+                    self.assert_importable(headerless["content"], "example : first + second = 42 := rfl\n",
+                                           "MergedHeaderless")
+
     def test_each_published_input_reports_its_own_validation_error(self):
         cases = json.loads((ROOT / "tests/contracts/invalid-tool-inputs.json").read_text())
         with core_gateway(anon_rate_limit=300) as base:
