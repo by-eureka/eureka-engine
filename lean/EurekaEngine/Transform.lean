@@ -568,7 +568,8 @@ private def blocksWithOpens (p : Processed) : Std.HashSet Nat := Id.run do
     if after < depth then
       let mut first := cmd.index
       let mut retain := false
-      while let some frame := scopes.back? do
+      while !scopes.isEmpty do
+        let frame := scopes.back!
         if frame.depthBefore < after then break
         first := frame.start
         retain := retain || protectedStarts.contains first
