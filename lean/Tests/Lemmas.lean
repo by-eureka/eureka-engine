@@ -26,6 +26,19 @@ def lemmaLifting (env : Environment) : IO Unit := do
   unless names == #["N.task.h_1"] && hasDep compiled `N.task `N.task.h_1 && compiled.state.env.contains `N.task.h &&
       !(compiled.cmds.any fun c => c.messages.any (·.severity == .error)) do
     throw <| IO.userError s!"failed to reconstruct the selected proof: {content}"
+  let localData := "theorem answer (n : Nat) : True := by\n  have k := n + 1\n" ++
+    "  have h : (have P := True; P) := trivial\n  exact h"
+  let (names, src) ← run have2lemma localData [("include_have_body", toJson true),
+    ("include_whole_context", toJson false), ("reconstruct_callsite", toJson true)]
+  let compiled ← process base {} (src ++ "\nexample : True := answer.h")
+  unless names == #["answer.h"] && !compiled.hasErrors && hasDep compiled `answer `answer.h &&
+      (src.splitOn "have k := n + 1").length == 2 && (src.splitOn "(have P := True; P)").length == 2 do
+    throw <| IO.userError s!"data-valued bindings should remain local: {src}"
+  let mixed := "theorem answer : ∃ _ : Nat, True := by\n  refine ⟨?_, ?_⟩ <;> sorry"
+  let (names, src) ← run sorry2lemma mixed [("reconstruct_callsite", toJson true), ("include_whole_context", toJson false)]
+  let compiled ← process base {} (src ++ "\nexample : True := answer.sorried")
+  unless names == #["answer.sorried"] && !compiled.hasErrors && (src.splitOn mixed).length == 2 do
+    throw <| IO.userError s!"a partially reconstructed tactic lost one of its goals: {src}"
   let nested := "theorem both : True := by\n  have outer : True := by\n    have inner : True := trivial\n" ++
     "    exact inner\n  exact outer"
   let (ns, nestedSource) ← run have2lemma nested [("include_have_body", toJson true), ("reconstruct_callsite", toJson true)]

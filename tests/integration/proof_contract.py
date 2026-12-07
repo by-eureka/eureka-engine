@@ -618,6 +618,36 @@ end Other"""
                     refs = extracted[parent]["local_value_dependencies"]
                     self.assertTrue(any(name in refs for name in expected), (expected, refs))
 
+    def test_only_propositions_are_exported_as_lemmas(self):
+        catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        macro = catalog["tools"]["have2lemma"]["args"]["content"].split("\n\n", 1)[0]
+        data = ("theorem answer (n : Nat) : True := by\n  have k := n + 1\n"
+                "  have h : k = k := rfl\n  trivial")
+        both = "theorem answer : ∃ _ : Nat, True := by\n  refine ⟨?_, ?_⟩ <;> sorry"
+        separate = "theorem answer : True := by\n  let k : Nat := sorry\n  have h : True := sorry\n  exact h"
+        cases = [
+            ("have2lemma", data, "answer.h", "example (n : Nat) : n = n := answer.h n",
+             "have k := n + 1", {"include_have_body": True}),
+            ("have2lemma", data, "answer.h", "example (n : Nat) : n = n := answer.h n",
+             "have k := n + 1", {"include_have_body": False}),
+            ("sorry2lemma", both, "answer.sorried", "example : True := answer.sorried",
+             "refine ⟨?_, ?_⟩ <;> sorry", {}),
+            ("sorry2lemma", separate, "answer.sorried", "example : True := answer.sorried",
+             "let k : Nat := sorry", {}),
+        ]
+        with core_gateway() as base:
+            for tool, body, name, reader, kept, options in cases:
+                with self.subTest(tool=tool, body=body, options=options):
+                    source = macro + "\n\n" + body
+                    result = self.run_tool(base, tool, source, reconstruct_callsite=True,
+                                           include_whole_context=False, **options)
+                    self.assertEqual(result["lemma_names"], [name])
+                    self.assertEqual(result["lean_messages"]["errors"], [], result["content"])
+                    self.assertEqual(result["tool_messages"]["errors"], [])
+                    self.assertTrue(any("data-valued goal" in msg for msg in result["tool_messages"]["warnings"]))
+                    self.assertIn(kept, result["content"])
+                    self.assert_importable(result["content"], reader, "Lifted")
+
     def test_lifted_lemmas_keep_their_proof_scope(self):
         catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
         macro = catalog["tools"]["have2lemma"]["args"]["content"].split("\n\n", 1)[0]

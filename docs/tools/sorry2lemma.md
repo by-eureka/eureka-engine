@@ -1,6 +1,6 @@
 # sorry2lemma
 
-Extract `sorry` placeholders and unsolved goals at error locations from Lean code and lift them into standalone top-level lemmas.
+Lift propositional goals from `sorry` placeholders and error locations into standalone lemmas. A goal that asks for data, such as a value of type `Nat`, stays in place and produces a tool warning.
 
 ## HTTP API
 
