@@ -319,6 +319,34 @@ end Other"""
             _, different = extract("extract_theorems", "anotherProof", "x", "y", "True")
             self.assertNotEqual(different, other_file)
 
+    def test_verifier_checks_indexed_constructors_and_dependent_answer_types(self):
+        inductive = ("inductive Packet.{u} (α : Type u) : Nat → Type u where\n"
+                     "  | empty : Packet α 0\n  | wrap (value : α) : Packet α 1")
+        open_answer = ("def Answer : Type := sorry\ndef witness : Answer := sorry\n"
+                       "theorem claim : witness ≠ witness := sorry")
+        with core_gateway() as base:
+            for source, accepted in [
+                (inductive.replace(".{u}", ".{v}").replace("Type u", "Type v"), True),
+                (inductive.replace("Packet α 1", "Packet α 2"), False),
+                (inductive.replace("value : α", "value : Option α"), False),
+            ]:
+                with self.subTest(constructor=source):
+                    result = self.run_tool(base, "verify_proof", source, formal_statement=inductive)
+                    self.assertEqual(result["lean_messages"]["errors"], [])
+                    self.assertIs(result["okay"], accepted, result)
+                    self.assertEqual(result["failed_declarations"], [] if accepted else ["Packet"])
+                    if not accepted:
+                        self.assertIn("Definition 'Packet.wrap' does not match expected signature", result["tool_messages"]["errors"][0])
+
+            for bound, accepted in [("α", True), ("Option α", False)]:
+                with self.subTest(answer_type=bound):
+                    proof = f"theorem claim : ∀ (α : Type) (a : {bound}), ¬ (a ≠ a) := fun _ _ h => h rfl"
+                    result = self.run_tool(base, "verify_proof", proof, formal_statement=open_answer, verify_negation=True)
+                    self.assertEqual(result["lean_messages"]["errors"], [])
+                    self.assertIs(result["okay"], False, result)
+                    self.assertIs(result["negation"]["okay"], accepted, result)
+                    self.assertEqual(result["negation"]["failed_declarations"], [] if accepted else ["claim"])
+
     def test_verifier_identifies_a_changed_universe_signature(self):
         with core_gateway() as base:
             for kind, name, formal, candidate in [
