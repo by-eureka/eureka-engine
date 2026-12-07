@@ -44,6 +44,7 @@ def main (args : List String) : IO Unit := do
   Tests.verification env
   Tests.compareDeclarations env
   Tests.verifyOpaqueValues env
+  Tests.verifyAbstractAnswerDefinitions env
   Tests.verifyAllowedProofs env
   Tests.verifyStatementAxioms env
   Tests.verifyQuantifiedNegations env

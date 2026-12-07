@@ -122,6 +122,25 @@ class CompiledWorkerProtocol(unittest.TestCase):
         self.assertIn("0.25", replies[0]["result"]["error"])
         self.assertIs(replies[1]["result"]["okay"], True, replies[1])
 
+    def test_verifier_keeps_symbolic_answers_in_the_worker_reply(self):
+        formal = ("import Init\ndef answer : Nat := sorry\ndef namedAnswer : Nat := answer\n"
+                  "theorem claim : namedAnswer = 0 := sorry\n")
+        candidate = ("import Init\ndef answer : Nat := 0\ndef namedAnswer : Nat := answer\n"
+                     "theorem claim : answer = 0 := rfl\n")
+        _, replies = self.exchange(["--imports", "import Init"], [
+            {"id": label, "tool": "verify_proof", "args": {
+                "content": source, "formal_statement": formal, "timeout_seconds": 5,
+            }}
+            for label, source in (("changed", candidate.replace("answer = 0", "0 = 0")), ("preserved", candidate))
+        ])
+        self.assertEqual([reply["id"] for reply in replies], ["changed", "preserved"])
+        changed, preserved = [reply["result"] for reply in replies]
+        self.assertEqual(changed["lean_messages"]["errors"], [], changed)
+        self.assertIs(changed["okay"], False, changed)
+        self.assertEqual(changed["failed_declarations"], ["claim"])
+        self.assertIs(preserved["okay"], True, preserved)
+        self.assertEqual(preserved["failed_declarations"], [])
+
     def test_nested_inline_simplification_preserves_the_warm_worker(self):
         proof = "focus " * 36 + "exact True.intro"
         source = f"import Init\ntheorem inlineProof : True := by {{ skip /- note -/; {proof} }}\n"
