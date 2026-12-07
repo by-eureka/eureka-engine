@@ -93,6 +93,10 @@ def liftGoal (ctx : ContextInfo) (g : MVarId) (name : Name) (wholeContext : Bool
       let recursiveNames := original.auxDeclToFullName.toList
       if let some recursive := proofFVars.findSome? (recursiveNames.lookup ·) then
         return .error s!"kept the proof for '{name}' in place: it uses the recursive declaration '{userFacingName recursive}'"
+      -- Context cleanup follows term metavariables. An incomplete snapshot
+      -- can refer to one that is missing from its metavariable context.
+      if (← instantiateMVars (← g.getType)).hasExprMVar then
+        return .error s!"the goal for '{name}' contains metavariables"
       let g ← if wholeContext then pure g else g.cleanup proofFVars
       let decl ← g.getDecl
       -- Use the same names in the signature and in copied proofs. Otherwise
@@ -239,6 +243,54 @@ def insertBefore (src : String) (d : Decl) (texts : Array String) : Edit :=
   let lead := if pos ≥ 2 && byteSlice src (pos - 2) pos == "\n\n" then "" else "\n"
   { start := pos, stop := pos, text := lead ++ "\n\n".intercalate (texts.toList.map (scope ++ ·)) ++ "\n\n" }
 
+private structure ProofScope where
+  start : RawPos
+  stop : RawPos
+  text : String
+
+/-- Record proof-local opens and instances in the order their scopes are entered. -/
+private partial def proofScopes (src : String) (stx : Syntax) (acc : Array ProofScope := #[]) :
+    Array ProofScope :=
+  let acc := Id.run do
+    let isClassical := stx.isOfKind ``Parser.Tactic.classical
+    unless isClassical || stx.isOfKind ``Parser.Term.open || stx.isOfKind ``Parser.Tactic.open do
+      return acc
+    let some body := stx.getArgs.back? | return acc
+    let (some begin, some start, some stop) := (stx.getPos?, body.getPos?, body.getTailPos?)
+      | return acc
+    -- Lean's classical tactic adds this instance locally at priority 10.
+    let text := if isClassical then "attribute [local instance 10] _root_.Classical.propDecidable in"
+      else rtrim (byteSlice src begin.idx start.idx)
+    return acc.push { start, stop, text := text ++ "\n" }
+  stx.getArgs.foldl (fun scopes child => proofScopes src child scopes) acc
+
+private def withProofScopes (scopes : Array ProofScope) (pos : RawPos) (text : String) : String :=
+  let prefixes := scopes.filterMap fun scope =>
+    if scope.start.idx ≤ pos.idx && pos.idx < scope.stop.idx then some scope.text else none
+  String.join prefixes.toList ++ text
+
+/-- A term's snapshot can predate assignments made by its enclosing tactic. -/
+private def instantiateAtSite (expr : Expr) (tactics : List MetavarContext) : MetaM Expr := do
+  let resolved ← instantiateMVars expr
+  if !resolved.hasMVar then return resolved
+  for mctx in tactics do
+    let candidate ← withMCtx mctx (instantiateMVars expr)
+    if !candidate.hasMVar then return candidate
+  return resolved
+
+private def mkSiteGoal (type : Expr) (tactics : List MetavarContext) : MetaM MVarId := do
+  let type ← instantiateAtSite type tactics
+  let lctx ← getLCtx
+  let lctx ← lctx.foldlM (init := lctx) fun resolved decl => do
+    if !decl.type.hasMVar && !decl.value?.any (·.hasMVar) then return resolved
+    let type ← instantiateAtSite decl.type tactics
+    let value? ← decl.value?.mapM (instantiateAtSite · tactics)
+    return resolved.modifyLocalDecl decl.fvarId fun d =>
+      let d := d.setType type
+      value?.elim d (d.setValue ·)
+  withLCtx lctx (← getLocalInstances) do
+    return (← mkFreshExprMVar type).mvarId!
+
 /-- The arguments shared by `have2lemma` and `sorry2lemma`. -/
 structure LiftArgs where
   ta : TransformArgs
@@ -265,6 +317,7 @@ def haveBoundName? (declNode : Syntax) : Option Name :=
 private structure HaveLemma where
   signature : String
   bodyBinders : Array String
+  pos : RawPos
   start : Nat
   stop : Nat
   call? : Option String
@@ -285,7 +338,8 @@ def have2lemma : Tool := fun base args cancelTk? => do
   let mut used : Std.HashSet Name := .ofList (decls.toList.map (·.userName))
   for d in chosen do
     let some body := d.syn.body? | continue
-    let infos := termInfos d.cmd
+    let scopes := proofScopes src body
+    let infos := termInfosWithTacticContexts d.cmd
     let declLevels := d.syn.declId?.toList.flatMap fun id =>
       (expandDeclIdCore id).2[1].getArgs.toList.filterMap fun stx =>
         if stx.isIdent then some stx.getId else none
@@ -298,7 +352,7 @@ def have2lemma : Tool := fun base args cancelTk? => do
       -- The elaborated body: a term info on the body, or (for `by` blocks) the goal of its
       -- tactic block, whose type is the have's statement.
       let (some bb, some be) := (bodyStx.getPos?, bodyStx.getTailPos?) | continue
-      let fromTerm := infos.find? fun (_, ti) => ti.stx.getPos? == some bb && ti.stx.getTailPos? == some be
+      let fromTerm := infos.find? fun (_, ti, _) => ti.stx.getPos? == some bb && ti.stx.getTailPos? == some be
       let fromTactic := (tacticInfos d.cmd).foldl (init := none) fun (best : Option (ContextInfo × TacticInfo)) (ctx, ti) =>
         match ti.stx.getPos?, ti.stx.getTailPos? with
         | some tb, some te =>
@@ -309,7 +363,7 @@ def have2lemma : Tool := fun base args cancelTk? => do
             | none => some (ctx, ti)
           else best
         | _, _ => best
-      let found : Option (ContextInfo × TermInfo) :=
+      let found : Option (ContextInfo × TermInfo × List MetavarContext) :=
         match fromTerm with
         | some r => some r
         | none =>
@@ -321,10 +375,11 @@ def have2lemma : Tool := fun base args cancelTk? => do
               -- The entry goal gives the statement. Its assignment after the
               -- tactic also records which hypotheses the copied proof used.
               some ({ ctx0 with mctx := tac.mctxAfter },
-                { elaborator := .anonymous, stx := tac.stx, lctx := decl.lctx, expectedType? := some decl.type, expr := .mvar g })
+                { elaborator := .anonymous, stx := tac.stx, lctx := decl.lctx,
+                  expectedType? := some decl.type, expr := .mvar g }, [])
             | [] => none
           | none => none
-      let some (ctx, ti) := found | do
+      let some (ctx, ti, tactics) := found | do
         tool := tool.warning s!"could not find the elaborated body of the have at line {(p.inputCtx.fileMap.toPosition (h.getPos?.getD 0)).line}"
         continue
       let bound := (haveBoundName? declNode).getD `this
@@ -335,10 +390,11 @@ def have2lemma : Tool := fun base args cancelTk? => do
         let ty ← match ti.expectedType? with
           | some t => pure t
           | none => inferType ti.expr
-        let g := (← mkFreshExprMVar (← instantiateMVars ty)).mvarId!
+        let proof? ← if includeBody then some <$> instantiateAtSite ti.expr tactics else pure none
+        let g ← mkSiteGoal ty tactics
         let ctx' := { ctx with mctx := ← getMCtx }
         liftGoal ctx' g written la.includeWholeContext ta.common.ppOptions d.cmd.levelNames
-          (if includeBody then some ti.expr else none) declLevels
+          proof? declLevels
       match lifted with
       | .error e => tool := tool.warning e
       | .ok l =>
@@ -352,7 +408,9 @@ def have2lemma : Tool := fun base args cancelTk? => do
             tool := tool.error s!"'{shortName}': an inaccessible hypothesis is in scope; the call site was replaced by sorry"
           else
             call? := some (l.call shortName)
-        liftedHaves := liftedHaves.push {signature := l.signature, bodyBinders := l.bodyBinders, start := bb.idx, stop := be.idx, call?}
+        liftedHaves := liftedHaves.push {
+          signature := l.signature, bodyBinders := l.bodyBinders
+          pos := h.getPos?.getD bb, start := bb.idx, stop := be.idx, call? }
     -- A copied outer proof may contain an inner have. Emit the inner lemma
     -- first and apply its call-site edit inside the copied proof.
     let mut calls : Array Edit := #[]
@@ -366,7 +424,7 @@ def have2lemma : Tool := fun base args cancelTk? => do
         if h.bodyBinders.isEmpty then proof
         else "by\n  intro " ++ " ".intercalate h.bodyBinders.toList ++ "\n  exact (" ++ proof ++ ")"
       else "sorry"
-      texts := texts.push s!"{keyword} {h.signature} := {body}"
+      texts := texts.push (withProofScopes scopes h.pos s!"{keyword} {h.signature} := {body}")
       if let some call := h.call? then calls := calls.push {start := h.start, stop := h.stop, text := call}
     edits := edits ++ calls
     if !texts.isEmpty then edits := edits.push (insertBefore src d texts)
@@ -393,6 +451,7 @@ def collectSites (cmd : CmdInfo) (body : Syntax) (extractSorries extractErrors :
   let inBody (p : RawPos) : Bool := bb.idx ≤ p.idx && p.idx ≤ be.idx
   let mut sites : Array Site := #[]
   let mut byPos : Std.HashMap Nat Nat := {}
+  let infos := if extractSorries || extractErrors then termInfosWithTacticContexts cmd else #[]
   if extractSorries then
     for (ctx, ti) in tacticInfos cmd do
       if !ti.stx.isOfKind ``Parser.Tactic.tacticSorry then continue
@@ -409,14 +468,14 @@ def collectSites (cmd : CmdInfo) (body : Syntax) (extractSorries extractErrors :
       | none =>
         byPos := byPos.insert b.idx sites.size
         sites := sites.push { pos := b, endPos := e, ctx, goals := closed, kind := "sorried", isTerm := false }
-    for (ctx, ti) in termInfos cmd do
+    for (ctx, ti, tactics) in infos do
       if !ti.stx.isOfKind ``Parser.Term.sorry then continue
       let (some b, some e) := (ti.stx.getPos?, ti.stx.getTailPos?) | continue
       if !inBody b || byPos.contains b.idx then continue
       let some ty := ti.expectedType? | continue
       let (g, mctx) ← ctx.runMetaM ti.lctx do
-        let g ← mkFreshExprMVar (← instantiateMVars ty)
-        return (g.mvarId!, ← getMCtx)
+        let g ← mkSiteGoal ty tactics
+        return (g, ← getMCtx)
       byPos := byPos.insert b.idx sites.size
       sites := sites.push { pos := b, endPos := e, ctx := { ctx with mctx }, goals := #[g], kind := "sorried", isTerm := true }
   if extractErrors then
@@ -427,15 +486,15 @@ def collectSites (cmd : CmdInfo) (body : Syntax) (extractSorries extractErrors :
       if !inBody b || ti.goalsAfter.isEmpty then continue
       sites := sites.push { pos := b, endPos := e, ctx := { ctx with mctx := ti.mctxAfter }, goals := ti.goalsAfter.toArray, kind := "unsolved", isTerm := false }
     -- Terms that failed to elaborate (Lean inserted a synthetic sorry with the expected type).
-    for (ctx, ti) in termInfos cmd do
+    for (ctx, ti, tactics) in infos do
       if !ti.expr.isSyntheticSorry then continue
       let (some b, some e) := (ti.stx.getPos?, ti.stx.getTailPos?) | continue
       if !inBody b || byPos.contains b.idx || ti.stx.isOfKind ``Parser.Term.sorry then continue
       let some ty := ti.expectedType? | continue
       if ty.hasSorry then continue
       let (g, mctx) ← ctx.runMetaM ti.lctx do
-        let g ← mkFreshExprMVar (← instantiateMVars ty)
-        return (g.mvarId!, ← getMCtx)
+        let g ← mkSiteGoal ty tactics
+        return (g, ← getMCtx)
       byPos := byPos.insert b.idx sites.size
       sites := sites.push { pos := b, endPos := e, ctx := { ctx with mctx }, goals := #[g], kind := "unsolved", isTerm := true }
   return sites.qsort fun a b => a.pos.idx < b.pos.idx
@@ -458,6 +517,7 @@ def sorry2lemma : Tool := fun base args cancelTk? => do
   let mut used : Std.HashSet Name := .ofList (decls.toList.map (·.userName))
   for d in chosen do
     let some body := d.syn.body? | continue
+    let scopes := proofScopes src body
     let sites ← tryIO (collectSites d.cmd body extractSorries extractErrors)
     let mut texts : Array String := #[]
     let keyword := lemmaKeyword d.cmd.envBefore
@@ -488,7 +548,7 @@ def sorry2lemma : Tool := fun base args cancelTk? => do
             | none => do
               used := used.insert full
               made := made.push (full, l.type)
-              texts := texts.push s!"{keyword} {l.signature} := sorry"
+              texts := texts.push (withProofScopes scopes site.pos s!"{keyword} {l.signature} := sorry")
               lemmaNames := lemmaNames.push full.toString
               pure full
           if !la.reconstructCallsite || site.kind != "sorried" then continue

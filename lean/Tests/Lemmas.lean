@@ -232,4 +232,44 @@ def closedLemmaStatements (env : Environment) : IO Unit := do
         (content.splitOn kept).length == 2 && !replay.hasErrors do
       throw <| IO.userError s!"a lifted statement escaped its scope: {result}"
 
+def proofLocalScopes (env : Environment) : IO Unit := do
+  let base : BaseEnv :=
+    { name := "core", headerText := "import Init", imports := #[{module := `Init}], env }
+  let termOpen := "import Init\nnamespace Source\nopaque quantity : Nat := 7\n" ++
+    "theorem reflexive : quantity = quantity := rfl\nend Source\n" ++
+    "namespace Other\ntheorem ready : True := trivial\nend Other\n" ++
+    "theorem answer : True := open Source in\n  open Other in by\n" ++
+    "    have linked : quantity = quantity := reflexive\n    have other : True := ready\n    exact other\n" ++
+    "theorem outside : True := by\n  fail_if_success exact ready\n  trivial\n"
+  let tacticOpen := "import Init\ninductive Light where\n  | on\n  | off\n" ++
+    "namespace Settings\nscoped instance : Inhabited Light := ⟨.on⟩\nend Settings\n" ++
+    "theorem answer : True := by\n  open scoped Settings in\n" ++
+    "    have linked : (default : Light) = .on := sorry\n  trivial\n" ++
+    "theorem outside : True := by\n" ++
+    "  fail_if_success exact (by let _ := (default : Light); trivial)\n  trivial\n"
+  let classicalProof := "import Init\ntheorem answer (p : Prop) : True := by\n  classical\n" ++
+    "  have linked : decide p = decide p := rfl\n  trivial\n" ++
+    "theorem outside (_p : Prop) : True := by\n" ++
+    "  fail_if_success exact (by let _ := decide _p; trivial)\n  trivial\n"
+  let termSorry := termOpen.replace ":= reflexive" ":= sorry" |>.replace ":= ready" ":= sorry"
+  for (tool, source, names, consumer) in [
+      (have2lemma, termOpen, #["answer.linked", "answer.other"],
+        "example : Source.quantity = Source.quantity := answer.linked\nexample : True := answer.other\n"),
+      (sorry2lemma, termSorry, #["answer.sorried", "answer.sorried_1"],
+        "example : Source.quantity = Source.quantity := answer.sorried\nexample : True := answer.sorried_1\n"),
+      (sorry2lemma, tacticOpen, #["answer.sorried"],
+        "open scoped Settings in\nexample : (default : Light) = Light.on := answer.sorried\n"),
+      (have2lemma, classicalProof, #["answer.linked"],
+        "example (p : Prop) : @decide p (Classical.propDecidable p) =\n" ++
+        "    @decide p (Classical.propDecidable p) := answer.linked p\n")] do
+    let args := Json.mkObj [("content", toJson source), ("include_have_body", toJson true),
+      ("include_whole_context", toJson false), ("extract_errors", toJson false),
+      ("reconstruct_callsite", toJson true)]
+    let .ok result ← (tool base args none).run | throw <| IO.userError "lemma lifting failed"
+    let actual ← IO.ofExcept (result.getObjValAs? (Array String) "lemma_names")
+    let content ← IO.ofExcept (result.getObjValAs? String "content")
+    let replay ← process base {} (content ++ "\n" ++ consumer)
+    unless actual == names && !replay.hasErrors do
+      throw <| IO.userError s!"scoped lemmas did not replay: {result}\n{(← replay.leanMessages).errors}"
+
 end Tests

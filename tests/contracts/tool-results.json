@@ -272,6 +272,20 @@
       "unfinished": ["answer.sorried", "answer"]
     },
     {
+      "tool": "have2lemma",
+      "name": "lifting a proof inside a term-local open",
+      "args": {
+        "content": "import Init\nnamespace Hidden\ntheorem ready : True := trivial\nend Hidden\ntheorem answer : True := open Hidden in by\n  have useful : True := ready\n  exact useful\ntheorem outside : True := by\n  fail_if_success exact ready\n  trivial\n",
+        "include_have_body": true,
+        "reconstruct_callsite": true
+      },
+      "expected": {
+        "lemma_names": ["answer.useful"]
+      },
+      "contains": "theorem answer.useful : True := ready",
+      "consumer": "example : True := answer.useful\nexample : True := answer\nexample : True := outside"
+    },
+    {
       "tool": "extract_theorems",
       "name": "extraction with a command-local open",
       "args": {

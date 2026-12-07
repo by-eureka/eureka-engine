@@ -1,6 +1,6 @@
 # sorry2lemma
 
-Lift propositional goals from `sorry` placeholders and error locations into standalone lemmas. In Core Lean, the extracted declaration uses the `theorem` keyword. A goal that asks for data, such as a value of type `Nat`, stays in place and produces a tool warning.
+Lift propositional goals from `sorry` placeholders and error locations into standalone lemmas. In Core Lean, the extracted declaration uses the `theorem` keyword. A goal that asks for data, such as a value of type `Nat`, stays in place and produces a tool warning. Each generated declaration inherits any `open … in` scopes and the local instance from the `classical` tactic at the original site.
 
 ## HTTP API
 

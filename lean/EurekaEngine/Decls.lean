@@ -306,17 +306,25 @@ def applySelection (base : BaseEnv) (cfg : ProcessConfig) (content : String) (se
 
 /-! ## Info trees -/
 
-/-- Fold over all info nodes with their context. -/
-partial def foldInfos (t : InfoTree) (f : ContextInfo → Info → α → α) (acc : α)
-    (ctx? : Option ContextInfo := none) : α :=
+private partial def foldInfoTree (t : InfoTree)
+    (f : ContextInfo → Info → List MetavarContext → α → α) (acc : α)
+    (ctx? : Option ContextInfo) (tactics? : Option (List MetavarContext)) : α :=
   match t with
-  | .context pctx t' => foldInfos t' f acc (pctx.mergeIntoOuter? ctx?)
+  | .context pctx t' => foldInfoTree t' f acc (pctx.mergeIntoOuter? ctx?) tactics?
   | .node i cs =>
     let acc := match ctx? with
-      | some ctx => f ctx i acc
+      | some ctx => f ctx i (tactics?.getD []) acc
       | none => acc
-    cs.foldl (fun acc c => foldInfos c f acc ctx?) acc
+    let tactics? := match tactics?, i with
+      | some tactics, .ofTacticInfo tac => some (tac.mctxAfter :: tactics)
+      | _, _ => tactics?
+    cs.foldl (fun acc c => foldInfoTree c f acc ctx? tactics?) acc
   | .hole _ => acc
+
+/-- Fold over all info nodes with their context. -/
+def foldInfos (t : InfoTree) (f : ContextInfo → Info → α → α) (acc : α)
+    (ctx? : Option ContextInfo := none) : α :=
+  foldInfoTree t (fun ctx info _ => f ctx info) acc ctx? none
 
 /-- All `(ctx, info)` pairs of a command, in tree order. -/
 def allInfos (cmd : CmdInfo) : Array (ContextInfo × Info) :=
@@ -333,6 +341,15 @@ def termInfos (cmd : CmdInfo) : Array (ContextInfo × TermInfo) :=
   (allInfos cmd).filterMap fun
     | (ctx, .ofTermInfo ti) => some (ctx, ti)
     | _ => none
+
+/-- Term infos with the final metavariable contexts of their enclosing tactics,
+ordered from the innermost tactic to the outermost. -/
+def termInfosWithTacticContexts (cmd : CmdInfo) :
+    Array (ContextInfo × TermInfo × List MetavarContext) :=
+  cmd.trees.foldl (fun acc tree => foldInfoTree tree (fun ctx info tactics acc =>
+    match info with
+    | .ofTermInfo ti => acc.push (ctx, ti, tactics)
+    | _ => acc) acc none (some [])) #[]
 
 /-- Pretty-print goals as the goal panel does. -/
 def ppGoals (ctx : ContextInfo) (goals : List MVarId) (opts : Options := {}) : IO String := do

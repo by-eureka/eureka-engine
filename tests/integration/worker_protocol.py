@@ -188,6 +188,46 @@ class CompiledWorkerProtocol(unittest.TestCase):
         self.assertIs(checked["result"]["okay"], True, checked)
         self.assertEqual(checked["result"]["failed_declarations"], [])
 
+    def test_lifting_resolves_types_and_locals_inside_nested_term_opens(self):
+        source = ("import Init\nnamespace Source\nopaque quantity : Nat := 7\n"
+                  "theorem reflexive : quantity = quantity := rfl\nend Source\n"
+                  "namespace Other\ntheorem ready : True := trivial\nend Other\n"
+                  "theorem answer : True := open Source in\n  open Other in by\n"
+                  "    have linked : quantity = quantity := reflexive\n"
+                  "    have other : True := ready\n    exact other\n")
+        flags = ["--imports", "import Init"]
+        requests = [
+            {"id": "have", "tool": "have2lemma",
+             "args": {"content": source, "reconstruct_callsite": True, "include_whole_context": False,
+                      "include_have_body": True}},
+            {"id": "sorry", "tool": "sorry2lemma",
+             "args": {"content": source.replace(":= reflexive", ":= sorry").replace(":= ready", ":= sorry"),
+                      "reconstruct_callsite": True, "include_whole_context": False}},
+        ]
+        process = self.start(flags, requests)
+        self.assertEqual(process.returncode, 0, process.stderr)
+        self.assertNotIn("unknown metavariable", process.stderr)
+        _, had, sorried = (json.loads(line) for line in process.stdout.splitlines())
+        for reply, names in (
+            (had, ["answer.linked", "answer.other"]),
+            (sorried, ["answer.sorried", "answer.sorried_1"]),
+        ):
+            with self.subTest(request=reply["id"]):
+                result = reply["result"]
+                self.assertEqual(result["lemma_names"], names, result)
+                self.assertEqual(result["lean_messages"]["errors"], [], result)
+                self.assertEqual(result["tool_messages"]["warnings"], [], result)
+                content = result["content"]
+                if reply["id"] == "sorry":
+                    content = content.replace(f"theorem {names[1]} : True := sorry",
+                                              f"theorem {names[1]} : True := trivial")
+                    content = content.replace(":= sorry", ":= rfl")
+                content += f"\nexample : Source.quantity = Source.quantity := {names[0]}\n"
+                content += f"example : True := {names[1]}\n"
+                _, [checked] = self.exchange(flags, [{"id": "check", "tool": "check", "args": {"content": content}}])
+                self.assertIs(checked["result"]["okay"], True, checked)
+                self.assertEqual(checked["result"]["failed_declarations"], [], checked)
+
     def test_extracted_local_open_replays_in_a_fresh_worker(self):
         source = ("import Init\ndef Library.seed := 7\nopen Library in\n"
                   "theorem keep : True := trivial\n")
