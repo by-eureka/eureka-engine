@@ -135,6 +135,34 @@ def verifyQuantifiedNegations (env : Environment) : IO Unit := do
     expectVerdict result false #["count", "unused", "flag", "claim"]
     expectVerdict (← IO.ofExcept (result.getObjVal? "negation")) valid (if valid then #[] else #["claim"])
 
+def verifyIndexedConstructors (env : Environment) : IO Unit := do
+  let formal := "inductive Packet.{u} (α : Type u) : Nat → Type u where\n" ++
+    "  | empty : Packet α 0\n  | wrap (value : α) : Packet α 1"
+  for (candidate, useDefEq, okay) in [
+      (formal.replace ".{u}" ".{v}" |>.replace "Type u" "Type v", false, true),
+      (formal.replace "Packet α 1" "Packet α (Nat.succ 0)", true, true),
+      (formal.replace "Packet α 1" "Packet α (Nat.succ 0)", false, false),
+      (formal.replace "Packet α 1" "Packet α 2", true, false),
+      (formal.replace "value : α" "value : Option α", true, false)] do
+    let result ← verifySources env formal candidate [("use_def_eq", toJson useDefEq)]
+    expectVerdict result okay (if okay then #[] else #["Packet"])
+    let lean ← IO.ofExcept (result.getObjValAs? Msgs "lean_messages")
+    let tool ← IO.ofExcept (result.getObjValAs? Msgs "tool_messages")
+    unless lean.errors.isEmpty && (if okay then tool.errors.isEmpty else
+        tool.errors.size == 1 && tool.errors[0]!.startsWith "Definition 'Packet.wrap' does not match expected signature: expected type") do
+      throw <| IO.userError s!"missing constructor comparison for {candidate}: {result}"
+
+def verifyDependentNegation (env : Environment) : IO Unit := do
+  let formal := "def Answer : Type := sorry\ndef witness : Answer := sorry\n" ++
+    "theorem claim : witness ≠ witness := sorry"
+  for (type, okay) in [("α", true), ("Option α", false)] do
+    let candidate := s!"theorem claim : ∀ (α : Type) (a : {type}), ¬ (a ≠ a) := fun _ _ h => h rfl"
+    let result ← verifySources env formal candidate [("verify_negation", toJson true)]
+    let lean ← IO.ofExcept (result.getObjValAs? Msgs "lean_messages")
+    unless lean.errors.isEmpty do throw <| IO.userError s!"dependent candidate did not elaborate: {lean.errors}"
+    expectVerdict result false #["Answer", "witness", "claim"]
+    expectVerdict (← IO.ofExcept (result.getObjVal? "negation")) okay (if okay then #[] else #["claim"])
+
 def verifyStatementAxioms (env : Environment) : IO Unit := do
   let allow := [("allow_statement_axioms", toJson true)]
   let formal := "abbrev Label := True\naxiom premise : Label\ntheorem claim : True := sorry"
