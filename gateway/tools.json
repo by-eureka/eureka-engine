@@ -2276,7 +2276,7 @@
     "name": "terminal_tactics",
     "type": "list",
     "description": "Tactics to try when attempting to disprove",
-    "details": "Tactics tried in order to prove the negation. `grind` often works for false statements. Defaults to 'grind'.\nA terminal tactic must produce a complete proof using only Lean's standard axioms. The tool continues to the next tactic if this check fails.\n",
+    "details": "Tactics tried in order to prove the negation. `grind` often works for false statements. Defaults to 'grind'. A tactic can refer to the universe parameters of the selected theorem.\nA terminal tactic must produce a complete proof using only Lean's standard axioms. The tool continues to the next tactic if this check fails.\n",
     "required": false,
     "default": [
      "grind"

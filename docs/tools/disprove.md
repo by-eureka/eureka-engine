@@ -73,7 +73,7 @@ This tool is partially powered by [Plausible](https://github.com/leanprover-comm
     When `theorems_only` is `false`, these select over all declarations (not just theorems).
 
 ??? "`terminal_tactics` · list · default: `['grind']` · Tactics to try when attempting to disprove"
-    Tactics tried in order to prove the negation. `grind` often works for false statements. Defaults to 'grind'.
+    Tactics tried in order to prove the negation. `grind` often works for false statements. Defaults to 'grind'. A tactic can refer to the universe parameters of the selected theorem.
     A terminal tactic must produce a complete proof using only Lean's standard axioms. The tool continues to the next tactic if this check fails.
 
 ??? "`theorems_only` · bool · default: `True` · Process theorems/lemmas only"

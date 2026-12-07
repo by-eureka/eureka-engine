@@ -536,6 +536,26 @@ end Other"""
             self.assertEqual(result["results"]["unfinished"], "Disprove: goal is false! Proof of negation by decide.")
             self.assertEqual(result["negated"], {"certain": "¬True", "unfinished": "¬False"})
 
+    def test_disproof_preserves_universe_parameters(self):
+        source = ("import Init\nnamespace Universes\n"
+                  "theorem independent.{u, v} : ∀ (α : Type u) (β : Type v), α → β → False := sorry\n"
+                  "theorem certain.{u} : ∀ (α : Type u) (a : α), a = a := by intros; rfl\n"
+                  "end Universes\n")
+        tactic = "exact fun h => h PUnit.{u + 1} PUnit.{v + 1} PUnit.unit PUnit.unit"
+        with core_gateway() as base:
+            result = self.run_tool(base, "disprove", source, terminal_tactics=[tactic])
+            name = "Universes.independent"
+            self.assertEqual(result["lean_messages"]["errors"], [])
+            self.assertEqual(result["disproof_outcomes"], {name: "negation_proved",
+                                                         "Universes.certain": "inconclusive"})
+            self.assertEqual(result["disproved_theorems"], [name])
+            self.assertIn(tactic, result["results"][name])
+            negated = result["negated"][name]
+            self.assertIn("Type u", negated)
+            self.assertIn("Type v", negated)
+            self.assert_importable(source, f"universe u v\nexample : {negated} := by {tactic}\n",
+                                   "DisproofUniverses")
+
     def test_disproof_skips_a_tactic_that_depends_on_an_assumption(self):
         source = ("import Init\naxiom assumedNegation : ¬((2 : Nat) = 3)\n"
                   "theorem conditional : ¬((2 : Nat) = 3) := assumedNegation\n"
