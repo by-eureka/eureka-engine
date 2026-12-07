@@ -36,6 +36,7 @@ def main : IO Unit := do
   Tests.compareDeclarations env
   Tests.verifyOpaqueValues env
   Tests.verifyAllowedProofs env
+  Tests.verifyQuantifiedNegations env
   Tests.repairEdits env
   Tests.returnedLineEndings
   Tests.proofHoles env

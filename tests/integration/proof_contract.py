@@ -161,6 +161,24 @@ end Other"""
                         "Definition 'Demo.amount' does not match expected signature: " + expected_diagnostic]
                     self.assertEqual(result["tool_messages"]["errors"], expected)
 
+    def test_disproof_quantifies_dependent_answers_and_preserves_fixed_definitions(self):
+        fixed = "def next (n : Nat) : Nat := n + 1\n"
+        formal = (fixed + "def bound : Nat := sorry\ndef item : Fin (next bound) := sorry\n"
+                  "theorem claim : item ≠ item := sorry")
+        disproof = "theorem claim : ∀ (n : Nat) (x : Fin (next n)), ¬ (x ≠ x) := fun _ _ h => h rfl"
+        with core_gateway() as base:
+            for increment, failed in [(1, []), (2, ["next"])]:
+                with self.subTest(increment=increment):
+                    result = self.run_tool(base, "verify_proof", fixed.replace("+ 1", f"+ {increment}") + disproof,
+                                           formal_statement=formal, verify_negation=True)
+                    self.assertEqual(result["lean_messages"]["errors"], [])
+                    self.assertIs(result["okay"], False)
+                    self.assertEqual(result["failed_declarations"], failed + ["bound", "item", "claim"])
+                    negation = result["negation"]
+                    self.assertIs(negation["okay"], not failed)
+                    self.assertEqual(negation["failed_declarations"], failed)
+                    self.assertEqual(len(negation["tool_messages"]["errors"]), len(failed))
+
     def test_verifier_identifies_a_changed_universe_signature(self):
         with core_gateway() as base:
             for kind, name, formal, candidate in [

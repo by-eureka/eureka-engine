@@ -68,6 +68,9 @@ def compareDeclarations (env : Environment) : IO Unit := do
   check "new implementation" add (some mul) (some "Definition 'Demo.item' does not match expected signature: expected value")
   check "open answer" placeholder (some mul) none
   check "negated open answer" placeholder (some mul) none true
+  check "omitted open answer in a disproof" placeholder none none true
+  check "omitted open answer in a proof" placeholder none (some "Missing required declaration 'Demo.item'")
+  check "fixed definition in a disproof" add (some add) none true
   check "missing" add none (some "Missing required declaration 'Demo.item'")
   check "changed kind" add (some nat) (some "Kind mismatch for 'Demo.item': candidate has inductive but expected def")
   check "universe arity" add (some poly) (some "Definition 'Demo.item' does not match expected signature: universe parameters differ")
@@ -115,5 +118,21 @@ def verifyAllowedProofs (env : Environment) : IO Unit := do
     [("verify_negation", toJson true)]
   expectVerdict neg false #["claim"]
   expectVerdict (← IO.ofExcept (neg.getObjVal? "negation")) true #[]
+
+def verifyQuantifiedNegations (env : Environment) : IO Unit := do
+  let options := [("verify_negation", toJson true)]
+  let formal := "def count : Nat := sorry\ndef unused : Unit := sorry\ndef flag : Bool := sorry\n" ++
+    "theorem claim : (count, flag) ≠ (count, flag) := sorry"
+  let candidates := [
+    ("∀ (n : Nat) (b : Bool), ¬ ((n, b) ≠ (n, b))", "fun _ _ h => h rfl", true),
+    ("∀ (b : Bool) (n : Nat), ¬ ((n, b) ≠ (n, b))", "fun _ _ h => h rfl", false),
+    ("∀ (n : Nat), ¬ ((n, true) ≠ (n, true))", "fun _ h => h rfl", false)]
+  for (statement, proof, valid) in candidates do
+    let result ← verifySources env formal ("theorem claim : " ++ statement ++ " := " ++ proof) options
+    let msgs ← IO.ofExcept (result.getObjVal? "lean_messages")
+    unless (← IO.ofExcept (msgs.getObjValAs? (Array String) "errors")).isEmpty do
+      throw <| IO.userError s!"candidate did not elaborate: {msgs}"
+    expectVerdict result false #["count", "unused", "flag", "claim"]
+    expectVerdict (← IO.ofExcept (result.getObjVal? "negation")) valid (if valid then #[] else #["claim"])
 
 end Tests
