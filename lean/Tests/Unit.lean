@@ -51,6 +51,7 @@ def main (args : List String) : IO Unit := do
   Tests.verifyDependentNegation env
   Tests.permittedMutualProofs env
   Tests.repairEdits env
+  Tests.simplifyTacticCandidates env
   Tests.returnedLineEndings
   Tests.proofHoles env
   Tests.repairDecisions env

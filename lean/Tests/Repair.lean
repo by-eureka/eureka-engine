@@ -41,6 +41,26 @@ def repairEdits (env : Environment) : IO Unit := do
   let some seq := proof.getArgs.find? isTacticSeq | throw <| IO.userError "missing multiline sequence"
   let #[first, _] := seqTactics seq | throw <| IO.userError "expected two lines"
   repaired "delete whole tactic line" source "by\n  trivial" (deleteTacticEdit source first)
+  for (source, expected) in [
+      ("by skip; trivial", "by trivial"),
+      ("by skip;trivial", "by trivial"),
+      ("by { skip /- α /- ; -/ note -/; trivial }", "by { /- α /- ; -/ note -/ trivial }"),
+      ("by skip; /- keep β -/ trivial", "by /- keep β -/ trivial")] do
+    let proof ← IO.ofExcept (Parser.runParserCategory env `term source)
+    let some seq := proof.getArgs.find? isTacticSeq | throw <| IO.userError "missing inline sequence"
+    let #[first, _] := seqTactics seq | throw <| IO.userError "expected two inline tactics"
+    repaired "delete the first inline tactic" source expected (deleteTacticEdit source first)
+
+def simplifyTacticCandidates (env : Environment) : IO Unit := do
+  for (source, expected) in [
+      ("by focus focus (skip; exact True.intro)", #["skip", "exact True.intro"]),
+      ("by skip; constructor <;> (skip; exact True.intro)",
+        #["skip", "constructor", "skip", "exact True.intro", "constructor <;> (skip; exact True.intro)"])] do
+    let proof ← IO.ofExcept (Parser.runParserCategory env `term source)
+    let candidates := leafTactics env proof #[Syntax.missing]
+    unless candidates[0]? == some Syntax.missing &&
+        (candidates.extract 1 candidates.size).map (stxText source) == expected do
+      throw <| IO.userError s!"wrong simplification candidates in {source}: {candidates.map (stxText source)}"
 
 def returnedLineEndings : IO Unit := do
   for (original, output, expected) in [

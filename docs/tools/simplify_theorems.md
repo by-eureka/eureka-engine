@@ -118,7 +118,7 @@ The proof of `foo` becomes `by rfl`. In `simplification_stats`, `remove_unused_t
 ??? "`remove_unused_tactics`"
     Removes tactics that don't contribute to the proof.
 
-    In `theorem foo : 1 = 1 := by rfl <;> rfl`, the second `rfl` is useless and should be removed.
+    Both `by rfl <;> rfl` and `by skip; rfl` can simplify to `by rfl`. For example, `by skip /- note -/; rfl` becomes `by /- note -/ rfl`.
 
 ??? "`remove_unused_haves`"
     Removes unused `have` statements.

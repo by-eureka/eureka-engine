@@ -118,6 +118,24 @@ class CompiledWorkerProtocol(unittest.TestCase):
         self.assertIn("0.25", replies[0]["result"]["error"])
         self.assertIs(replies[1]["result"]["okay"], True, replies[1])
 
+    def test_nested_inline_simplification_preserves_the_warm_worker(self):
+        proof = "focus " * 36 + "exact True.intro"
+        source = f"import Init\ntheorem inlineProof : True := by {{ skip /- note -/; {proof} }}\n"
+        expected = source.replace("skip /- note -/;", "/- note -/")
+        following = "import Init\ntheorem nextProof : True := trivial\n"
+        _, replies = self.exchange(["--imports", "import Init"], [
+            {"id": "simplify", "tool": "simplify_theorems", "args": {
+                "content": source, "simplifications": ["remove_unused_tactics"], "timeout_seconds": 3,
+            }},
+            {"id": "next", "tool": "check", "args": {"content": following}},
+        ])
+        self.assertEqual([reply["id"] for reply in replies], ["simplify", "next"])
+        simplified, checked = [reply["result"] for reply in replies]
+        self.assertEqual(simplified.get("content"), expected, simplified)
+        self.assertEqual(simplified["lean_messages"]["errors"], [], simplified)
+        self.assertEqual(simplified["simplification_stats"]["remove_unused_tactics"], 1, simplified)
+        self.assertIs(checked["okay"], True, checked)
+
     def test_disproof_deadline_interrupts_tactics_on_the_warm_worker(self):
         with tempfile.TemporaryDirectory() as folder:
             started = Path(folder) / "started"
