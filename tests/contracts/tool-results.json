@@ -193,7 +193,12 @@
       "consumer": "example (n : Nat) : Demo.Values.next n = n + 1 := @Demo.answer.h_1 n\nexample : ¬False := Demo.answer.h"
     },
     "have2sorry": {
-      "contains": "have h : True := sorry"
+      "args": {
+        "content": "namespace Demo\n\ntheorem answer : True := by\n  have h : (have p := True; p) := trivial\n  have next : True := h\n  exact next\n\nend Demo"
+      },
+      "contains": "have h : (have p := True; p) := sorry",
+      "consumer": "example : True := Demo.answer",
+      "unfinished": ["Demo.answer"]
     },
     "sorry2lemma": {
       "args": {

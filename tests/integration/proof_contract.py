@@ -420,6 +420,23 @@ end Other"""
                     self.assertEqual(result["content"].count(eol), result["content"].count("\n"))
                     self.assert_importable(result["content"], reader, "Normalized")
 
+    def test_erasing_local_proofs_preserves_types_for_an_importing_module(self):
+        contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        case = contract["tools"]["have2sorry"]
+        untouched = "theorem untouched : True := by\n  have h := trivial\n  exact h"
+        source = "import Init\n" + case["args"]["content"] + "\n" + untouched + "\n"
+        reader = case["consumer"] + "\nexample : True := untouched"
+        self.assert_importable(source, reader, "Original")
+        with core_gateway() as base:
+            for eol in ("\n", "\r\n"):
+                with self.subTest(eol=repr(eol)):
+                    result = self.run_tool(base, "have2sorry", source.replace("\n", eol), names=["Demo.answer"])
+                    self.assertEqual(result["lean_messages"]["errors"], [], result["content"])
+                    self.assertEqual(result["tool_messages"]["warnings"], [])
+                    expected = source.replace("p) := trivial", "p) := sorry").replace("True := h\n", "True := sorry\n")
+                    self.assertEqual(result["content"], expected.replace("\n", eol))
+                    self.assert_importable(result["content"], reader, "Erased")
+
     def test_erasing_inferred_bodies_keeps_the_exported_types(self):
         source = ("import Init\nnamespace Forms\ndef data (n : Nat) := (n, true)\n"
                   "def keep {α : Type} (x : α) := x\ndef pat (x : Nat) | (b : Bool) => (x, b)\n"
