@@ -31,6 +31,41 @@ def deadlines : IO Unit := do
     unless actual == expected do
       throw <| IO.userError s!"timeout {seconds}: expected {expected}, got {actual}"
 
+def frontendDeadlines (base : BaseEnv) : IO Unit := do
+  let expired ← IO.CancelToken.new
+  expired.set
+  let .error (.runtime "lean worker timeout after 1.0s" (some "LeanTimeout")) ←
+    (runProcess base { cancelTk? := some expired, elaborate := false } "import Init\n" 1).run
+    | throw <| IO.userError "an expired request finished scanning its header"
+
+  let fixture := "import Lean\nopen Lean Elab Command\n" ++
+    "elab \"#cancelFixture\" : command => do\n" ++
+    "  let some token := (← readThe Command.Context).cancelTk?\n" ++
+    "    | throwError \"missing fixture token\"\n  token.set\n"
+  let base ← loadStrictHeaders base {} #[fixture]
+  let token ← IO.CancelToken.new
+  let cfg : ProcessConfig := { cancelTk? := some token, ignoreImports := false }
+  let ready ← process base cfg fixture
+  if ready.hasErrors then throw <| IO.userError s!"the deadline fixture did not elaborate: {(← ready.leanMessages).errors}"
+  let .error (.runtime "lean worker timeout after 1.0s" (some "LeanTimeout")) ←
+    (runProcess base cfg (fixture ++ "#cancelFixture\n") 1).run
+    | throw <| IO.userError "cancellation in the final command became a successful result"
+  unless ← token.isSet do throw <| IO.userError "the final command never set its token"
+
+  let exampleSource := "import Lean\nopen Lean Elab Tactic\n" ++
+    "elab \"cancelCopiedExample\" : tactic => do\n  evalTactic (← `(tactic| trivial))\n" ++
+    "  if (← Term.getDeclName?).any (fun name => name.toString.startsWith \"_example_\") then\n" ++
+    "    let some token := (← readThe Core.Context).cancelTk? | throwError \"missing fixture token\"\n" ++
+    "    token.set\nexample : True := by cancelCopiedExample\n"
+  let token ← IO.CancelToken.new
+  let cfg := { cfg with cancelTk? := some token }
+  let original ← process base cfg exampleSource
+  if original.hasErrors || (← token.isSet) then
+    throw <| IO.userError s!"the original example did not finish: {(← original.leanMessages).errors}"
+  let .error (.runtime "lean worker timeout after 1.0s" (some "LeanTimeout")) ←
+    (runProcess base { cfg with elaborateExamples := true } exampleSource 1).run
+    | throw <| IO.userError "the example's second elaboration lost its cancellation"
+
 def scratchContexts (base : BaseEnv) : IO Unit := do
   let cfg : ProcessConfig := { globalOptions := setOption {} `maxRecDepth (.ofNat 333) }
   let source := "import Init\nnamespace Fixture\nopen Nat\nset_option maxRecDepth 777\ndef answer : Nat := 42\n"

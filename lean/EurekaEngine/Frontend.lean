@@ -268,7 +268,7 @@ def checkCancellation (cancelTk? : Option IO.CancelToken) : IO Unit := do
     if ← token.isSet then
       throw (IO.userError timeoutMarker)
 
-private def runScratchCommand (ctx : Command.Context) (state : Command.State)
+private def runElabCommand (ctx : Command.Context) (state : Command.State)
     (action : Command.CommandElabM α) : IO (Except Exception (α × Command.State)) := do
   checkCancellation ctx.cancelTk?
   let outcome ← (action.run ctx |>.run state).toIO'
@@ -289,7 +289,7 @@ def runExtraCommand (st : Command.State) (text : String)
   let cmdCtx : Command.Context :=
     { fileName := "<extra>", fileMap := ictx.fileMap, snap? := none, cancelTk? }
   let st := { st with messages := {} }
-  match ← runScratchCommand cmdCtx st (Command.elabCommandTopLevel cmd) with
+  match ← runElabCommand cmdCtx st (Command.elabCommandTopLevel cmd) with
   | .ok (_, st') => return (allMessages pmsgs ++ allMessages st'.messages, st')
   | .error e => return (allMessages pmsgs ++ #[{ fileName := "<extra>", pos := ⟨1, 0⟩, data := e.toMessageData, severity := .error }], st)
 
@@ -304,6 +304,7 @@ private def commandAction? (elaborate : Bool) (cmd : Syntax) : Option (Command.C
 
 /-- Process `content` on top of `base`. Throws an `IO.userError timeoutMarker` on cancellation. -/
 def process (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO Processed := do
+  checkCancellation cfg.cancelTk?
   trace "process: start"
   let (content, ictx, header, ps0, headerMsgs, env0, substituted) ← prepare base cfg content
   trace "process: prepared"
@@ -316,6 +317,7 @@ def process (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO Proce
   let mut idx := 0
   let mut done := false
   while !done do
+    checkCancellation cfg.cancelTk?
     let scopeDepthBefore := st.scopes.length
     let scope := st.scopes.head!
     let pmctx : Parser.ParserModuleContext :=
@@ -350,14 +352,12 @@ def process (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO Proce
         { cmdPos, fileName := ictx.fileName, fileMap := ictx.fileMap, snap? := none, cancelTk? := cfg.cancelTk? }
       -- Older compilers append each command's trees to the incoming forest.
       let st0 := { st with messages := {}, infoState := { st.infoState with trees := {} } }
-      match ← (action.run cmdCtx |>.run st0).toIO' with
+      match ← runElabCommand cmdCtx st0 action with
       | .ok (_, st') =>
         messages := messages ++ allMessages st'.messages
         trees := st'.infoState.trees.toArray
         st := st'
       | .error e =>
-        if e.isInterrupt then
-          throw (IO.userError timeoutMarker)
         -- `maxRecDepth`, stack overflow and the like: record as an error at the command.
         let msg ← e.toMessageData.toString
         aborted? := some msg
@@ -375,14 +375,13 @@ def process (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO Proce
         let stx' := exampleToDef elabStx name
         let cmdCtx : Command.Context :=
           { cmdPos, fileName := ictx.fileName, fileMap := ictx.fileMap, snap? := none, cancelTk? := cfg.cancelTk? }
-        match ← (Command.elabCommandTopLevel stx' |>.run cmdCtx |>.run { st with messages := {} }).toIO' with
-        | .ok (_, st') =>
+        if let .ok (_, st') ←
+            runElabCommand cmdCtx { st with messages := {} } (Command.elabCommandTopLevel stx') then
           -- The definition lands in the current namespace; find it among the new constants.
           let added := (localConstants st'.env).filter fun n => !isLocalConstant st.env n
           match added.find? (fun n => n.toString.endsWith name.toString) with
           | some n => exampleEnv? := some (n, st'.env)
           | none => pure ()
-        | .error e => if e.isInterrupt then throw (IO.userError timeoutMarker)
     let newConsts :=
       if cfg.elaborate then
         (localConstants st.env).filter fun n => !isLocalConstant envBefore n
@@ -403,6 +402,7 @@ def process (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO Proce
     for m in msgs do
       let s ← m.data.toString
       lintMsgs := lintMsgs.push (if s.endsWith "\n" then s else s ++ "\n")
+  checkCancellation cfg.cancelTk?
   trace "process: done"
   return {
     content, inputCtx := ictx, header, headerMessages := headerMsgs, bodyPos := ps0.pos
@@ -438,7 +438,7 @@ def Processed.runCmd (p : Processed) (x : Command.CommandElabM α) (extraOpts : 
   let st := { p.state with env, messages := {}, scopes := [scope] }
   let ctx : Command.Context :=
     { fileName := p.inputCtx.fileName, fileMap := p.inputCtx.fileMap, snap? := none, cancelTk? }
-  match ← runScratchCommand ctx st x with
+  match ← runElabCommand ctx st x with
   | .ok (a, _) => return a
   | .error e => throw (IO.userError (← e.toMessageData.toString))
 
