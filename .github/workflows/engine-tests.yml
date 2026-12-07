@@ -98,13 +98,17 @@ jobs:
       - name: Run the native Lean unit suite
         working-directory: lean
         run: lake test
-      - name: Measure native unit coverage across the worker
+      - name: Measure native unit and worker protocol coverage
         if: matrix.coverage != ''
         env:
           CC: clang-18
           LLVM_COV: llvm-cov-18
           LLVM_PROFDATA: llvm-profdata-18
-        run: python3 tests/native_coverage.py "$RUNNER_TEMP/lean-native-unit.json" --lcov "$RUNNER_TEMP/lean-native-unit.lcov"
+        run: |
+          python3 tests/native_coverage.py "$RUNNER_TEMP/lean-native-unit.json" \
+            --lcov "$RUNNER_TEMP/lean-native-unit.lcov" \
+            --protocol-report "$RUNNER_TEMP/lean-native-protocol.json" \
+            --protocol-lcov "$RUNNER_TEMP/lean-native-protocol.lcov"
       - name: Check pinned worker coverage
         if: matrix.version == 'pinned'
         run: |
@@ -119,13 +123,20 @@ jobs:
             $check.lines.percent >= 39 and $check.branches.percent >= 31 and
             $worker.lines.percent >= 67 and $worker.branches.percent >= 64 and
             $verify.lines.percent >= 43 and $verify.branches.percent >= 37 and
-            $repair.lines.percent >= 45 and $repair.branches.percent >= 40 and
+            $repair.lines.percent >= 48 and $repair.branches.percent >= 43 and
             $transform.lines.percent >= 52 and $transform.branches.percent >= 47.5 and
             $dispatch.lines.percent >= 85 and $dispatch.branches.percent >= 55 and
             $lemmas.lines.percent >= 44 and $lemmas.branches.percent >= 37 and
             $extract.lines.percent >= 57 and $extract.branches.percent >= 49 and
             $merge.lines.percent >= 57 and $merge.branches.percent >= 52 and
             $disprove.lines.percent >= 43.5 and $disprove.branches.percent >= 38.5' "$report"
+      - name: Check pinned worker protocol coverage
+        if: matrix.version == 'pinned'
+        run: |
+          jq -e '.data[0].files | INDEX(.filename | split("/") | last) |
+            .["Main.c"].summary as $main | .["StrictProcess.c"].summary as $strict |
+            $main.lines.percent >= 48 and $main.branches.percent >= 44 and
+            $strict.lines.percent >= 33 and $strict.branches.percent >= 25' "$RUNNER_TEMP/lean-native-protocol.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: matrix.coverage != ''
         with:
@@ -134,6 +145,13 @@ jobs:
             ${{ runner.temp }}/lean-native-unit.json
             ${{ runner.temp }}/lean-native-unit.lcov
           if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: matrix.coverage != ''
+        with:
+          name: engine-lean-native-protocol-coverage-${{ matrix.version }}
+          path: |
+            ${{ runner.temp }}/lean-native-protocol.json
+            ${{ runner.temp }}/lean-native-protocol.lcov
       - name: Verify the worker protocol and HTTP proof results
         if: ${{ !cancelled() && steps.worker.outcome == 'success' }}
         run: python3 -m unittest tests.integration.worker_protocol tests.integration.proof_contract tests.integration.pool_recovery -v

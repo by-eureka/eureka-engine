@@ -20,6 +20,22 @@ def repairEdits (env : Environment) : IO Unit := do
     repaired label source appended (appendTacticEdit source proof "done")
     repaired label source truncated (truncateSeqEdit source seq last)
     repaired label source onlySkip (truncateSeqEdit source seq first)
+  for (source, appended, truncated, onlySkip) in [
+      ("by\n  trace_state -- goal α stays visible\n  trivial -- close β",
+        "by\n  trace_state -- goal α stays visible\n  trivial -- close β\n  done",
+        "by\n  trace_state -- goal α stays visible", "by\n  skip"),
+      ("by\n  trace_state /- first /- nested -/ note -/ -- keep both\n  trivial /- final\n  note -/",
+        "by\n  trace_state /- first /- nested -/ note -/ -- keep both\n  trivial /- final\n  note -/\n  done",
+        "by\n  trace_state /- first /- nested -/ note -/ -- keep both", "by\n  skip"),
+      ("by { trace_state /- before -/; trivial /- after -/ }",
+        "by { trace_state /- before -/; trivial; done /- after -/ }",
+        "by { trace_state /- before -/ }", "by { skip }")] do
+    let proof ← IO.ofExcept (Parser.runParserCategory env `term source)
+    let some seq := proof.getArgs.find? isTacticSeq | throw <| IO.userError "missing comment fixture sequence"
+    let #[first, last] := seqTactics seq | throw <| IO.userError "expected two tactics around comments"
+    repaired "append near a comment" source appended (appendTacticEdit source proof "done")
+    repaired "keep the retained tactic's comment" source truncated (truncateSeqEdit source seq last)
+    repaired "drop comments on removed tactics" source onlySkip (truncateSeqEdit source seq first)
   let source := "by\n  skip\n  trivial"
   let proof ← IO.ofExcept (Parser.runParserCategory env `term source)
   let some seq := proof.getArgs.find? isTacticSeq | throw <| IO.userError "missing multiline sequence"

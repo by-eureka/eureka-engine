@@ -63,7 +63,7 @@ To measure native unit coverage after the build, use matching versions of Clang,
 python3 tests/native_coverage.py lean-native-unit.json --lcov lean-native-unit.lcov
 ```
 
-The JSON summary measures functions, branches and lines in the **generated C** for every worker module, including modules with zero hits. Each C filename matches its Lean module. The measurement covers the native unit suite. HTTP tests run separately, and image-builds qualifies its vendored worker.
+The JSON summary measures functions, branches and lines in the **generated C** for every worker module, including modules with zero hits. Each C filename matches its Lean module. To measure the compiled worker and its strict-import subprocesses separately, add `--protocol-report lean-native-protocol.json --protocol-lcov lean-native-protocol.lcov`. CI publishes both profiles. On Linux, the protocol profile uses Clang's continuous mode to keep hits when a worker exits directly on a deadline or a lost parent. HTTP tests run separately, and image-builds qualifies its vendored worker.
 
 To find a test gap, open the LCOV report at the module's `SF:` record. `FNDA:` gives the call count for each generated function and `DA:` gives the hit count for each line. CI publishes both files for the pinned compiler and one compiler per older compatibility module. Compare runs of the same compiler because Lean versions generate different C.
 
