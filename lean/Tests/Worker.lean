@@ -99,13 +99,14 @@ def strictPeer (argv : List String) : IO Unit := do
   match argv with
   | ["--strict-request", _, "--name", "deadline-before-read"] => return ← exitStrictWorker 124
   | ["--strict-request", _, "--name", "failed-before-read"] => return ← exitStrictWorker 17
+  | ["--strict-request", _, "--name", "missing-reply"] => return ()
   | _ => pure ()
   let stdin ← IO.getStdin
   let request ← IO.ofExcept (Json.parse (← stdin.getLine))
   let id ← IO.ofExcept (request.getObjVal? "id")
   let args ← IO.ofExcept (request.getObjVal? "args")
   let result := Json.mkObj [("argv", toJson argv), ("header", toJson (← IO.getEnv "ENGINE_IMPORTS")), ("args", args)]
-  (← IO.getStdout).putStrLn (Json.mkObj [("id", id), ("result", result)]).compress
+  Worker.respond (← StrictProcess.openReplyStream) id result
 
 def strictRequests (base : BaseEnv) : IO Unit := do
   let send (tool : String) (fields : List (String × Json)) (runner : Option Worker.StrictRunner := none) := do
@@ -148,6 +149,10 @@ def strictRequests (base : BaseEnv) : IO Unit := do
     throw <| IO.userError s!"lost startup diagnostic: {failed}"
   -- Exceed the pipe buffer so a peer that never reads must interrupt the write.
   let large := source ++ "\n/- " ++ String.join (List.replicate 131072 "proof comment. ") ++ "-/"
+  let largeReply ← send "check" [("content", toJson large)] (some (StrictProcess.run base))
+  let echoedArgs ← IO.ofExcept (largeReply.getObjVal? "args")
+  unless (echoedArgs.getObjValAs? String "content").toOption == some large do
+    throw <| IO.userError "the strict worker lost part of a large response"
   let checkLarge (name : String) :=
     send "check" [("content", toJson large)] (some (StrictProcess.run { base with name }))
   let deadline ← checkLarge "deadline-before-read"
@@ -159,6 +164,11 @@ def strictRequests (base : BaseEnv) : IO Unit := do
   unless (failed.getObjValAs? String "internal_error").toOption ==
       some "strict-import worker exited with status 17" do
     throw <| IO.userError s!"an unexpected child exit was misreported: {failed}"
+  let absent ← send "check" [("content", toJson source)]
+    (some (StrictProcess.run { base with name := "missing-reply" }))
+  unless (absent.getObjValAs? String "internal_error").toOption ==
+      some "strict-import worker exited without a reply" do
+    throw <| IO.userError s!"an empty reply was misreported: {absent}"
   let checked ← send "check" [("content", toJson source)]
   let verified ← send "verify_proof" [("content", toJson source), ("formal_statement", toJson source)]
   for row in [checked, verified] do

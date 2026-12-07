@@ -23,9 +23,10 @@ def main (argv : List String) : IO Unit := do
   Lean.initSearchPath (← Lean.findSysroot)
   match deadline with
   | some milliseconds =>
+    let out ← StrictProcess.openReplyStream
     let line ← StrictProcess.readOwnedRequest milliseconds
     let base : BaseEnv := { name := wargs.name, headerText := wargs.headerText, imports := #[], env := ← Lean.mkEmptyEnvironment }
-    handle base line (← IO.getStdout) none
+    handle base line out none
     exitStrictWorker 0
   | none =>
     serveWarm wargs (← IO.getStdin) (← IO.getStdout) (← IO.getStderr)

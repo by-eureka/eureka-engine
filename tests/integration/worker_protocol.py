@@ -5,6 +5,7 @@ from pathlib import Path
 import select
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -131,6 +132,31 @@ class CompiledWorkerProtocol(unittest.TestCase):
                 self.assertEqual(result.stdout, "")
                 self.assertIn(diagnostic, result.stderr)
 
+    def test_standalone_strict_worker_writes_one_reply_to_stdout(self):
+        lean = ROOT / "lean"
+        env = dict(os.environ, ENGINE_IMPORTS="import Init",
+                   LEAN_SYSROOT=subprocess.check_output(["lean", "--print-prefix"], cwd=lean, text=True).strip())
+        env.pop("EUREKA_STRICT_REPLY_FILE", None)
+        request = {"id": "direct", "tool": "check", "args": {
+            "content": "import Init\nexample : True := trivial\n", "ignore_imports": False,
+        }}
+        with tempfile.TemporaryFile(mode="w+") as stderr, subprocess.Popen(
+                [WORKER, "--strict-request", "5000"], cwd=lean, env=env,
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr, text=True) as worker:
+            try:
+                worker.stdin.write(json.dumps(request) + "\n")
+                worker.stdin.flush()
+                self.assertTrue(select.select([worker.stdout], [], [], 10)[0], "strict worker did not reply")
+                reply = json.loads(worker.stdout.readline())
+                self.assertEqual(reply["id"], "direct")
+                self.assertIs(reply["result"]["okay"], True, reply)
+                self.assertEqual(worker.wait(timeout=5), 0)
+                self.assertEqual(worker.stdout.read(), "")
+            finally:
+                if worker.poll() is None:
+                    worker.kill()
+                    worker.wait(timeout=5)
+
     def test_strict_import_replies_keep_the_parent_stream_and_environment_intact(self):
         ready, replies = self.exchange(["--name", "core", "--imports", "import Init"], [
             {"id": "isolated", "tool": "check", "args": {
@@ -157,6 +183,75 @@ class CompiledWorkerProtocol(unittest.TestCase):
         self.assertEqual(replies[0]["result"]["error_type"], "LeanTimeout")
         self.assertIn("0.25", replies[0]["result"]["error"])
         self.assertIs(replies[1]["result"]["okay"], True, replies[1])
+
+    def test_strict_reply_does_not_wait_for_a_lean_subprocess_to_close_stdout(self):
+        helper = (
+            "from pathlib import Path\nimport sys, time\n"
+            "root = Path(sys.argv[1])\n(root / 'started').touch()\n"
+            "print('checking helper input', flush=True)\n"
+            "until = time.monotonic() + 20\n"
+            "while not (root / 'release').is_file() and time.monotonic() < until:\n"
+            "    time.sleep(0.02)\n"
+            "(root / 'finished').touch()\n"
+        )
+        lean = ROOT / "lean"
+        sysroot = subprocess.check_output(["lean", "--print-prefix"], cwd=lean, text=True).strip()
+        for times_out in (False, True):
+            with self.subTest(times_out=times_out), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                replies = root / "tmp"
+                replies.mkdir()
+                script = root / "helper.py"
+                script.write_text(helper)
+                args = ", ".join(json.dumps(str(arg)) for arg in (script, root))
+                source = (
+                    "import Init.System.IO\n#eval (do\n"
+                    f"  let child ← IO.Process.spawn {{ cmd := {json.dumps(sys.executable)}, args := #[{args}], "
+                    "stdin := .null, stdout := .inherit, stderr := .null }\n"
+                    + ("  discard child.wait : IO Unit)\n" if times_out else "  pure () : IO Unit)\n")
+                    + "theorem finished : True := trivial\n"
+                )
+                env = dict(os.environ, LEAN_SYSROOT=sysroot, ENGINE_IMPORTS="import Init", TMPDIR=str(replies))
+                with tempfile.TemporaryFile(mode="w+") as stderr, subprocess.Popen(
+                        [WORKER], cwd=lean, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr,
+                        text=True) as worker:
+                    def exchange(id_, proof, timeout):
+                        request = {"id": id_, "tool": "check", "args": {
+                            "content": proof, "ignore_imports": False, "timeout_seconds": timeout,
+                        }}
+                        worker.stdin.write(json.dumps(request) + "\n")
+                        worker.stdin.flush()
+                        self.assertTrue(select.select([worker.stdout], [], [], 8)[0],
+                                        "strict reply waited for the helper subprocess")
+                        row = json.loads(worker.stdout.readline())
+                        self.assertEqual(row["id"], id_)
+                        return row["result"]
+
+                    try:
+                        self.assertTrue(select.select([worker.stdout], [], [], 10)[0], "worker did not start")
+                        self.assertEqual(json.loads(worker.stdout.readline())["event"], "ready")
+                        result = exchange("strict", source, 2 if times_out else 10)
+                        self.assertTrue((root / "started").is_file(), result)
+                        self.assertFalse((root / "finished").is_file(), "helper finished before the strict reply")
+                        if times_out:
+                            self.assertEqual(result.get("error_type"), "LeanTimeout", result)
+                        else:
+                            self.assertIs(result["okay"], True, result)
+                        self.assertEqual(list(replies.iterdir()), [], "strict reply file was left behind")
+                        checked = exchange("next", "import Init\nexample : True := trivial\n", 5)
+                        self.assertIs(checked["okay"], True, checked)
+                        self.assertEqual(list(replies.iterdir()), [], "follow-up reply file was left behind")
+                        worker.stdin.close()
+                        self.assertEqual(worker.wait(timeout=5), 0)
+                    finally:
+                        (root / "release").touch()
+                        if worker.poll() is None:
+                            worker.kill()
+                            worker.wait(timeout=5)
+                        finish = time.monotonic() + 5
+                        while ((root / "started").is_file() and not (root / "finished").is_file()
+                               and time.monotonic() < finish):
+                            time.sleep(0.02)
 
     def test_verifier_keeps_symbolic_answers_in_the_worker_reply(self):
         formal = ("import Init\ndef answer : Nat := sorry\ndef namedAnswer : Nat := answer\n"
