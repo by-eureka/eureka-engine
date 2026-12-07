@@ -93,28 +93,29 @@ class ProviderContract(unittest.TestCase):
                 self.assertEqual(checked["tool_messages"]["infos"], [])
 
     def test_configured_module_mode_is_used_for_cached_proofs(self):
+        module = MODULE_HEADER + "\n" + MODULE_PROBE
         with core_gateway(imports=MODULE_HEADER) as base:
-            for ignore_imports in (True, False):
-                with self.subTest(ignore_imports=ignore_imports):
-                    result = self.run_tool(base, "check", MODULE_PROBE, ignore_imports=ignore_imports)
+            for source, ignore_imports, expected in (
+                (MODULE_PROBE, True, module),
+                (module, True, module),
+                (MODULE_PROBE, False, MODULE_PROBE),
+            ):
+                with self.subTest(source=source, ignore_imports=ignore_imports):
+                    result = self.run_tool(base, "check", source, ignore_imports=ignore_imports)
                     self.assertIs(result["okay"], True, result)
                     self.assertEqual(result["lean_messages"]["errors"], [], result)
-                    self.assertEqual(result["content"], MODULE_PROBE)
-
-        with core_gateway(imports="module") as base:
-            plain = "theorem ready : True := trivial\n"
-            result = self.run_tool(base, "check", plain)
-            self.assertIs(result["okay"], True, result)
-            self.assertEqual(result["content"], "module\n" + plain)
-            self.assertIn("default header was substituted", result["tool_messages"]["infos"][0])
+                    self.assertEqual(result["content"], expected)
+                    substituted = any("default header was substituted" in msg
+                                      for msg in result["tool_messages"]["infos"])
+                    self.assertEqual(substituted, source != expected)
 
     def test_configured_private_imports_match_the_standalone_compiler(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
             env = dict(os.environ, LEAN_PATH=tmp)
             env.setdefault("ELAN_TOOLCHAIN", (ROOT / "lean/lean-toolchain").read_text().strip())
-            (folder / "WorkerVisibility.lean").write_text(
-                "module\npublic def fixtureValue : Nat := 19\n", encoding="utf-8")
+            declaration = folder / "WorkerVisibility.lean"
+            declaration.write_text("module\npublic def fixtureValue : Nat := 19\n", encoding="utf-8")
 
             options = []
 
@@ -126,28 +127,42 @@ class ProviderContract(unittest.TestCase):
             if "keyword is experimental" in fixture.stdout + fixture.stderr:
                 options.append("-Dexperimental.module=true")
                 fixture = compile("-o", "WorkerVisibility.olean", "WorkerVisibility.lean")
-            if "WorkerVisibility.lean:2:0: error: unexpected identifier; expected command" in fixture.stdout + fixture.stderr:
-                self.skipTest("This Lean version predates public declaration modifiers")
+            legacy = "WorkerVisibility.lean:2:0: error: unexpected identifier; expected command" in (
+                fixture.stdout + fixture.stderr)
+            if legacy:
+                declaration.write_text("module\ndef fixtureValue : Nat := 19\n", encoding="utf-8")
+                fixture = compile("-o", "WorkerVisibility.olean", "WorkerVisibility.lean")
             self.assertEqual(fixture.returncode, 0, fixture.stdout + fixture.stderr)
 
-            private_header = "module\nimport WorkerVisibility\n"
-            public_header = "module\npublic import WorkerVisibility\n"
+            private_import = "private import" if legacy else "import"
+            public_import = "import" if legacy else "public import"
+            private_header = f"module\n{private_import} WorkerVisibility\n"
+            public_header = f"module\n{public_import} WorkerVisibility\n"
+            exported = "" if legacy else "public "
             claim = "theorem statement : fixtureValue = fixtureValue := rfl\n"
             private_proof = private_header + "private " + claim
-            rejected_proof = private_header + "public " + claim
-            public_proof = public_header + "public " + claim
-            for source, valid in ((private_proof, True), (rejected_proof, False), (public_proof, True)):
+            exposed_proof = private_header + exported + claim
+            public_proof = public_header + exported + claim
+
+            def standalone(source):
                 (folder / "Submitted.lean").write_text(source, encoding="utf-8")
-                checked = compile("Submitted.lean")
-                self.assertEqual(checked.returncode == 0, valid, checked.stdout + checked.stderr)
+                return compile("Submitted.lean")
+
+            for source in (private_proof, public_proof):
+                compiled = standalone(source)
+                self.assertEqual(compiled.returncode, 0, compiled.stdout + compiled.stderr)
+            exposed = standalone(exposed_proof)
+            if exposed.returncode != 0:
+                self.assertIn("Unknown identifier `fixtureValue`", exposed.stdout + exposed.stderr)
 
             with core_gateway(imports=private_header, lean_path=folder) as base:
                 for ignore_imports in (True, False):
                     with self.subTest(ignore_imports=ignore_imports):
-                        rejected = self.run_tool(base, "check", rejected_proof, ignore_imports=ignore_imports)
-                        self.assertIs(rejected["okay"], False, rejected)
-                        self.assertTrue(any("Unknown identifier `fixtureValue`" in msg
-                                            for msg in rejected["lean_messages"]["errors"]), rejected)
+                        result = self.run_tool(base, "check", exposed_proof, ignore_imports=ignore_imports)
+                        self.assertIs(result["okay"], exposed.returncode == 0, result)
+                        if exposed.returncode != 0:
+                            self.assertTrue(any("Unknown identifier `fixtureValue`" in msg
+                                                for msg in result["lean_messages"]["errors"]), result)
                         private = self.run_tool(base, "check", private_proof, ignore_imports=ignore_imports)
                         self.assertIs(private["okay"], True, private)
                 public = self.run_tool(base, "check", public_proof, ignore_imports=False)

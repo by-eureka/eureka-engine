@@ -69,7 +69,7 @@ class PackagedEngine(unittest.TestCase):
             result = self.run_tool("check", base=base, content=MODULE_PROBE)
             self.assertIs(result["okay"], True, result)
             self.assertEqual(result["lean_messages"]["errors"], [])
-            self.assertEqual(result["content"], MODULE_PROBE)
+            self.assertEqual(result["content"], MODULE_HEADER + "\n" + MODULE_PROBE)
 
     def test_simplification_preserves_mathlib_definitions(self):
         source = (self.imports + "\nnamespace Packaged\ndef score : ℤ := by\n"
