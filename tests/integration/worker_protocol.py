@@ -10,6 +10,8 @@ import unittest
 
 from tests.integration.core_gateway import ROOT
 
+WORKER = Path(os.environ.get("EUREKA_TEST_WORKER", ROOT / "lean/.lake/build/bin/engine-worker")).resolve()
+
 
 class CompiledWorkerProtocol(unittest.TestCase):
     def start(self, flags, requests=(), imports=None):
@@ -21,8 +23,7 @@ class CompiledWorkerProtocol(unittest.TestCase):
         else:
             env["ENGINE_IMPORTS"] = imports
         lines = [item if isinstance(item, str) else json.dumps(item) for item in requests]
-        worker = lean / ".lake/build/bin/engine-worker"
-        return subprocess.run([worker, *flags], input="\n".join(lines) + "\n", env=env, cwd=lean,
+        return subprocess.run([WORKER, *flags], input="\n".join(lines) + "\n", env=env, cwd=lean,
                               text=True, capture_output=True, timeout=30)
 
     def exchange(self, flags, requests, imports=None):
@@ -59,6 +60,29 @@ class CompiledWorkerProtocol(unittest.TestCase):
         self.assertEqual(results[5]["failed_declarations"], [])
         self.assertEqual(results[6]["content"], source.replace("trivial", "sorry"))
 
+    def test_strict_worker_rejects_a_missing_or_malformed_deadline(self):
+        for flags in (["--strict-request"], ["--strict-request", "not-a-number"]):
+            with self.subTest(flags=flags):
+                result = self.start(flags)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("missing strict-import deadline", result.stderr)
+
+    def test_strict_import_replies_keep_the_parent_stream_and_environment_intact(self):
+        ready, replies = self.exchange(["--name", "core", "--imports", "import Init"], [
+            {"id": "isolated", "tool": "check", "args": {
+                "content": "import Lean\n#check Lean.Environment\n", "ignore_imports": False}},
+            {"id": "warm", "tool": "check", "args": {
+                "content": "import Init\n#check Lean.Environment\n"}},
+        ])
+        self.assertEqual(ready["environment"], "core")
+        self.assertEqual(set(ready["imports"]), {"Init"})
+        self.assertEqual([reply["id"] for reply in replies], ["isolated", "warm"])
+        isolated, warm = [reply["result"] for reply in replies]
+        self.assertIs(isolated["okay"], True, isolated)
+        self.assertIs(warm["okay"], False, warm)
+        self.assertIn("Lean.Environment", warm["lean_messages"]["errors"][0])
+
     def test_strict_import_deadline_preserves_the_warm_worker(self):
         slow = "import Init.System.IO\n#eval IO.sleep 15000\n"
         _, replies = self.exchange(["--imports", "import Init"], [
@@ -78,7 +102,7 @@ class CompiledWorkerProtocol(unittest.TestCase):
         source = ('import Init.System.IO\n#eval (do\n  IO.FS.writeFile "started" "ready"\n'
                   '  IO.sleep 30000 : IO Unit)\n')
         with tempfile.TemporaryDirectory() as folder:
-            worker = subprocess.Popen([lean / ".lake/build/bin/engine-worker"], cwd=folder, env=env,
+            worker = subprocess.Popen([WORKER], cwd=folder, env=env,
                                       stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                       start_new_session=True, text=True)
             try:
