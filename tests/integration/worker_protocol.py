@@ -157,6 +157,43 @@ class CompiledWorkerProtocol(unittest.TestCase):
                     worker.kill()
                     worker.wait(timeout=5)
 
+    def test_standalone_strict_runtime_discovery_stops_on_deadline_or_parent_loss(self):
+        request = {"id": "startup", "tool": "check", "args": {
+            "content": "example : True := trivial", "ignore_imports": False,
+        }}
+        for parent_closes, milliseconds, status in [(False, "1500", 124), (True, "30000", 1)]:
+            with self.subTest(parent_closes=parent_closes), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                started = root / "started"
+                launcher = root / "lean"
+                launcher.write_text(f"#!{sys.executable}\nfrom pathlib import Path\nimport time\n"
+                                    f"Path({str(started)!r}).touch()\ntime.sleep(20)\n")
+                launcher.chmod(0o700)
+                env = dict(os.environ, PATH=f"{root}{os.pathsep}{os.environ['PATH']}")
+                env.pop("LEAN_SYSROOT", None)
+                env.pop("EUREKA_STRICT_REPLY_FILE", None)
+                with subprocess.Popen([WORKER, "--strict-request", milliseconds], env=env, cwd=root,
+                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                      start_new_session=True, text=True) as worker:
+                    try:
+                        worker.stdin.write(json.dumps(request) + "\n")
+                        worker.stdin.flush()
+                        if parent_closes:
+                            limit = time.monotonic() + 5
+                            while not started.exists() and worker.poll() is None and time.monotonic() < limit:
+                                time.sleep(0.02)
+                            self.assertTrue(started.exists(), "runtime discovery did not begin")
+                            worker.stdin.close()
+                        self.assertEqual(worker.wait(timeout=6), status)
+                        self.assertTrue(started.exists(), "worker stopped before discovery began")
+                        self.assertEqual(worker.stdout.read(), "")
+                    finally:
+                        try:
+                            os.killpg(worker.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                        worker.wait(timeout=5)
+
     def test_strict_import_replies_keep_the_parent_stream_and_environment_intact(self):
         ready, replies = self.exchange(["--name", "core", "--imports", "import Init"], [
             {"id": "isolated", "tool": "check", "args": {

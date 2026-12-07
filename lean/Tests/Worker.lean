@@ -105,7 +105,8 @@ def strictPeer (argv : List String) : IO Unit := do
   let request ← IO.ofExcept (Json.parse (← stdin.getLine))
   let id ← IO.ofExcept (request.getObjVal? "id")
   let args ← IO.ofExcept (request.getObjVal? "args")
-  let result := Json.mkObj [("argv", toJson argv), ("header", toJson (← IO.getEnv "ENGINE_IMPORTS")), ("args", args)]
+  let result := Json.mkObj [("argv", toJson argv), ("header", toJson (← IO.getEnv "ENGINE_IMPORTS")),
+    ("sysroot", toJson (← IO.getEnv "LEAN_SYSROOT")), ("args", args)]
   Worker.respond (← StrictProcess.openReplyStream) id result
 
 def strictRequests (base : BaseEnv) : IO Unit := do
@@ -129,10 +130,12 @@ def strictRequests (base : BaseEnv) : IO Unit := do
     let reply ← (StrictProcess.decodeResult status output (toJson 17) 1).toBaseIO
     if reply.isOk then throw <| IO.userError s!"accepted broken child reply: {output}"
   let source := "import Init\ntheorem a : True := trivial"
-  let viaProcess ← send "check" [("content", toJson source)] (some (StrictProcess.run base))
+  let sysroot := System.FilePath.mk "/test Lean runtime"
+  let viaProcess ← send "check" [("content", toJson source)] (some (StrictProcess.run base (some sysroot)))
   unless (viaProcess.getObjValAs? (List String) "argv").toOption ==
       some ["--strict-request", "10500", "--name", base.name] &&
-      (viaProcess.getObjValAs? String "header").toOption == some base.headerText do
+      (viaProcess.getObjValAs? String "header").toOption == some base.headerText &&
+      (viaProcess.getObjValAs? String "sysroot").toOption == some sysroot.toString do
     throw <| IO.userError s!"child received wrong launch settings: {viaProcess}"
   let sentArgs ← IO.ofExcept (viaProcess.getObjVal? "args")
   unless (sentArgs.getObjValAs? String "content").toOption == some source &&

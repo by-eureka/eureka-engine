@@ -112,7 +112,8 @@ private def loadConfiguredEnvironment (args : WorkerArgs) (err : IO.FS.Stream) :
   return { name := args.name, headerText := args.headerText, imports := Elab.headerToImports header, env }
 
 /-- Announce the loaded environment, then handle requests until EOF. -/
-def serve (base : BaseEnv) (importMs : Nat) (stdin out : IO.FS.Stream) : IO Unit :=
+def serve (base : BaseEnv) (importMs : Nat) (stdin out : IO.FS.Stream)
+    (runStrict : StrictRunner := StrictProcess.run base) : IO Unit :=
   Deadline.withWatchdog fun watchdog => do
     out.putStrLn (Json.mkObj [("event", "ready"), ("environment", base.name),
       ("imports", toJson (base.imports.map (toString ·.module))), ("import_ms", importMs)]).compress
@@ -123,14 +124,15 @@ def serve (base : BaseEnv) (importMs : Nat) (stdin out : IO.FS.Stream) : IO Unit
       let line := rtrim line
       if line.isEmpty then continue
       try
-        handleWithWatchdog watchdog base line out (some (StrictProcess.run base))
+        handleWithWatchdog watchdog base line out (some runStrict)
       catch e =>
         respond out .null (Fatal.toJson (.internal s!"worker failure: {e}"))
 
 /-- Load the configured environment before announcing readiness or reading a request. -/
-def serveWarm (args : WorkerArgs) (stdin out err : IO.FS.Stream) : IO Unit := do
+def serveWarm (args : WorkerArgs) (stdin out err : IO.FS.Stream)
+    (sysroot? : Option System.FilePath := none) : IO Unit := do
   let start ← IO.monoMsNow
   let base ← loadConfiguredEnvironment args err
-  serve base ((← IO.monoMsNow) - start) stdin out
+  serve base ((← IO.monoMsNow) - start) stdin out (StrictProcess.run base sysroot?)
 
 end EurekaEngine.Worker

@@ -29,13 +29,16 @@ def decodeResult (status : UInt32) (response : String) (id : Json) (timeout : Fl
 
 /-- Run strict imports in a disposable copy of this worker. Keep the input pipe open until exit
 so a child can detect the loss of its parent even when the gateway kills a timed-out worker. -/
-def run (base : BaseEnv) (line : String) (id : Json) (timeout : Float) : IO Json := do
+def run (base : BaseEnv) (sysroot? : Option System.FilePath := none)
+    (line : String) (id : Json) (timeout : Float) : IO Json := do
   let (reply, path) ← IO.FS.createTempFile
   try
+    let env := #[("ENGINE_IMPORTS", some base.headerText), (replyFileEnv, some path.toString)]
+    let env := sysroot?.elim env fun sysroot => env.push ("LEAN_SYSROOT", some sysroot.toString)
     let child ← IO.Process.spawn {
       cmd := (← IO.appPath).toString
       args := #["--strict-request", toString ((timeout * 1000).toUInt32), "--name", base.name]
-      env := #[("ENGINE_IMPORTS", some base.headerText), (replyFileEnv, some path.toString)]
+      env
       stdin := .piped
       stdout := .null }
     try
