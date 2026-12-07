@@ -41,6 +41,35 @@ else:
 
 class WorkerRecovery(unittest.TestCase):
 
+    def test_a_late_final_command_times_out_without_recycling_the_warm_worker(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            started = root / "started"
+            command = (sys.executable, "-c", WORKER_PROBE, directory, "observe")
+            header = "import Init.System.IO\n"
+            source = (header + "theorem beforeWait : True := trivial\n#eval (do\n"
+                      f"  IO.FS.writeFile {json.dumps(str(started))} \"started\"\n"
+                      "  IO.sleep 1400 : IO Unit)\n")
+            with core_gateway(worker_prefix=command, imports=header.strip(), reuse_worker=True) as url:
+                def check(content, timeout):
+                    payload = {"content": content, "environment": ENVIRONMENT, "timeout_seconds": timeout}
+                    request = Request(url + "/api/v1/check", data=json.dumps(payload).encode(),
+                                      headers={"Content-Type": "application/json"})
+                    with urlopen(request, timeout=15) as response:
+                        return json.load(response)
+
+                expired = check(source, 1)
+                self.assertTrue(started.is_file(), "deadline elapsed before the final command started")
+                self.assertEqual(expired.get("error_type"), "LeanTimeout", expired)
+                self.assertEqual(expired["error"], "lean worker timeout after 1.0s")
+                self.assertNotIn("okay", expired)
+
+                next_source = header + "theorem afterWait : True := trivial\n"
+                following = check(next_source, 5)
+                self.assertIs(following.get("okay"), True, following)
+                self.assertEqual(following["content"], next_source)
+                self.assertEqual(len((root / "starts").read_text().splitlines()), 1)
+
     def test_strict_import_reuses_the_runtime_discovered_at_warm_startup(self):
         sysroot = subprocess.check_output(["lean", "--print-prefix"], cwd=ROOT / "lean", text=True).strip()
         with TemporaryDirectory() as directory:
