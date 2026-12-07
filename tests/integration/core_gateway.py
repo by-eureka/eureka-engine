@@ -15,6 +15,14 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 ENVIRONMENT = "core-contract"
+MODULE_HEADER = "module\nimport Lean"
+MODULE_PROBE = MODULE_HEADER + """
+open Lean Elab Command
+run_cmd do
+  unless (← getEnv).header.isModule do
+    throwError "expected a module environment"
+theorem ready : True := trivial
+"""
 
 
 @contextmanager

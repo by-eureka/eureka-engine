@@ -1,11 +1,12 @@
 """Verify Mathlib over HTTP using the candidate image built by the release workflow."""
 import json
 import os
+import shlex
 import subprocess
 import unittest
 from urllib.request import Request, urlopen
 
-from tests.integration.core_gateway import ROOT, gateway_process
+from tests.integration.core_gateway import MODULE_HEADER, MODULE_PROBE, ROOT, gateway_process
 
 
 class PackagedEngine(unittest.TestCase):
@@ -18,12 +19,12 @@ class PackagedEngine(unittest.TestCase):
         catalog = json.loads((ROOT / "environments.json").read_text())
         environment = next(row for row in catalog["environments"] if row["name"] == cls.name)
         cls.imports = environment["imports"]
-        cls.base = cls.enterClassContext(gateway_process(dict(environment, image=image, warm=0),
-                                                         {"WORKER_BACKEND": "docker"}))
+        cls.environment = dict(environment, image=image, warm=0)
+        cls.base = cls.enterClassContext(gateway_process(cls.environment, {"WORKER_BACKEND": "docker"}))
 
-    def run_tool(self, tool, **args):
+    def run_tool(self, tool, *, base=None, **args):
         body = dict(environment=self.name, **args)
-        req = Request(f"{self.base}/api/v1/{tool}", data=json.dumps(body).encode(),
+        req = Request(f"{base or self.base}/api/v1/{tool}", data=json.dumps(body).encode(),
                       headers={"Content-Type": "application/json"})
         with urlopen(req, timeout=360) as response:
             result = json.load(response)
@@ -60,6 +61,15 @@ class PackagedEngine(unittest.TestCase):
         self.assertIs(verified["okay"], True, verified)
         self.assertEqual(verified["failed_declarations"], [])
         self.assertEqual(verified["content"], source)
+
+    def test_configured_module_from_the_candidate_image(self):
+        settings = {"WORKER_BACKEND": "docker",
+                    "WORKER_DOCKER_ARGS": shlex.join(["--env", f"ENGINE_IMPORTS={MODULE_HEADER}"])}
+        with gateway_process(dict(self.environment, imports=MODULE_HEADER), settings) as base:
+            result = self.run_tool("check", base=base, content=MODULE_PROBE)
+            self.assertIs(result["okay"], True, result)
+            self.assertEqual(result["lean_messages"]["errors"], [])
+            self.assertEqual(result["content"], MODULE_PROBE)
 
     def test_simplification_preserves_mathlib_definitions(self):
         source = (self.imports + "\nnamespace Packaged\ndef score : ℤ := by\n"

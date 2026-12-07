@@ -9,7 +9,7 @@ from urllib.request import Request, urlopen
 from uuid import UUID
 import unittest
 
-from tests.integration.core_gateway import core_gateway, ENVIRONMENT, ROOT
+from tests.integration.core_gateway import core_gateway, ENVIRONMENT, MODULE_HEADER, MODULE_PROBE, ROOT
 
 
 class ProviderContract(unittest.TestCase):
@@ -93,21 +93,13 @@ class ProviderContract(unittest.TestCase):
                 self.assertEqual(checked["tool_messages"]["infos"], [])
 
     def test_configured_module_mode_is_used_for_cached_proofs(self):
-        header = "module\nimport Lean"
-        source = header + """
-open Lean Elab Command
-run_cmd do
-  unless (← getEnv).header.isModule do
-    throwError "expected a module environment"
-theorem ready : True := trivial
-"""
-        with core_gateway(imports=header) as base:
+        with core_gateway(imports=MODULE_HEADER) as base:
             for ignore_imports in (True, False):
                 with self.subTest(ignore_imports=ignore_imports):
-                    result = self.run_tool(base, "check", source, ignore_imports=ignore_imports)
+                    result = self.run_tool(base, "check", MODULE_PROBE, ignore_imports=ignore_imports)
                     self.assertIs(result["okay"], True, result)
                     self.assertEqual(result["lean_messages"]["errors"], [], result)
-                    self.assertEqual(result["content"], source)
+                    self.assertEqual(result["content"], MODULE_PROBE)
 
         with core_gateway(imports="module") as base:
             plain = "theorem ready : True := trivial\n"
