@@ -88,4 +88,25 @@ def checkDiagnostics (base : BaseEnv) : IO Unit := do
   let .error (.runtime "lean worker timeout after 0.125s" (some "LeanTimeout")) ←
     (runProcess base { cancelTk? := some tk } src 0.125).run
     | throw <| IO.userError "pre-cancelled elaboration did not return the requested deadline"
+
+def importHandling (base : BaseEnv) : IO Unit := do
+  let body := "def SelectedEnv := Lean.Environment\n"
+  let source := "import Lean.Environment\n" ++ body
+  let strict ← process base { ignoreImports := false } source
+  unless !strict.headerSubstituted && strict.content == source && !strict.hasErrors &&
+      strict.importEnv.contains ``Lean.Environment && strict.state.env.contains `SelectedEnv do
+    throw <| IO.userError s!"strict imports did not elaborate the submitted source: {repr (← strict.leanMessages)}"
+
+  let substituted ← process base {} source
+  unless substituted.headerSubstituted && substituted.content == base.headerText ++ "\n" ++ body &&
+      !substituted.importEnv.contains ``Lean.Environment && substituted.hasErrors do
+    throw <| IO.userError "the default import policy used an environment from a previous request"
+
+  let missing := "import EurekaTestMissingHeader\n"
+  let rejected ← process base { ignoreImports := false } missing
+  let messages ← rejected.leanMessages
+  unless !rejected.headerSubstituted && rejected.content == missing && rejected.hasErrors &&
+      messages.errors.any (fun message => (message.splitOn "EurekaTestMissingHeader").length > 1) do
+    throw <| IO.userError s!"missing strict import did not identify its module: {repr messages}"
+
 end Tests

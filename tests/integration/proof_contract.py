@@ -53,6 +53,37 @@ class ProviderContract(unittest.TestCase):
             self.assertEqual(response.status, 200)
             return json.load(response)
 
+    def test_project_imports_are_scoped_to_the_submitted_proof(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "CatalogFixture.lean").write_text("def fixtureAnswer : Nat := 37\n", encoding="utf-8")
+            env = os.environ.copy()
+            env.setdefault("ELAN_TOOLCHAIN", (ROOT / "lean/lean-toolchain").read_text().strip())
+            subprocess.run(["lean", "-o", "CatalogFixture.olean", "CatalogFixture.lean"],
+                           cwd=folder, env=env, check=True, capture_output=True, timeout=30)
+            with core_gateway(lean_path=folder) as base:
+                declaration = "theorem answer : fixtureAnswer = 37 := rfl\n"
+                source = "import CatalogFixture\n" + declaration
+                strict = self.run_tool(base, "check", source, ignore_imports=False)
+                self.assertIs(strict["okay"], True, strict)
+                self.assertEqual(strict["content"], source)
+                self.assertEqual(strict["failed_declarations"], [])
+                self.assertEqual(strict["lean_messages"]["errors"], [])
+
+                default = self.run_tool(base, "check", source)
+                self.assertIs(default["okay"], False, default)
+                self.assertEqual(default["content"], "import Init\n" + declaration)
+                self.assertTrue(any("fixtureAnswer" in msg for msg in default["lean_messages"]["errors"]))
+                self.assertTrue(any("substituted" in msg for msg in default["tool_messages"]["infos"]))
+
+                missing = self.run_tool(base, "check", "import EurekaTestMissingHeader\n", ignore_imports=False)
+                self.assertIs(missing["okay"], False, missing)
+                self.assertTrue(any("EurekaTestMissingHeader" in msg for msg in missing["lean_messages"]["errors"]))
+                followup = self.run_tool(base, "verify_proof", source, formal_statement=source.replace("rfl", "sorry"),
+                                         ignore_imports=False)
+                self.assertIs(followup["okay"], True, followup)
+                self.assertEqual(followup["failed_declarations"], [])
+
     def test_each_published_input_reports_its_own_validation_error(self):
         cases = json.loads((ROOT / "tests/contracts/invalid-tool-inputs.json").read_text())
         with core_gateway(anon_rate_limit=300) as base:
