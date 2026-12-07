@@ -131,10 +131,14 @@ def disproofDeclarationScope (env : Environment) : IO Unit := do
     "local notation \"proofHere\" => witness\n" ++
     "theorem inside : 0 < 0 := sorry\nend Scoped\n" ++
     "theorem outside : 0 < 0 := sorry\n" ++
-    "theorem provedLater : ¬ (0 < 0) := Nat.lt_irrefl 0\n"
+    "theorem provedLater : ¬ (0 < 0) := Nat.lt_irrefl 0\n" ++
+    "namespace Refutations\ntheorem opened : ¬ (0 < 0) := Nat.lt_irrefl 0\nend Refutations\n" ++
+    "open Refutations in\nmutual\n  theorem first : 0 < 0 := sorry\n" ++
+    "  theorem second : 0 < 0 := sorry\nend\n"
   for (tactic, targets, expected) in [
       ("exact proofHere", #["Scoped.inside", "outside"], #["Scoped.inside"]),
-      ("exact provedLater", #["Scoped.inside"], #["Scoped.inside"])] do
+      ("exact provedLater", #["Scoped.inside"], #["Scoped.inside"]),
+      ("exact opened", #["first", "second", "outside"], #["first", "second"])] do
     let args := Json.mkObj [("content", toJson source), ("names", toJson targets),
       ("terminal_tactics", toJson #[tactic])]
     let .ok result ← (disprove base args none).run | throw <| IO.userError "disprove failed"
