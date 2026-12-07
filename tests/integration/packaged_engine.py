@@ -135,6 +135,22 @@ class PackagedEngine(unittest.TestCase):
         self.assertIs(verdict["okay"], True, verdict)
         self.assertEqual(verdict["failed_declarations"], [])
 
+    def test_extracted_mathlib_proof_keeps_its_proof_local_namespace(self):
+        source = (f"{self.imports}\ndef PackagedScope.seed := 7\n"
+                  "theorem square_shift (x : ℤ) : (x + 1)^2 = x^2 + 2*x + 1 := by\n"
+                  "  open PackagedScope in ring\n")
+        extracted = self.run_tool("extract_theorems", content=source)
+        self.assertEqual(extracted["lean_messages"]["errors"], [], extracted)
+        document = extracted["documents"]["square_shift"]
+        self.assertEqual(document["local_type_dependencies"], [])
+        self.assertEqual(document["local_value_dependencies"], [])
+        self.assertIn("def PackagedScope.seed := 7", document["content"])
+        formal = f"{self.imports}\ntheorem square_shift (x : ℤ) : (x + 1)^2 = x^2 + 2*x + 1 := sorry\n"
+        verdict = self.run_tool("verify_proof", formal_statement=formal, content=document["content"],
+                                ignore_imports=False)
+        self.assertIs(verdict["okay"], True, verdict)
+        self.assertEqual(verdict["failed_declarations"], [])
+
     def test_repair_and_lift_a_transformed_mathlib_proof(self):
         identity = "(x + 1)^2 = x^2 + 2*x + 1"
         local_type = f"(have claim := {identity}; claim)"

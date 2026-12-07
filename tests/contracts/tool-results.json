@@ -254,6 +254,24 @@
   },
   "additional_cases": [
     {
+      "tool": "extract_theorems",
+      "name": "keep namespaces from a proof-local open",
+      "args": {
+        "content": "import Init\ndef Library.seed := 7\ndef Library.Nested.entry := 8\ndef unused := 9\ntheorem keep : True := open Library in by\n  open scoped Nested in trivial\n"
+      },
+      "expected": {
+        "documents": {
+          "keep": {
+            "kind": "theorem",
+            "local_type_dependencies": [],
+            "local_value_dependencies": []
+          }
+        }
+      },
+      "document": "keep",
+      "consumer": "example : True := keep\nexample : Library.Nested.entry = 8 := rfl"
+    },
+    {
       "tool": "extract_decls",
       "name": "select an anonymous instance by its generated name",
       "args": {

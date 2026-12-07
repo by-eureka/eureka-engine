@@ -1661,6 +1661,35 @@ end Other"""
                             self.assertNotIn("Library.Nested.entry", body)
                         self.assert_importable(body, consumer, "OpenExtraction")
 
+    def test_extraction_replays_proof_local_namespace_opens(self):
+        library = ("import Init\ndef Library.seed := 7\ndef Library.Nested.entry := 8\n"
+                   "def Library.Library.unrelated := 9\ndef unused := 10\n")
+        cases = [
+            ("term", "theorem keep : True := open Library in open Nested in by trivial\n", "keep", True),
+            ("tactic", "theorem keep : True := by\n  open Library Nested in trivial\n", "keep", True),
+            ("command and proof", "open Library in theorem keep : True := open scoped Nested in by trivial\n",
+             "keep", True),
+            ("qualified declaration", "theorem Library.keep : True := open Nested in by trivial\n",
+             "Library.keep", False),
+        ]
+        with core_gateway() as base:
+            for label, proof, name, needs_seed in cases:
+                for tool in ("extract_decls", "extract_theorems"):
+                    with self.subTest(label=label, tool=tool):
+                        result = self.run_tool(base, tool, library + proof)
+                        self.assertEqual(result["lean_messages"]["errors"], [], result)
+                        document = result["documents"][name]
+                        self.assertEqual(document["local_type_dependencies"], [])
+                        self.assertEqual(document["local_value_dependencies"], [])
+                        body = document["content"]
+                        self.assertIn(proof.strip(), body)
+                        self.assertEqual("def Library.seed" in body, needs_seed, body)
+                        self.assertIn("def Library.Nested.entry", body)
+                        self.assertNotIn("Library.Library.unrelated", body)
+                        self.assertNotIn("def unused", body)
+                        self.assert_importable(body, f"example : True := {name}\n"
+                                               "example : Library.Nested.entry = 8 := rfl\n", "ProofLocalOpen")
+
     def test_scoped_merge_compiles_for_a_separate_consumer(self):
         cases = [
             ("namespaces", ["namespace A\ndef val : Nat := 1\nend A",
