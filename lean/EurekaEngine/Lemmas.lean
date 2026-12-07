@@ -112,6 +112,8 @@ def liftGoal (ctx : ContextInfo) (g : MVarId) (name : Name) (wholeContext : Bool
           return .error s!"the goal for '{name}' contains metavariables"
         if ty.hasLevelMVar then
           return .error s!"the goal for '{name}' contains universe metavariables"
+        unless ← isProp ty do
+          return .error s!"kept a data-valued goal in place: {← ppExpr ty}"
         let levels := (collectLevelParams {} ty).params.filter (!scopeLevels.contains ·)
         let explicitIds := reverted.filter fun id =>
           let d := lctx.get! id
@@ -449,7 +451,9 @@ def sorry2lemma : Tool := fun base args cancelTk? => do
             calls := calls.push s!"sorry /- try using {ref} here -/"
           else
             calls := calls.push (l.call ref)
-      if !calls.isEmpty then
+      -- A single tactic can close both data and proof goals. Replace it only
+      -- when the reconstructed calls cover every goal it closed.
+      if !calls.isEmpty && calls.size == site.goals.size then
         let text :=
           if site.isTerm then calls[0]!
           else if calls.size == 1 then

@@ -1,6 +1,6 @@
 # have2lemma
 
-Extract `have` statements from proofs and convert them into standalone lemmas.
+Lift local proofs introduced by `have` into standalone lemmas. Local data, such as `have n := 2`, stays in place and produces a tool warning.
 
 ## HTTP API
 
