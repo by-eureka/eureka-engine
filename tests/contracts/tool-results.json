@@ -322,6 +322,21 @@
       "consumer": "example : Demo.answer = 7 ∧ Demo.clean = 5 := ⟨rfl, rfl⟩\nexample : True := choice"
     },
     {
+      "tool": "simplify_theorems",
+      "name": "nested inline tactic and its comment",
+      "args": {
+        "content": "import Init\ntheorem nested : True := by { skip /- keep this note -/; focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus exact True.intro }\n",
+        "simplifications": ["remove_unused_tactics"]
+      },
+      "expected": {
+        "simplification_stats": {
+          "remove_unused_tactics": 1
+        }
+      },
+      "contains": "theorem nested : True := by { /- keep this note -/ focus ",
+      "consumer": "example : True := nested"
+    },
+    {
       "tool": "normalize",
       "name": "command-local scoped notation",
       "args": {
