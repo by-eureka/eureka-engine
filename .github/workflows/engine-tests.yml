@@ -124,7 +124,7 @@ jobs:
             .["Frontend.c"].summary as $frontend | .["Decls.c"].summary as $decls |
             .["Compat.c"].summary as $compat | .["Util.c"].summary as $util |
             .["StrictProcess.c"].summary as $strict | .["Deadline.c"].summary as $deadline |
-            $check.lines.percent >= 47 and $check.branches.percent >= 41 and
+            $check.lines.percent >= 52 and $check.branches.percent >= 46 and
             $worker.lines.percent >= 69 and $worker.branches.percent >= 65.5 and
             $verify.lines.percent >= 49.5 and $verify.branches.percent >= 44.5 and
             $repair.lines.percent >= 48.5 and $repair.branches.percent >= 44 and
@@ -135,7 +135,7 @@ jobs:
             $merge.lines.percent >= 59 and $merge.branches.percent >= 55 and
             $disprove.lines.percent >= 44 and $disprove.branches.percent >= 39.5 and
             $frontend.lines.percent >= 50 and $frontend.branches.percent >= 42 and
-            $decls.lines.percent >= 59 and $decls.branches.percent >= 53 and
+            $decls.lines.percent >= 62 and $decls.branches.percent >= 56 and
             $compat.lines.percent >= 55 and $compat.branches.percent >= 66 and
             $util.lines.percent >= 51 and $util.branches.percent >= 53 and
             $strict.lines.percent >= 39.5 and $strict.branches.percent >= 36 and

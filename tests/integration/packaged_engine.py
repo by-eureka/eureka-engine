@@ -84,6 +84,28 @@ class PackagedEngine(unittest.TestCase):
         self.assertIs(checked["okay"], True, checked)
         self.assertEqual(checked["failed_declarations"], [])
 
+    def test_generated_instance_name_round_trips_in_mathlib(self):
+        source = (self.imports + "\nnamespace Packaged\n"
+                  "instance : Inhabited (Option ℤ) := ⟨some 11⟩\nend Packaged\n")
+        extracted = self.run_tool("extract_decls", content=source)
+        self.assertEqual(extracted["lean_messages"]["errors"], [], extracted)
+        (name,) = extracted["documents"]
+        self.assertTrue(name.startswith("Packaged.inst"), name)
+        document = extracted["documents"][name]
+        self.assertEqual(document["kind"], "instance", document)
+        self.assertIs(type(document["type_hash"]), int, document)
+
+        selected = self.run_tool("extract_decls", content=source, names=[name], ignore_imports=False)
+        self.assertEqual(selected["lean_messages"]["errors"], [], selected)
+        self.assertEqual(set(selected["documents"]), {name}, selected)
+        for field in ("type", "type_hash", "declaration", "external_value_dependencies"):
+            self.assertEqual(selected["documents"][name][field], document[field], field)
+
+        reader = f"\nexample : @default (Option ℤ) {name} = some 11 := rfl\n"
+        checked = self.run_tool("check", content=document["content"] + reader, ignore_imports=False)
+        self.assertIs(checked["okay"], True, checked)
+        self.assertEqual(checked["failed_declarations"], [])
+
     def test_normalized_notation_from_the_candidate_image(self):
         contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
         for case in contract["additional_cases"]:
