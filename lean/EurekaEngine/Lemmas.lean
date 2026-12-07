@@ -28,6 +28,8 @@ structure Lifted where
   explicitArgs : Array String
   /-- Preserve the original anonymous instances, even when two share the same type. -/
   instanceArgs : Array String := #[]
+  /-- Universe arguments that the lifted proof uses without constraining its type. -/
+  levelArgs : List String := []
   /-- The reconstructed call needs access to a shadowed or anonymous local name. -/
   exposeNames : Bool := false
   /-- Local binders that the printer left after the signature's colon. -/
@@ -74,7 +76,7 @@ private def contextBinderCount : Expr → Nat
 
 /-- Lift the goal `g` (living in `ctx`'s metavariable context) to a statement named `name`. -/
 def liftGoal (ctx : ContextInfo) (g : MVarId) (name : Name) (wholeContext : Bool) (ppOpts : Options)
-    (scopeLevels : List Name := []) (proof? : Option Expr := none) :
+    (scopeLevels : List Name := []) (proof? : Option Expr := none) (declLevels : List Name := []) :
     IO (Except String Lifted) := do
   let ctx := { ctx with options := mergeOptions ctx.options ppOpts }
   ctx.runMetaM {} do
@@ -84,9 +86,10 @@ def liftGoal (ctx : ContextInfo) (g : MVarId) (name : Name) (wholeContext : Bool
       let original := (← g.getDecl).lctx
       let exposed ← g.withContext <| withExposedNames getLCtx
       let shadowsRoot := (exposed.findFromUserName? name.getRoot).any (!·.isImplementationDetail)
+      let proof? ← proof?.mapM instantiateMVars
       let g ← if wholeContext then pure g else do
         let keep ← match proof? with
-          | some proof => pure (collectFVars {} (← instantiateMVars proof)).fvarIds
+          | some proof => pure (collectFVars {} proof).fvarIds
           | none => pure #[]
         g.cleanup keep
       let decl ← g.getDecl
@@ -114,7 +117,19 @@ def liftGoal (ctx : ContextInfo) (g : MVarId) (name : Name) (wholeContext : Bool
           return .error s!"the goal for '{name}' contains universe metavariables"
         unless ← isProp ty do
           return .error s!"kept a data-valued goal in place: {← ppExpr ty}"
-        let levels := (collectLevelParams {} ty).params.filter (!scopeLevels.contains ·)
+        let typeLevels := (collectLevelParams {} ty).params
+        let proofLevels := (proof?.map fun proof => (collectLevelParams {} proof).params).getD #[]
+        -- The copied proof can mention a user-level parameter absent from its
+        -- type. Keep it in the declaration and instantiate it at the call.
+        let proofOnly := proofLevels.filter fun u =>
+          !typeLevels.contains u && (scopeLevels.contains u || declLevels.contains u)
+        let allLevels := typeLevels ++ proofOnly
+        let levels := allLevels.filter (!scopeLevels.contains ·)
+        let ordered ← if proofOnly.isEmpty then pure [] else
+          match sortDeclLevelParams scopeLevels (levels.toList.reverse ++ scopeLevels) allLevels with
+          | .ok ordered => pure ordered
+          | .error e => throwError e
+        let levelArgs := ordered.map fun u => if proofOnly.contains u then u.toString else "_"
         let explicitIds := reverted.filter fun id =>
           let d := lctx.get! id
           d.binderInfo.isExplicit && !d.isLet
@@ -150,7 +165,7 @@ def liftGoal (ctx : ContextInfo) (g : MVarId) (name : Name) (wholeContext : Bool
           else if isShadowed original exposed id &&
               (decl.lctx.findFromUserName? d.userName).any (·.fvarId == id) then "_"
           else d.userName.toString
-        return .ok { signature := sig, type := ty, explicitArgs, instanceArgs, exposeNames, bodyBinders, hasInaccessible, shadowsRoot }
+        return .ok { signature := sig, type := ty, explicitArgs, instanceArgs, levelArgs, exposeNames, bodyBinders, hasInaccessible, shadowsRoot }
     catch e =>
       return .error (← e.toMessageData.toString)
 
@@ -184,6 +199,7 @@ private def callName (ns full : Name) (lifted : Lifted) : String :=
   if ns.isAnonymous && !lifted.shadowsRoot then full.toString else (`_root_ ++ full).toString
 
 private def Lifted.call (l : Lifted) (ref : String) : String :=
+  let ref := if l.levelArgs.isEmpty then ref else ref ++ ".{" ++ ", ".intercalate l.levelArgs ++ "}"
   let term := " ".intercalate (ref :: (l.instanceArgs ++ l.explicitArgs).toList)
   if l.exposeNames then s!"(by expose_names; exact {term})" else term
 
@@ -250,6 +266,9 @@ def have2lemma : Tool := fun base args cancelTk? => do
   for d in chosen do
     let some body := d.syn.body? | continue
     let infos := termInfos d.cmd
+    let declLevels := d.syn.declId?.toList.flatMap fun id =>
+      (expandDeclIdCore id).2[1].getArgs.toList.filterMap fun stx =>
+        if stx.isIdent then some stx.getId else none
     let mut liftedHaves : Array HaveLemma := #[]
     for h in haveNodes body do
       let some declNode := haveDeclNode? h | continue
@@ -299,7 +318,7 @@ def have2lemma : Tool := fun base args cancelTk? => do
         let g := (← mkFreshExprMVar (← instantiateMVars ty)).mvarId!
         let ctx' := { ctx with mctx := ← getMCtx }
         liftGoal ctx' g written la.includeWholeContext ta.common.ppOptions d.cmd.levelNames
-          (if includeBody then some ti.expr else none)
+          (if includeBody then some ti.expr else none) declLevels
       match lifted with
       | .error e => tool := tool.warning e
       | .ok l =>

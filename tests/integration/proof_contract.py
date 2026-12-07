@@ -669,6 +669,24 @@ end Other"""
             self.assert_importable(repaired["content"],
                                    "example (n : Nat) : n = n ∧ True := CoreProof.answer n", "CoreRepair")
 
+    def test_lifted_proof_preserves_explicit_and_section_universes(self):
+        source = ("import Init\nset_option Elab.async false\nnamespace Universes\nuniverse u\n"
+                  "theorem answer.{v} (α : Type u) (x : α) : x = x := by\n"
+                  "  have h : x = x := by\n    let T := Type v\n    rfl\n  exact h\nend Universes\n")
+        consumer = ("example : true = true := @Universes.answer.h.{0, 1} Bool true\n"
+                    "example : false = false := @Universes.answer.{0, 2} Bool false\n")
+        with core_gateway() as base:
+            for reconstruct in (False, True):
+                with self.subTest(reconstruct=reconstruct):
+                    result = self.run_tool(base, "have2lemma", source, reconstruct_callsite=reconstruct,
+                                           include_have_body=True, include_whole_context=False)
+                    self.assertEqual(result["lemma_names"], ["Universes.answer.h"])
+                    self.assertEqual(result["lean_messages"]["errors"], [], result["content"])
+                    self.assertFalse(result["tool_messages"]["errors"], result)
+                    checked = self.run_tool(base, "verify_proof", result["content"], formal_statement=source)
+                    self.assertIs(checked["okay"], True, checked)
+                    self.assert_importable(result["content"], consumer, "LiftedUniverses")
+
     def test_lifted_lemma_names_match_the_compiled_module(self):
         catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
         macro = catalog["tools"]["have2lemma"]["args"]["content"].split("\n\n", 1)[0]
