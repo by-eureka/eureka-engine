@@ -83,7 +83,7 @@ Settings: `COMPARATOR_ROOT` (default `~/eureka`), `COMPARATOR_PACKAGES`, `COMPAR
 
 ## Worker protocol
 
-With `ignore_imports=false`, the worker starts a disposable process in the same environment for that request. It loads the submitted files’ headers before elaborating their bodies. A missing module appears in the Lean diagnostics. The process exits when the request finishes, reaches its deadline, or loses its parent. Its reply uses a private temporary file so subprocess output streams cannot delay the result. Requests using the default import policy use the preloaded environment. If the submitted imports differ in order or modifiers, the worker returns the configured header with the processed source.
+With `ignore_imports=false`, the worker starts a disposable process using the Lean runtime resolved at warm startup. It loads the submitted files’ headers before elaborating their bodies. A missing module appears in the Lean diagnostics. The process exits when the request finishes, reaches its deadline, or loses its parent. The deadline covers initialization, including runtime discovery when the strict worker is launched directly. Its reply uses a private temporary file so subprocess output streams cannot delay the result. Requests using the default import policy use the preloaded environment. If the submitted imports differ in order or modifiers, the worker returns the configured header with the processed source.
 
 A worker is a process reading request lines from stdin and writing response lines to stdout;
 stderr is log output, relayed to the gateway log with a `[eureka-<env>-<id>]` prefix. The docker

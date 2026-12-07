@@ -20,15 +20,17 @@ open Lean EurekaEngine EurekaEngine.Worker
 def main (argv : List String) : IO Unit := do
   let deadline ← IO.ofExcept (strictDeadline? argv)
   let wargs := configuredArgs argv (← IO.getEnv "ENGINE_IMPORTS")
-  Lean.initSearchPath (← Lean.findSysroot)
   match deadline with
   | some milliseconds =>
     let out ← StrictProcess.openReplyStream
     let line ← StrictProcess.readOwnedRequest milliseconds
+    Lean.initSearchPath (← Lean.findSysroot)
     let base : BaseEnv := { name := wargs.name, headerText := wargs.headerText, imports := #[], env := ← Lean.mkEmptyEnvironment }
     handle base line out none
     exitStrictWorker 0
   | none =>
-    serveWarm wargs (← IO.getStdin) (← IO.getStdout) (← IO.getStderr)
+    let sysroot ← Lean.findSysroot
+    Lean.initSearchPath sysroot
+    serveWarm wargs (← IO.getStdin) (← IO.getStdout) (← IO.getStderr) (some sysroot)
     -- Do not wait for tasks started during elaboration after stdin closes.
     IO.Process.exit 0

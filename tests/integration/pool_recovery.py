@@ -1,6 +1,7 @@
 """Exercise compiled worker recovery and reuse through the HTTP pool."""
 import json
 from pathlib import Path
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
@@ -17,6 +18,10 @@ state, mode, binary, *args = sys.argv[1:]
 with (Path(state) / "starts").open("a") as f:
     print(os.getpid(), file=f)
 if mode == "observe":
+    os.execv(binary, [binary, *args])
+if mode == "discover-runtime":
+    os.environ.pop("LEAN_SYSROOT", None)
+    os.environ["PATH"] = state + os.pathsep + os.environ["PATH"]
     os.execv(binary, [binary, *args])
 try:
     (Path(state) / "first").touch(exist_ok=False)
@@ -35,6 +40,35 @@ else:
 
 
 class WorkerRecovery(unittest.TestCase):
+
+    def test_strict_import_reuses_the_runtime_discovered_at_warm_startup(self):
+        sysroot = subprocess.check_output(["lean", "--print-prefix"], cwd=ROOT / "lean", text=True).strip()
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            discoveries = root / "discoveries"
+            launcher = root / "lean"
+            launcher.write_text(f"#!{sys.executable}\nfrom pathlib import Path\n"
+                                f"calls = Path({str(discoveries)!r})\n"
+                                "already_started = calls.exists()\n"
+                                "with calls.open('a') as log:\n    print('discover', file=log)\n"
+                                "if already_started:\n    raise SystemExit(31)\n"
+                                f"print({sysroot!r})\n")
+            launcher.chmod(0o700)
+            command = (sys.executable, "-c", WORKER_PROBE, directory, "discover-runtime")
+            source = "import Lean\n#check Lean.Environment\ntheorem ready : True := trivial\n"
+            with core_gateway(worker_prefix=command, reuse_worker=True) as url:
+                for strict in (False, True):
+                    payload = {"content": source, "environment": ENVIRONMENT, "ignore_imports": not strict}
+                    request = Request(url + "/api/v1/check", data=json.dumps(payload).encode(),
+                                      headers={"Content-Type": "application/json"})
+                    with urlopen(request, timeout=15) as response:
+                        result = json.load(response)
+                    self.assertIs(result.get("okay"), strict, result)
+                    if strict:
+                        self.assertEqual(result["content"], source)
+                        self.assertEqual(result["lean_messages"]["errors"], [])
+                self.assertEqual(discoveries.read_text().splitlines(), ["discover"])
+                self.assertEqual(len((root / "starts").read_text().splitlines()), 1)
     @unittest.skipUnless(Path("/proc/self/task").is_dir(), "requires Linux process thread counts")
     def test_http_pool_reuses_one_worker_without_accumulating_deadline_threads(self):
         with TemporaryDirectory() as directory:
