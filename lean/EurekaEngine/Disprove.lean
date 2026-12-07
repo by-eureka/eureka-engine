@@ -45,7 +45,8 @@ def runTacticOn (p : Processed) (type : Expr) (tac : String) : IO TacticOutcome 
     | .error e => return .failed s!"could not parse tactic '{tac}': {e}"
   try
     p.runCmd <| Command.liftTermElabM do
-      Term.withoutErrToSorry do
+      let levelNames := (collectLevelParams {} type).params.toList
+      Term.withLevelNames levelNames <| Term.withoutErrToSorry do
         let goal ← mkFreshExprMVar type
         let remaining ← Tactic.run goal.mvarId! (Tactic.evalTactic stx)
         Term.synthesizeSyntheticMVarsNoPostponing
@@ -98,19 +99,14 @@ def disprove : Tool := fun base args cancelTk? => do
     if !d.syn.isTheorem then continue
     let some n := d.name? | continue
     let some ci := d.env.find? n | continue
-    -- Universe parameters become fresh level metavariables for the attempts.
-    let (negType, negStr) ← tryIO <| runMetaIn p.state.env (mergeOptions p.opts common.ppOptions) do
-      let levels ← ci.levelParams.mapM fun _ => mkFreshLevelMVar
-      let type := ci.type.instantiateLevelParams ci.levelParams levels
-      let neg := mkNot type
-      return (neg, (← ppExpr neg).pretty)
+    -- Keep the named universes shared by the statement, its negation, and the tactic scope.
+    let negType := mkNot ci.type
+    let negStr ← tryIO <| runMetaIn p.state.env (mergeOptions p.opts common.ppOptions) do
+      return (← ppExpr negType).pretty
     negated := negated.push (toString d.userName, Json.str negStr)
     let mut outcome := DisproofOutcome.inconclusive
     -- A counterexample search first, then the terminal tactics on the negation.
-    let origType ← tryIO <| runMetaIn p.state.env p.opts do
-      let levels ← ci.levelParams.mapM fun _ => mkFreshLevelMVar
-      return ci.type.instantiateLevelParams ci.levelParams levels
-    if let some report ← tryIO (plausibleCounterexample p origType) then
+    if let some report ← tryIO (plausibleCounterexample p ci.type) then
       outcome := .counterexample report
     else
       for tac in tactics do

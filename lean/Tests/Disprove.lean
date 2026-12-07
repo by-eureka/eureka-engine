@@ -60,4 +60,23 @@ def disproofAttempts (env : Environment) : IO Unit := do
       ("counterexample", "Disprove: Plausible reported a counterexample.\n\nx := ()") do
     throw <| IO.userError "the response lost the counterexample report"
 
+def disproofUniverses (env : Environment) : IO Unit := do
+  let base : BaseEnv :=
+    { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
+  let claim := "theorem impossible.{u} : ∀ α : Type u, α → False := sorry\n"
+  let tactic := "exact fun h => h PUnit.{u + 1} PUnit.unit"
+  let args := Json.mkObj [("content", toJson ("import Init\n" ++ claim)),
+    ("terminal_tactics", toJson #[tactic])]
+  let .ok result ← (disprove base args none).run
+    | throw <| IO.userError "could not disprove the universe-polymorphic theorem"
+  let outcomes ← IO.ofExcept (result.getObjVal? "disproof_outcomes")
+  let negated ← IO.ofExcept (result.getObjVal? "negated")
+  let statement ← IO.ofExcept (negated.getObjValAs? String "impossible")
+  let checked ← process base {} ("import Init\nuniverse u\nexample : " ++ statement ++
+    " := by " ++ tactic ++ "\n")
+  unless outcomes == Json.mkObj [("impossible", toJson "negation_proved")] &&
+      !checked.hasErrors do
+    let errors := (← checked.leanMessages).errors
+    throw <| IO.userError s!"could not reuse the negation {statement}: {errors}\n{result}"
+
 end Tests
