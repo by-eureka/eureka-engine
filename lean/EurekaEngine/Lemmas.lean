@@ -187,6 +187,12 @@ private def Lifted.call (l : Lifted) (ref : String) : String :=
   let term := " ".intercalate (ref :: (l.instanceArgs ++ l.explicitArgs).toList)
   if l.exposeNames then s!"(by expose_names; exact {term})" else term
 
+/-- Core Lean has `theorem`; libraries can also register the `lemma` command. -/
+private def lemmaKeyword (env : Environment) : String :=
+  match Parser.runParserCategory env `command "lemma eurekaProof : True := True.intro" with
+  | .ok _ => "lemma"
+  | .error _ => "theorem"
+
 /-- Insert lemma texts before the command of `d`, separated by blank lines. -/
 def insertBefore (src : String) (d : Decl) (texts : Array String) : Edit :=
   let pos := d.cmd.startPos.idx
@@ -312,6 +318,7 @@ def have2lemma : Tool := fun base args cancelTk? => do
     -- first and apply its call-site edit inside the copied proof.
     let mut calls : Array Edit := #[]
     let mut texts := #[]
+    let keyword := lemmaKeyword d.cmd.envBefore
     for h in liftedHaves.qsort (fun a b => a.stop < b.stop || (a.stop == b.stop && b.start < a.start)) do
       let body := if includeBody then
         let inner := calls.filterMap fun e => if h.start ≤ e.start && e.stop ≤ h.stop then
@@ -320,7 +327,7 @@ def have2lemma : Tool := fun base args cancelTk? => do
         if h.bodyBinders.isEmpty then proof
         else "by\n  intro " ++ " ".intercalate h.bodyBinders.toList ++ "\n  exact (" ++ proof ++ ")"
       else "sorry"
-      texts := texts.push s!"lemma {h.signature} := {body}"
+      texts := texts.push s!"{keyword} {h.signature} := {body}"
       if let some call := h.call? then calls := calls.push {start := h.start, stop := h.stop, text := call}
     edits := edits ++ calls
     if !texts.isEmpty then edits := edits.push (insertBefore src d texts)
@@ -414,6 +421,7 @@ def sorry2lemma : Tool := fun base args cancelTk? => do
     let some body := d.syn.body? | continue
     let sites ← tryIO (collectSites d.cmd body extractSorries extractErrors)
     let mut texts : Array String := #[]
+    let keyword := lemmaKeyword d.cmd.envBefore
     -- Lemmas already made for this parent, for deduplication: (short name, type).
     let mut made : Array (Name × Expr) := #[]
     let parentType? := d.name?.bind fun n => (d.env.find? n).map (·.type)
@@ -441,7 +449,7 @@ def sorry2lemma : Tool := fun base args cancelTk? => do
             | none => do
               used := used.insert full
               made := made.push (full, l.type)
-              texts := texts.push s!"lemma {l.signature} := sorry"
+              texts := texts.push s!"{keyword} {l.signature} := sorry"
               lemmaNames := lemmaNames.push full.toString
               pure full
           if !la.reconstructCallsite || site.kind != "sorried" then continue

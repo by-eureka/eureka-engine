@@ -644,6 +644,31 @@ end Other"""
                         self.assertIn("/- inner -/", result["content"])
                     self.assert_importable(result["content"], consumer, "Renamed")
 
+    def test_core_lemma_lifting_returns_importable_declarations(self):
+        have = ("import Init\nnamespace CoreProof\ntheorem answer (n : Nat) : n = n := by\n"
+                "  have h : n = n := rfl\n  exact h\nend CoreProof\n")
+        hole = ("import Init\nnamespace CoreProof\ntheorem answer (n : Nat) : n = n ∧ True := by\n"
+                "  constructor\n  · sorry\n  · trivial\nend CoreProof\n")
+        with core_gateway() as base:
+            lifted = self.run_tool(base, "have2lemma", have, reconstruct_callsite=True, include_have_body=True)
+            self.assertEqual(lifted["lemma_names"], ["CoreProof.answer.h"])
+            self.assertEqual(lifted["lean_messages"]["errors"], [])
+            checked = self.run_tool(base, "verify_proof", lifted["content"], formal_statement=have)
+            self.assertIs(checked["okay"], True, checked)
+            self.assert_importable(lifted["content"],
+                                   "example (n : Nat) : n = n := CoreProof.answer.h n", "CoreLift")
+
+            lifted = self.run_tool(base, "sorry2lemma", hole, reconstruct_callsite=True)
+            self.assertEqual(lifted["lemma_names"], ["CoreProof.answer.sorried"])
+            self.assertEqual(lifted["lean_messages"]["errors"], [])
+            repaired = self.run_tool(base, "repair_proofs", lifted["content"], names=lifted["lemma_names"],
+                                     repairs=["apply_terminal_tactics"], terminal_tactics=["rfl"])
+            self.assertEqual(repaired["repair_stats"]["apply_terminal_tactics"], 1)
+            checked = self.run_tool(base, "verify_proof", repaired["content"], formal_statement=hole)
+            self.assertIs(checked["okay"], True, checked)
+            self.assert_importable(repaired["content"],
+                                   "example (n : Nat) : n = n ∧ True := CoreProof.answer n", "CoreRepair")
+
     def test_lifted_lemma_names_match_the_compiled_module(self):
         catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
         macro = catalog["tools"]["have2lemma"]["args"]["content"].split("\n\n", 1)[0]

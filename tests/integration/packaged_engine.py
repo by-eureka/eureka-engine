@@ -108,6 +108,7 @@ class PackagedEngine(unittest.TestCase):
         lifted = self.run_tool("have2lemma", content=repaired["content"], include_have_body=True,
                                include_whole_context=False, reconstruct_callsite=True)
         self.assertEqual(lifted["lemma_names"], ["Packaged.shift.h"])
+        self.assertIn("\nlemma shift.h", lifted["content"])
         self.assertEqual(lifted["lean_messages"]["errors"], [], lifted["content"])
         self.assertTrue(any("data-valued goal" in warning for warning in lifted["tool_messages"]["warnings"]))
         reader = f"example (x : ℤ) : {identity} := Packaged.shift.h x\n"

@@ -4,6 +4,32 @@ open Lean EurekaEngine
 
 namespace Tests
 
+def coreLemmaLifting (env : Environment) : IO Unit := do
+  let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
+  let header := "import Init\nnamespace CoreProof\n"
+  let suffix := "\nend CoreProof"
+  for (tool, source, name, finished) in [
+      (have2lemma, "theorem answer (n : Nat) : n = n := by\n  have h : n = n := rfl\n  exact h",
+        `CoreProof.answer.h, true),
+      (sorry2lemma, "theorem answer (n : Nat) : n = n ∧ True := by\n  constructor\n  · sorry\n  · trivial",
+        `CoreProof.answer.sorried, false)] do
+    let options := if finished then [("include_have_body", toJson true)] else []
+    let args := Json.mkObj ([
+      ("content", toJson (header ++ source ++ suffix)), ("reconstruct_callsite", toJson true)] ++ options)
+    let .ok result ← (tool base args none).run | throw <| IO.userError "Core lemma lifting failed"
+    let output ← IO.ofExcept (result.getObjValAs? String "content")
+    let names ← IO.ofExcept (result.getObjValAs? (Array String) "lemma_names")
+    let consumer := s!"\nexample (n : Nat) : n = n := {name} n"
+    let p ← process base {} (output ++ consumer)
+    unless names == #[name.toString] && !p.hasErrors do
+      throw <| IO.userError s!"Core rejected the lifted declaration: {output}\n{(← p.leanMessages).errors}"
+    let some proof := (p.state.env.find? `CoreProof.answer).bind constValue? | throw <| IO.userError output
+    unless proof.getUsedConstants.contains name && !proof.hasSorry do
+      throw <| IO.userError s!"the parent did not use the lifted declaration: {output}"
+    let some lifted := (p.state.env.find? name).bind constValue? | throw <| IO.userError output
+    unless lifted.hasSorry == !finished do
+      throw <| IO.userError s!"the lifted declaration has the wrong proof status: {output}"
+
 def lemmaLifting (env : Environment) : IO Unit := do
   let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{module := `Init}], env }
   let prelude := "import Init\nmacro \"lemma\" n:ident bs:bracketedBinder* \":\" t:term \":=\" v:term : command =>\n" ++

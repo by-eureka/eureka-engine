@@ -254,6 +254,39 @@
   },
   "additional_cases": [
     {
+      "tool": "have2lemma",
+      "name": "lift a local proof in Core Lean",
+      "args": {
+        "content": "import Init\nnamespace CoreProof\ntheorem answer (n : Nat) : n = n := by\n  have h : n = n := rfl\n  exact h\nend CoreProof\n",
+        "include_have_body": true,
+        "reconstruct_callsite": true
+      },
+      "expected": {
+        "lemma_names": [
+          "CoreProof.answer.h"
+        ]
+      },
+      "consumer": "example (n : Nat) : n = n := CoreProof.answer.h n\nexample (n : Nat) : n = n := CoreProof.answer n"
+    },
+    {
+      "tool": "sorry2lemma",
+      "name": "lift a proof obligation in Core Lean",
+      "args": {
+        "content": "import Init\nnamespace CoreProof\ntheorem answer (n : Nat) : n = n ∧ True := by\n  constructor\n  · sorry\n  · trivial\nend CoreProof\n",
+        "reconstruct_callsite": true
+      },
+      "expected": {
+        "lemma_names": [
+          "CoreProof.answer.sorried"
+        ]
+      },
+      "consumer": "example (n : Nat) : n = n := CoreProof.answer.sorried n",
+      "unfinished": [
+        "CoreProof.answer.sorried",
+        "CoreProof.answer"
+      ]
+    },
+    {
       "tool": "simplify_theorems",
       "name": "proof alternatives and definition values",
       "args": {
