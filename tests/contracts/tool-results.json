@@ -257,7 +257,7 @@
       "tool": "extract_theorems",
       "name": "extraction with a command-local open",
       "args": {
-        "content": "import Init\ndef Library.seed := 7\nnamespace Demo\nopen Library in\ntheorem answer : True := by\n  have h : True := trivial\n  exact h\nend Demo\n"
+        "content": "import Init\ndef Library.seed := 7\nnamespace Demo\ndef support : True := True.intro\nopen Library in theorem answer : True := by\n  have h : True := support\n  exact h\nend Demo\n"
       },
       "expected": {
         "documents": {
@@ -267,7 +267,7 @@
             "line_pos": 5,
             "end_line_pos": 7,
             "local_type_dependencies": [],
-            "local_value_dependencies": []
+            "local_value_dependencies": ["Demo.support"]
           }
         }
       },
