@@ -389,7 +389,7 @@ def merge : Tool := fun base args cancelTk? => do
   if order.cycle then
     tool := tool.warning "Some command groups depend on one another. Check the merged file's Lean diagnostics."
   let out := renderMergeUnits order.ordered header
-  let lean ← tryIO <|
+  let lean ← tryLeanIO common.timeoutSeconds <|
     if reparse then do
       let p' ← process base cfg out
       p'.leanMessages

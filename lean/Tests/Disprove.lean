@@ -56,9 +56,53 @@ def disproofAttempts (env : Environment) : IO Unit := do
       ("inherited", toJson "negation_proved"), ("honest", toJson "inconclusive"),
       ("conditional", toJson "inconclusive")] do
     throw <| IO.userError s!"unexpected disproof outcomes: {outcomes.compress}"
-  unless (DisproofOutcome.counterexample "x := ()").describe ==
-      ("counterexample", "Disprove: Plausible reported a counterexample.\n\nx := ()") do
-    throw <| IO.userError "the response lost the counterexample report"
+  let witnessSource := "import Init\n" ++
+    "macro \"plausible\" : tactic => `(tactic| fail \"Found a counter-example: x := ()\")\n" ++
+    "theorem falseClaim : False := sorry\ntheorem malformed : Nat.zero := by trivial"
+  let witnessArgs := Json.mkObj [("content", toJson witnessSource),
+    ("terminal_tactics", toJson (#[] : Array String))]
+  let .ok witness ← (disprove base witnessArgs none).run
+    | throw <| IO.userError "disproof did not return its counterexample"
+  let evidence ← IO.ofExcept (witness.getObjVal? "disproof_outcomes")
+  let messages ← IO.ofExcept (witness.getObjValAs? Msgs "lean_messages")
+  let verdicts ← IO.ofExcept (witness.getObjVal? "results")
+  let report ← IO.ofExcept (verdicts.getObjValAs? String "falseClaim")
+  unless evidence == Json.mkObj [("falseClaim", toJson "counterexample")] &&
+      !messages.errors.isEmpty && (report.splitOn "Found a counter-example: x := ()").length > 1 do
+    throw <| IO.userError s!"disproof lost the witness or reported an invalid statement: {witness}"
+
+def disproofTacticDiagnostics (env : Environment) : IO Unit := do
+  let base : BaseEnv :=
+    { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
+  let source := "import Lean\nopen Lean Elab Tactic\n" ++
+    "elab \"diagnosedProof\" : tactic => do\n" ++
+    "  evalTactic (← `(tactic| exact True.intro))\n" ++
+    "  logError \"first proof diagnostic\"\n  logWarning \"fixture warning\"\n" ++
+    "  logError \"second proof diagnostic\"\n" ++
+    "elab \"interruptedProof\" : tactic => Lean.throwInterruptException\n"
+  let base ← loadStrictHeaders base {} #[source]
+  let p ← process base { ignoreImports := false } source
+  unless !p.hasErrors do
+    throw <| IO.userError s!"the tactic fixtures did not elaborate: {(← p.leanMessages).errors}"
+  let .failed reason ← runTacticOn p (mkConst ``True) "diagnosedProof"
+    | throw <| IO.userError "disproof accepted a proof with logged errors"
+  unless reason == "first proof diagnostic\nsecond proof diagnostic" do
+    throw <| IO.userError s!"wrong diagnostics from the tactic: {reason}"
+  let .error (.runtime "lean worker timeout after 1.0s" (some "LeanTimeout")) ←
+    (tryLeanIO 1 (runTacticOn p (mkConst ``True) "interruptedProof")).run
+    | throw <| IO.userError "tactic evaluation consumed the interrupt"
+
+def disproofCancellation (env : Environment) : IO Unit := do
+  let base : BaseEnv :=
+    { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
+  let p ← process base {} "import Init\ntheorem ready : True := trivial\n"
+  let token ← IO.CancelToken.new
+  token.set
+  let .error (.runtime "lean worker timeout after 0.125s" (some "LeanTimeout")) ←
+    (tryLeanIO 0.125 (runTacticOn p (mkConst ``True) "exact ready" (some token))).run
+    | throw <| IO.userError "an interrupted tactic returned an ordinary proof result"
+  let .proved ← runTacticOn p (mkConst ``True) "exact ready"
+    | throw <| IO.userError "cancellation leaked into the next scratch tactic"
 
 def disproofUniverses (env : Environment) : IO Unit := do
   let base : BaseEnv :=

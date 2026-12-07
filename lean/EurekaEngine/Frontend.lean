@@ -282,6 +282,11 @@ def runExtraCommand (st : Command.State) (text : String) : IO (Array Message × 
 /-- Thrown when the request's cancel token fired during elaboration. -/
 def timeoutMarker := "__eureka_timeout__"
 
+def checkCancellation (cancelTk? : Option IO.CancelToken) : IO Unit := do
+  if let some token := cancelTk? then
+    if ← token.isSet then
+      throw (IO.userError timeoutMarker)
+
 /-- Parse-only scans need Lean's namespace stack to qualify declaration names.
 Only the built-in scope handlers run during a scan. -/
 private def commandAction? (elaborate : Bool) (cmd : Syntax) : Option (Command.CommandElabM Unit) :=
@@ -417,14 +422,20 @@ def Processed.hasErrors (p : Processed) : Bool :=
 /-- Run a `CommandElabM` computation on the final state (read-only: the state is discarded).
 The scopes are reset to the root scope with the request's options, so names pretty-print fully
 qualified. -/
-def Processed.runCmd (p : Processed) (x : Command.CommandElabM α) (extraOpts : Options := {}) : IO α := do
+def Processed.runCmd (p : Processed) (x : Command.CommandElabM α) (extraOpts : Options := {})
+    (cancelTk? : Option IO.CancelToken := none) : IO α := do
   let opts := mergeOptions p.opts extraOpts
   let st := { p.state with messages := {}, scopes := [{ header := "", opts }] }
   let ctx : Command.Context :=
-    { fileName := p.inputCtx.fileName, fileMap := p.inputCtx.fileMap, snap? := none, cancelTk? := none }
-  match ← (x.run ctx |>.run st).toIO' with
+    { fileName := p.inputCtx.fileName, fileMap := p.inputCtx.fileMap, snap? := none, cancelTk? }
+  checkCancellation cancelTk?
+  let outcome ← (x.run ctx |>.run st).toIO'
+  checkCancellation cancelTk?
+  match outcome with
   | .ok (a, _) => return a
-  | .error e => throw (IO.userError (← e.toMessageData.toString))
+  | .error e =>
+    if e.isInterrupt then throw (IO.userError timeoutMarker)
+    throw (IO.userError (← e.toMessageData.toString))
 
 /-- Run a `MetaM` computation on the final environment (root scope). -/
 def Processed.runMeta (p : Processed) (x : MetaM α) (extraOpts : Options := {}) : IO α :=

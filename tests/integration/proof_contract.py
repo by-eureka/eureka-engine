@@ -524,6 +524,46 @@ end Other"""
             self.assertIs(verdict["okay"], True, verdict)
             self.assertEqual(verdict["failed_declarations"], [])
 
+    def test_deadline_during_reelaboration_is_reported_by_each_proof_tool(self):
+        cases = (
+            ("rename", "trivial", {"declarations": {"original": "renamed"}}),
+            ("merge", "trivial", {}),
+            ("repair_proofs", "by sorry", {
+                "repairs": ["apply_terminal_tactics"], "terminal_tactics": ["trivial"],
+            }),
+            ("simplify_theorems", "by\n  skip\n  trivial", {
+                "simplifications": ["remove_unused_tactics"],
+            }),
+        )
+        with core_gateway(imports="import Lean") as base:
+            for tool, proof, options in cases:
+                with self.subTest(tool=tool), tempfile.TemporaryDirectory() as folder:
+                    initial = Path(folder) / "initial"
+                    reparse = Path(folder) / "reparse"
+                    # The original elaboration returns immediately. An edited
+                    # source starts the delay only when the tool elaborates again.
+                    source = (
+                        "import Lean\n#eval (do\n"
+                        f"  let initial : System.FilePath := {json.dumps(str(initial))}\n"
+                        "  if ← initial.pathExists then\n"
+                        f"    IO.FS.writeFile {json.dumps(str(reparse))} \"started\"\n"
+                        "    IO.sleep 1350\n"
+                        "  else\n"
+                        "    IO.FS.writeFile initial \"started\" : IO Unit)\n"
+                        f"theorem original : True := {proof}\n"
+                    )
+                    if tool == "merge":
+                        result = self.run_tool(base, tool, "", documents=[source], timeout_seconds=1)
+                    else:
+                        result = self.run_tool(base, tool, source, timeout_seconds=1, **options)
+                    self.assertTrue(initial.is_file(), "the original source did not elaborate")
+                    self.assertTrue(reparse.is_file(), "the deadline did not reach re-elaboration")
+                    self.assertEqual(result.get("error_type"), "LeanTimeout", result)
+                    self.assertEqual(result["error"], "lean worker timeout after 1.0s")
+                    self.assertNotIn("internal_error", result)
+            following = self.run_tool(base, "check", "import Lean\ntheorem ready : True := trivial\n")
+            self.assertIs(following["okay"], True, following)
+
     def test_mutual_proof_skipping_keeps_checking_the_other_declarations(self):
         formal = ("import Init\nnamespace Tasks\nmutual\n"
                   "  theorem pending : (1 : Nat) = 1 := sorry\n"

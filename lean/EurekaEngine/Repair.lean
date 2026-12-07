@@ -418,7 +418,7 @@ def repairProofs : Tool := fun base args cancelTk? => do
   let chosen ← selectedDecls base cfg content sel p decls
   let names := chosen.map (·.userName)
   let s0 : RepairState := { content := p.content, p, decls }
-  let s ← tryIO (runRepairs base cfg s0 names passes terminal)
+  let s ← tryLeanIO common.timeoutSeconds (runRepairs base cfg s0 names passes terminal)
   let lean ← tryIO s.p.leanMessages
   let mut tool := s.tool
   if p.headerSubstituted then
@@ -606,7 +606,8 @@ def simplifyTheorems : Tool := fun base args cancelTk? => do
                 pure { start := ae.idx, stop := e.idx, text := "" }
             else deleteTacticEdit s.content t
           let some edit := edit? | continue
-          if let some s' ← tryIO (trySimplification s base cfg d #[edit]) then
+          if let some s' ← tryLeanIO common.timeoutSeconds
+              (trySimplification s base cfg d #[edit]) then
             s := s'.bump "remove_unused_tactics"
             break
         if s.content != beforeDecl then continue
@@ -614,7 +615,8 @@ def simplifyTheorems : Tool := fun base args cancelTk? => do
         let haves := (haveNodes body).qsort fun a b => (a.getPos?.getD 0).idx > (b.getPos?.getD 0).idx
         for h in haves do
           let some edit := deleteTacticEdit s.content h | continue
-          if let some s' ← tryIO (trySimplification s base cfg d #[edit]) then
+          if let some s' ← tryLeanIO common.timeoutSeconds
+              (trySimplification s base cfg d #[edit]) then
             s := s'.bump "remove_unused_haves"
             break
         if s.content != beforeDecl then continue
@@ -635,14 +637,15 @@ def simplifyTheorems : Tool := fun base args cancelTk? => do
           if byteSlice s.content b.idx e.idx == "_" then continue
           edits := edits.push { start := b.idx, stop := e.idx, text := "_" }
         if !edits.isEmpty then
-          let s' ← tryIO (renameUnusedBinders s base cfg d edits)
+          let s' ← tryLeanIO common.timeoutSeconds (renameUnusedBinders s base cfg d edits)
           if s'.content != s.content then
             s := s'
             continue
       if passes.contains "apply_try_this" then
         for edit in ← tryIO (suggestedEdits s.p d body) do
           if byteSlice s.content edit.start edit.stop == edit.text then continue
-          if let some s' ← tryIO (trySimplification s base cfg d #[edit]) then
+          if let some s' ← tryLeanIO common.timeoutSeconds
+              (trySimplification s base cfg d #[edit]) then
             s := s'.bump "apply_try_this"
             break
         if s.content != beforeDecl then continue
@@ -669,7 +672,8 @@ def simplifyTheorems : Tool := fun base args cancelTk? => do
             while i > 0 && byteAt? s.content (i - 1) == some 32 do i := i - 1
             if i > 0 && byteAt? s.content (i - 1) == some 44 then start := i - 1
           let edit : Edit := { start, stop, text := "" }
-          if let some s' ← tryIO (trySimplification s base cfg d #[edit]) then
+          if let some s' ← tryLeanIO common.timeoutSeconds
+              (trySimplification s base cfg d #[edit]) then
             s := s'.bump "apply_linter_hints"
             break
     if s.content == beforeRound then break

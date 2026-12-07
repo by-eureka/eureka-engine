@@ -75,15 +75,20 @@ def formatSeconds (t : Float) : String := Id.run do
   if hundredths != 0 then return s!"{whole}.{tenths}{hundredths}"
   return s!"{whole}.{tenths}"
 
-/-- Run the frontend, converting cancellation into the API's timeout error. -/
-def runProcess (base : BaseEnv) (cfg : ProcessConfig) (content : String) (timeoutSeconds : Float) : EngineM Processed := do
-  match ← (process base cfg content).toBaseIO with
-  | .ok p => return p
+/-- Run a Lean action, converting cancellation into the API's timeout error. -/
+def tryLeanIO (timeoutSeconds : Float) (action : IO α) : EngineM α := do
+  match ← action.toBaseIO with
+  | .ok result => return result
   | .error e =>
     if toString e == timeoutMarker then
       throw (.runtime s!"lean worker timeout after {formatSeconds timeoutSeconds}s" (some "LeanTimeout"))
     else
       internalError (toString e)
+
+/-- Run the frontend, converting cancellation into the API's timeout error. -/
+def runProcess (base : BaseEnv) (cfg : ProcessConfig) (content : String)
+    (timeoutSeconds : Float) : EngineM Processed :=
+  tryLeanIO timeoutSeconds (process base cfg content)
 
 /-- The messages common to every response. -/
 def baseResponse (p : Processed) (toolMsgs : Msgs) (timings : Array (String × Json)) : IO (Array (String × Json)) := do

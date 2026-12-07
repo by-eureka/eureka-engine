@@ -67,6 +67,16 @@ def scratchContexts (base : BaseEnv) : IO Unit := do
   unless toString error == "scratch command failed" do
     throw <| IO.userError s!"scratch command lost its diagnostic: {error}"
 
+  let token ← IO.CancelToken.new
+  let cancelDuringCommand := original.runCmd (cancelTk? := some token) do
+    token.set
+  let interrupted := original.runCmd (Lean.throwInterruptException :
+    Elab.Command.CommandElabM Unit)
+  for action in [cancelDuringCommand, interrupted] do
+    let .error (.runtime "lean worker timeout after 1.0s" (some "LeanTimeout")) ←
+      (tryLeanIO 1 action).run
+      | throw <| IO.userError "a scratch command lost its timeout result"
+
 def checkDiagnostics (base : BaseEnv) : IO Unit := do
   let run (src : String) (options : List (String × Json) := []) := do
     let args := Json.mkObj (("content", toJson src) :: options)

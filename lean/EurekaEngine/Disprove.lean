@@ -38,13 +38,15 @@ def DisproofOutcome.describe : DisproofOutcome → String × String
   | .inconclusive => ("inconclusive", "Disprove: failed to prove negation.")
 
 /-- Run tactic `tac` (source text) on a fresh goal of type `type` in the final environment. -/
-def runTacticOn (p : Processed) (type : Expr) (tac : String) : IO TacticOutcome := do
+def runTacticOn (p : Processed) (type : Expr) (tac : String)
+    (cancelTk? : Option IO.CancelToken := none) : IO TacticOutcome := do
+  checkCancellation cancelTk?
   let env := p.state.env
   let stx ← match Parser.runParserCategory env `tactic tac with
     | .ok stx => pure stx
     | .error e => return .failed s!"could not parse tactic '{tac}': {e}"
   try
-    p.runCmd <| Command.liftTermElabM do
+    p.runCmd (cancelTk? := cancelTk?) <| Command.liftTermElabM do
       let levelNames := (collectLevelParams {} type).params.toList
       Term.withLevelNames levelNames <| Term.withoutErrToSorry do
         let goal ← mkFreshExprMVar type
@@ -71,11 +73,13 @@ def runTacticOn (p : Processed) (type : Expr) (tac : String) : IO TacticOutcome 
           return .failed ("\n".intercalate msgs)
         return .proved
   catch e =>
+    if toString e == timeoutMarker then throw e
     return .failed (toString e)
 
 /-- Run `plausible` on the statement; returns the counterexample report if one was found. -/
-def plausibleCounterexample (p : Processed) (type : Expr) : IO (Option String) := do
-  match ← runTacticOn p type "plausible" with
+def plausibleCounterexample (p : Processed) (type : Expr)
+    (cancelTk? : Option IO.CancelToken := none) : IO (Option String) := do
+  match ← runTacticOn p type "plausible" cancelTk? with
   | .proved => return none
   | .failed msg =>
     if (msg.splitOn "Found a counter-example").length > 1 then return some (trim msg) else return none
@@ -106,11 +110,12 @@ def disprove : Tool := fun base args cancelTk? => do
     negated := negated.push (toString d.userName, Json.str negStr)
     let mut outcome := DisproofOutcome.inconclusive
     -- A counterexample search first, then the terminal tactics on the negation.
-    if let some report ← tryIO (plausibleCounterexample p ci.type) then
+    if let some report ← tryLeanIO common.timeoutSeconds
+        (plausibleCounterexample p ci.type cancelTk?) then
       outcome := .counterexample report
     else
       for tac in tactics do
-        match ← tryIO (runTacticOn p negType tac) with
+        match ← tryLeanIO common.timeoutSeconds (runTacticOn p negType tac cancelTk?) with
         | .proved =>
           outcome := .negationProved tac
           break
@@ -120,7 +125,9 @@ def disprove : Tool := fun base args cancelTk? => do
     outcomes := outcomes.push (toString d.userName, Json.str kind)
     if kind != "inconclusive" then disproved := disproved.push (toString d.userName)
   let t1 ← tryIO nowMs
-  let fields ← tryIO <| baseResponse p tool #[("parse_ms", p.elabMs), ("total_ms", t1 - t0)]
+  let fields ← tryLeanIO common.timeoutSeconds do
+    checkCancellation cancelTk?
+    baseResponse p tool #[("parse_ms", p.elabMs), ("total_ms", t1 - t0)]
   return Json.mkObj <| fields.toList ++ [
     ("results", Json.mkObj results.toList), ("disproof_outcomes", Json.mkObj outcomes.toList),
     ("negated", Json.mkObj negated.toList),
