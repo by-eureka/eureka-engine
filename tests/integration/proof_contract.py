@@ -1266,6 +1266,47 @@ end Other"""
                         consumer = f"example : True := {name}\nexample : answer = 7 := rfl\n"
                         self.assert_importable(ready, consumer, "ScopedLift")
 
+    def test_lifting_preserves_proof_local_scopes_without_leaking_them(self):
+        scoped_instance = (
+            "import Init\ninductive Light where\n  | on\n  | off\n"
+            "namespace Settings\nscoped instance : Inhabited Light := ⟨.on⟩\nend Settings\n"
+            "theorem answer : True := by\n  open scoped Settings in\n"
+            "    have linked : (default : Light) = .on := rfl\n  trivial\n"
+            "theorem outside : True := by\n"
+            "  fail_if_success exact (by let _ := (default : Light); trivial)\n  trivial\n"
+        )
+        classical = (
+            "import Init\ntheorem answer (p : Prop) : True := by\n  classical\n"
+            "  have linked : decide p = decide p := rfl\n  trivial\n"
+            "theorem outside (_p : Prop) : True := by\n"
+            "  fail_if_success exact (by let _ := decide _p; trivial)\n  trivial\n"
+        )
+        cases = (
+            ("scoped instance", scoped_instance,
+             "open scoped Settings in\nexample : (default : Light) = Light.on := {name}\n"),
+            ("classical", classical, "example (p : Prop) : @decide p (Classical.propDecidable p) =\n"
+             "    @decide p (Classical.propDecidable p) := {name} p\n"),
+        )
+        with core_gateway() as base:
+            for scope, source, consumer in cases:
+                original = self.run_tool(base, "check", source)
+                self.assertIs(original["okay"], True, original)
+                for tool, text, name, options in (
+                    ("have2lemma", source, "answer.linked", {"include_have_body": True}),
+                    ("sorry2lemma", source.replace(":= rfl", ":= sorry"), "answer.sorried", {"extract_errors": False}),
+                ):
+                    with self.subTest(tool=tool, scope=scope):
+                        result = self.run_tool(base, tool, text, reconstruct_callsite=True,
+                                               include_whole_context=False, **options)
+                        self.assertEqual(result["lean_messages"]["errors"], [], result)
+                        self.assertEqual(result["tool_messages"]["errors"], [], result)
+                        self.assertEqual(result["lemma_names"], [name], result)
+                        complete = result["content"].replace(":= sorry", ":= rfl")
+                        checked = self.run_tool(base, "check", complete)
+                        self.assertIs(checked["okay"], True, checked)
+                        self.assertEqual(checked["failed_declarations"], [], checked)
+                        self.assert_importable(complete, consumer.format(name=name), "LocalProofScope")
+
     def test_lifted_lemma_names_match_the_compiled_module(self):
         catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
         macro = catalog["tools"]["have2lemma"]["args"]["content"].split("\n\n", 1)[0]
