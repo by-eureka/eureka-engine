@@ -254,6 +254,25 @@
   },
   "additional_cases": [
     {
+      "tool": "simplify_theorems",
+      "name": "proof alternatives and definition values",
+      "args": {
+        "content": "import Init\nnamespace Demo\ndef answer : Nat := by\n  have h : Nat := 7\n  first | exact h | exact 2\ndef clean : Nat := by\n  have h : Nat := 99\n  exact 5\nend Demo\ntheorem choice : True := by\n  first | trivial | exact True.intro\n",
+        "theorems_only": false,
+        "simplifications": [
+          "remove_unused_haves",
+          "remove_unused_tactics"
+        ]
+      },
+      "expected": {
+        "simplification_stats": {
+          "remove_unused_tactics": 1,
+          "remove_unused_haves": 0
+        }
+      },
+      "consumer": "example : Demo.answer = 7 ∧ Demo.clean = 5 := ⟨rfl, rfl⟩\nexample : True := choice"
+    },
+    {
       "tool": "normalize",
       "name": "command-local scoped notation",
       "args": {

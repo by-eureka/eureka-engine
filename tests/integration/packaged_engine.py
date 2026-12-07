@@ -61,6 +61,19 @@ class PackagedEngine(unittest.TestCase):
         self.assertEqual(verified["failed_declarations"], [])
         self.assertEqual(verified["content"], source)
 
+    def test_simplification_preserves_mathlib_definitions(self):
+        source = (self.imports + "\nnamespace Packaged\ndef score : ℤ := by\n"
+                  "  have h : ℤ := 7\n  first | exact h | exact 2\n"
+                  "def spare : ℤ := by\n  have unused : ℤ := 99\n  exact 5\nend Packaged\n")
+        result = self.run_tool("simplify_theorems", content=source, theorems_only=False,
+                               simplifications=["remove_unused_haves"], ignore_imports=False)
+        self.assertEqual(result["lean_messages"]["errors"], [])
+        self.assertEqual(result["simplification_stats"]["remove_unused_haves"], 1)
+        proof = "example : Packaged.score ^ 2 + Packaged.spare = 54 := by norm_num [Packaged.score, Packaged.spare]"
+        checked = self.run_tool("check", content=result["content"] + "\n" + proof, ignore_imports=False)
+        self.assertIs(checked["okay"], True, checked)
+        self.assertEqual(checked["failed_declarations"], [])
+
     def test_normalized_notation_from_the_candidate_image(self):
         contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
         for case in contract["additional_cases"]:

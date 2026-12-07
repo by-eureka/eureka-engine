@@ -1349,7 +1349,7 @@
  },
  "simplify_theorems": {
   "title": "Simplify Theorems",
-  "details": "Simplify theorem proofs by removing unnecessary tactics and cleaning up code.",
+  "details": "Simplify theorem proofs by removing unnecessary tactics and cleaning up code. Each accepted edit preserves the types of the affected declarations and the values of named definitions, including later callers in the file. Existing Lean errors can remain in the output.",
   "description": "simplify theorem proofs",
   "cli_output": {
    "mode": "lean_stdout",

@@ -11,6 +11,7 @@ import EurekaEngine.Frontend
 import EurekaEngine.Decls
 import EurekaEngine.Check
 import EurekaEngine.Transform
+import EurekaEngine.Verify
 
 open Lean Elab Meta
 
@@ -429,23 +430,60 @@ def deleteTacticEdit (src : String) (t : Syntax) : Option Edit := do
   while start > 0 && byteAt? src (start - 1) == some 32 do start := start - 1
   return { start, stop := e.idx, text := "" }
 
+/-- Match pre-existing errors by message and by their byte position after the edits.
+An error inside a replaced range cannot justify a new diagnostic. -/
+private def preservesErrors (before after : Processed) (edits : Array Edit) : IO Bool := do
+  if !after.hasErrors then return true
+  if !before.hasErrors then return false
+  let mut remaining : Std.HashMap (Nat × String) Nat := {}
+  for m in before.allMessages do
+    if m.severity != .error then continue
+    let pos := (before.inputCtx.fileMap.ofPosition m.pos).idx
+    if edits.any (fun e => e.start ≤ pos && pos < e.stop) then continue
+    let shifted := edits.foldl (init := pos) fun n e =>
+      if e.stop ≤ pos then n + e.text.utf8ByteSize - (e.stop - e.start) else n
+    let key := (shifted, ← m.data.toString)
+    remaining := remaining.insert key (remaining.getD key 0 + 1)
+  for m in after.allMessages do
+    if m.severity != .error then continue
+    let key := ((after.inputCtx.fileMap.ofPosition m.pos).idx, ← m.data.toString)
+    let count := remaining.getD key 0
+    if count == 0 then return false
+    remaining := remaining.insert key (count - 1)
+  return true
+
+/-- Re-elaboration can close a goal with a different fallback tactic. Check the selected
+declaration and its consumers with the same kernel comparison used by verify_proof. -/
+private def trySimplification (s : RepairState) (base : BaseEnv) (cfg : ProcessConfig)
+    (d : Decl) (edits : Array Edit) : IO (Option RepairState) := do
+  let trial ← s.apply base cfg edits
+  let some changed := findDecl trial.decls d.userName | return none
+  let health := declHealth trial.p changed
+  if health.errors > 0 || health.sorries > (declHealth s.p d).sorries then return none
+  if !(← preservesErrors s.p trial.p edits) then return none
+  let affected := s.decls.filter (fun old => old.cmd.index ≥ d.cmd.index)
+  let candidates ← requiredDecls trial.p (trial.decls.filter (fun newDecl => newDecl.cmd.index ≥ changed.cmd.index))
+  let mut byName : Std.HashMap Name Required := {}
+  for cand in candidates do byName := byName.insert cand.name cand
+  for req in ← requiredDecls s.p affected do
+    let some cand := byName.get? req.name | return none
+    -- Even an incomplete definition must retain the value it currently computes.
+    let errors ← compareDecl cand.decl.env trial.p.opts true #[] { req with sorriedDef := false } (some cand) false
+    if !errors.isEmpty then return none
+  return some trial
+
 /-- A binder unused in its own declaration can still be supplied by name later in the file. -/
 private def renameUnusedBinders (s : RepairState) (base : BaseEnv) (cfg : ProcessConfig)
-    (edits : Array Edit) : IO RepairState := do
-  let accepts (p : Processed) : IO Bool := do
-    if !p.hasErrors then return true
-    if !s.p.hasErrors then return false
-    return (← p.leanMessages).errors == (← s.p.leanMessages).errors
-  let mut batch ← s.apply base cfg edits
-  if ← accepts batch.p then
-    for _ in edits do batch := batch.bump "rename_unused_vars"
-    return batch
+    (d : Decl) (edits : Array Edit) : IO RepairState := do
+  if let some batch ← trySimplification s base cfg d edits then
+    return edits.foldl (fun kept _ => kept.bump "rename_unused_vars") batch
   if edits.size == 1 then return s
   -- Work right to left so the remaining byte offsets refer to the original binders.
   let mut kept := s
   for e in edits.qsort (fun a b => a.start > b.start) do
-    let trial ← kept.apply base cfg #[e]
-    if ← accepts trial.p then kept := trial.bump "rename_unused_vars"
+    let some current := findDecl kept.decls d.userName | break
+    if let some trial ← trySimplification kept base cfg current #[e] then
+      kept := trial.bump "rename_unused_vars"
   return kept
 
 /-- Use the same text and range as Lean's editor action, including multiline replacements. -/
@@ -508,7 +546,6 @@ def simplifyTheorems : Tool := fun base args cancelTk? => do
       if (declHealth s.p d).errors > 0 then continue
       let beforeDecl := s.content
       let env := d.cmd.envAfter
-      let better (before after : DeclHealth) := after.errors == 0 && after.sorries ≤ before.sorries
       if passes.contains "remove_unused_tactics" then
         -- Try deleting each leaf tactic, last first; stop at the first success (positions move).
         let leaves := (leafTactics env body).filter fun t => !t.isOfKind ``Parser.Tactic.tacticSorry
@@ -528,7 +565,7 @@ def simplifyTheorems : Tool := fun base args cancelTk? => do
                 pure { start := ae.idx, stop := e.idx, text := "" }
             else deleteTacticEdit s.content t
           let some edit := edit? | continue
-          if let some s' ← tryIO (tryEdit s base cfg d edit better) then
+          if let some s' ← tryIO (trySimplification s base cfg d #[edit]) then
             s := s'.bump "remove_unused_tactics"
             break
         if s.content != beforeDecl then continue
@@ -536,7 +573,7 @@ def simplifyTheorems : Tool := fun base args cancelTk? => do
         let haves := (haveNodes body).qsort fun a b => (a.getPos?.getD 0).idx > (b.getPos?.getD 0).idx
         for h in haves do
           let some edit := deleteTacticEdit s.content h | continue
-          if let some s' ← tryIO (tryEdit s base cfg d edit better) then
+          if let some s' ← tryIO (trySimplification s base cfg d #[edit]) then
             s := s'.bump "remove_unused_haves"
             break
         if s.content != beforeDecl then continue
@@ -557,14 +594,14 @@ def simplifyTheorems : Tool := fun base args cancelTk? => do
           if byteSlice s.content b.idx e.idx == "_" then continue
           edits := edits.push { start := b.idx, stop := e.idx, text := "_" }
         if !edits.isEmpty then
-          let s' ← tryIO (renameUnusedBinders s base cfg edits)
+          let s' ← tryIO (renameUnusedBinders s base cfg d edits)
           if s'.content != s.content then
             s := s'
             continue
       if passes.contains "apply_try_this" then
         for edit in ← tryIO (suggestedEdits s.p d body) do
           if byteSlice s.content edit.start edit.stop == edit.text then continue
-          if let some s' ← tryIO (tryEdit s base cfg d edit better) then
+          if let some s' ← tryIO (trySimplification s base cfg d #[edit]) then
             s := s'.bump "apply_try_this"
             break
         if s.content != beforeDecl then continue
@@ -591,7 +628,7 @@ def simplifyTheorems : Tool := fun base args cancelTk? => do
             while i > 0 && byteAt? s.content (i - 1) == some 32 do i := i - 1
             if i > 0 && byteAt? s.content (i - 1) == some 44 then start := i - 1
           let edit : Edit := { start, stop, text := "" }
-          if let some s' ← tryIO (tryEdit s base cfg d edit better) then
+          if let some s' ← tryIO (trySimplification s base cfg d #[edit]) then
             s := s'.bump "apply_linter_hints"
             break
     if s.content == beforeRound then break

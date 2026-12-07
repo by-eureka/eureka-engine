@@ -82,7 +82,8 @@ def gateway_process(environment, settings):
 if __name__ == "__main__":
     if len(sys.argv) < 2:
         sys.exit(__doc__)
-    with core_gateway() as url:
+    # Each consumer runs the full tool catalog through several clients on one loopback IP.
+    with core_gateway(anon_rate_limit=300) as url:
         result = subprocess.run(sys.argv[1:], env={**os.environ, "EUREKA_ENGINE_URL": url,
                                                    "EUREKA_ENGINE_ENVIRONMENT": ENVIRONMENT})
     sys.exit(result.returncode)

@@ -139,6 +139,39 @@ def simplifyBinders (env : Environment) : IO Unit := do
     unless text == expected && count == 2 && !value.hasSorry && compiled.hasErrors == expectedErrors do
       throw <| IO.userError s!"unexpected simplification: {r}"
 
+def simplifyAlternatives (env : Environment) : IO Unit := do
+  let base := repairBase env
+  let simplify (src pass : String) (opts : List (String × Json) := []) := runProofTool simplifyTheorems base src
+    (("simplifications", toJson #[pass]) :: opts)
+  let proof := "import Init\ntheorem t : True := by\n  first | trivial | exact True.intro\n"
+  let result ← simplify proof "remove_unused_tactics"
+  let text ← IO.ofExcept (result.getObjValAs? String "content")
+  unless text == proof && (← passCount result "simplification_stats" "remove_unused_tactics") == 0 &&
+      !(← process base {} (text ++ "example : True := t\n")).hasErrors do
+    throw <| IO.userError s!"simplification left an incomplete alternative: {result}"
+
+  let defs := [("theorems_only", toJson false)]
+  let needed := "def answer : Nat := by\n  have h : Nat := 7\n  first | exact h | exact 2\n"
+  let spare := "def spare : Nat := by\n  have unused : Nat := 99\n  exact 5\n"
+  let original := "import Init\n" ++ needed ++ spare
+  let expected := "import Init\n" ++ needed ++ "def spare : Nat := by\n  exact 5\n"
+  let witness := "example : answer = 7 ∧ spare = 5 := ⟨rfl, rfl⟩\n"
+  for tailText in ["", "#check missingBeforeSimplification\n"] do
+    let simplified ← simplify (original ++ tailText) "remove_unused_haves" defs
+    unless (← IO.ofExcept (simplified.getObjValAs? String "content")) == expected ++ tailText &&
+        (← passCount simplified "simplification_stats" "remove_unused_haves") == 1 &&
+        !(← process base {} (expected ++ witness)).hasErrors do
+      throw <| IO.userError s!"simplification changed a definition or skipped a safe deletion: {simplified}"
+
+  let named := "import Init\nset_option linter.unusedVariables true\ndef keep (left stable : Nat) := 7\n"
+  let caller := "def useIt : Nat := by first | exact keep 0 (stable := 2) | exact 3\n"
+  let renamed ← simplify (named ++ caller) "rename_unused_vars" (("names", toJson #["keep"]) :: defs)
+  let text ← IO.ofExcept (renamed.getObjValAs? String "content")
+  unless text == named.replace "left stable" "_ stable" ++ caller &&
+      (← passCount renamed "simplification_stats" "rename_unused_vars") == 1 &&
+      !(← process base {} (text ++ "example : useIt = 7 := rfl\n")).hasErrors do
+    throw <| IO.userError s!"renaming a binder changed a caller's value: {renamed}"
+
 def suggestedProofEdits (env : Environment) : IO Unit := do
   let base := repairBase env
   let opening := "import Init\nnamespace Ω\ntheorem sum («🪶» : Nat) : «🪶» + 0 = «🪶» := by "

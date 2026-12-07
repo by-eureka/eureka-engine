@@ -1,6 +1,6 @@
 # simplify_theorems
 
-Simplify theorem proofs by removing unnecessary tactics and cleaning up code.
+Simplify theorem proofs by removing unnecessary tactics and cleaning up code. Each accepted edit preserves the types of the affected declarations and the values of named definitions, including later callers in the file. Existing Lean errors can remain in the output.
 
 ## HTTP API
 
