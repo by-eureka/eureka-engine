@@ -106,6 +106,30 @@ def verifyOpaqueValues (env : Environment) : IO Unit := do
     throw <| IO.userError s!"unexpected changed-value diagnostic: {msgs}"
   expectVerdict (← verifySources env "opaque amount : Nat := sorry" "opaque amount : Nat := 3") true #[]
 
+def verifyAbstractAnswerDefinitions (env : Environment) : IO Unit := do
+  let formal := "def answer : Nat := sorry\nabbrev via : Nat := answer\n" ++
+    "def fixed : Nat := via\ntheorem claim : fixed = 0 := sorry\n"
+  let candidate := formal.replace "Nat := sorry" "Nat := 0" |>.replace "0 := sorry" "0 := rfl"
+  for (source, defEq, failed) in [
+      (candidate, false, #[]),
+      (candidate.replace "fixed : Nat := via" "fixed : Nat := answer", true, #[]),
+      (candidate.replace "fixed : Nat := via" "fixed : Nat := answer", false, #["fixed"]),
+      (candidate.replace "fixed : Nat := via" "fixed : Nat := 0", true, #["fixed"]),
+      (candidate.replace "claim : fixed = 0" "claim : answer = 0", true, #[]),
+      (candidate.replace "claim : fixed = 0" "claim : 0 = 0", true, #["claim"])] do
+    let result ← verifySources env formal source [("use_def_eq", toJson defEq)]
+    let lean ← IO.ofExcept (result.getObjValAs? Msgs "lean_messages")
+    unless lean.errors.isEmpty do throw <| IO.userError s!"the candidate did not elaborate: {lean.errors}"
+    expectVerdict result failed.isEmpty failed
+
+  let poly := "def answer.{u} (α : Type u) (a : α) : α := sorry\n" ++
+    "theorem claim : answer Nat 0 = 0 ∧ answer Type Nat = Nat := sorry\n"
+  let completed := poly.replace ".{u}" ".{v}" |>.replace "Type u" "Type v"
+    |>.replace ": α := sorry" ": α := a" |>.replace "Nat := sorry" "Nat := ⟨rfl, rfl⟩"
+  expectVerdict (← verifySources env poly completed) true #[]
+  expectVerdict (← verifySources env poly (completed.replace "answer Nat 0" "0")) false #["claim"]
+  expectVerdict (← verifySources env poly (completed.replace "answer Type Nat" "Nat")) false #["claim"]
+
 def verifyAllowedProofs (env : Environment) : IO Unit := do
   let formal := "namespace Demo\naxiom assumption : False\ntheorem answer : False := sorry\nend Demo"
   let candidate := formal.replace ":= sorry" ":= assumption"

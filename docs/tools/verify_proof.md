@@ -64,7 +64,7 @@ theorem question (n : Nat) : n = 2 + 1 ↔ n = answer := by grind [answer]
 
 1. Definitions that are sorried out in the formal statement can take on any value in the candidate and still pass verification.
 
-2. These definitions will also not be unfolded during reduction if the `use_def_eq` option is toggled. This ensures that the definition does not unfold to `sorry` in the formal statement, in which case the problem statement and solution statement will not match.
+2. With `use_def_eq=true`, the verifier keeps answer definitions abstract when comparing signatures and fixed definition bodies. This applies through aliases and at every universe instantiation. For example, if `namedAnswer` is defined as `answer`, the signatures `namedAnswer = 0` and `answer = 0` agree symbolically. The verifier compares both signatures before using the submitted value of `answer`.
 
 3. To disprove such a problem, set `verify_negation`. The disproof must show that no answer satisfies the theorem: the negated theorem universally quantifies over the sorried definitions. See the `verify_negation` parameter for details.
 

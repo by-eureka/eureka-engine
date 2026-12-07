@@ -60,19 +60,21 @@ def abstractSorried (env : Environment) (sorried : Array Name) (es : Array Expr)
     subst := subst.push (n, .fvar fvarId)
   return (lctx, es.map (rewrite subst))
 
-/-- Are the two types the same, up to `use_def_eq`? Both are checked in `env` (the candidate's
-environment), with the sorried definitions of the statement treated as opaque variables. -/
+/-- Check kernel equality in the candidate's environment. When the statement has answer holes,
+also require equality without unfolding those definitions, even through aliases or at other universes. -/
 def typesMatch (env : Environment) (opts : Options) (useDefEq : Bool) (sorried : Array Name)
     (expected got : Expr) : IO Bool := do
   if expected == got then return true
   if !useDefEq then return false
-  runMetaIn env opts do
-    let (lctx, es) ← abstractSorried env sorried #[expected, got]
-    let e := es[0]!
-    let g := es[1]!
-    if e == g then return true
-    if e.hasLooseBVars || g.hasLooseBVars then return false
-    return kernelIsDefEq env lctx e g
+  if expected.hasLooseBVars || got.hasLooseBVars then return false
+  if !kernelIsDefEq env {} expected got then return false
+  if sorried.isEmpty then return true
+  let result ← (runMetaIn env opts do
+    withTransparency .all <|
+      withCanUnfoldPred (fun _ info => pure (!sorried.contains info.name)) <|
+        isDefEq expected got).toBaseIO
+  -- If the restricted comparison cannot establish equality, the signature has not been verified.
+  return result.toOption.getD false
 
 /-- Pretty-print an expression in an environment at the root scope. -/
 def ppIn (env : Environment) (opts : Options) (e : Expr) : IO String := do

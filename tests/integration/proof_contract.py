@@ -450,6 +450,40 @@ end Other"""
                         "Definition 'Demo.amount' does not match expected signature: " + expected_diagnostic]
                     self.assertEqual(result["tool_messages"]["errors"], expected)
 
+    def test_proof_signatures_keep_aliased_and_polymorphic_answers_abstract(self):
+        for definitions, filled, original, equivalent, specialized, proof in (
+            ("def answer : Nat := sorry\nabbrev via : Nat := answer\ndef fixed : Nat := via\n",
+             "def answer : Nat := 0\nabbrev via : Nat := answer\ndef fixed : Nat := via\n",
+             "fixed = 0", "answer = 0", "0 = 0", "rfl"),
+            ("def answer.{u} (α : Type u) (a : α) : α := sorry\n",
+             "def answer.{v} (α : Type v) (a : α) : α := a\n",
+             "answer Nat 0 = 0 ∧ answer Type Nat = Nat",
+             "(fun n : Nat => n) (answer Nat 0) = 0 ∧ answer Type Nat = Nat",
+             "answer Nat 0 = 0 ∧ Nat = Nat", "⟨rfl, rfl⟩"),
+        ):
+            formal = definitions + f"theorem claim : {original} := sorry\n"
+            with core_gateway() as base:
+                for signature, def_eq, accepted in (
+                    (original, False, True), (equivalent, True, True),
+                    (equivalent, False, False), (specialized, True, False),
+                ):
+                    with self.subTest(signature=signature, def_eq=def_eq):
+                        candidate = filled + f"theorem claim : {signature} := {proof}\n"
+                        result = self.run_tool(base, "verify_proof", candidate, formal_statement=formal,
+                                               use_def_eq=def_eq)
+                        self.assertEqual(result["lean_messages"]["errors"], [], result)
+                        self.assertIs(result["okay"], accepted, result)
+                        self.assertEqual(result["failed_declarations"], [] if accepted else ["claim"], result)
+                        errors = result["tool_messages"]["errors"]
+                        if accepted:
+                            self.assertEqual(errors, [])
+                            self.assert_importable(result["content"], f"example : {original} := claim\n",
+                                                   "VerifiedAnswer")
+                        else:
+                            self.assertEqual(len(errors), 1, result)
+                            self.assertTrue(errors[0].startswith("Theorem 'claim' does not match expected signature"),
+                                            errors)
+
     def test_disproof_quantifies_dependent_answers_and_preserves_fixed_definitions(self):
         fixed = "def next (n : Nat) : Nat := n + 1\n"
         formal = (fixed + "def bound : Nat := sorry\ndef item : Fin (next bound) := sorry\n"

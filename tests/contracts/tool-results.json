@@ -254,6 +254,26 @@
   },
   "additional_cases": [
     {
+      "tool": "verify_proof",
+      "name": "symbolic answer through a definition",
+      "args": {
+        "formal_statement": "import Init\ndef answer : Nat := sorry\ndef namedAnswer : Nat := answer\ntheorem claim : namedAnswer = 0 := sorry\n",
+        "content": "import Init\ndef answer : Nat := 0\ndef namedAnswer : Nat := answer\ntheorem claim : answer = 0 := rfl\n",
+        "use_comparator": true,
+        "verify_negation": true
+      },
+      "expected": {
+        "okay": true,
+        "failed_declarations": [],
+        "comparator": {
+          "verdict": "unavailable"
+        },
+        "negation": {
+          "okay": false
+        }
+      }
+    },
+    {
       "tool": "have2lemma",
       "name": "explicit and section universes in a lifted proof",
       "args": {
