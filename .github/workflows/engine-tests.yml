@@ -114,7 +114,7 @@ jobs:
         run: |
           report="$RUNNER_TEMP/lean-native-unit.json"
           jq -e '.data[0].totals |
-            .functions.percent >= 52.5 and .branches.percent >= 47 and .lines.percent >= 52.5' "$report"
+            .functions.percent >= 52.5 and .branches.percent >= 48.5 and .lines.percent >= 54' "$report"
           jq -e '.data[0].files | INDEX(.filename | split("/") | last) |
             .["Merge.c"].summary as $merge | .["Disprove.c"].summary as $disprove |
             .["Extract.c"].summary as $extract | .["Lemmas.c"].summary as $lemmas |
@@ -131,7 +131,7 @@ jobs:
             $transform.lines.percent >= 52.5 and $transform.branches.percent >= 48 and
             $dispatch.lines.percent >= 85 and $dispatch.branches.percent >= 58 and
             $lemmas.lines.percent >= 49.5 and $lemmas.branches.percent >= 43 and
-            $extract.lines.percent >= 63 and $extract.branches.percent >= 55 and
+            $extract.lines.percent >= 66 and $extract.branches.percent >= 58.5 and
             $merge.lines.percent >= 59 and $merge.branches.percent >= 55 and
             $disprove.lines.percent >= 44 and $disprove.branches.percent >= 39.5 and
             $frontend.lines.percent >= 50 and $frontend.branches.percent >= 42 and

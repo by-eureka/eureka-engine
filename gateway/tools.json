@@ -485,7 +485,7 @@
     "name": "documents",
     "type": "dict",
     "description": "Theorem names mapped to self-contained documents",
-    "details": "Dictionary mapping theorem names to self-contained Lean code documents. Each key is a theorem name, and the value is a self-contained breakdown of the theorem, including a content field containing that theorem plus all dependencies it needs (imports, definitions, etc.). The source includes declarations needed to introduce namespaces used by command-local opens. If Lean rejects a declaration because its name is already in use, its document includes the source and diagnostic, an empty `type`, and null type hashes."
+    "details": "Dictionary mapping theorem names to self-contained Lean code documents. Each key is a theorem name, and the value is a self-contained breakdown of the theorem, including a content field containing that theorem plus all dependencies it needs (imports, definitions, etc.). The source includes declarations needed to introduce namespaces used by opens in commands, terms, and tactics. If Lean rejects a declaration because its name is already in use, its document includes the source and diagnostic, an empty `type`, and null type hashes."
    },
    {
     "name": "timings",
@@ -667,7 +667,7 @@
     "name": "documents",
     "type": "dict",
     "description": "Declaration names mapped to self-contained documents",
-    "details": "Dictionary mapping declaration names to self-contained Lean code documents. Each key is a declaration name, and the value is a self-contained breakdown of the declaration, including a content field containing that declaration plus all dependencies it needs (imports, definitions, etc.). The source includes declarations needed to introduce namespaces used by command-local opens. If Lean rejects a declaration because its name is already in use, its document includes the source and diagnostic, an empty `type`, and null type hashes. For anonymous declarations, use the returned key in `names`. An anonymous instance can also be selected by `_instance_<line>_<column>`. Lines start at 1 and columns at 0 in the processed source."
+    "details": "Dictionary mapping declaration names to self-contained Lean code documents. Each key is a declaration name, and the value is a self-contained breakdown of the declaration, including a content field containing that declaration plus all dependencies it needs (imports, definitions, etc.). The source includes declarations needed to introduce namespaces used by opens in commands, terms, and tactics. If Lean rejects a declaration because its name is already in use, its document includes the source and diagnostic, an empty `type`, and null type hashes. For anonymous declarations, use the returned key in `names`. An anonymous instance can also be selected by `_instance_<line>_<column>`. Lines start at 1 and columns at 0 in the processed source."
    },
    {
     "name": "timings",

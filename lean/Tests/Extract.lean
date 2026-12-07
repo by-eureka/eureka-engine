@@ -66,6 +66,13 @@ def extractionLocalOpens (base : BaseEnv) : IO Unit := do
     "open Library (seed) in theorem explicitOpen : True := trivial\n" ++
     "open Library renaming seed → renamed in theorem renamedOpen : True := trivial\n" ++
     "open Library hiding seed in theorem hidingOpen : True := trivial\n" ++
+    "theorem termOpen : True := open Library in open Nested in by trivial\n" ++
+    "theorem tacticOpen : True := by\n  open Library Nested in trivial\n" ++
+    "open Library in theorem proofScoped : True := open scoped Nested in by trivial\n" ++
+    "theorem Library.qualified : True := open Nested in by trivial\n" ++
+    "theorem proofExplicit : True := open Library (seed) in by trivial\n" ++
+    "theorem proofRenaming : True := open Library renaming seed → renamed in by trivial\n" ++
+    "theorem proofHiding : True := open Library hiding seed in by trivial\n" ++
     "theorem outside : True := trivial\n"
   for tool in [extractDecls, extractTheorems] do
     let result ← extractResult base tool source
@@ -73,12 +80,15 @@ def extractionLocalOpens (base : BaseEnv) : IO Unit := do
     for (name, needsLibrary, needsNested) in [
         ("simple", true, false), ("nested", true, true), ("scopedOpen", true, true),
         ("explicitOpen", true, false), ("renamedOpen", true, false), ("hidingOpen", true, false),
+        ("termOpen", true, true), ("tacticOpen", true, true), ("proofScoped", true, true),
+        ("Library.qualified", false, true), ("proofExplicit", true, false),
+        ("proofRenaming", true, false), ("proofHiding", true, false),
         ("outside", false, false)] do
       let doc ← IO.ofExcept (docs.getObjVal? name)
       let content ← IO.ofExcept (doc.getObjValAs? String "content")
       let replay ← process base {} content
       let env := replay.state.env
-      unless !replay.hasErrors && env.contains (Name.mkSimple name) &&
+      unless !replay.hasErrors && env.contains name.toName &&
           env.contains `Library.seed == needsLibrary &&
           env.contains `Library.Nested.entry == needsNested && !env.contains `Library.Library.unrelated &&
           !env.contains `unused do

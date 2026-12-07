@@ -142,17 +142,19 @@ structure ExtractionIndex where
   producer : Std.HashMap Name Nat
   commandDeps : Array (Array Nat)
 
+private def resolveSourceNamespace (env : Environment) (currNamespace : Name)
+    (openDecls : List OpenDecl) (id : Ident) : List Name :=
+  match id.raw with
+  | .ident _ _ name pre =>
+    let resolved := pre.filterMap fun
+      | .namespace ns => some ns
+      | _ => none
+    if resolved.isEmpty then ResolveName.resolveNamespace env currNamespace openDecls name else resolved
+  | _ => []
+
 /-- Namespace references in the elaborated command's scope, including `open … in` commands. -/
 private def usedNamespaces (ctx : ContextInfo) (stx : Syntax) : List Name :=
-  let resolve (id : Ident) : List Name := match id.raw with
-    | .ident _ _ name pre =>
-      let resolved := pre.filterMap fun
-        | .namespace ns => some ns
-        | _ => none
-      if resolved.isEmpty then
-        ResolveName.resolveNamespace ctx.env ctx.currNamespace ctx.openDecls name
-      else resolved
-    | _ => []
+  let resolve := resolveSourceNamespace ctx.env ctx.currNamespace ctx.openDecls
   match stx with
   | `(export $ns ($_ids*)) => resolve ns
   | `(open $decl:openDecl) =>
@@ -167,6 +169,49 @@ private def usedNamespaces (ctx : ContextInfo) (stx : Syntax) : List Name :=
         | .simple ns _ => some ns
         | .explicit .. => none
   | _ => []
+
+/-- Resolve an opening and update the namespace lookup for its body. Lean resolves a list
+of simple openings left to right. Scoped and explicit opens do not change namespace lookup. -/
+private def enterOpen (env : Environment) (currNamespace : Name) (opens : List OpenDecl)
+    (decl : TSyntax ``Parser.Command.openDecl) : List Name × List OpenDecl :=
+  let resolve := resolveSourceNamespace env currNamespace
+  match decl with
+  | `(Parser.Command.openDecl| $nss*) =>
+    nss.foldl (init := ([], opens)) fun (used, current) id =>
+      let found := resolve current id
+      (used ++ found, found.foldl (fun scope ns => .simple ns [] :: scope) current)
+  | `(Parser.Command.openDecl| scoped $nss*) => (nss.toList.flatMap (resolve opens), opens)
+  | `(Parser.Command.openDecl| $ns hiding $ids*) =>
+    let found := resolve opens ns
+    let hidden := (ids.map (·.getId)).toList
+    (found, found.foldl (fun scope ns => .simple ns hidden :: scope) opens)
+  | `(Parser.Command.openDecl| $ns ($_ids*)) => (resolve opens ns, opens)
+  | `(Parser.Command.openDecl| $ns renaming $[$_froms -> $_tos],*) => (resolve opens ns, opens)
+  | _ => ([], opens)
+
+/-- Term-local opens may be absent from the info tree. Walk the source syntax with its
+lexical opens, entering a qualified declaration's namespace before resolving its proof. -/
+private partial def proofNamespaces (cmd : CmdInfo) : List Name :=
+  let namespaces : Std.HashMap Nat Name :=
+    (declsInCommand cmd.index cmd.stx).foldl (init := {}) fun known decl =>
+      match decl.shortName? with
+      | some name =>
+        let ns := (qualifyDeclName cmd.currNamespace name).getPrefix
+        if ns == cmd.currNamespace then known else known.insert decl.startPos.idx ns
+      | none => known
+  visit cmd.envBefore namespaces cmd.currNamespace cmd.openDecls cmd.stx []
+where
+  visit (env : Environment) (namespaces : Std.HashMap Nat Name) (currNamespace : Name)
+      (opens : List OpenDecl) (stx : Syntax) (used : List Name) : List Name :=
+    let currNamespace := (stx.getPos?.bind fun pos => namespaces[pos.idx]?).getD currNamespace
+    if stx.isOfKind ``Parser.Command.in && stx[0].isOfKind ``Parser.Command.open then
+      let (_, scope) := enterOpen env currNamespace opens ⟨stx[0][1]⟩
+      visit env namespaces currNamespace scope stx[2] used
+    else if stx.isOfKind ``Parser.Term.open || stx.isOfKind ``Parser.Tactic.open then
+      let (found, scope) := enterOpen env currNamespace opens ⟨stx[1]⟩
+      visit env namespaces currNamespace scope stx[3] (found ++ used)
+    else
+      stx.getArgs.foldl (fun found child => visit env namespaces currNamespace opens child found) used
 
 /-- Earlier commands needed to replay each source command. Compute this once
 per full extraction, including references erased from the kernel expression. -/
@@ -184,6 +229,9 @@ def sourceDependencies (p : Processed) : ExtractionIndex := Id.run do
     let mut required : Std.HashSet Nat := {}
     for n in refs do
       if let some i := producer[n]? then required := required.insert i
+    if !namespaceProducer.isEmpty then
+      for ns in proofNamespaces cmd do
+        if let some i := namespaceProducer[ns]? then required := required.insert i
     for (ctx, info) in allInfos cmd do
       match info with
       | .ofTermInfo ti =>
