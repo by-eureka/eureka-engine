@@ -56,6 +56,28 @@ def proofOnlyUniverses (env : Environment) : IO Unit := do
           ((constValue? ci).any (·.getUsedConstants.contains `answer.h)) == reconstruct do
         throw <| IO.userError s!"universe context changed in a lifted proof: {output}\n{(← p.leanMessages).errors}"
 
+def recursiveLemmaBodies (env : Environment) : IO Unit := do
+  let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
+  let body := "    have dependent : True := by\n      exact match n with\n" ++
+    "        | 0 => trivial\n        | n + 1 => second n\n"
+  let source := "import Init\nmutual\n  theorem first (n : Nat) : True ∧ True := by\n" ++
+    "    have independent : True := trivial\n" ++ body ++ "    exact ⟨independent, dependent⟩\n" ++
+    "  theorem second (n : Nat) : True := by\n    cases n with\n" ++
+    "    | zero => trivial\n    | succ n => exact (first n).2\nend\n"
+  for whole in [false, true] do
+    let args := Json.mkObj [("content", toJson source), ("include_have_body", toJson true),
+      ("include_whole_context", toJson whole), ("reconstruct_callsite", toJson true)]
+    let .ok row ← (have2lemma base args none).run | throw <| IO.userError "could not lift the independent proof"
+    let output ← IO.ofExcept (row.getObjValAs? String "content")
+    let names ← IO.ofExcept (row.getObjValAs? (Array String) "lemma_names")
+    let messages ← IO.ofExcept (row.getObjValAs? Msgs "tool_messages")
+    let call := if whole then "first.independent 0" else "first.independent"
+    let p ← process base {} (output ++ s!"\nexample : True := {call}")
+    unless !p.hasErrors && names == #["first.independent"] && messages.errors.isEmpty &&
+        messages.warnings == #["kept the proof for 'first.dependent' in place: it uses the recursive declaration 'second'"] &&
+        (output.splitOn body).length == 2 do
+      throw <| IO.userError s!"the recursive proof did not stay in scope: {output}\n{messages.warnings}\n{(← p.leanMessages).errors}"
+
 def lemmaLifting (env : Environment) : IO Unit := do
   let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{module := `Init}], env }
   let prelude := "import Init\nmacro \"lemma\" n:ident bs:bracketedBinder* \":\" t:term \":=\" v:term : command =>\n" ++

@@ -801,6 +801,31 @@ end Other"""
                     self.assertIs(checked["okay"], True, checked)
                     self.assert_importable(result["content"], consumer, "LiftedUniverses")
 
+    def test_lemma_lifting_keeps_recursive_proofs_in_scope(self):
+        recursive = ("    have dependent : True := by\n      exact match n with\n"
+                     "        | 0 => trivial\n        | n + 1 => second n\n")
+        source = ("import Init\nnamespace RecursiveLift\nmutual\n"
+                  "  theorem first (n : Nat) : True ∧ True := by\n"
+                  "    have independent : True := trivial\n" + recursive +
+                  "    exact ⟨independent, dependent⟩\n"
+                  "  theorem second (n : Nat) : True := by\n    cases n with\n"
+                  "    | zero => trivial\n    | succ n => exact (first n).2\nend\nend RecursiveLift\n")
+        with core_gateway() as base:
+            original = self.run_tool(base, "check", source)
+            self.assertIs(original["okay"], True, original)
+            lifted = self.run_tool(base, "have2lemma", source, include_have_body=True,
+                                   include_whole_context=False, reconstruct_callsite=True)
+            self.assertEqual(lifted["lemma_names"], ["RecursiveLift.first.independent"])
+            self.assertEqual(lifted["lean_messages"]["errors"], [], lifted["content"])
+            self.assertEqual(lifted["tool_messages"]["errors"], [])
+            self.assertIn("recursive declaration 'RecursiveLift.second'",
+                          lifted["tool_messages"]["warnings"][0])
+            self.assertIn(recursive, lifted["content"])
+            verdict = self.run_tool(base, "verify_proof", lifted["content"], formal_statement=source)
+            self.assertIs(verdict["okay"], True, verdict)
+            self.assert_importable(lifted["content"], "example : True := RecursiveLift.first.independent",
+                                   "MutualLift")
+
     def test_lifted_lemma_names_match_the_compiled_module(self):
         catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
         macro = catalog["tools"]["have2lemma"]["args"]["content"].split("\n\n", 1)[0]

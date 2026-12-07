@@ -87,11 +87,13 @@ def liftGoal (ctx : ContextInfo) (g : MVarId) (name : Name) (wholeContext : Bool
       let exposed ← g.withContext <| withExposedNames getLCtx
       let shadowsRoot := (exposed.findFromUserName? name.getRoot).any (!·.isImplementationDetail)
       let proof? ← proof?.mapM instantiateMVars
-      let g ← if wholeContext then pure g else do
-        let keep ← match proof? with
-          | some proof => pure (collectFVars {} proof).fvarIds
-          | none => pure #[]
-        g.cleanup keep
+      let proofFVars := (proof?.map fun proof => (collectFVars {} proof).fvarIds).getD #[]
+      -- Recursive calls are auxiliary locals until the enclosing declaration
+      -- is defined. A standalone copy cannot use them.
+      let recursiveNames := original.auxDeclToFullName.toList
+      if let some recursive := proofFVars.findSome? (recursiveNames.lookup ·) then
+        return .error s!"kept the proof for '{name}' in place: it uses the recursive declaration '{userFacingName recursive}'"
+      let g ← if wholeContext then pure g else g.cleanup proofFVars
       let decl ← g.getDecl
       -- Use the same names in the signature and in copied proofs. Otherwise
       -- the printer can emit inaccessible binder names for repeated parameters.
