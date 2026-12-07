@@ -32,6 +32,7 @@ def main (args : List String) : IO Unit := do
   let (header, _, _) ← Lean.Parser.parseHeader (Lean.Parser.mkInputContext "import Init\n" "-")
   let base : EurekaEngine.BaseEnv := { env, name := "core", headerText := "import Init", imports := Lean.Elab.headerToImports header }
   Tests.checkDiagnostics base
+  Tests.scratchContexts base
   Tests.importHandling base
   Tests.workerRequests base
   Tests.strictRequests base

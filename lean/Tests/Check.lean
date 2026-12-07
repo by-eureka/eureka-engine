@@ -89,6 +89,42 @@ def checkDiagnostics (base : BaseEnv) : IO Unit := do
     (runProcess base { cancelTk? := some tk } src 0.125).run
     | throw <| IO.userError "pre-cancelled elaboration did not return the requested deadline"
 
+def scratchContexts (base : BaseEnv) : IO Unit := do
+  let cfg : ProcessConfig := { globalOptions := setOption {} `maxRecDepth (.ofNat 333) }
+  let source := "import Init\nnamespace Fixture\nopen Nat\nset_option maxRecDepth 777\ndef answer : Nat := 42\n"
+  let original ← process base cfg source
+  let some scope := original.state.scopes.head? | throw <| IO.userError "missing source namespace"
+  unless scope.currNamespace == `Fixture && maxRecDepth.get scope.opts == 777 &&
+      original.state.env.contains `Fixture.answer do
+    throw <| IO.userError "the setup did not elaborate inside the source scope"
+
+  let extra := setOption {} `maxRecDepth (.ofNat 555)
+  let (scratchNamespace, depth, opens, visible, created) ← original.runCmd (extraOpts := extra) do
+    let current ← Elab.Command.getScope
+    let env ← getEnv
+    let command ← match Parser.runParserCategory env `command "def eurekaScratchAnswer : Nat := Fixture.answer" with
+      | .ok cmd => pure cmd
+      | .error error => throwError error
+    Elab.Command.elabCommandTopLevel command
+    return (current.currNamespace, maxRecDepth.get current.opts, current.openDecls,
+      env.contains `Fixture.answer, (← getEnv).contains `eurekaScratchAnswer)
+  unless scratchNamespace.isAnonymous && depth == 555 && opens.isEmpty && visible && created do
+    throw <| IO.userError "a scratch command did not get the root scope, override or final environment"
+
+  let (hasExpectedType, depth, leaked) ← original.runMeta do
+    let ty ← Meta.inferType (mkConst ``Nat.succ)
+    let nat := mkConst ``Nat
+    let expected := Expr.forallE .anonymous nat nat .default
+    let sameType ← Meta.isDefEq ty expected
+    return (sameType, maxRecDepth.get (← getOptions), (← getEnv).contains `eurekaScratchAnswer)
+  unless hasExpectedType && depth == 333 && !leaked &&
+      !original.state.env.contains `eurekaScratchAnswer do
+    throw <| IO.userError "the scratch declaration or its option leaked into a later elaboration"
+  let failure ← (original.runCmd (throwError "scratch command failed" : Elab.Command.CommandElabM Unit)).toBaseIO
+  let .error error := failure | throw <| IO.userError "a failing scratch command reported success"
+  unless toString error == "scratch command failed" do
+    throw <| IO.userError s!"scratch command lost its diagnostic: {error}"
+
 def importHandling (base : BaseEnv) : IO Unit := do
   let body := "def SelectedEnv := Lean.Environment\n"
   let source := "import Lean.Environment\n" ++ body
