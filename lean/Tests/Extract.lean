@@ -57,6 +57,32 @@ def extraction (env : Environment) : IO Unit := do
       !(← IO.ofExcept (states.getObjValAs? Bool "truncated")) do
     throw <| IO.userError s!"missing intermediate or final proof state: {rows}"
 
+/-- Anonymous examples need kernel metadata without introducing names into the user's file. -/
+def extractAnonymousExamples (base : BaseEnv) : IO Unit := do
+  let src := "import Init\nnamespace Samples\ndef answer : Nat := 1\n" ++
+    "example : Nat := answer\nset_option pp.universes true in\n  example : answer = 1 := rfl\n" ++
+    "example : Nat := sorry\nend Samples"
+  let processed ← process base { elaborateExamples := true } src
+  let examples := (← collectDecls processed).filter (fun d => d.syn.kind == "example")
+  let names := #[`_example_4_0, `_example_6_2, `_example_7_0]
+  unless !processed.hasErrors && examples.map (·.userName) == names do
+    throw <| IO.userError s!"unexpected anonymous declaration positions: {examples.map (·.userName)}"
+  for d in examples do
+    let some n := d.name? | throw <| IO.userError s!"missing metadata for {d.userName}"
+    unless d.env.contains n && !processed.state.env.contains n do
+      throw <| IO.userError s!"unexpected scope for {n}"
+  let result ← extractResult base extractDecls src
+  let docs ← IO.ofExcept (result.getObjVal? "documents")
+  for (name, expectedType, valueDeps, hasSorry) in [
+      ("_example_4_0", "Nat", #["Samples.answer"], false),
+      ("_example_6_2", "Samples.answer = 1", #["Samples.answer"], false),
+      ("_example_7_0", "Nat", #[], true)] do
+    let d ← IO.ofExcept (docs.getObjVal? name)
+    unless (← IO.ofExcept (d.getObjValAs? String "type")) == expectedType &&
+        (← IO.ofExcept (d.getObjValAs? (Array String) "local_value_dependencies")) == valueDeps &&
+        (← IO.ofExcept (d.getObjValAs? Bool "is_sorry")) == hasSorry do
+      throw <| IO.userError s!"wrong metadata for {name}: {d}"
+
 /-- Skipping theorem bodies must preserve definition bodies and the theorem's statement edges. -/
 def extractionWithoutProofs (env : Environment) : IO Unit := do
   let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{module := `Init}], env }
