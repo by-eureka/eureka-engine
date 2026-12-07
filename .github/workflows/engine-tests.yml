@@ -113,30 +113,39 @@ jobs:
         if: matrix.version == 'pinned'
         run: |
           report="$RUNNER_TEMP/lean-native-unit.json"
-          jq -e '.data[0].totals | .functions.percent >= 51 and .branches.percent >= 42 and .lines.percent >= 48' "$report"
+          jq -e '.data[0].totals |
+            .functions.percent >= 52.5 and .branches.percent >= 47 and .lines.percent >= 52.5' "$report"
           jq -e '.data[0].files | INDEX(.filename | split("/") | last) |
             .["Merge.c"].summary as $merge | .["Disprove.c"].summary as $disprove |
             .["Extract.c"].summary as $extract | .["Lemmas.c"].summary as $lemmas |
             .["EurekaEngine.c"].summary as $dispatch | .["Transform.c"].summary as $transform |
             .["Repair.c"].summary as $repair | .["Verify.c"].summary as $verify |
             .["Check.c"].summary as $check | .["Worker.c"].summary as $worker |
-            $check.lines.percent >= 39 and $check.branches.percent >= 31 and
-            $worker.lines.percent >= 67 and $worker.branches.percent >= 64 and
+            .["Frontend.c"].summary as $frontend | .["Decls.c"].summary as $decls |
+            .["Compat.c"].summary as $compat | .["Util.c"].summary as $util |
+            .["StrictProcess.c"].summary as $strict |
+            $check.lines.percent >= 47 and $check.branches.percent >= 41 and
+            $worker.lines.percent >= 69 and $worker.branches.percent >= 65.5 and
             $verify.lines.percent >= 49.5 and $verify.branches.percent >= 44.5 and
-            $repair.lines.percent >= 48 and $repair.branches.percent >= 43 and
-            $transform.lines.percent >= 52 and $transform.branches.percent >= 47.5 and
-            $dispatch.lines.percent >= 85 and $dispatch.branches.percent >= 55 and
-            $lemmas.lines.percent >= 44 and $lemmas.branches.percent >= 37 and
-            $extract.lines.percent >= 57 and $extract.branches.percent >= 49 and
-            $merge.lines.percent >= 57 and $merge.branches.percent >= 52 and
-            $disprove.lines.percent >= 43.5 and $disprove.branches.percent >= 38.5' "$report"
+            $repair.lines.percent >= 48.5 and $repair.branches.percent >= 44 and
+            $transform.lines.percent >= 52.5 and $transform.branches.percent >= 48 and
+            $dispatch.lines.percent >= 85 and $dispatch.branches.percent >= 58 and
+            $lemmas.lines.percent >= 49.5 and $lemmas.branches.percent >= 43 and
+            $extract.lines.percent >= 63 and $extract.branches.percent >= 55 and
+            $merge.lines.percent >= 59 and $merge.branches.percent >= 55 and
+            $disprove.lines.percent >= 44 and $disprove.branches.percent >= 39.5 and
+            $frontend.lines.percent >= 50 and $frontend.branches.percent >= 42 and
+            $decls.lines.percent >= 59 and $decls.branches.percent >= 53 and
+            $compat.lines.percent >= 55 and $compat.branches.percent >= 66 and
+            $util.lines.percent >= 51 and $util.branches.percent >= 53 and
+            $strict.lines.percent >= 26 and $strict.branches.percent >= 22' "$report"
       - name: Check pinned worker protocol coverage
         if: matrix.version == 'pinned'
         run: |
           jq -e '.data[0].files | INDEX(.filename | split("/") | last) |
             .["Main.c"].summary as $main | .["StrictProcess.c"].summary as $strict |
-            $main.lines.percent >= 48 and $main.branches.percent >= 44 and
-            $strict.lines.percent >= 33 and $strict.branches.percent >= 25' "$RUNNER_TEMP/lean-native-protocol.json"
+            $main.lines.percent >= 50 and $main.branches.percent >= 46 and
+            $strict.lines.percent >= 35 and $strict.branches.percent >= 27' "$RUNNER_TEMP/lean-native-protocol.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: matrix.coverage != ''
         with:
