@@ -95,6 +95,21 @@ class CompiledWorkerProtocol(unittest.TestCase):
         self.assertIn("0.25", replies[0]["result"]["error"])
         self.assertIs(replies[1]["result"]["okay"], True, replies[1])
 
+    def test_strict_import_deadline_during_request_transfer(self):
+        proof = "import Init\ntheorem answer : True := trivial\n"
+        large = proof + "/- " + "proof comment. " * 131072 + " -/\n"
+        _, replies = self.exchange(["--imports", "import Init"], [
+            {"id": "deadline", "tool": "check", "args": {
+                "content": large, "timeout_seconds": 0.001, "ignore_imports": False}},
+            {"id": "next", "tool": "check", "args": {"content": proof}},
+        ])
+        self.assertEqual([reply["id"] for reply in replies], ["deadline", "next"])
+        self.assertEqual(replies[0]["result"], {
+            "error_type": "LeanTimeout", "error": "lean worker timeout after 0.001s",
+        })
+        self.assertIs(replies[1]["result"]["okay"], True, replies[1])
+        self.assertEqual(replies[1]["result"]["content"], proof)
+
     def test_terminating_a_warm_worker_stops_its_active_strict_import(self):
         lean = ROOT / "lean"
         env = dict(os.environ, ENGINE_IMPORTS="import Init",

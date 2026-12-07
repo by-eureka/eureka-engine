@@ -27,7 +27,13 @@ def run (base : BaseEnv) (line : String) (id : Json) (timeout : Float) : IO Json
     child.stdin.flush
     child.stdout.readToEnd
   catch e =>
-    try child.kill finally discard child.wait
+    if let .resourceVanished .. := e then
+      -- A child can hit its deadline and close the pipe before the request is sent.
+      let status ← child.wait
+      if status != 0 then
+        return ← decodeResult status "" id timeout
+    else
+      try child.kill finally discard child.wait
     throw e
   let status ← child.wait
   decodeResult status response id timeout
