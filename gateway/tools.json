@@ -2387,7 +2387,7 @@
     "name": "disproof_outcomes",
     "type": "dict",
     "description": "Evidence for each disproof attempt",
-    "details": "`negation_proved` means a terminal tactic proved the negation. `counterexample` means Plausible reported a witness. `inconclusive` means neither method produced a result."
+    "details": "`negation_proved` means a terminal tactic proved the negation. `counterexample` means Plausible reported a witness. `inconclusive` means neither method produced a result, including when Plausible could not generate samples and no tactic proved the negation."
    },
    {
     "name": "negated",

@@ -12,7 +12,7 @@ from tests.integration.core_gateway import ENVIRONMENT, ROOT, core_gateway
 class PlausibleContract(unittest.TestCase):
     def setUp(self):
         package = Path(os.environ["PLAUSIBLE_DIR"]).resolve(strict=True)
-        toolchain = (ROOT / "lean/lean-toolchain").read_text().strip()
+        toolchain = os.environ.get("ELAN_TOOLCHAIN") or (ROOT / "lean/lean-toolchain").read_text().strip()
         self.assertEqual((package / "lean-toolchain").read_text().strip(), toolchain)
         catalog = json.loads((ROOT / "environments.json").read_text())
         runtime = next(e for e in catalog["environments"] if e["lean_toolchain"] == toolchain)
@@ -44,10 +44,23 @@ class PlausibleContract(unittest.TestCase):
         self.assertIn("x := ()", result["results"]["falseClaim"])
         self.assertEqual(result["results"]["trueClaim"], "Disprove: failed to prove negation.")
 
+    def test_setup_diagnostic_quoting_the_report_title_is_inconclusive(self):
+        source = ("import Plausible\nopaque «Found a counter-example!» : Type := Unit\n"
+                  "theorem trueClaim (_ : «Found a counter-example!») : True := trivial\n")
+        result = self.disprove(source, ignore_imports=False)
+        self.assertEqual(result["lean_messages"]["errors"], [], result)
+        self.assertEqual(result["tool_messages"]["errors"], [], result)
+        self.assertEqual(result["disproof_outcomes"], {"trueClaim": "inconclusive"}, result)
+        self.assertEqual(result["disproved_theorems"], [])
+        self.assertEqual(result["results"]["trueClaim"], "Disprove: failed to prove negation.")
+
     def test_counterexample_uses_the_sample_generator_active_at_the_selected_theorem(self):
         source = ("import Plausible\ninductive Sample where\n  | only\n  deriving DecidableEq\n"
                   "section\nlocal instance : Plausible.SampleableExt Sample where\n"
-                  "  proxy := Unit\n  interp _ := .only\n"
+                  "  proxy := Unit\n"
+                  # The Plausible pin for Lean 4.21 takes Gen here. The current pin takes Arbitrary.
+                  "  sample := by first | exact pure () | exact ⟨pure ()⟩\n"
+                  "  interp _ := .only\n"
                   "theorem localClaim (x : Sample) : x ≠ x := sorry\nend\n"
                   "theorem outside (x : Sample) : x ≠ x := sorry\n")
         result = self.disprove(source, names=["localClaim", "outside"])

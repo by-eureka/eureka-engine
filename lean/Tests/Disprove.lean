@@ -32,16 +32,21 @@ def disproofAttempts (env : Environment) : IO Unit := do
     | .proved, some expected => throw <| IO.userError s!"{tactic}: accepted proof, expected {expected}"
     | .failed message, none => throw <| IO.userError s!"{tactic}: {message}"
 
-  -- These fixtures exercise the optional tactic's reporting contract without downloading Mathlib.
+  let witnessReport := "===================\nFound a counter-example!\nx := ()\n(0 shrinks)\n-------------------"
+  let tacticSource := "import Lean\nopen Lean Elab Tactic\nelab \"plausible\" : tactic => "
+  let tacticBase ← loadStrictHeaders base {} #[tacticSource]
   for (implementation, expected) in [
-      ("exact True.intro", none), ("fail \"no samples available\"", none),
-      ("fail \"Found a counter-example: x = 7\"", some "Found a counter-example: x = 7")] do
-    let fixture ← process base {} ("import Init\nmacro \"plausible\" : tactic => `(tactic| " ++ implementation ++ ")")
+      ("do evalTactic (← `(tactic| exact True.intro))", none),
+      ("throwError \"no samples available\"", none),
+      ("throwError \"Missing Testable for «Found a counter-example!»\"", none),
+      ("throwError \"===================\\nFound a counter-example!\\nx := ()\"", none),
+      (s!"throwError {reprStr ("\n" ++ witnessReport ++ "\n")}", some witnessReport)] do
+    let fixture ← process tacticBase { ignoreImports := false } (tacticSource ++ implementation)
+    unless !fixture.hasErrors do
+      throw <| IO.userError s!"the Plausible fixture did not elaborate: {(← fixture.leanMessages).errors}"
     let actual ← plausibleCounterexample fixture (mkConst ``True)
-    match expected, actual with
-    | none, none => pure ()
-    | some text, some report => unless (report.splitOn text).length > 1 do throw <| IO.userError report
-    | _, _ => throw <| IO.userError s!"{implementation}: unexpected counterexample report {actual}"
+    unless actual == expected do
+      throw <| IO.userError s!"{implementation}: unexpected counterexample report {actual}"
 
   let args := Json.mkObj [("content", toJson (source ++ "\ndef irrelevant : Nat := 1")),
     ("theorems_only", toJson false), ("terminal_tactics", toJson #["exact fun _ => inherited", "skip", "decide"])]
@@ -58,19 +63,18 @@ def disproofAttempts (env : Environment) : IO Unit := do
       ("inherited", toJson "negation_proved"), ("honest", toJson "inconclusive"),
       ("conditional", toJson "inconclusive")] do
     throw <| IO.userError s!"unexpected disproof outcomes: {outcomes.compress}"
-  let witnessSource := "import Init\n" ++
-    "macro \"plausible\" : tactic => `(tactic| fail \"Found a counter-example: x := ()\")\n" ++
+  let witnessSource := tacticSource ++ s!"throwError {reprStr witnessReport}\n" ++
     "theorem falseClaim : False := sorry\ntheorem malformed : Nat.zero := by trivial"
   let witnessArgs := Json.mkObj [("content", toJson witnessSource),
-    ("terminal_tactics", toJson (#[] : Array String))]
-  let .ok witness ← (disprove base witnessArgs none).run
+    ("ignore_imports", toJson false), ("terminal_tactics", toJson (#[] : Array String))]
+  let .ok witness ← (disprove tacticBase witnessArgs none).run
     | throw <| IO.userError "disproof did not return its counterexample"
   let evidence ← IO.ofExcept (witness.getObjVal? "disproof_outcomes")
   let messages ← IO.ofExcept (witness.getObjValAs? Msgs "lean_messages")
   let verdicts ← IO.ofExcept (witness.getObjVal? "results")
   let report ← IO.ofExcept (verdicts.getObjValAs? String "falseClaim")
   unless evidence == Json.mkObj [("falseClaim", toJson "counterexample")] &&
-      !messages.errors.isEmpty && (report.splitOn "Found a counter-example: x := ()").length > 1 do
+      !messages.errors.isEmpty && report == "Disprove: Plausible reported a counterexample.\n\n" ++ witnessReport do
     throw <| IO.userError s!"disproof lost the witness or reported an invalid statement: {witness}"
 
 def disproofTacticDiagnostics (env : Environment) : IO Unit := do

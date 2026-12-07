@@ -156,7 +156,7 @@ This tool is partially powered by [Plausible](https://github.com/leanprover-comm
     Each theorem maps to a string indicating the outcome of the disprove attempt. A theorem Lean rejects because its name is already in use is skipped. Look in `lean_messages.errors` for the diagnostic.
 
 ??? "`disproof_outcomes` · dict · Evidence for each disproof attempt"
-    `negation_proved` means a terminal tactic proved the negation. `counterexample` means Plausible reported a witness. `inconclusive` means neither method produced a result.
+    `negation_proved` means a terminal tactic proved the negation. `counterexample` means Plausible reported a witness. `inconclusive` means neither method produced a result, including when Plausible could not generate samples and no tactic proved the negation.
 
 ??? "`negated` · dict · Map from theorem name to negated goal"
     Each theorem maps to the negated goal type that was attempted (the statement whose proof would disprove the theorem).

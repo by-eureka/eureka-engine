@@ -55,7 +55,7 @@ Run `python3 -m unittest discover -s tests/unit` for isolated unit tests. To ins
 
 Run `(cd lean && lake build && lake test)` for the worker and its native unit tests. The tests check request arguments, declaration selection, proof comparisons and tactic edits at UTF-8 byte offsets. CI uses the image build’s compatibility module for each compiler. It runs the native suite, the image release client and the HTTP contracts on the pinned compiler and the versions listed in the [Engine test matrix](.github/workflows/engine-tests.yml).
 
-The pinned job also builds the Plausible revision in the runtime catalog and checks that the HTTP response contains the counterexample witness. To repeat it with an existing checkout, run `lake build Plausible` there, then run `PLAUSIBLE_DIR=/path/to/plausible python3 -m unittest tests.integration.plausible` from the Engine repository.
+The pinned and Lean 4.21.0 jobs build the corresponding Plausible revisions from the runtime catalog. They exercise the witness response, declaration-local sample generators and failure to synthesize a testable instance over HTTP. To repeat the test, run `lake build Plausible` in the matching Plausible checkout, then run `PLAUSIBLE_DIR=/path/to/plausible python3 -m unittest tests.integration.plausible` from the Engine repository with the same toolchain used to build the worker.
 
 To measure native unit coverage after the build, use matching versions of Clang, llvm-cov and llvm-profdata.
 
