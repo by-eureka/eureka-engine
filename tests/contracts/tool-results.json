@@ -254,6 +254,30 @@
   },
   "additional_cases": [
     {
+      "tool": "disprove",
+      "name": "disproof with local notation",
+      "args": {
+        "content": "namespace Scoped\nprivate theorem witness : ¬ (0 < 0) := Nat.lt_irrefl 0\nlocal notation \"proofHere\" => witness\ntheorem claim : 0 < 0 := sorry\nend Scoped\ntheorem outside : 0 < 0 := sorry\n",
+        "names": ["Scoped.claim", "outside"],
+        "terminal_tactics": ["exact proofHere"]
+      },
+      "expected": {
+        "disproved_theorems": ["Scoped.claim"],
+        "negated": {
+          "Scoped.claim": "¬0 < 0",
+          "outside": "¬0 < 0"
+        },
+        "results": {
+          "Scoped.claim": "Disprove: goal is false! Proof of negation by exact proofHere.",
+          "outside": "Disprove: failed to prove negation."
+        },
+        "disproof_outcomes": {
+          "Scoped.claim": "negation_proved",
+          "outside": "inconclusive"
+        }
+      }
+    },
+    {
       "tool": "verify_proof",
       "name": "symbolic answer through a definition",
       "args": {

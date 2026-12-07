@@ -897,6 +897,30 @@ end Other"""
             self.assert_importable(source, f"universe u v\nexample : {negated} := by {tactic}\n",
                                    "DisproofUniverses")
 
+    def test_disproof_preserves_command_local_open_without_leaking_to_the_next_theorem(self):
+        source = ("import Init\nnamespace Refutations\n"
+                  "theorem impossible : ¬ (0 < 0) := Nat.lt_irrefl 0\nend Refutations\n"
+                  "namespace Claims\nopen Refutations in\n"
+                  "theorem opened : 0 < 0 := sorry\n"
+                  "open Refutations in\nmutual\n"
+                  "  theorem mutualFirst : 0 < 0 := sorry\n"
+                  "  theorem mutualSecond : 0 < 0 := sorry\nend\n"
+                  "theorem closed : 0 < 0 := sorry\nend Claims\n")
+        with core_gateway() as base:
+            chosen = ["Claims.opened", "Claims.mutualSecond", "Claims.closed"]
+            result = self.run_tool(base, "disprove", source, names=chosen,
+                                   terminal_tactics=["exact impossible"])
+            self.assertEqual(result["lean_messages"]["errors"], [], result)
+            self.assertEqual(result["disproof_outcomes"], {
+                "Claims.opened": "negation_proved", "Claims.mutualSecond": "negation_proved",
+                "Claims.closed": "inconclusive",
+            }, result)
+            self.assertEqual(result["disproved_theorems"], chosen[:2])
+            self.assertIn("Proof of negation by exact impossible", result["results"]["Claims.opened"])
+            negation = result["negated"]["Claims.opened"]
+            self.assert_importable(result["content"], f"open Refutations in\nexample : {negation} := by exact impossible\n",
+                                   "ScopedDisproof")
+
     def test_disproof_skips_a_tactic_that_depends_on_an_assumption(self):
         source = ("import Init\naxiom assumedNegation : ¬((2 : Nat) = 3)\n"
                   "theorem conditional : ¬((2 : Nat) = 3) := assumedNegation\n"

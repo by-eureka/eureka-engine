@@ -82,3 +82,4 @@ def main (args : List String) : IO Unit := do
   Tests.disproofTacticDiagnostics env
   Tests.disproofCancellation env
   Tests.disproofUniverses env
+  Tests.disproofDeclarationScope env

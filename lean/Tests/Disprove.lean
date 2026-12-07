@@ -123,4 +123,24 @@ def disproofUniverses (env : Environment) : IO Unit := do
     let errors := (← checked.leanMessages).errors
     throw <| IO.userError s!"could not reuse the negation {statement}: {errors}\n{result}"
 
+def disproofDeclarationScope (env : Environment) : IO Unit := do
+  let base : BaseEnv :=
+    { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
+  let source := "import Init\nnamespace Scoped\n" ++
+    "private theorem witness : ¬ (0 < 0) := Nat.lt_irrefl 0\n" ++
+    "local notation \"proofHere\" => witness\n" ++
+    "theorem inside : 0 < 0 := sorry\nend Scoped\n" ++
+    "theorem outside : 0 < 0 := sorry\n" ++
+    "theorem provedLater : ¬ (0 < 0) := Nat.lt_irrefl 0\n"
+  for (tactic, targets, expected) in [
+      ("exact proofHere", #["Scoped.inside", "outside"], #["Scoped.inside"]),
+      ("exact provedLater", #["Scoped.inside"], #["Scoped.inside"])] do
+    let args := Json.mkObj [("content", toJson source), ("names", toJson targets),
+      ("terminal_tactics", toJson #[tactic])]
+    let .ok result ← (disprove base args none).run | throw <| IO.userError "disprove failed"
+    let lean ← IO.ofExcept (result.getObjValAs? Msgs "lean_messages")
+    let proved ← IO.ofExcept (result.getObjValAs? (Array String) "disproved_theorems")
+    unless lean.errors.isEmpty && proved == expected do
+      throw <| IO.userError s!"disproof with {tactic} returned {result}"
+
 end Tests
