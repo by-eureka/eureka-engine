@@ -2,7 +2,7 @@ name: Engine tests
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, dev]
 permissions:
   contents: read
 
@@ -125,7 +125,7 @@ jobs:
             $lemmas.lines.percent >= 44 and $lemmas.branches.percent >= 37 and
             $extract.lines.percent >= 57 and $extract.branches.percent >= 49 and
             $merge.lines.percent >= 57 and $merge.branches.percent >= 52 and
-            $disprove.lines.percent >= 36 and $disprove.branches.percent >= 30' "$report"
+            $disprove.lines.percent >= 43.5 and $disprove.branches.percent >= 38.5' "$report"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: matrix.coverage != ''
         with:
