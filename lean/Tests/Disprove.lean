@@ -45,11 +45,19 @@ def disproofAttempts (env : Environment) : IO Unit := do
     ("theorems_only", toJson false), ("terminal_tactics", toJson #["exact fun _ => inherited", "skip", "decide"])]
   let .ok result ← (disprove base args none).run | throw <| IO.userError "could not disprove the selected theorems"
   let found ← IO.ofExcept (result.getObjValAs? (Array String) "disproved_theorems")
+  let outcomes ← IO.ofExcept (result.getObjVal? "disproof_outcomes")
   let verdicts ← IO.ofExcept (result.getObjVal? "results")
   let honest ← IO.ofExcept (verdicts.getObjValAs? String "honest")
   let inherited ← IO.ofExcept (verdicts.getObjValAs? String "inherited")
   unless found == #["unfinished", "inherited"] && honest == "Disprove: failed to prove negation." &&
       inherited == "Disprove: goal is false! Proof of negation by decide." && (verdicts.getObjVal? "irrelevant").isOk == false do
     throw <| IO.userError s!"unexpected verdicts: {verdicts.compress}"
+  unless outcomes == Json.mkObj [("unfinished", toJson "negation_proved"),
+      ("inherited", toJson "negation_proved"), ("honest", toJson "inconclusive"),
+      ("conditional", toJson "inconclusive")] do
+    throw <| IO.userError s!"unexpected disproof outcomes: {outcomes.compress}"
+  unless (DisproofOutcome.counterexample "x := ()").describe ==
+      ("counterexample", "Disprove: Plausible reported a counterexample.\n\nx := ()") do
+    throw <| IO.userError "the response lost the counterexample report"
 
 end Tests

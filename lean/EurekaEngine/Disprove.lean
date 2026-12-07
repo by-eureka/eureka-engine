@@ -23,6 +23,20 @@ inductive TacticOutcome where
   /-- The tactic failed; the message it produced. -/
   | failed (msg : String)
 
+/-- The evidence obtained while trying to disprove a theorem. -/
+inductive DisproofOutcome where
+  | negationProved (tactic : String)
+  | counterexample (report : String)
+  | inconclusive
+
+/-- The outcome string and diagnostic returned to clients. -/
+def DisproofOutcome.describe : DisproofOutcome → String × String
+  | .negationProved tac =>
+    ("negation_proved", s!"Disprove: goal is false! Proof of negation by {tac}.")
+  | .counterexample report =>
+    ("counterexample", s!"Disprove: Plausible reported a counterexample.\n\n{report}")
+  | .inconclusive => ("inconclusive", "Disprove: failed to prove negation.")
+
 /-- Run tactic `tac` (source text) on a fresh goal of type `type` in the final environment. -/
 def runTacticOn (p : Processed) (type : Expr) (tac : String) : IO TacticOutcome := do
   let env := p.state.env
@@ -76,6 +90,7 @@ def disprove : Tool := fun base args cancelTk? => do
   let decls ← tryIO (collectDecls p)
   let chosen ← selectedDecls base cfg content sel p decls
   let mut results : Array (String × Json) := #[]
+  let mut outcomes : Array (String × Json) := #[]
   let mut negated : Array (String × Json) := #[]
   let mut disproved : Array String := #[]
   let mut tool : Msgs := {}
@@ -90,29 +105,29 @@ def disprove : Tool := fun base args cancelTk? => do
       let neg := mkNot type
       return (neg, (← ppExpr neg).pretty)
     negated := negated.push (toString d.userName, Json.str negStr)
-    let mut verdict : Option String := none
+    let mut outcome := DisproofOutcome.inconclusive
     -- A counterexample search first, then the terminal tactics on the negation.
     let origType ← tryIO <| runMetaIn p.state.env p.opts do
       let levels ← ci.levelParams.mapM fun _ => mkFreshLevelMVar
       return ci.type.instantiateLevelParams ci.levelParams levels
     if let some report ← tryIO (plausibleCounterexample p origType) then
-      verdict := some s!"Disprove: goal is false! Proof of negation by plausible.\n\n{report}"
-    if verdict.isNone then
+      outcome := .counterexample report
+    else
       for tac in tactics do
         match ← tryIO (runTacticOn p negType tac) with
         | .proved =>
-          verdict := some s!"Disprove: goal is false! Proof of negation by {tac}."
+          outcome := .negationProved tac
           break
         | .failed _ => pure ()
-    match verdict with
-    | some v =>
-      results := results.push (toString d.userName, Json.str v)
-      disproved := disproved.push (toString d.userName)
-    | none => results := results.push (toString d.userName, Json.str "Disprove: failed to prove negation.")
+    let (kind, message) := outcome.describe
+    results := results.push (toString d.userName, Json.str message)
+    outcomes := outcomes.push (toString d.userName, Json.str kind)
+    if kind != "inconclusive" then disproved := disproved.push (toString d.userName)
   let t1 ← tryIO nowMs
   let fields ← tryIO <| baseResponse p tool #[("parse_ms", p.elabMs), ("total_ms", t1 - t0)]
   return Json.mkObj <| fields.toList ++ [
-    ("results", Json.mkObj results.toList), ("negated", Json.mkObj negated.toList),
+    ("results", Json.mkObj results.toList), ("disproof_outcomes", Json.mkObj outcomes.toList),
+    ("negated", Json.mkObj negated.toList),
     ("disproved_theorems", toJson disproved)]
 
 end EurekaEngine

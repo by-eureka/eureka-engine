@@ -14,7 +14,7 @@ curl --fail-with-body -sS "$AXLE_API_URL/api/v1/disprove" \
 
 ## Example Response
 
-Only `bold_claim` appears in `disproved_theorems`. The `results` entry for `solid_fact` says the tool failed to prove its negation. That outcome alone leaves its truth undecided by this check.
+Plausible reports a counterexample for `bold_claim`. The outcome for `solid_fact` is `inconclusive`.
 
 ??? "View JSON fields from this run"
     ```json
@@ -36,13 +36,17 @@ Only `bold_claim` appears in `disproved_theorems`. The `results` entry for `soli
         "solid_fact": "¬1 = 1"
       },
       "results": {
-        "bold_claim": "Disprove: goal is false! Proof of negation by plausible.\n\n===================\nFound a counter-example!\nissue: 2 = 3 does not hold\n(0 shrinks)\n-------------------",
+        "bold_claim": "Disprove: Plausible reported a counterexample.\n\n===================\nFound a counter-example!\nissue: 2 = 3 does not hold\n(0 shrinks)\n-------------------",
         "solid_fact": "Disprove: failed to prove negation."
       },
       "tool_messages": {
         "errors": [],
         "infos": [],
         "warnings": []
+      },
+      "disproof_outcomes": {
+        "bold_claim": "counterexample",
+        "solid_fact": "inconclusive"
       }
     }
     ```
@@ -150,11 +154,14 @@ This tool is partially powered by [Plausible](https://github.com/leanprover-comm
 ??? "`results` · dict · Map from theorem name to disprove result"
     Each theorem maps to a string indicating the outcome of the disprove attempt.
 
+??? "`disproof_outcomes` · dict · Evidence for each disproof attempt"
+    `negation_proved` means a terminal tactic proved the negation. `counterexample` means Plausible reported a witness. `inconclusive` means neither method produced a result.
+
 ??? "`negated` · dict · Map from theorem name to negated goal"
     Each theorem maps to the negated goal type that was attempted (the statement whose proof would disprove the theorem).
 
-??? "`disproved_theorems` · list · List of theorems that were disproved"
-    List of theorems that were disproved
+??? "`disproved_theorems` · list · List of theorem names with a proof or a counterexample report"
+    This list includes names with `negation_proved` and `counterexample` outcomes. Use `disproof_outcomes` when you need to distinguish them.
 
 ??? "`timings` · dict · Execution timing breakdown"
     Timing information in milliseconds for various stages of processing.

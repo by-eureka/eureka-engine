@@ -433,6 +433,7 @@ end Other"""
             result = self.run_tool(base, "disprove", source, names=["certain", "unfinished"],
                                    terminal_tactics=["exact fun _ => inherited", "skip", "decide"])
             self.assertEqual(result["disproved_theorems"], ["unfinished"])
+            self.assertEqual(result["disproof_outcomes"], {"certain": "inconclusive", "unfinished": "negation_proved"})
             self.assertEqual(result["results"]["certain"], "Disprove: failed to prove negation.")
             self.assertEqual(result["results"]["unfinished"], "Disprove: goal is false! Proof of negation by decide.")
             self.assertEqual(result["negated"], {"certain": "¬True", "unfinished": "¬False"})
