@@ -405,9 +405,14 @@ partial def collectAxiomsExcept (env : Environment) (n : Name) (stopAt : Array N
       visited := visited.insert c
       if c != n && stopAt.contains c then continue
       match env.find? c with
-      | some (.axiomInfo _) => axioms := axioms.push c
+      | some (.axiomInfo info) =>
+        axioms := axioms.push c
+        -- An assumption used in a proof can itself depend on another assumption.
+        if c != n then stack := info.type.getUsedConstants.toList ++ stack
       | some ci =>
         stack := ci.type.getUsedConstants.toList ++ stack
+        if let .inductInfo info := ci then
+          if isLocalConstant env c then stack := info.ctors ++ stack
         if let some v := constValue? ci then
           stack := v.getUsedConstants.toList ++ stack
       | none => pure ()
@@ -415,28 +420,26 @@ partial def collectAxiomsExcept (env : Environment) (n : Name) (stopAt : Array N
 
 /-- Axioms used by a constant that are not allowed. `allowed` may contain glob patterns
 ending in `*`. -/
-def disallowedAxioms (env : Environment) (opts : Options) (n : Name) (allowed : Array String)
-    (stopAt : Array Name := #[]) : IO (Array Name) := do
-  let axioms := collectAxiomsExcept env n stopAt
+def disallowedAxioms (axioms : Array Name) (allowed : Array String) (allowedNames : Array Name) : Array Name :=
   let ok (a : Name) : Bool :=
-    standardAxioms.contains a || allowed.any fun pat =>
+    standardAxioms.contains a || allowedNames.contains a || allowed.any fun pat =>
       if pat.endsWith "*" then a.toString.startsWith (dropLastBytes pat 1) else a.toString == pat
-  return axioms.filter (!ok ·)
+  axioms.filter (!ok ·)
 
 /-- Validate every named declaration of a processed file. `extraAllowedAxioms` extends the
 standard set (glob patterns ending in `*` allowed); `skipNames` are not checked for sorries or
 axioms (permitted sorries). A declaration "has errors" when elaboration did not produce its
 constant, or the kernel rejected it (Lean then adds it as an axiom of itself). -/
-def reportDecls (p : Processed) (decls : Array Decl) (extraAllowedAxioms : Array String := #[])
-    (skipNames : Array Name := #[]) : IO (Array DeclReport) := do
+def reportDecls (_p : Processed) (decls : Array Decl) (extraAllowedAxioms : Array String := #[])
+    (skipNames : Array Name := #[]) (allowedNames : Array Name := #[]) : IO (Array DeclReport) := do
   let mut out := #[]
+  -- Full names of the permitted declarations, so axiom collection stops at them.
+  let stopAt := decls.filterMap fun d' =>
+    if skipNames.any (fun s => s == d'.userName || nameEndsWith d'.userName s) then d'.name? else none
   for d in decls do
     if d.syn.kind == "example" then continue
     let env := d.env
     let permitted := skipNames.any fun s => s == d.userName || nameEndsWith d.userName s
-    -- Full names of the permitted declarations, so axiom collection stops at them.
-    let stopAt := decls.filterMap fun d' =>
-      if skipNames.any (fun s => s == d'.userName || nameEndsWith d'.userName s) then d'.name? else none
     match d.name? with
     | none =>
       -- The declaration produced no constant: it did not compile.
@@ -449,7 +452,7 @@ def reportDecls (p : Processed) (decls : Array Decl) (extraAllowedAxioms : Array
         | _ => false
       let hasErrors := d.cmd.aborted?.isSome || (!isAxiomDecl && axioms.contains n)
       let usesSorry := !permitted && (axioms.contains ``sorryAx || constUsesSorry env n d.cmd.newConsts)
-      let badAxioms ← if permitted then pure #[] else disallowedAxioms env p.opts n extraAllowedAxioms stopAt
+      let badAxioms := disallowedAxioms axioms extraAllowedAxioms allowedNames
       let badAxioms := badAxioms.filter fun a => a != ``sorryAx && a != n
       let isUnsafe := match env.find? n with
         | some ci => ci.isUnsafe

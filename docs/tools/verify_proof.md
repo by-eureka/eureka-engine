@@ -189,6 +189,8 @@ See the corresponding [Github issue](https://github.com/AxiomMath/axiom-lean-eng
     `Classical.choice`. When `true`, it may also use any axiom declared in `formal_statement`.
     `content` must redeclare each such axiom it uses, with the same name, universe parameters,
     and type. Types are compared at face value, regardless of `use_def_eq`.
+    The same rule applies to assumptions used indirectly, including those in the type of another axiom or a local constructor.
+    When an assumption fails this check, `failed_declarations` names the declaration that depends on it.
 
     ```lean
     -- formal_statement

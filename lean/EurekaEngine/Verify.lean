@@ -139,7 +139,7 @@ structure VerifyOutcome where
 /-- Run the comparison of every statement declaration plus the candidate validation. -/
 def verifyAgainst (pc : Processed) (formal : Array Required) (candidate : Array Required)
     (candDecls : Array Decl) (opts : Options) (useDefEq : Bool) (sorried : Array Name)
-    (permitted : Array Name) (allowedAxioms : Array String) (negate : Bool) : IO VerifyOutcome := do
+    (reports : Array DeclReport) (negate : Bool) : IO VerifyOutcome := do
   let envC := pc.state.env
   let mut tool : Msgs := {}
   let mut failed : Array Name := #[]
@@ -150,7 +150,6 @@ def verifyAgainst (pc : Processed) (formal : Array Required) (candidate : Array 
       tool := tool.error e
     if !errs.isEmpty then failed := failed.push req.decl.userName
   -- Every declaration of the candidate must be complete.
-  let reports ← reportDecls pc candDecls allowedAxioms permitted
   for w in validationMessages reports do
     tool := tool.error w
   for r in reports do
@@ -162,15 +161,14 @@ def verifyAgainst (pc : Processed) (formal : Array Required) (candidate : Array 
   let failedStrs := (failed.foldl (fun (acc : Array Name) n => if acc.contains n then acc else acc.push n) #[]).map toString
   return { okay, toolMsgs := tool, failed := failedStrs }
 
-/-- Axiom patterns allowed by the request's options. -/
-def allowedAxiomPatterns (allowBvDecide : Bool) (allowStatementAxioms : Bool) (formal : Array Required) : Array String := Id.run do
-  let mut out : Array String := #[]
-  if allowBvDecide then
-    out := out ++ #["Lean.ofReduceBool", "*.bv_decide*", "*bvDecide*", "Std.Tactic.BVDecide.*"]
-  if allowStatementAxioms then
-    for r in formal do
-      if r.decl.syn.kind == "axiom" then out := out.push (toString r.decl.userName)
-  return out
+/-- A proof may rely on a candidate axiom only when the statement declares its exact signature. -/
+private def matchingStatementAxioms (formal candidate : Array Required) : Array Name :=
+  formal.filterMap fun r => do
+    guard (r.decl.syn.kind == "axiom")
+    let c ← candidate.find? fun c => c.decl.userName == r.decl.userName && c.decl.syn.kind == "axiom"
+    guard (r.info.levelParams.length == c.info.levelParams.length)
+    guard (r.info.type == c.info.instantiateTypeLevelParams (r.info.levelParams.map Level.param))
+    return c.name
 
 def verifyProof (base : BaseEnv) (args : Json) (cancelTk? : Option IO.CancelToken) : EngineM Json := do
   let t0 ← tryIO nowMs
@@ -207,12 +205,19 @@ def verifyProof (base : BaseEnv) (args : Json) (cancelTk? : Option IO.CancelToke
   let candDecls ← tryIO (collectDecls pc)
   let candidate ← tryIO (requiredDecls pc candDecls)
   let sorried := formal.filter (·.sorriedDef) |>.map (·.name)
-  let allowed := allowedAxiomPatterns allowBvDecide allowStatementAxioms formal
   let td0 ← tryIO nowMs
-  let outcome ← tryIO <| verifyAgainst pc formal candidate candDecls pc.opts useDefEq sorried permittedNames allowed false
+  let assumptions := if allowStatementAxioms then matchingStatementAxioms formal candidate else #[]
+  let patterns := if allowBvDecide then #["Lean.ofReduceBool", "*.bv_decide*", "*bvDecide*", "Std.Tactic.BVDecide.*"] else #[]
+  let reports ← tryIO (reportDecls pc candDecls patterns permittedNames assumptions)
+  -- A statement axiom may be omitted. If the candidate reuses its name for a
+  -- definition or theorem, compare the declarations so it cannot specialize the assumption.
+  let obligations := formal.filter fun r =>
+    r.decl.syn.kind != "axiom" || candidate.any fun c =>
+      c.decl.userName == r.decl.userName && c.decl.syn.kind != "axiom"
+  let outcome ← tryIO <| verifyAgainst pc obligations candidate candDecls pc.opts useDefEq sorried reports false
   let negation? ←
     if verifyNegation then
-      let neg ← tryIO <| verifyAgainst pc formal candidate candDecls pc.opts useDefEq sorried permittedNames allowed true
+      let neg ← tryIO <| verifyAgainst pc obligations candidate candDecls pc.opts useDefEq sorried reports true
       pure (some neg)
     else pure none
   let td1 ← tryIO nowMs
