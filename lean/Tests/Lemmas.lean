@@ -1,6 +1,6 @@
 import EurekaEngine.Lemmas
 
-open Lean EurekaEngine
+open Lean Meta EurekaEngine
 
 namespace Tests
 
@@ -271,5 +271,30 @@ def proofLocalScopes (env : Environment) : IO Unit := do
     let replay ← process base {} (content ++ "\n" ++ consumer)
     unless actual == names && !replay.hasErrors do
       throw <| IO.userError s!"scoped lemmas did not replay: {result}\n{(← replay.leanMessages).errors}"
+
+def liftTermSnapshots (env : Environment) : IO Unit :=
+  runMetaIn env {} do
+    let type ← mkFreshTypeMVar
+    let value ← mkFreshExprMVar type
+    withLocalDeclD `x type fun x =>
+      withLetDecl `saved type value fun saved => do
+        let goalType ← mkEq x saved
+        let before ← getMCtx
+        let noneResolved ← mkSiteGoal goalType [before]
+        unless (← noneResolved.getType).hasMVar do
+          throwError "a pending metavariable was replaced without an assignment"
+        unless ← isDefEq type (mkConst ``Nat) do
+          throwError "could not assign the type of the local declarations"
+        value.mvarId!.assign (mkNatLit 7)
+        let expected ← instantiateMVars goalType
+        let after ← getMCtx
+        setMCtx before
+        let complete ← mkSiteGoal goalType [before, after]
+        let declaration ← complete.getDecl
+        let localX := declaration.lctx.get! x.fvarId!
+        let localSaved := declaration.lctx.get! saved.fvarId!
+        unless declaration.type == expected && localX.type == mkConst ``Nat &&
+            localSaved.type == mkConst ``Nat && localSaved.value? == some (mkNatLit 7) do
+          throwError "the tactic assignments did not resolve the goal and both local declarations"
 
 end Tests

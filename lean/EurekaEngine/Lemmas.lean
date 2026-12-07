@@ -278,7 +278,8 @@ private def instantiateAtSite (expr : Expr) (tactics : List MetavarContext) : Me
     if !candidate.hasMVar then return candidate
   return resolved
 
-private def mkSiteGoal (type : Expr) (tactics : List MetavarContext) : MetaM MVarId := do
+/-- Create a goal using the term's local declarations and available tactic assignments. -/
+def mkSiteGoal (type : Expr) (tactics : List MetavarContext) : MetaM MVarId := do
   let type ← instantiateAtSite type tactics
   let lctx ← getLCtx
   let lctx ← lctx.foldlM (init := lctx) fun resolved decl => do
