@@ -219,6 +219,29 @@ end Other"""
             self.assertIs(unrelated["okay"], False)
             self.assertEqual(unrelated["failed_declarations"], ["claim"])
 
+    def test_extracted_type_hashes_deduplicate_polymorphic_matches_across_files(self):
+        def theorem(name, u, v, alternative="b = b"):
+            return (f"theorem {name}.{{{u},{v}}} (α : Type {u}) (β : Type {v}) (a : α) (b : β) (p : Bool) : "
+                    f"(match p with | true => a = a | false => {alternative}) := by cases p <;> first | rfl | trivial")
+
+        with core_gateway() as base:
+            def extract(tool, name, u, v, alternative="b = b"):
+                result = self.run_tool(base, tool, theorem(name, u, v, alternative),
+                                       delab_options={"pp.universes": True})
+                self.assertEqual(result["lean_messages"]["errors"], [])
+                document = result["documents"][name]
+                self.assertIn("Type " + u, document["type"])
+                self.assertIn("Type " + v, document["type"])
+                return document["type_hash"], document["unfolded_type_hash"]
+
+            original = extract("extract_theorems", "firstProof", "u", "v")
+            renamed = extract("extract_decls", "firstProof", "x", "y")
+            self.assertEqual(renamed, original)
+            _, other_file = extract("extract_theorems", "anotherProof", "x", "y")
+            self.assertEqual(other_file, original[1])
+            _, different = extract("extract_theorems", "anotherProof", "x", "y", "True")
+            self.assertNotEqual(different, other_file)
+
     def test_verifier_identifies_a_changed_universe_signature(self):
         with core_gateway() as base:
             for kind, name, formal, candidate in [

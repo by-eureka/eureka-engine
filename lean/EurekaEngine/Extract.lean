@@ -239,8 +239,11 @@ def documentOf (p : Processed) (decls : Array Decl) (d : Decl) (o : ExtractOptio
     | some ci =>
       if full then
         let s ← runMetaIn env (mergeOptions p.opts o.ppOptions) do return (← ppExpr ci.type).pretty
-        let u ← unfoldedTypeHash env ci.type
-        pure (s, some ci.type.hash.toUInt32, some u, ci.type.approxDepth.toNat,
+        -- Bound universe names, like term binder names, are local to the declaration.
+        let levels := (List.range ci.levelParams.length).map fun i => Level.param (.num .anonymous i)
+        let hashType := ci.instantiateTypeLevelParams levels
+        let u ← unfoldedTypeHash env hashType
+        pure (s, some hashType.hash.toUInt32, some u, ci.type.approxDepth.toNat,
           (value?.map (·.approxDepth.toNat)).getD 0)
       else pure ("", none, none, 0, 0)
     | none => pure ("", none, none, 0, 0)

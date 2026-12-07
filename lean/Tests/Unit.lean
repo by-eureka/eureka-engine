@@ -51,6 +51,7 @@ def main : IO Unit := do
   Tests.mergeDecisions env
   Tests.mergeScopes env
   Tests.lemmaLifting env
+  Tests.extractionTypeHashes base
   Tests.extractAnonymousExamples base
   Tests.extraction env
   Tests.extractionWithoutProofs env
