@@ -1463,6 +1463,44 @@ end Other"""
                     verdict = self.run_tool(base, "verify_proof", retry["content"], formal_statement=source)
                     self.assertIs(verdict["okay"], True)
 
+    def test_simplifier_completes_a_deep_proof_within_the_request_deadline(self):
+        body = "focus " * 36 + "exact True.intro"
+        source = "import Init\ntheorem deep : True := by\n  skip\n  " + body + "\n"
+        expected = source.replace("  skip\n", "")
+        with core_gateway() as base:
+            original = self.run_tool(base, "check", source, ignore_imports=False)
+            self.assertIs(original["okay"], True, original)
+            result = self.run_tool(base, "simplify_theorems", source, ignore_imports=False,
+                                   simplifications=["remove_unused_tactics"], timeout_seconds=3)
+            self.assertEqual(result.get("content"), expected, result)
+            self.assertEqual(result["lean_messages"]["errors"], [], result)
+            self.assertEqual(result["simplification_stats"]["remove_unused_tactics"], 1, result)
+            following = self.run_tool(base, "check", "theorem followup : True := trivial\n")
+            self.assertIs(following["okay"], True, following)
+            self.assert_importable(result["content"], "example : True := deep\n", "DeepSimplified")
+
+    def test_simplifier_removes_first_inline_tactics_and_keeps_comments(self):
+        cases = (
+            ("skip; skip; exact True.intro", "exact True.intro", 2),
+            ("{ skip /- α /- ; -/ note -/; exact True.intro }",
+             "{ /- α /- ; -/ note -/ exact True.intro }", 1),
+            ("skip; /- keep β -/ exact True.intro", "/- keep β -/ exact True.intro", 1),
+        )
+        with core_gateway() as base:
+            for original, expected, count in cases:
+                with self.subTest(original=original):
+                    prefix = "import Init\ntheorem inlineProof : True := by "
+                    result = self.run_tool(base, "simplify_theorems", prefix + original + "\n",
+                                           simplifications=["remove_unused_tactics"])
+                    self.assertEqual(result["content"], prefix + expected + "\n", result)
+                    self.assertEqual(result["lean_messages"]["errors"], [], result)
+                    self.assertEqual(result["simplification_stats"]["remove_unused_tactics"], count, result)
+                    self.assert_importable(result["content"], "example : True := inlineProof\n", "InlineSimplified")
+                    repeated = self.run_tool(base, "simplify_theorems", result["content"],
+                                             simplifications=["remove_unused_tactics"])
+                    self.assertEqual(repeated["content"], result["content"])
+                    self.assertEqual(repeated["simplification_stats"]["remove_unused_tactics"], 0)
+
     def test_simplifier_checks_alternatives_and_applies_the_full_suggested_edit(self):
         # The first alternative fails. The second is one editor action spanning two lines.
         source = r'''import Lean

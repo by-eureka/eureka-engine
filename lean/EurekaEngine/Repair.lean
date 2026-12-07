@@ -446,13 +446,13 @@ partial def leafTactics (env : Environment) (stx : Syntax) (acc : Array Syntax :
     let isTac := match cat with
       | some c => c.kinds.contains k && !isTacticSeq stx && k != ``Parser.Tactic.nestedTactic && k != ``Parser.Tactic.paren
       | none => false
+    let before := acc.size
     let acc := args.foldl (fun acc a => leafTactics env a acc) acc
-    let hasTacticChild := args.any fun a => (leafTactics env a #[]).size > 0
-    if isTac && (!hasTacticChild || k.toString.endsWith "«tactic_<;>_»") then acc.push stx else acc
+    if isTac && (acc.size == before || k.toString.endsWith "«tactic_<;>_»") then acc.push stx else acc
   | _ => acc
 
 /-- Edit deleting a tactic: its whole line when it stands alone, otherwise the tactic and the
-separator before it. -/
+adjacent separator. Preserve comments before a following separator. -/
 def deleteTacticEdit (src : String) (t : Syntax) : Option Edit := do
   let b ← t.getPos?
   let e ← t.getTailPos?
@@ -462,12 +462,22 @@ def deleteTacticEdit (src : String) (t : Syntax) : Option Edit := do
   if onlyOnLine then
     let stop := if byteAt? src e.idx == some 10 then e.idx + 1 else e.idx
     return { start := lineStart, stop, text := "" }
-  -- `a; b` or `a <;> b`: remove the separator too.
   let mut start := b.idx
   let mut i := b.idx
   while i > 0 && (byteAt? src (i - 1) == some 32) do i := i - 1
   if i ≥ 3 && byteSlice src (i - 3) i == "<;>" then start := i - 3
   else if i ≥ 1 && byteSlice src (i - 1) i == ";" then start := i - 1
+  else
+    -- The first tactic in an inline sequence has its separator on the right.
+    let separator := (t.getTrailingTailPos?.getD e).idx
+    if byteAt? src separator == some 59 then
+      let horizontalSpace (pos : Nat) := byteAt? src pos == some 32 || byteAt? src pos == some 9
+      let mut first := e.idx
+      while horizontalSpace first do first := first + 1
+      let mut stop := separator + 1
+      if first == separator then
+        while horizontalSpace stop do stop := stop + 1
+      return { start, stop, text := byteSlice src first separator }
   while start > 0 && byteAt? src (start - 1) == some 32 do start := start - 1
   return { start, stop := e.idx, text := "" }
 
