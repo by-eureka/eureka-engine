@@ -1,6 +1,6 @@
 # have2lemma
 
-Lift local proofs introduced by `have` into standalone lemmas. Local data, such as `have n := 2`, stays in place and produces a tool warning.
+Lift local proofs introduced by `have` into standalone lemmas. In Core Lean, the extracted declaration uses the `theorem` keyword. Local data, such as `have n := 2`, stays in place and produces a tool warning.
 
 ## HTTP API
 

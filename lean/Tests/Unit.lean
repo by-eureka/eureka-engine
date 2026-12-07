@@ -58,6 +58,7 @@ def main (args : List String) : IO Unit := do
   Tests.mergeComparisons env
   Tests.mergeDecisions env
   Tests.mergeScopes env
+  Tests.coreLemmaLifting env
   Tests.lemmaLifting env
   Tests.extractionTypeHashes base
   Tests.extractAnonymousExamples base
