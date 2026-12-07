@@ -47,7 +47,7 @@ def transformResponse (base : BaseEnv) (ta : TransformArgs) (cancelTk? : Option 
     (original : Processed) (newContent : String) (tool : Msgs) (t0 : Nat)
     (extra : Array (String × Json) := #[]) : EngineM Json := do
   let newContent := if newContent.endsWith "\n" then newContent else newContent ++ "\n"
-  let lean ← tryIO <|
+  let lean ← tryLeanIO ta.common.timeoutSeconds <|
     if ta.reparse then do
       -- Re-elaborate the transformed output for fresh messages.
       let p' ← process base (ta.common.toConfig cancelTk?) newContent

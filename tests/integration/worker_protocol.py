@@ -95,6 +95,41 @@ class CompiledWorkerProtocol(unittest.TestCase):
         self.assertIn("0.25", replies[0]["result"]["error"])
         self.assertIs(replies[1]["result"]["okay"], True, replies[1])
 
+    def test_disproof_deadline_interrupts_tactics_on_the_warm_worker(self):
+        with tempfile.TemporaryDirectory() as folder:
+            started = Path(folder) / "started"
+            fallback = Path(folder) / "fallback"
+            source = (
+                "import Lean\nopen Lean Elab Tactic\n"
+                "elab \"delayedDecide\" : tactic => do\n"
+                f"  IO.FS.writeFile {json.dumps(str(started))} \"ready\"\n"
+                "  for _ in [0:30] do\n"
+                "    IO.sleep 50\n"
+                "    Core.checkInterrupted\n"
+                "  evalTactic (← `(tactic| decide))\n"
+                "elab \"fallbackDecide\" : tactic => do\n"
+                f"  IO.FS.writeFile {json.dumps(str(fallback))} \"called\"\n"
+                "  evalTactic (← `(tactic| decide))\n"
+                "theorem falseClaim : False := sorry\n"
+            )
+            proof = "import Lean\ntheorem answer : True := trivial\n"
+            _, replies = self.exchange(["--imports", "import Lean"], [
+                {"id": "deadline", "tool": "disprove", "args": {
+                    "content": source, "timeout_seconds": 1, "terminal_tactics": [
+                        "delayedDecide", "fallbackDecide",
+                    ],
+                }},
+                {"id": "next", "tool": "check", "args": {"content": proof}},
+            ])
+            self.assertTrue(started.is_file(), "deadline fired before the tactic began")
+            self.assertFalse(fallback.exists(), "the worker ran another tactic after cancellation")
+        self.assertEqual([reply["id"] for reply in replies], ["deadline", "next"])
+        self.assertEqual(replies[0]["result"], {
+            "error_type": "LeanTimeout", "error": "lean worker timeout after 1.0s",
+        })
+        self.assertIs(replies[1]["result"]["okay"], True, replies[1])
+        self.assertEqual(replies[1]["result"]["content"], proof)
+
     def test_strict_import_deadline_during_request_transfer(self):
         proof = "import Init\ntheorem answer : True := trivial\n"
         large = proof + "/- " + "proof comment. " * 131072 + " -/\n"
