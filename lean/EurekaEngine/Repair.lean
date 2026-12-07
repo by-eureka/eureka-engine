@@ -129,6 +129,36 @@ def seqIsMultiline (src : String) (byPos : RawPos) (seq : Syntax) : Bool :=
   | some t => (fm.toPosition (t.getPos?.getD byPos)).line > (fm.toPosition byPos).line
   | none => false
 
+/-- End of the comments that start on the tactic's last line. The parser's trailing span
+bounds the scan so that a following token, including a declaration docstring, stays outside it. -/
+private def trailingTacticCommentEnd (src : String) (stx : Syntax) (tail : RawPos) : Nat := Id.run do
+  let limit := (stx.getTrailingTailPos?.getD tail).idx
+  let isByte (i : Nat) (c : Char) := byteAt? src i == some c.toNat.toUInt8
+  let mut pos := tail.idx
+  let mut kept := pos
+  while pos < limit do
+    while pos < limit && (isByte pos ' ' || isByte pos '\t') do
+      pos := pos + 1
+    if pos + 1 ≥ limit then break
+    if isByte pos '-' && isByte (pos + 1) '-' then
+      while pos < limit && !isByte pos '\n' && !isByte pos '\r' do
+        pos := pos + 1
+      return pos
+    if !(isByte pos '/' && isByte (pos + 1) '-') then break
+    pos := pos + 2
+    let mut depth := 1
+    while pos + 1 < limit && depth > 0 do
+      if isByte pos '/' && isByte (pos + 1) '-' then
+        depth := depth + 1
+        pos := pos + 2
+      else if isByte pos '-' && isByte (pos + 1) '/' then
+        depth := depth - 1
+        pos := pos + 2
+      else pos := pos + 1
+    if depth > 0 then break
+    kept := pos
+  return kept
+
 /-- Edit appending tactic `tac` at the end of the block whose `by`/`·` node is `node`. -/
 def appendTacticEdit (src : String) (node : Syntax) (tac : String) : Option Edit := do
   let seq ← node.getArgs.find? isTacticSeq
@@ -142,7 +172,8 @@ def appendTacticEdit (src : String) (node : Syntax) (tac : String) : Option Edit
   let lastEnd ← last.getTailPos?
   if seqIsMultiline src kwPos seq then
     let indent := lineIndent src (last.getPos?.getD lastEnd)
-    return { start := lastEnd.idx, stop := lastEnd.idx, text := "\n" ++ String.mk (List.replicate indent ' ') ++ tac }
+    let afterComment := trailingTacticCommentEnd src last lastEnd
+    return { start := afterComment, stop := afterComment, text := "\n" ++ String.mk (List.replicate indent ' ') ++ tac }
   else
     return { start := lastEnd.idx, stop := lastEnd.idx, text := s!"; {tac}" }
 
@@ -151,13 +182,15 @@ def truncateSeqEdit (src : String) (seq : Syntax) (t : Syntax) : Option Edit := 
   let tactics := seqTactics seq
   let i ← tactics.findIdx? (fun x => x.getPos? == t.getPos?)
   let b ← t.getPos?
-  let e ← tactics.back!.getTailPos?
+  let last := tactics.back!
+  let lastEnd ← last.getTailPos?
+  let stop := trailingTacticCommentEnd src last lastEnd
   if i == 0 then
     -- Removing every tactic: leave `skip` so the block still parses.
-    return { start := b.idx, stop := e.idx, text := "skip" }
-  let prevEnd ← tactics[i - 1]!.getTailPos?
-  let _ := src
-  return { start := prevEnd.idx, stop := e.idx, text := "" }
+    return { start := b.idx, stop, text := "skip" }
+  let prev := tactics[i - 1]!
+  let prevEnd ← prev.getTailPos?
+  return { start := trailingTacticCommentEnd src prev prevEnd, stop, text := "" }
 
 /-! ## repair_proofs -/
 

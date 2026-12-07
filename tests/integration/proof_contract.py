@@ -1081,6 +1081,29 @@ end Other"""
                     self.assertIs(checked["okay"], True, checked)
                     self.assertEqual(checked["lean_messages"]["errors"], [])
 
+    def test_repair_keeps_comments_with_their_original_tactics(self):
+        source = ("import Init\n"
+                  "theorem extra : True := by\n"
+                  "  trivial -- witness α\n"
+                  "  rfl -- remove the unreachable β\n"
+                  "/-- The next theorem has its own comment. -/\n"
+                  "theorem pair : True ∧ True := by\n"
+                  "  constructor -- split the conjunction\n"
+                  "  -- source notes for the reader\n")
+        expected = source.replace("  rfl -- remove the unreachable β\n", "").replace(
+            "  constructor -- split the conjunction\n",
+            "  constructor -- split the conjunction\n  all_goals trivial\n")
+        with core_gateway() as base:
+            for newline in ("\n", "\r\n"):
+                with self.subTest(newline=repr(newline)):
+                    result = self.run_tool(base, "repair_proofs", source.replace("\n", newline),
+                                           repairs=["remove_extraneous_tactics", "apply_terminal_tactics"],
+                                           terminal_tactics=["trivial"])
+                    self.assertIs(result["okay"], True, result)
+                    self.assertEqual(result["content"], expected.replace("\n", newline))
+                    self.assertEqual(result["repair_stats"]["remove_extraneous_tactics"], 1)
+                    self.assertEqual(result["repair_stats"]["apply_terminal_tactics"], 1)
+
     def test_terminal_repairs_keep_successful_sites_and_user_comments(self):
         prefix = ('import Init\n-- saved /- failed: no terminal tactic applied -/ and /- unsafe: could not replace -/\n'
                   'theorem pair (p : Prop) (h : p) : ')
