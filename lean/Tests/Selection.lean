@@ -48,4 +48,20 @@ def selection : IO Unit := do
   let result ← IO.ofExcept (resolveSelection { indices? := some (indices.map Int.ofNat) } many)
   unless (Array.range many.size).all (fun i => result.includes many[i]!.1 == (i % 2 == 0)) do
     throw <| IO.userError "a large, reverse-order selection included the wrong declarations"
+
+  let instances := #[entry 1 11 `_instance_2_0 false, entry 4 41 `_instance_5_0 false,
+    entry 5 53 `Other.instValue]
+  let aliases := (({} : Std.HashMap Nat Name).insert 11 `instValue).insert 41 `Scoped.instValue
+  let named : Selection := { names? := some #["instValue"], theoremsOnly := false }
+  let exact ← IO.ofExcept (resolveSelection named instances aliases)
+  unless exact.declarationStarts == #[11] && exact.commands.contains 1 do
+    throw <| IO.userError "an exact generated name lost to a suffix match"
+  let across ← IO.ofExcept (resolveSelection
+    { named with names? := some #["_instance_2_0", "Scoped.instValue"], indices? := some #[-1] }
+    instances aliases)
+  unless across.declarationStarts == #[11, 41, 53] do
+    throw <| IO.userError "reported names changed the source order for indices or displaced a position selector"
+  match resolveSelection named instances (aliases.insert 11 `Root.instValue) with
+  | .error "Ambiguous name 'instValue': matches Root.instValue, Scoped.instValue, Other.instValue" => pure ()
+  | _ => throw <| IO.userError "ambiguous generated names must identify all matching declarations"
 end Tests

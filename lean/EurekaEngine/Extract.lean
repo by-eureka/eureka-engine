@@ -278,7 +278,8 @@ def documentOf (p : Processed) (decls : Array Decl) (d : Decl) (o : ExtractOptio
   let bodyStx := d.syn.body?.getD Syntax.missing
   let counts := if full then tacticCounts d.cmd.envAfter bodyStx else #[]
   let proofLength := counts.foldl (fun n (_, c) => n + c) 0
-  let declMsgs ← bucketMessages <| d.cmd.messages.filter fun m =>
+  let messages := (p.cmds[d.cmd.index]?.getD d.cmd).messages
+  let declMsgs ← bucketMessages <| messages.filter fun m =>
     let pos := fm.ofPosition m.pos
     d.syn.containsPos pos
   let emptyMsgs : Msgs := {}
@@ -327,13 +328,13 @@ def extractImpl (base : BaseEnv) (args : Json) (cancelTk? : Option IO.CancelToke
     names? := names?, indices? := indices?, elaborateProofs := elaborateProofs,
     dependenciesOnly := dependenciesOnly, elaborate := elaborate, theoremsOnly := theoremsOnlyTool,
     ppOptions := common.ppOptions }
-  let mut cfg := { (common.toConfig cancelTk?) with elaborateExamples := true, elaborate }
+  let cfg := { (common.toConfig cancelTk?) with elaborateExamples := true, elaborate }
   let mut tool : Msgs := {}
   let sel : Selection := { names?, indices?, theoremsOnly := theoremsOnlyTool }
-  let (cfg', only?) ← applySelection base cfg content sel
-  cfg := cfg'
-  if only?.isSome then
-    tool := tool.warning "names/indices given: unselected declarations were not elaborated, so `content` is empty and messages reflect only the selected declarations"
+  let prepared ← prepareSelection base cfg content sel (allowReportedInstances := !theoremsOnlyTool)
+  let mut cfg := prepared.config
+  if sel.isActive then
+    tool := tool.warning "names/indices given: documents cover the selection and each document's `content` is empty"
   if !elaborateProofs then
     cfg := { cfg with skipProofs := .all }
     tool := tool.warning "elaborate_proofs=false: theorem proofs were replaced by sorry; proof-dependent fields are empty or incomplete"
@@ -342,8 +343,10 @@ def extractImpl (base : BaseEnv) (args : Json) (cancelTk? : Option IO.CancelToke
   if !elaborate then
     tool := tool.warning "elaborate=false: the file was only parsed; only kinds, positions and syntactic dependencies are populated"
   let p ← runProcess base cfg content common.timeoutSeconds
-  let p := restrictToSelection p only?
   let decls ← tryIO (collectDecls p)
+  let only? ← prepared.resolve sel decls
+  let provisional? := prepared.scanned?.bind fun _ => prepared.selected?
+  let p := restrictToSelection p only? provisional?
   let chosen := decls.filter fun d =>
     (!theoremsOnlyTool || d.syn.isTheorem) && d.syn.kind != "unknown" &&
     (match only? with
