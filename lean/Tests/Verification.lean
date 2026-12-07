@@ -187,6 +187,20 @@ def verifyDependentNegation (env : Environment) : IO Unit := do
     expectVerdict result false #["Answer", "witness", "claim"]
     expectVerdict (← IO.ofExcept (result.getObjVal? "negation")) okay (if okay then #[] else #["claim"])
 
+def verifyNegationWithAnswerAliases (env : Environment) : IO Unit := do
+  let formal := "def bound : Nat := sorry\nprivate def offset (m : Nat) : Nat := bound + m\n" ++
+    "def index : Nat := offset 1\ndef item : Fin index := sorry\nabbrev element := item\n" ++
+    "def unused : Bool := sorry\nabbrev unusedAlias := unused\n" ++
+    "theorem claim : element.val ≠ element.val := sorry"
+  let disproof := "theorem claim : ∀ (bound : Nat) (item : Fin (bound + 1)), ¬ (item.val ≠ item.val) := " ++
+    "fun _ _ h => h rfl"
+  let options := [("verify_negation", toJson true)]
+  for (source, accepted) in [(disproof, true), (disproof.replace "+ 1" "+ 2", false)] do
+    let result ← verifySources env formal source options
+    let lean ← IO.ofExcept (result.getObjValAs? Msgs "lean_messages")
+    unless lean.errors.isEmpty do throw <| IO.userError s!"the disproof did not elaborate: {lean.errors}"
+    expectVerdict (← IO.ofExcept (result.getObjVal? "negation")) accepted (if accepted then #[] else #["claim"])
+
 def permittedMutualProofs (env : Environment) : IO Unit := do
   let formal := "namespace Tasks\nmutual\n  theorem pending : (1 : Nat) = 1 := sorry\n" ++
     "  theorem finished : True := sorry\nend\nend Tasks"

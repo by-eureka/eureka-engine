@@ -141,6 +141,28 @@ class CompiledWorkerProtocol(unittest.TestCase):
         self.assertIs(preserved["okay"], True, preserved)
         self.assertEqual(preserved["failed_declarations"], [])
 
+    def test_disproof_verdict_quantifies_answers_behind_aliases_on_the_same_worker(self):
+        formal = ("def answer : Nat := sorry\nabbrev via : Nat := answer\n"
+                  "theorem claim : via < via := sorry")
+        sources = (
+            "def answer : Nat := 0\nabbrev via : Nat := 1\n"
+            "theorem claim : ∀ n : Nat, ¬ n < n := Nat.lt_irrefl",
+            "theorem claim : ∀ n : Nat, ¬ n < n := Nat.lt_irrefl",
+        )
+        _, replies = self.exchange(["--imports", "import Init"], [
+            {"id": label, "tool": "verify_proof", "args": {"content": source, "formal_statement": formal,
+                                                          "verify_negation": True, "timeout_seconds": 5}}
+            for label, source in zip(("changed", "quantified"), sources)
+        ])
+        self.assertEqual([reply["id"] for reply in replies], ["changed", "quantified"])
+        for reply, failed in zip(replies, (["via"], [])):
+            with self.subTest(request_id=reply["id"]):
+                result = reply["result"]
+                self.assertEqual(result["lean_messages"]["errors"], [], result)
+                self.assertIs(result["okay"], False, result)
+                self.assertIs(result["negation"]["okay"], not failed, result)
+                self.assertEqual(result["negation"]["failed_declarations"], failed, result)
+
     def test_nested_inline_simplification_preserves_the_warm_worker(self):
         proof = "focus " * 36 + "exact True.intro"
         source = f"import Init\ntheorem inlineProof : True := by {{ skip /- note -/; {proof} }}\n"
