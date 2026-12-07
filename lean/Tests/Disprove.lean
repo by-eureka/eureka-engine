@@ -6,10 +6,15 @@ namespace Tests
 
 def disproofAttempts (env : Environment) : IO Unit := do
   let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{module := `Init}], env }
-  let source := "import Init\ntheorem unfinished : False := sorry\ntheorem inherited : False := unfinished\ntheorem honest : True := trivial"
+  let source := "import Init\ntheorem unfinished : False := sorry\n" ++
+    "theorem inherited : False := unfinished\ntheorem honest : True := trivial\n" ++
+    "axiom assumed : True\ntheorem conditional : True := assumed"
   let p ← process base {} source
   for (goal, tactic, failure) in [
       (mkConst ``True, "exact honest", none), (mkNot (mkConst ``False), "decide", none),
+      (mkConst ``True, "exact Classical.choice (Nonempty.intro True.intro)", none),
+      (mkConst ``True, "exact assumed", some "nonstandard axiom 'assumed'"),
+      (mkConst ``True, "exact conditional", some "nonstandard axiom 'assumed'"),
       (mkConst ``True, "skip", some "1 goals remain"),
       (mkConst ``True, "first | exact honest | sorry", none),
       (mkConst ``False, "sorry", some "proof is incomplete"),
