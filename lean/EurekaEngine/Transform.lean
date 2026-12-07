@@ -542,20 +542,50 @@ private def splitOpenCommand (p : Processed) (cmd : CmdInfo) : Option (Edit × N
   if !text.endsWith "\n" then text := text ++ "\n"
   return ({ start := start.idx, stop, text := text ++ indent ++ "end\n" }, count)
 
-/-- Removing a section with a standalone open would extend its names, notation
-and instances past its original end. Record both delimiters from the elaborated scopes. -/
-private def sectionsWithOpens (p : Processed) : Std.HashSet Nat := Id.run do
-  let mut scopes : Array (Option Nat) := #[]
-  let mut keep : Std.HashSet Nat := {}
+private structure NormalizeScope where
+  start : Nat
+  depthBefore : Nat
+  depthAfter : Nat
+  isNamespace : Bool
+deriving Inhabited
+
+/-- A standalone open depends on its enclosing namespaces and expires with its
+own scope. Keep that source block intact and flatten independent siblings.
+Lean may open or close several frames with one dotted delimiter. -/
+private def blocksWithOpens (p : Processed) : Std.HashSet Nat := Id.run do
+  let mut scopes : Array NormalizeScope := #[]
+  let mut protectedStarts : Std.HashSet Nat := {}
+  let mut ends : Std.HashMap Nat Nat := {}
+  let mut depth := 0
   for cmd in p.cmds do
-    while scopes.size > cmd.scopeDepthAfter do
-      if let some (some start) := scopes.back? then
-        if keep.contains start then keep := keep.insert cmd.index
-      scopes := scopes.pop
-    while scopes.size < cmd.scopeDepthAfter do
-      scopes := scopes.push (if cmd.stx.isOfKind ``Parser.Command.section then some cmd.index else none)
+    let after := cmd.scopeDepthAfter
+    if after > depth then
+      scopes := scopes.push ⟨cmd.index, depth, after, cmd.stx.isOfKind ``Parser.Command.namespace⟩
     if cmd.stx.isOfKind ``Parser.Command.open then
-      if let some (some start) := scopes.back? then keep := keep.insert start
+      if let some owner := scopes.back? then
+        let block := (scopes.find? (·.isNamespace)).getD owner
+        protectedStarts := protectedStarts.insert block.start
+    if after < depth then
+      let mut first := cmd.index
+      let mut retain := false
+      while let some frame := scopes.back? do
+        if frame.depthBefore < after then break
+        first := frame.start
+        retain := retain || protectedStarts.contains first
+        scopes := scopes.pop
+      if retain then
+        if let some parent := scopes.back?.filter (after < ·.depthAfter) then
+          -- The same end also closes part of this dotted opener.
+          protectedStarts := protectedStarts.insert parent.start
+        else ends := ends.insert first (cmd.index + 1)
+    depth := after
+  for frame in scopes do
+    if protectedStarts.contains frame.start then ends := ends.insert frame.start p.cmds.size
+  let mut keep : Std.HashSet Nat := {}
+  let mut stop := 0
+  for cmd in p.cmds do
+    stop := max stop (ends.getD cmd.index 0)
+    if cmd.index < stop then keep := keep.insert cmd.index
   return keep
 
 /-- One normalization pass over a processed file. Returns the edits and how many changes were made. -/
@@ -567,7 +597,7 @@ def normalizePass (p : Processed) (decls : Array Decl) (pass : String) (ppOpts :
   let mut count := 0
   match pass with
   | "remove_sections" =>
-    let keep := if removeOpens then {} else sectionsWithOpens p
+    let keep := if removeOpens then {} else blocksWithOpens p
     let mut sawNoncomputable := false
     for cmd in p.cmds do
       if keep.contains cmd.index then continue
@@ -578,8 +608,9 @@ def normalizePass (p : Processed) (decls : Array Decl) (pass : String) (ppOpts :
         if let some (b, e) := commandSpan src cmd.stx then
           edits := edits.push { start := b, stop := e, text := "" }
           count := count + 1
-    -- Fully qualify declaration names so they keep meaning the same constants.
+    -- Only flattened declarations need a namespace prefix.
     for d in decls do
+      if keep.contains d.cmd.index then continue
       let some declId := d.syn.declId? | continue
       let some n := d.name? | continue
       if d.cmd.currNamespace.isAnonymous then continue

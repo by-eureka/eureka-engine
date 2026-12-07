@@ -488,22 +488,33 @@ end Other"""
                       "def selected := succ Rating.score -- local score\n"
                       "/-- Uses the ambient instance. -/\ndef ambient := Rating.score\n")
             reader = "example : selected = 8 ∧ ambient = 2 := ⟨rfl, rfl⟩\n"
-            self.assert_importable(source, reader, "Before", dependency_path=folder)
+            cases = [
+                ("command", source, reader, {"split_open_in_commands": 2},
+                 ("/- keep α -/", "-- local score", "/-- Uses the ambient instance. -/")),
+                ("namespace",
+                 "import Ratings\nnamespace Trial.Inner\n/- scope α -/ open scoped Bonus\n"
+                 "def selected := Rating.score\nend Inner\ndef afterInner := Rating.score\nend Trial\n"
+                 "namespace Flat\ndef ambient := Rating.score\nend Flat\n",
+                 "example : Trial.Inner.selected = 7 ∧ Trial.afterInner = 2 ∧ Flat.ambient = 2 := ⟨rfl,rfl,rfl⟩\n",
+                 {"remove_sections": 2}, ("/- scope α -/",)),
+            ]
             with core_gateway(imports="import Ratings", lean_path=folder) as base:
-                for eol in ("\n", "\r\n"):
-                    with self.subTest(eol=repr(eol)):
-                        result = self.run_tool(base, "normalize", source.replace("\n", eol))
-                        self.assertEqual(result["lean_messages"]["errors"], [], result)
-                        self.assertEqual(result["normalize_stats"], {"split_open_in_commands": 2})
-                        returned = result["content"]
-                        self.assertEqual(returned.count(eol), returned.count("\n"))
-                        for comment in ("/- keep α -/", "-- local score", "/-- Uses the ambient instance. -/"):
-                            self.assertEqual(returned.count(comment), 1)
-                        self.assert_importable(returned, reader, "After", dependency_path=folder)
-                        again = self.run_tool(base, "normalize", returned)
-                        self.assertEqual(again["lean_messages"]["errors"], [], again)
-                        self.assertEqual(again["normalize_stats"], {})
-                        self.assertEqual(again["content"], returned)
+                for name, source, reader, stats, comments in cases:
+                    self.assert_importable(source, reader, "Before", dependency_path=folder)
+                    for eol in ("\n", "\r\n"):
+                        with self.subTest(name=name, eol=repr(eol)):
+                            result = self.run_tool(base, "normalize", source.replace("\n", eol))
+                            self.assertEqual(result["lean_messages"]["errors"], [], result)
+                            self.assertEqual(result["normalize_stats"], stats)
+                            returned = result["content"]
+                            self.assertEqual(returned.count(eol), returned.count("\n"))
+                            for comment in comments:
+                                self.assertEqual(returned.count(comment), 1)
+                            self.assert_importable(returned, reader, "After", dependency_path=folder)
+                            again = self.run_tool(base, "normalize", returned)
+                            self.assertEqual(again["lean_messages"]["errors"], [], again)
+                            self.assertEqual(again["normalize_stats"], {})
+                            self.assertEqual(again["content"], returned)
 
     def test_erasing_local_proofs_preserves_types_for_an_importing_module(self):
         contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())

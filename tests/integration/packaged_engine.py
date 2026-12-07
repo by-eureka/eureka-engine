@@ -61,6 +61,20 @@ class PackagedEngine(unittest.TestCase):
         self.assertEqual(verified["failed_declarations"], [])
         self.assertEqual(verified["content"], source)
 
+    def test_normalized_notation_from_the_candidate_image(self):
+        contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        for case in contract["additional_cases"]:
+            if case["tool"] != "normalize":
+                continue
+            with self.subTest(case=case["name"]):
+                result = self.run_tool("normalize", **case["args"], ignore_imports=False)
+                self.assertEqual(result["lean_messages"]["errors"], [])
+                self.assertEqual(result["normalize_stats"], case["expected"]["normalize_stats"])
+                checked = self.run_tool("check", content=result["content"] + "\n" + case["consumer"],
+                                        ignore_imports=False)
+                self.assertIs(checked["okay"], True, checked)
+                self.assertEqual(checked["failed_declarations"], [])
+
     def test_repair_and_lift_a_transformed_mathlib_proof(self):
         identity = "(x + 1)^2 = x^2 + 2*x + 1"
         local_type = f"(have claim := {identity}; claim)"

@@ -237,4 +237,38 @@ def commandLocalOpens (env : Environment) : IO Unit := do
       (← output (← run flatSrc passes)) == flatSrc do
     throw <| IO.userError s!"removing the open should also remove its section: {flat}"
 
+def namespaceOpens (env : Environment) : IO Unit := do
+  let base ← initBase env
+  let run (source : String) := transform base normalize source [("normalizations", toJson #["remove_sections"])]
+  let root := "import Init\nnamespace Other\ndef weight := 2\nend Other\n"
+  let block := "namespace Trial\nnamespace Choices\ndef weight := 7\nend Choices\n" ++
+    "namespace Inner\nopen Choices (weight)\ndef chosen := weight\nend Inner\nend Trial\n"
+  let proof := "example : Trial.Inner.chosen = 7 ∧ Other.weight = 2 := ⟨rfl,rfl⟩\n"
+  let selected ← run (root ++ block)
+  unless (← output selected) == "import Init\ndef Other.weight := 2\n" ++ block &&
+      (← IO.ofExcept (selected.getObjVal? "normalize_stats")) == Json.mkObj [("remove_sections", toJson 2)] &&
+      !(← process base {} ((← output selected) ++ proof)).hasErrors do
+    throw <| IO.userError s!"a relative open resolved against the wrong namespace: {selected}"
+
+  let header := "import Init\n"
+  let inside := "namespace A.B\nsection Mid\nopen Nat (succ)\ndef x := succ 0\nend Mid\n"
+  for close in ["end A.B\n", "end B\nend A\n"] do
+    let source := header ++ inside ++ close
+    let result ← run source
+    unless (← output result) == source && (← IO.ofExcept (result.getObjVal? "normalize_stats")) == Json.mkObj [] do
+      throw <| IO.userError s!"normalization lost a delimiter from a dotted namespace: {result}"
+
+  let inner := "section Inner\nopen Nat (succ)\ndef next := succ 0\nend Inner\n"
+  let nested := header ++ "section Outer\n" ++ inner ++ "section Spare\ndef other := 2\nend Spare\nend Outer\n"
+  let result ← run nested
+  unless (← output result) == header ++ inner ++ "def other := 2\n" &&
+      (← IO.ofExcept (result.getObjVal? "normalize_stats")) == Json.mkObj [("remove_sections", toJson 4)] do
+    throw <| IO.userError s!"an independent section was kept alongside the open: {result}"
+
+  let sharedEnd := "section Outer.Inner\nsection Local\nopen Nat\ndef x := succ 0\nend Inner.Local\nend Outer\n"
+  let shared ← run (header ++ sharedEnd)
+  unless (← output shared) == header ++ sharedEnd && (← IO.ofExcept (shared.getObjVal? "normalize_stats")) == Json.mkObj [] do
+    throw <| IO.userError s!"a compound end closes both the open's section and part of a dotted section: {shared}"
+
+
 end Tests
