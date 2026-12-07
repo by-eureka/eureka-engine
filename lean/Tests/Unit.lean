@@ -33,6 +33,7 @@ def main (args : List String) : IO Unit := do
   let base : EurekaEngine.BaseEnv := { env, name := "core", headerText := "import Init", imports := Lean.Elab.headerToImports header }
   Tests.checkDiagnostics base
   Tests.importHandling base
+  Tests.importOrder base
   Tests.workerRequests base
   Tests.strictRequests base
   Tests.workerStartup base

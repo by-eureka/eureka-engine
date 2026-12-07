@@ -53,6 +53,45 @@ class ProviderContract(unittest.TestCase):
             self.assertEqual(response.status, 200)
             return json.load(response)
 
+    def test_worker_reports_the_import_order_it_used(self):
+        modules = [
+            ("Choice", "class FixtureChoice where\n  number : Nat\n"),
+            ("One", "import Choice\ninstance fromOne : FixtureChoice where number := 1\n"),
+            ("Two", "import Choice\ninstance fromTwo : FixtureChoice where number := 2\n"),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            env = {**os.environ, "LEAN_PATH": tmp}
+            env.setdefault("ELAN_TOOLCHAIN", (ROOT / "lean/lean-toolchain").read_text().strip())
+            for module, content in modules:
+                (folder / f"{module}.lean").write_text(content, encoding="utf-8")
+                run = subprocess.run(["lean", "-o", f"{module}.olean", f"{module}.lean"], cwd=folder, env=env,
+                                     capture_output=True, text=True, timeout=30)
+                self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+
+            configured = "import One\nimport Two"
+            reversed_header = "import Two\nimport One"
+            proof = "theorem numberMatches : FixtureChoice.number = {} := rfl\n"
+            with core_gateway(imports=configured, lean_path=folder) as base:
+                warm = self.run_tool(base, "check", reversed_header + "\n" + proof.format(2))
+                self.assertIs(warm["okay"], True, warm)
+                self.assertEqual(warm["content"], configured + "\n" + proof.format(2))
+                self.assertIn("default header was substituted", warm["tool_messages"]["infos"][0])
+                self.assert_importable(warm["content"], "#check numberMatches\n", "WarmResult", dependency_path=folder)
+
+                strict_source = reversed_header + "\n" + proof.format(1)
+                strict = self.run_tool(base, "check", strict_source, ignore_imports=False)
+                self.assertIs(strict["okay"], True, strict)
+                self.assertEqual(strict["content"], strict_source)
+                self.assertEqual(strict["tool_messages"]["infos"], [])
+                self.assert_importable(strict["content"], "#check numberMatches\n", "StrictResult", dependency_path=folder)
+
+                matching = "-- The imports are already in the worker's order.\n" + configured + "\n" + proof.format(2)
+                checked = self.run_tool(base, "check", matching)
+                self.assertIs(checked["okay"], True, checked)
+                self.assertEqual(checked["content"], matching)
+                self.assertEqual(checked["tool_messages"]["infos"], [])
+
     def test_project_imports_are_scoped_to_the_submitted_proof(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)

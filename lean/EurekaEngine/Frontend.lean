@@ -33,10 +33,11 @@ structure BaseEnv where
   env : Environment
   strictHeaders : Array LoadedHeader := #[]
 
-/-- Does this header's import list match the base environment's? -/
+/-- Match the ordered import entries. Import order can change the active instance. -/
 def BaseEnv.matches (base : BaseEnv) (imports : Array Import) : Bool :=
-  let names (xs : Array Import) := (xs.map (·.module)).qsort Name.lt
-  names imports == names base.imports
+  -- The JSON representation includes the modifiers on every supported compiler,
+  -- including releases before Import had a BEq instance.
+  imports.map toJson == base.imports.map toJson
 
 /-- Everything recorded about one top-level command. -/
 structure CmdInfo where

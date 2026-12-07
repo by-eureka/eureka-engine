@@ -89,6 +89,16 @@ def checkDiagnostics (base : BaseEnv) : IO Unit := do
     (runProcess base { cancelTk? := some tk } src 0.125).run
     | throw <| IO.userError "pre-cancelled elaboration did not return the requested deadline"
 
+def importOrder (base : BaseEnv) : IO Unit := do
+  let first : Import := { module := `Init.Data.Nat.Basic }
+  let second : Import := { module := `Init.Data.List.Basic }
+  let ordered := { base with imports := #[first, second] }
+  unless ordered.matches #[first, second] do throw <| IO.userError "the configured import sequence did not match"
+  if ordered.matches #[second, first] then throw <| IO.userError "reordered imports reused the configured environment"
+  if ordered.matches #[{ first with importAll := true }, second] then
+    throw <| IO.userError "changed import modifiers reused the configured environment"
+  if ordered.matches #[first, second, second] then throw <| IO.userError "repeated imports reused the configured environment"
+
 def importHandling (base : BaseEnv) : IO Unit := do
   let body := "def SelectedEnv := Lean.Environment\n"
   let source := "import Lean.Environment\n" ++ body
