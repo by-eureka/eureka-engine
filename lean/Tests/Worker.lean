@@ -94,20 +94,50 @@ def workerRequests (base : BaseEnv) : IO Unit := do
           some "invalid args: timeout_seconds: Float expected" do
         throw <| IO.userError s!"an invalid timeout was accepted: {result}"
 
-/-- Subprocess peer used by the supervisor unit test. Echo exactly what the parent supplied. -/
+/-- Echo the supervisor's request through the production strict reader and exit path. -/
 def strictPeer (argv : List String) : IO Unit := do
   match argv with
   | ["--strict-request", _, "--name", "deadline-before-read"] => return ← exitStrictWorker 124
   | ["--strict-request", _, "--name", "failed-before-read"] => return ← exitStrictWorker 17
   | ["--strict-request", _, "--name", "missing-reply"] => return ()
   | _ => pure ()
-  let stdin ← IO.getStdin
-  let request ← IO.ofExcept (Json.parse (← stdin.getLine))
+  let some deadline ← IO.ofExcept (Worker.strictDeadline? argv)
+    | throw <| IO.userError "strict peer started without a deadline"
+  let line ← StrictProcess.readOwnedRequest deadline
+  if argv[3]? == some "await-owner" then
+    IO.sleep 30000
+    throw <| IO.userError "the strict peer outlived its request"
+  let request ← IO.ofExcept (Json.parse line)
   let id ← IO.ofExcept (request.getObjVal? "id")
   let args ← IO.ofExcept (request.getObjVal? "args")
   let result := Json.mkObj [("argv", toJson argv), ("header", toJson (← IO.getEnv "ENGINE_IMPORTS")),
     ("sysroot", toJson (← IO.getEnv "LEAN_SYSROOT")), ("args", args)]
   Worker.respond (← StrictProcess.openReplyStream) id result
+  exitStrictWorker 0
+
+def strictReaderLifetimes : IO Unit := do
+  let executable ← IO.appPath
+  let start (deadline : String) := IO.Process.spawn {
+    cmd := executable.toString
+    args := #["--strict-request", deadline, "--name", "await-owner"]
+    stdin := .piped, stdout := .null }
+  let finish {cfg : IO.Process.StdioConfig} (peer : IO.Process.Child cfg) : IO UInt32 := do
+    let limit := (← IO.monoMsNow) + 5000
+    while (← IO.monoMsNow) < limit do
+      if let some status ← peer.tryWait then return status
+      IO.sleep 5
+    try peer.kill finally discard peer.wait
+    throw <| IO.userError "the strict peer did not stop"
+  let waitingForInput ← start "100"
+  unless (← finish waitingForInput) == 124 do
+    throw <| IO.userError "the strict reader did not report a deadline while waiting for input"
+  let disconnected ← do
+    let (stdin, child) ← (← start "30000").takeStdin
+    stdin.putStrLn "{}"
+    stdin.flush
+    pure child
+  unless (← finish disconnected) == 1 do
+    throw <| IO.userError "the strict reader did not exit when the parent closed its pipe"
 
 def strictRequests (base : BaseEnv) : IO Unit := do
   let send (tool : String) (fields : List (String × Json)) (runner : Option Worker.StrictRunner := none) := do

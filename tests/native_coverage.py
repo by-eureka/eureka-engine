@@ -63,8 +63,11 @@ def measure(destination, lcov=None, protocol_report=None, protocol_lcov=None):
     generated = [IR / src.relative_to(LEAN).with_suffix(".c") for src in sources]
     profile_flag = "-fprofile-instr-generate"
     coverage_flags = [profile_flag, "-fcoverage-mapping"]
-    if protocol_report and sys.platform == "linux":
+    unit_profile = "unit-%p.profraw"
+    if sys.platform == "linux":
+        # The subprocess peers and strict workers can both exit without running exit handlers.
         coverage_flags += ["-mllvm", "-runtime-counter-relocation"]
+        unit_profile = "unit-%p%c.profraw"
     with tempfile.TemporaryDirectory(prefix="eureka-native-coverage-") as tmp:
         build = Path(tmp)
         worker = []
@@ -89,7 +92,7 @@ def measure(destination, lcov=None, protocol_report=None, protocol_lcov=None):
         binary = build / "unit-tests"
         subprocess.run([clang, profile_flag, *worker, *unit, "-o", binary, *links], check=True)
         env = {**os.environ, "LEAN_SYSROOT": str(prefix)}
-        subprocess.run([binary], env={**env, "LLVM_PROFILE_FILE": str(build / "unit-%p.profraw")}, check=True)
+        subprocess.run([binary], env={**env, "LLVM_PROFILE_FILE": str(build / unit_profile)}, check=True)
         # Include Main in the inventory even though the unit suite never starts it.
         totals = save_report(cov, profdata, build, "unit", binary, ["-object", entry], generated, destination, lcov)
         if protocol_report:
