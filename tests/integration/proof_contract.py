@@ -438,6 +438,21 @@ end Other"""
             self.assertEqual(result["results"]["unfinished"], "Disprove: goal is false! Proof of negation by decide.")
             self.assertEqual(result["negated"], {"certain": "¬True", "unfinished": "¬False"})
 
+    def test_disproof_skips_a_tactic_that_depends_on_an_assumption(self):
+        source = ("import Init\naxiom assumedNegation : ¬((2 : Nat) = 3)\n"
+                  "theorem conditional : ¬((2 : Nat) = 3) := assumedNegation\n"
+                  "theorem unequal : (2 : Nat) = 3 := by sorry\n")
+        with core_gateway() as base:
+            result = self.run_tool(base, "disprove", source, names=["unequal"],
+                                   terminal_tactics=["exact conditional"])
+            self.assertEqual(result["disproved_theorems"], [])
+            self.assertEqual(result["results"]["unequal"], "Disprove: failed to prove negation.")
+
+            result = self.run_tool(base, "disprove", source, names=["unequal"],
+                                   terminal_tactics=["exact conditional", "decide"])
+            self.assertEqual(result["disproved_theorems"], ["unequal"])
+            self.assertEqual(result["results"]["unequal"], "Disprove: goal is false! Proof of negation by decide.")
+
     def assert_importable(self, source, consumer, module, *, dependency_path=None):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)

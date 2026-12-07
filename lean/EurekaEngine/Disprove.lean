@@ -45,10 +45,13 @@ def runTacticOn (p : Processed) (type : Expr) (tac : String) : IO TacticOutcome 
         let proof ← instantiateMVars goal
         if proof.hasSorry || proof.hasExprMVar then
           return .failed "proof is incomplete"
-        -- A proof can name a theorem that depends on a placeholder several declarations away.
+        -- A tactic can use assumptions or placeholders through earlier declarations.
         for c in proof.getUsedConstants do
-          if (← Lean.collectAxioms c).contains ``sorryAx then
+          let axioms ← Lean.collectAxioms c
+          if axioms.contains ``sorryAx then
             return .failed "proof is incomplete"
+          if let some axiomName := (disallowedAxioms axioms #[] #[])[0]? then
+            return .failed s!"proof depends on nonstandard axiom '{axiomName}'"
         if (← Core.getMessageLog).hasErrors then
           let mut msgs : List String := []
           for m in (← Core.getMessageLog).toList do

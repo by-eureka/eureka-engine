@@ -74,6 +74,7 @@ This tool is partially powered by [Plausible](https://github.com/leanprover-comm
 
 ??? "`terminal_tactics` · list · default: `['grind']` · Tactics to try when attempting to disprove"
     Tactics tried in order to prove the negation. `grind` often works for false statements. Defaults to 'grind'.
+    A terminal tactic must produce a complete proof using only Lean's standard axioms. The tool continues to the next tactic if this check fails.
 
 ??? "`theorems_only` · bool · default: `True` · Process theorems/lemmas only"
     If `true` (default), only `theorem`/`lemma` declarations are processed. Set to `false` to process all declaration kinds (`def`/`instance`/`abbrev`/`opaque`/etc). When `false`, `names` and `indices` select over all declarations rather than just theorems.
