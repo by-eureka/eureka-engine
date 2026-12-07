@@ -115,7 +115,7 @@ The surrounding `section` and `end` are gone from `content`. The theorem `foo` r
 ## Available Normalizations
 
 ??? "`remove_sections`"
-    Removes `section`, `namespace`, and `end` commands. A section that directly contains a standalone `open` keeps its delimiters so its names, notation and instances stay local. Request `remove_opens` as well to remove both the open and its section. Declaration names are fully qualified to preserve semantics. If a `noncomputable section` is removed, `noncomputable section` is re-inserted at the top of the file to preserve semantics.
+    Removes `section`, `namespace`, and `end` commands. A standalone `open` keeps its enclosing namespace block intact. Outside a namespace, it keeps its own section. This keeps name resolution, notation and instances local to the original block. Other blocks can still be flattened. Request `remove_opens` as well to flatten blocks that contain opens. Declaration names are fully qualified to preserve semantics. If a `noncomputable section` is removed, `noncomputable section` is re-inserted at the top of the file to preserve semantics.
 
     **Before:**
     ```lean
