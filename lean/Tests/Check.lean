@@ -40,6 +40,20 @@ def checkDiagnostics (base : BaseEnv) : IO Unit := do
     let tool ← IO.ofExcept (row.getObjValAs? Msgs "tool_messages")
     let lean ← IO.ofExcept (row.getObjValAs? Msgs "lean_messages")
     return (okay, failed, tool, lean)
+  -- Supply a small #lint command in the core environment so its diagnostic is deterministic.
+  let implicitArg := "import Init\nmacro \"#lint\" : command => `(#check Nat.succ)\n" ++
+    "theorem identity_claim (x : α) : x = x := rfl"
+  let cases : List (List (String × Json) × Bool × Bool) := [
+    ([], true, false), ([("run_env_linters", toJson true)], true, true),
+    ([("mathlib_options", toJson true)], false, true),
+    ([("mathlib_options", toJson true), ("global_options", Json.mkObj [("autoImplicit", toJson true)])], true, true)]
+  for (options, accepted, linted) in cases do
+    let (okay, failed, _, lean) ← run implicitArg options
+    let lintMessage := lean.warnings.any fun msg => (msg.splitOn "Nat.succ").length > 1
+    let expectedFailed := if accepted then #[] else #["identity_claim"]
+    unless okay == accepted && failed == expectedFailed && lean.errors.isEmpty == accepted && lintMessage == linted do
+      throw <| IO.userError s!"wrong elaboration or linter result for {Json.mkObj options}: {failed}, {repr lean}"
+
   let src := "import Init\nnamespace D\naxiom extra : True\ntheorem assumed : True := extra\n" ++
     "theorem t (n : Nat) : n = n := by sorry\ntheorem term : False := sorry\n" ++
     "unsafe def fast (n : Nat) := n\ntheorem good : True := trivial\nend D"
