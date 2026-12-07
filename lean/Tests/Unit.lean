@@ -66,6 +66,7 @@ def main (args : List String) : IO Unit := do
   Tests.coreLemmaLifting env
   Tests.typedLocalDefinitions env
   Tests.proofOnlyUniverses env
+  Tests.recursiveLemmaBodies env
   Tests.lemmaLifting env
   Tests.extractionTypeHashes base
   Tests.extractAnonymousExamples base

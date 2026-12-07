@@ -67,6 +67,8 @@ This tool is partially powered by [`extract_goal`](https://leanprover-community.
 ??? "`include_have_body` · bool · default: `False` · Include proof bodies in extracted lemmas"
     If `true`, extracted lemmas include the original proof and the user-declared universes it needs. If `false`, they use `sorry` as placeholder. Defaults to false.
 
+    A proof that calls a declaration from its own recursive block stays in place. The tool reports a warning and still lifts independent proofs.
+
 ??? "`include_whole_context` · bool · default: `True` · Include whole context when extracting"
     If `true`, lemmas include all context variables. If `false`, attempts to minimize the context. Defaults to true.
 
