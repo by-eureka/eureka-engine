@@ -95,6 +95,8 @@ def importOrder (base : BaseEnv) : IO Unit := do
   let ordered := { base with imports := #[first, second] }
   unless ordered.matches #[first, second] do throw <| IO.userError "the configured import sequence did not match"
   if ordered.matches #[second, first] then throw <| IO.userError "reordered imports reused the configured environment"
+  if ordered.matches #[{ first with importAll := true }, second] then
+    throw <| IO.userError "changed import modifiers reused the configured environment"
   if ordered.matches #[first, second, second] then throw <| IO.userError "repeated imports reused the configured environment"
 
 def importHandling (base : BaseEnv) : IO Unit := do

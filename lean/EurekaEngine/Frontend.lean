@@ -35,7 +35,9 @@ structure BaseEnv where
 
 /-- Match the ordered import entries. Import order can change the active instance. -/
 def BaseEnv.matches (base : BaseEnv) (imports : Array Import) : Bool :=
-  imports == base.imports
+  -- The JSON representation includes the modifiers on every supported compiler,
+  -- including releases before Import had a BEq instance.
+  imports.map toJson == base.imports.map toJson
 
 /-- Everything recorded about one top-level command. -/
 structure CmdInfo where
