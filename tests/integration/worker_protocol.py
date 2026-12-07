@@ -83,13 +83,17 @@ class CompiledWorkerProtocol(unittest.TestCase):
         self.assertEqual(conflict, {"user_error": "cannot merge documents with conflicting import order"})
         self.assertIs(following["okay"], True, following)
 
-    def test_strict_worker_rejects_a_missing_or_malformed_deadline(self):
-        for flags in (["--strict-request"], ["--strict-request", "not-a-number"]):
+    def test_strict_worker_rejects_invalid_deadlines(self):
+        for flags, diagnostic in (
+            (["--strict-request"], "missing strict-import deadline"),
+            (["--strict-request", "not-a-number"], "missing strict-import deadline"),
+            (["--strict-request", "4294967296"], "strict-import deadline exceeds 4294967295 milliseconds"),
+        ):
             with self.subTest(flags=flags):
                 result = self.start(flags)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(result.stdout, "")
-                self.assertIn("missing strict-import deadline", result.stderr)
+                self.assertIn(diagnostic, result.stderr)
 
     def test_strict_import_replies_keep_the_parent_stream_and_environment_intact(self):
         ready, replies = self.exchange(["--name", "core", "--imports", "import Init"], [
@@ -214,6 +218,16 @@ class CompiledWorkerProtocol(unittest.TestCase):
                 except ProcessLookupError:
                     pass
                 worker.communicate(timeout=5)
+
+    def test_worker_reports_missing_lean_runtime_before_readiness(self):
+        with tempfile.TemporaryDirectory() as empty_path:
+            env = dict(os.environ, PATH=empty_path)
+            env.pop("LEAN_SYSROOT", None)
+            result = subprocess.run([WORKER, "--imports", "import Init"], input="", env=env,
+                                    cwd=ROOT / "lean", capture_output=True, text=True, timeout=10)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("process 'lean' exited with code", result.stderr)
 
     def test_invalid_startup_headers_exit_before_readiness(self):
         for header, diagnostic in [

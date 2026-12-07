@@ -15,6 +15,8 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 ENVIRONMENT = "core-contract"
+MODULE_HEADER = "module"
+MODULE_PROBE = "theorem ready : True := trivial\n"
 
 
 @contextmanager

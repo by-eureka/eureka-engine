@@ -9,7 +9,7 @@ from urllib.request import Request, urlopen
 from uuid import UUID
 import unittest
 
-from tests.integration.core_gateway import core_gateway, ENVIRONMENT, ROOT
+from tests.integration.core_gateway import core_gateway, ENVIRONMENT, MODULE_HEADER, MODULE_PROBE, ROOT
 
 
 class ProviderContract(unittest.TestCase):
@@ -91,6 +91,85 @@ class ProviderContract(unittest.TestCase):
                 self.assertIs(checked["okay"], True, checked)
                 self.assertEqual(checked["content"], matching)
                 self.assertEqual(checked["tool_messages"]["infos"], [])
+
+    def test_configured_module_mode_is_used_for_cached_proofs(self):
+        module = MODULE_HEADER + "\n" + MODULE_PROBE
+        with core_gateway(imports=MODULE_HEADER) as base:
+            for source, ignore_imports, expected in (
+                (MODULE_PROBE, True, module),
+                (module, True, module),
+                (MODULE_PROBE, False, MODULE_PROBE),
+            ):
+                with self.subTest(source=source, ignore_imports=ignore_imports):
+                    result = self.run_tool(base, "check", source, ignore_imports=ignore_imports)
+                    self.assertIs(result["okay"], True, result)
+                    self.assertEqual(result["lean_messages"]["errors"], [], result)
+                    self.assertEqual(result["content"], expected)
+                    substituted = any("default header was substituted" in msg
+                                      for msg in result["tool_messages"]["infos"])
+                    self.assertEqual(substituted, source != expected)
+
+    def test_configured_private_imports_match_the_standalone_compiler(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            env = dict(os.environ, LEAN_PATH=tmp)
+            env.setdefault("ELAN_TOOLCHAIN", (ROOT / "lean/lean-toolchain").read_text().strip())
+            declaration = folder / "WorkerVisibility.lean"
+            declaration.write_text("module\npublic def fixtureValue : Nat := 19\n", encoding="utf-8")
+
+            options = []
+
+            def compile(*args):
+                return subprocess.run(["lean", *options, *args], cwd=folder, env=env,
+                                      text=True, capture_output=True, timeout=30)
+
+            fixture = compile("-o", "WorkerVisibility.olean", "WorkerVisibility.lean")
+            if "keyword is experimental" in fixture.stdout + fixture.stderr:
+                options.append("-Dexperimental.module=true")
+                fixture = compile("-o", "WorkerVisibility.olean", "WorkerVisibility.lean")
+            legacy = "WorkerVisibility.lean:2:0: error: unexpected identifier; expected command" in (
+                fixture.stdout + fixture.stderr)
+            if legacy:
+                declaration.write_text("module\ndef fixtureValue : Nat := 19\n", encoding="utf-8")
+                fixture = compile("-o", "WorkerVisibility.olean", "WorkerVisibility.lean")
+            self.assertEqual(fixture.returncode, 0, fixture.stdout + fixture.stderr)
+
+            private_import = "private import" if legacy else "import"
+            public_import = "import" if legacy else "public import"
+            private_header = f"module\n{private_import} WorkerVisibility\n"
+            public_header = f"module\n{public_import} WorkerVisibility\n"
+            exported = "" if legacy else "public "
+            claim = "theorem statement : fixtureValue = fixtureValue := rfl\n"
+            private_proof = private_header + "private " + claim
+            exposed_proof = private_header + exported + claim
+            public_proof = public_header + exported + claim
+
+            def standalone(source):
+                (folder / "Submitted.lean").write_text(source, encoding="utf-8")
+                return compile("Submitted.lean")
+
+            for source in (private_proof, public_proof):
+                compiled = standalone(source)
+                self.assertEqual(compiled.returncode, 0, compiled.stdout + compiled.stderr)
+            exposed = standalone(exposed_proof)
+            if exposed.returncode != 0:
+                self.assertIn("Unknown identifier `fixtureValue`", exposed.stdout + exposed.stderr)
+
+            with core_gateway(imports=private_header, lean_path=folder) as base:
+                for ignore_imports in (True, False):
+                    with self.subTest(ignore_imports=ignore_imports):
+                        result = self.run_tool(base, "check", exposed_proof, ignore_imports=ignore_imports)
+                        self.assertIs(result["okay"], exposed.returncode == 0, result)
+                        if exposed.returncode != 0:
+                            self.assertTrue(any("Unknown identifier `fixtureValue`" in msg
+                                                for msg in result["lean_messages"]["errors"]), result)
+                        private = self.run_tool(base, "check", private_proof, ignore_imports=ignore_imports)
+                        self.assertIs(private["okay"], True, private)
+                public = self.run_tool(base, "check", public_proof, ignore_imports=False)
+                self.assertIs(public["okay"], True, public)
+            with core_gateway(imports=public_header, lean_path=folder) as base:
+                public = self.run_tool(base, "check", public_proof)
+                self.assertIs(public["okay"], True, public)
 
     def test_project_imports_are_scoped_to_the_submitted_proof(self):
         with tempfile.TemporaryDirectory() as tmp:

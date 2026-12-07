@@ -241,7 +241,7 @@ private def prepare (base : BaseEnv) (cfg : ProcessConfig) (content : String) :
   if !cfg.ignoreImports then
     if let some entry := base.strictHeaders.find? (·.matches header (byteSlice content 0 ps.pos.idx)) then
       return (content, ictx, header, ps, allMessages msgs ++ entry.messages, entry.env, false)
-  if base.matches imports then
+  if HeaderSyntax.isModule header == base.env.header.isModule && base.matches imports then
     trace "prepare: header matches"
     return (content, ictx, header, ps, allMessages msgs, base.env, false)
   if cfg.ignoreImports then

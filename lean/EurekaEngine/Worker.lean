@@ -16,6 +16,19 @@ partial def parseArgs : List String → WorkerArgs → WorkerArgs
   | _ :: rest, a => parseArgs rest a
   | [], a => a
 
+def configuredArgs (argv : List String) (imports? : Option String) : WorkerArgs :=
+  let args := parseArgs argv {}
+  { args with headerText := (imports?.map (·.replace "\\n" "\n")).getD args.headerText }
+
+/-- The isolated worker receives an unsigned millisecond deadline from its parent. -/
+def strictDeadline? (argv : List String) : Except String (Option UInt32) := do
+  if argv.head? != some "--strict-request" then return none
+  let some milliseconds := argv[1]?.bind String.toNat?
+    | throw "missing strict-import deadline"
+  if milliseconds ≥ UInt32.size then
+    throw s!"strict-import deadline exceeds {UInt32.size - 1} milliseconds"
+  return some milliseconds.toUInt32
+
 def respond (out : IO.FS.Stream) (id : Json) (result : Json) : IO Unit := do
   out.putStrLn (Json.mkObj [("id", id), ("result", result)]).compress
   out.flush
@@ -81,9 +94,9 @@ def handle (base : BaseEnv) (line : String) (out : IO.FS.Stream) (runStrict? : O
       | .error e => pure (Fatal.toJson (.internal (toString e)))
   respond out id result
 
-/-- Accept only a complete Lean module header before importing the environment. -/
-def configuredImports (text : String) (err : IO.FS.Stream) : IO (Array Import) := do
-  let ictx := Parser.mkInputContext (text ++ "\n") "<header>"
+/-- Load a complete configured header using Lean's import visibility and module mode. -/
+private def loadConfiguredEnvironment (args : WorkerArgs) (err : IO.FS.Stream) : IO BaseEnv := do
+  let ictx := Parser.mkInputContext (args.headerText ++ "\n") "<header>"
   let (header, ps, msgs) ← Parser.parseHeader ictx
   for m in allMessages msgs do
     err.putStrLn (← m.toString)
@@ -92,7 +105,13 @@ def configuredImports (text : String) (err : IO.FS.Stream) : IO (Array Import) :
   unless ps.pos.idx == ictx.fileMap.source.utf8ByteSize do
     let pos := ictx.fileMap.toPosition ps.pos
     throw <| IO.userError s!"<header>:{pos.line}:{pos.column}: expected only import declarations in the worker header"
-  return Elab.headerToImports header
+  unsafe Lean.enableInitializersExecution
+  let (env, diagnostics) ← Elab.processHeader header {} {} ictx
+  for m in allMessages diagnostics do
+    err.putStrLn (← m.toString)
+  if diagnostics.hasErrors then
+    throw <| IO.userError "could not load worker import header"
+  return { name := args.name, headerText := args.headerText, imports := Elab.headerToImports header, env }
 
 /-- Announce the loaded environment, then handle requests until EOF. -/
 def serve (base : BaseEnv) (importMs : Nat) (stdin out : IO.FS.Stream) : IO Unit := do
@@ -108,5 +127,11 @@ def serve (base : BaseEnv) (importMs : Nat) (stdin out : IO.FS.Stream) : IO Unit
       handle base line out
     catch e =>
       respond out .null (Fatal.toJson (.internal s!"worker failure: {e}"))
+
+/-- Load the configured environment before announcing readiness or reading a request. -/
+def serveWarm (args : WorkerArgs) (stdin out err : IO.FS.Stream) : IO Unit := do
+  let start ← IO.monoMsNow
+  let base ← loadConfiguredEnvironment args err
+  serve base ((← IO.monoMsNow) - start) stdin out
 
 end EurekaEngine.Worker
