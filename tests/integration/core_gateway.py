@@ -19,7 +19,7 @@ ENVIRONMENT = "core-contract"
 
 @contextmanager
 def core_gateway(*, supabase_url=None, publishable_key=None, service_key_file=None, worker_prefix=(),
-                 imports="import Init", lean_path=None):
+                 imports="import Init", lean_path=None, anon_rate_limit=None):
     worker = ROOT / "lean/.lake/build/bin/engine-worker"
     if not worker.is_file():
         raise RuntimeError("Build the Engine worker first: (cd lean && lake build)")
@@ -29,6 +29,8 @@ def core_gateway(*, supabase_url=None, publishable_key=None, service_key_file=No
     sysroot = subprocess.check_output(["lean", "--print-prefix"], cwd=ROOT / "lean", text=True).strip()
     settings = dict(WORKER_BACKEND="subprocess", LEAN_SYSROOT=sysroot, ENGINE_IMPORTS=imports,
                     WORKER_COMMAND=shlex.join([*worker_prefix, str(worker), "--name", "{env}"]))
+    if anon_rate_limit is not None:
+        settings["ANON_RATE_LIMIT"] = str(anon_rate_limit)
     if lean_path is not None:
         settings["LEAN_PATH"] = str(lean_path)
     if supabase_url is not None:

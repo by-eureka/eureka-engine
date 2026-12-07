@@ -32,6 +32,7 @@ def main : IO Unit := do
   Tests.workerStartup base
   Tests.workerPipeFailures base
   Tests.toolDispatch env
+  Tests.publishedInputErrors base
   Tests.verification env
   Tests.compareDeclarations env
   Tests.verifyOpaqueValues env
