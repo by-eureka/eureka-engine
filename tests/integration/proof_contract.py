@@ -59,11 +59,15 @@ class ProviderContract(unittest.TestCase):
             (folder / "CatalogFixture.lean").write_text("def fixtureAnswer : Nat := 37\n", encoding="utf-8")
             env = os.environ.copy()
             env.setdefault("ELAN_TOOLCHAIN", (ROOT / "lean/lean-toolchain").read_text().strip())
-            subprocess.run(["lean", "-o", "CatalogFixture.olean", "CatalogFixture.lean"],
-                           cwd=folder, env=env, check=True, capture_output=True, timeout=30)
+            env["LEAN_PATH"] = str(folder)
+            declaration = "theorem answer : fixtureAnswer = 37 := rfl\n"
+            source = "import CatalogFixture\n" + declaration
+            (folder / "Reader.lean").write_text(source, encoding="utf-8")
+            for args in (["-o", "CatalogFixture.olean", "CatalogFixture.lean"], ["Reader.lean"]):
+                compiled = subprocess.run(["lean", *args], cwd=folder, env=env, capture_output=True,
+                                          text=True, timeout=30)
+                self.assertEqual(compiled.returncode, 0, compiled.stdout + compiled.stderr)
             with core_gateway(lean_path=folder) as base:
-                declaration = "theorem answer : fixtureAnswer = 37 := rfl\n"
-                source = "import CatalogFixture\n" + declaration
                 strict = self.run_tool(base, "check", source, ignore_imports=False)
                 self.assertIs(strict["okay"], True, strict)
                 self.assertEqual(strict["content"], source)
