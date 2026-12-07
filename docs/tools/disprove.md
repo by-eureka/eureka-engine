@@ -153,7 +153,7 @@ This tool is partially powered by [Plausible](https://github.com/leanprover-comm
     If the tool allows declaration selection and a `names`/`indices` selection is given, elaboration is skipped for the proofs of unselected declarations, so this field reflects only the selected declarations and is otherwise incomplete.
 
 ??? "`results` · dict · Map from theorem name to disprove result"
-    Each theorem maps to a string indicating the outcome of the disprove attempt.
+    Each theorem maps to a string indicating the outcome of the disprove attempt. A theorem Lean rejects because its name is already in use is skipped. Look in `lean_messages.errors` for the diagnostic.
 
 ??? "`disproof_outcomes` · dict · Evidence for each disproof attempt"
     `negation_proved` means a terminal tactic proved the negation. `counterexample` means Plausible reported a witness. `inconclusive` means neither method produced a result.

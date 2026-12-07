@@ -159,12 +159,12 @@ def isAuxiliaryName (env : Environment) (n : Name) : Bool :=
         s == "mk.injEq" || s == "mk.inj" || s == "mk.sizeOf_spec"
     | _ => false)
 
-/-- The constant a declaration defines, by its written name and namespace, if it exists. -/
-def resolveByName (env : Environment) (currNamespace : Name) (d : SynDecl) : Option Name := do
+/-- The constant introduced by this command under the declaration's written name. -/
+private def resolveByName (cmd : CmdInfo) (d : SynDecl) : Option Name := do
   let short ← d.shortName?
-  let base := qualifyDeclName currNamespace short
-  let candidates := [base, mkPrivateName env base]
-  candidates.find? fun c => env.contains c
+  let base := qualifyDeclName cmd.currNamespace short
+  let candidates := [base, mkPrivateName cmd.envAfter base]
+  candidates.find? cmd.newConsts.contains
 
 /-- The constant a declaration defines, by declaration ranges (auto-named instances). -/
 def resolveByRanges (p : Processed) (cmd : CmdInfo) (d : SynDecl) : IO (Option Name) := do
@@ -208,7 +208,7 @@ def collectDecls (p : Processed) : IO (Array Decl) := do
         | some (n, env) => out := out.push { syn := d, cmd, name? := some n, userName, env }
         | none => out := out.push { syn := d, cmd, name? := none, userName, env := cmd.envAfter }
         continue
-      let name? ← match resolveByName cmd.envAfter cmd.currNamespace d with
+      let name? ← match resolveByName cmd d with
         | some n => pure (some n)
         | none => resolveByRanges p cmd d
       let userName ← match name? with

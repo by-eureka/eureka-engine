@@ -159,6 +159,32 @@ def importOrder (base : BaseEnv) : IO Unit := do
     throw <| IO.userError "changed import modifiers reused the configured environment"
   if ordered.matches #[first, second, second] then throw <| IO.userError "repeated imports reused the configured environment"
 
+def declarationAttribution (base : BaseEnv) : IO Unit := do
+  let source := "import Init\nnamespace Reports\n" ++
+    "theorem ordinary : True := trivial\ntheorem ordinary : False := by decide\n" ++
+    "private theorem hidden : True := trivial\nprivate theorem hidden : False := by decide\n" ++
+    "theorem _root_.Nat.add_comm : False := by decide\n" ++
+    "instance : Inhabited (Option Nat) := ⟨some 11⟩\nend Reports\n"
+  let processed ← process base {} source
+  let decls ← collectDecls processed
+  let #[ordinary, repeated, hidden, repeatedHidden, imported, autoNamed] := decls
+    | throw <| IO.userError "unexpected declarations in the attribution fixture"
+  let expected := #[(ordinary, `Reports.ordinary), (hidden, `Reports.hidden)]
+  for (decl, name) in expected do
+    let actualType := (decl.name?.bind decl.env.find?).map (·.type)
+    unless decl.userName == name && actualType == some (mkConst ``True) do
+      throw <| IO.userError s!"could not identify {name} and its type"
+  for (decl, name) in #[(repeated, `Reports.ordinary), (repeatedHidden, `Reports.hidden), (imported, `Nat.add_comm)] do
+    unless decl.userName == name && decl.name?.isNone do
+      throw <| IO.userError s!"rejected declaration {decl.userName} resolved to {decl.name?}"
+  let instanceType := (autoNamed.name?.bind autoNamed.env.find?).map (·.type)
+  unless instanceType.any (·.isAppOf ``Inhabited) do
+    throw <| IO.userError s!"could not identify the anonymous instance by its source range: {instanceType}"
+  let reports ← reportDecls processed decls
+  let failed := (reports.filter (·.failed)).map (·.decl.userName)
+  unless failed == #[`Reports.ordinary, `Reports.hidden, `Nat.add_comm] do
+    throw <| IO.userError s!"incorrect failed declarations: {failed}"
+
 def importHandling (base : BaseEnv) : IO Unit := do
   let body := "def SelectedEnv := Lean.Environment\n"
   let source := "import Lean.Environment\n" ++ body
