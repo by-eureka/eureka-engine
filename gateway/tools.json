@@ -2242,8 +2242,8 @@
   },
   "python_example": "result = await axle.disprove(\n    content=lean_code,\n    environment=\"lean-4.35.0\",\n    names=[\"conjecture1\", \"conjecture2\"],  # Optional\n    ignore_imports=True,                   # Optional\n)\nprint(result.disproved_theorems)  # [\"conjecture2\"]\nprint(result.results)  # Per-theorem results\nprint(result.negated)  # Per-theorem negated goals\nprint(result.content)  # The processed Lean code",
   "http_example": "curl --fail-with-body -sS \"$AXLE_API_URL/api/v1/disprove\" \\\n  -H \"Authorization: Bearer $AXLE_API_KEY\" -H \"Content-Type: application/json\" \\\n    -d '{\"content\": \"import Mathlib\\ntheorem solid_fact : 1 = 1 := rfl\\ntheorem bold_claim : 2 = 3 := rfl\", \"environment\": \"lean-4.35.0\"}' | jq",
-  "example_summary": "Only `bold_claim` appears in `disproved_theorems`. The `results` entry for `solid_fact` says the tool failed to prove its negation. That outcome alone leaves its truth undecided by this check.",
-  "example_response": "{\n  \"content\": \"import Mathlib\\ntheorem solid_fact : 1 = 1 := rfl\\ntheorem bold_claim : 2 = 3 := rfl\\n\",\n  \"disproved_theorems\": [\n    \"bold_claim\"\n  ],\n  \"lean_messages\": {\n    \"errors\": [\n      \"-:3:30-3:33: error: Type mismatch\\n  rfl\\nhas type\\n  ?m.8 = ?m.8\\nbut is expected to have type\\n  2 = 3\\n\",\n      \"-:3:8-3:18: error: Not a definitional equality: the left-hand side\\n  2\\nis not definitionally equal to the right-hand side\\n  3\\n\"\n    ],\n    \"infos\": [],\n    \"warnings\": []\n  },\n  \"negated\": {\n    \"bold_claim\": \"¬2 = 3\",\n    \"solid_fact\": \"¬1 = 1\"\n  },\n  \"results\": {\n    \"bold_claim\": \"Disprove: goal is false! Proof of negation by plausible.\\n\\n===================\\nFound a counter-example!\\nissue: 2 = 3 does not hold\\n(0 shrinks)\\n-------------------\",\n    \"solid_fact\": \"Disprove: failed to prove negation.\"\n  },\n  \"tool_messages\": {\n    \"errors\": [],\n    \"infos\": [],\n    \"warnings\": []\n  }\n}",
+  "example_summary": "Plausible reports a counterexample for `bold_claim`. The outcome for `solid_fact` is `inconclusive`.",
+  "example_response": "{\n  \"content\": \"import Mathlib\\ntheorem solid_fact : 1 = 1 := rfl\\ntheorem bold_claim : 2 = 3 := rfl\\n\",\n  \"disproved_theorems\": [\n    \"bold_claim\"\n  ],\n  \"lean_messages\": {\n    \"errors\": [\n      \"-:3:30-3:33: error: Type mismatch\\n  rfl\\nhas type\\n  ?m.8 = ?m.8\\nbut is expected to have type\\n  2 = 3\\n\",\n      \"-:3:8-3:18: error: Not a definitional equality: the left-hand side\\n  2\\nis not definitionally equal to the right-hand side\\n  3\\n\"\n    ],\n    \"infos\": [],\n    \"warnings\": []\n  },\n  \"negated\": {\n    \"bold_claim\": \"¬2 = 3\",\n    \"solid_fact\": \"¬1 = 1\"\n  },\n  \"results\": {\n    \"bold_claim\": \"Disprove: Plausible reported a counterexample.\\n\\n===================\\nFound a counter-example!\\nissue: 2 = 3 does not hold\\n(0 shrinks)\\n-------------------\",\n    \"solid_fact\": \"Disprove: failed to prove negation.\"\n  },\n  \"tool_messages\": {\n    \"errors\": [],\n    \"infos\": [],\n    \"warnings\": []\n  },\n  \"disproof_outcomes\": {\n    \"bold_claim\": \"counterexample\",\n    \"solid_fact\": \"inconclusive\"\n  }\n}",
   "inputs": [
    {
     "name": "content",
@@ -2384,6 +2384,12 @@
     "details": "Each theorem maps to a string indicating the outcome of the disprove attempt."
    },
    {
+    "name": "disproof_outcomes",
+    "type": "dict",
+    "description": "Evidence for each disproof attempt",
+    "details": "`negation_proved` means a terminal tactic proved the negation. `counterexample` means Plausible reported a witness. `inconclusive` means neither method produced a result."
+   },
+   {
     "name": "negated",
     "type": "dict",
     "description": "Map from theorem name to negated goal",
@@ -2392,7 +2398,8 @@
    {
     "name": "disproved_theorems",
     "type": "list",
-    "description": "List of theorems that were disproved"
+    "description": "List of theorem names with a proof or a counterexample report",
+    "details": "This list includes names with `negation_proved` and `counterexample` outcomes. Use `disproof_outcomes` when you need to distinguish them."
    },
    {
     "name": "timings",

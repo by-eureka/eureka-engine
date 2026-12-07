@@ -34,6 +34,8 @@ class PlausibleContract(unittest.TestCase):
         self.assertEqual(result["lean_messages"]["errors"], [])
         self.assertEqual(result["tool_messages"]["errors"], [])
         self.assertEqual(result["disproved_theorems"], ["falseClaim"])
+        self.assertEqual(result["disproof_outcomes"], {"falseClaim": "counterexample", "trueClaim": "inconclusive"})
+        self.assertTrue(result["results"]["falseClaim"].startswith("Disprove: Plausible reported a counterexample."))
         self.assertIn("Found a counter-example!", result["results"]["falseClaim"])
         self.assertIn("x := ()", result["results"]["falseClaim"])
         self.assertEqual(result["results"]["trueClaim"], "Disprove: failed to prove negation.")
