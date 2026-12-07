@@ -524,6 +524,27 @@ end Other"""
             self.assertIs(verdict["okay"], True, verdict)
             self.assertEqual(verdict["failed_declarations"], [])
 
+    def test_deadline_during_environment_linting(self):
+        with tempfile.TemporaryDirectory() as folder, core_gateway(imports="import Lean") as base:
+            started = Path(folder) / "lint-started"
+            source = (
+                "import Lean\nopen Lean Elab Command\n"
+                "elab \"#lint\" : command => do\n"
+                f"  IO.FS.writeFile {json.dumps(str(started))} \"started\"\n"
+                "  for _ in [0:30] do\n"
+                "    IO.sleep 50\n"
+                "    liftTermElabM Core.checkInterrupted\n"
+                "theorem original : True := trivial\n"
+            )
+            result = self.run_tool(base, "check", source, run_env_linters=True, timeout_seconds=1)
+            self.assertTrue(started.is_file(), "deadline fired before linting began")
+            self.assertEqual(result.get("error_type"), "LeanTimeout", result)
+            self.assertEqual(result["error"], "lean worker timeout after 1.0s")
+            self.assertNotIn("internal_error", result)
+
+            following = self.run_tool(base, "check", "import Lean\ntheorem ready : True := trivial\n")
+            self.assertIs(following["okay"], True, following)
+
     def test_deadline_during_reelaboration_is_reported_by_each_proof_tool(self):
         cases = (
             ("rename", "trivial", {"declarations": {"original": "renamed"}}),

@@ -264,21 +264,6 @@ private def prepare (base : BaseEnv) (cfg : ProcessConfig) (content : String) :
   let (env, msgs') ← processHeader header opts msgs ictx
   return (content, ictx, header, ps, allMessages msgs', env, false)
 
-/-- Elaborate one extra command (given as text) on top of a state, returning its messages.
-Used for `#lint`. -/
-def runExtraCommand (st : Command.State) (text : String) : IO (Array Message × Command.State) := do
-  let ictx := Parser.mkInputContext text "<extra>"
-  let scope := st.scopes.head!
-  let pmctx : Parser.ParserModuleContext :=
-    { env := st.env, options := scope.opts, currNamespace := scope.currNamespace, openDecls := scope.openDecls }
-  let (cmd, _, pmsgs) := Parser.parseCommand ictx pmctx { : Parser.ModuleParserState } {}
-  let cmdCtx : Command.Context :=
-    { fileName := "<extra>", fileMap := ictx.fileMap, snap? := none, cancelTk? := none }
-  let st := { st with messages := {} }
-  match ← (Command.elabCommandTopLevel cmd |>.run cmdCtx |>.run st).toIO' with
-  | .ok (_, st') => return (allMessages pmsgs ++ allMessages st'.messages, st')
-  | .error e => return (allMessages pmsgs ++ #[{ fileName := "<extra>", pos := ⟨1, 0⟩, data := e.toMessageData, severity := .error }], st)
-
 /-- Thrown when the request's cancel token fired during elaboration. -/
 def timeoutMarker := "__eureka_timeout__"
 
@@ -286,6 +271,31 @@ def checkCancellation (cancelTk? : Option IO.CancelToken) : IO Unit := do
   if let some token := cancelTk? then
     if ← token.isSet then
       throw (IO.userError timeoutMarker)
+
+private def runScratchCommand (ctx : Command.Context) (state : Command.State)
+    (action : Command.CommandElabM α) : IO (Except Exception (α × Command.State)) := do
+  checkCancellation ctx.cancelTk?
+  let outcome ← (action.run ctx |>.run state).toIO'
+  checkCancellation ctx.cancelTk?
+  if let .error e := outcome then
+    if e.isInterrupt then throw (IO.userError timeoutMarker)
+  return outcome
+
+/-- Elaborate one extra command (given as text) on top of a state, returning its messages.
+Used for `#lint`. -/
+def runExtraCommand (st : Command.State) (text : String)
+    (cancelTk? : Option IO.CancelToken := none) : IO (Array Message × Command.State) := do
+  let ictx := Parser.mkInputContext text "<extra>"
+  let scope := st.scopes.head!
+  let pmctx : Parser.ParserModuleContext :=
+    { env := st.env, options := scope.opts, currNamespace := scope.currNamespace, openDecls := scope.openDecls }
+  let (cmd, _, pmsgs) := Parser.parseCommand ictx pmctx { : Parser.ModuleParserState } {}
+  let cmdCtx : Command.Context :=
+    { fileName := "<extra>", fileMap := ictx.fileMap, snap? := none, cancelTk? }
+  let st := { st with messages := {} }
+  match ← runScratchCommand cmdCtx st (Command.elabCommandTopLevel cmd) with
+  | .ok (_, st') => return (allMessages pmsgs ++ allMessages st'.messages, st')
+  | .error e => return (allMessages pmsgs ++ #[{ fileName := "<extra>", pos := ⟨1, 0⟩, data := e.toMessageData, severity := .error }], st)
 
 /-- Parse-only scans need Lean's namespace stack to qualify declaration names.
 Only the built-in scope handlers run during a scan. -/
@@ -393,7 +403,7 @@ def process (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO Proce
   let t1 ← IO.monoMsNow
   let mut lintMsgs : Array String := #[]
   if cfg.elaborate && (cfg.runEnvLinters || cfg.mathlibOptions) then
-    let (msgs, _) ← runExtraCommand st "#lint"
+    let (msgs, _) ← runExtraCommand st "#lint" cfg.cancelTk?
     for m in msgs do
       let s ← m.data.toString
       lintMsgs := lintMsgs.push (if s.endsWith "\n" then s else s ++ "\n")
@@ -428,14 +438,9 @@ def Processed.runCmd (p : Processed) (x : Command.CommandElabM α) (extraOpts : 
   let st := { p.state with messages := {}, scopes := [{ header := "", opts }] }
   let ctx : Command.Context :=
     { fileName := p.inputCtx.fileName, fileMap := p.inputCtx.fileMap, snap? := none, cancelTk? }
-  checkCancellation cancelTk?
-  let outcome ← (x.run ctx |>.run st).toIO'
-  checkCancellation cancelTk?
-  match outcome with
+  match ← runScratchCommand ctx st x with
   | .ok (a, _) => return a
-  | .error e =>
-    if e.isInterrupt then throw (IO.userError timeoutMarker)
-    throw (IO.userError (← e.toMessageData.toString))
+  | .error e => throw (IO.userError (← e.toMessageData.toString))
 
 /-- Run a `MetaM` computation on the final environment (root scope). -/
 def Processed.runMeta (p : Processed) (x : MetaM α) (extraOpts : Options := {}) : IO α :=

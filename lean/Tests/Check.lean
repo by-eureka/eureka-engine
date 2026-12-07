@@ -72,7 +72,8 @@ def scratchContexts (base : BaseEnv) : IO Unit := do
     token.set
   let interrupted := original.runCmd (Lean.throwInterruptException :
     Elab.Command.CommandElabM Unit)
-  for action in [cancelDuringCommand, interrupted] do
+  let cancelBeforeLint := discard <| runExtraCommand original.state "#check Nat" (some token)
+  for action in [cancelDuringCommand, interrupted, cancelBeforeLint] do
     let .error (.runtime "lean worker timeout after 1.0s" (some "LeanTimeout")) ←
       (tryLeanIO 1 action).run
       | throw <| IO.userError "a scratch command lost its timeout result"
