@@ -278,6 +278,9 @@ def nestedOpenGoalRepairs (env : Environment) : IO Unit := do
       ("by\n  constructor\n  next => skip\n  next => trivial\n", "True ∧ True", 1),
       ("by\n  constructor\n  case left =>\n    constructor\n    case left => skip\n" ++
         "    case right => skip -- retain α\n  case right => trivial\n", "(True ∧ True) ∧ True", 2),
+      ("by\n  cases true with\n  | false => skip\n  | true => trivial\n", "True", 1),
+      ("by\n  induction 0 with\n  | zero =>\n    skip -- retain α\n  | succ n ih => exact ih\n", "True", 1),
+      ("by\n  match true with\n  | false => skip -- retain α\n  | true => trivial\n", "True", 1),
       ("by\n  constructor\n  all_goals exact (by { constructor; })\n",
         "(True ∧ True) ∧ (True ∧ True)", 1)] do
     let source := s!"import Init\ntheorem nested (α : Type) : {statement} := {body}"

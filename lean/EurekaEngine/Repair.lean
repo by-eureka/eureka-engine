@@ -170,10 +170,15 @@ private def trailingTacticCommentEnd (src : String) (stx : Syntax) (tail : RawPo
     kept := pos
   return kept
 
-/-- Edit appending tactic `tac` at the end of the block whose `by`/`·` node is `node`. -/
+private def blockTacticSeq? (node : Syntax) : Option Syntax :=
+  -- An induction alternative wraps its arrow and tactic sequence in an optional RHS.
+  let args := if node.isOfKind ``Parser.Tactic.inductionAlt then node[1].getArgs else node.getArgs
+  args.find? isTacticSeq
+
+/-- Append a tactic inside the given proof block, preserving its delimiters and comments. -/
 def appendTacticEdit (src : String) (node : Syntax) (tac : String) : Option Edit := do
-  let seq ← node.getArgs.find? isTacticSeq
-  let kw := node[0]
+  let seq ← blockTacticSeq? node
+  let kw := if node.isOfKind ``Parser.Tactic.inductionAlt then node[1][0] else node[0]
   let kwPos ← kw.getPos?
   let tactics := seqTactics seq
   if tactics.isEmpty then
@@ -298,11 +303,13 @@ def openGoalBlocks (p : Processed) (d : Decl) : IO (Array (Syntax × Nat)) := do
     if !d.syn.containsPos pos then continue
     let some node := innermostAt d.syn.core pos (fun n =>
       n.isOfKind ``Parser.Term.byTactic || n.getKind.toString.endsWith "cdot" ||
-      n.isOfKind ``Parser.Tactic.case || n.isOfKind ``Parser.Tactic.«tacticNext_=>_») | continue
+      n.isOfKind ``Parser.Tactic.case || n.isOfKind ``Parser.Tactic.«tacticNext_=>_» ||
+      ((n.isOfKind ``Parser.Tactic.inductionAlt || n.isOfKind ``Parser.Term.matchAlt) &&
+        (blockTacticSeq? n).isSome)) | continue
     let start := (node.getPos?.getD pos).idx
     if seen.contains start then continue
     seen := seen.insert start
-    let last := (node.getArgs.find? isTacticSeq).bind fun seq => (seqTactics seq).back?
+    let last := (blockTacticSeq? node).bind fun seq => (seqTactics seq).back?
     -- A bracketed sequence reports its error at the closing brace. A bullet's
     -- own info describes the outer goal list, so read the last tactic inside it.
     let remaining : Nat := last.map (fun tactic =>

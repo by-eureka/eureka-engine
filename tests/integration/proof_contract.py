@@ -2682,6 +2682,37 @@ end Other"""
                         self.assertEqual(verified["failed_declarations"], [], verified)
                         self.assert_importable(result["content"], case["consumer"], "RepairedCase")
 
+    def test_repairs_insert_inside_elimination_and_match_arms(self):
+        with core_gateway() as base:
+            for operator, subject, first, second in [
+                ("cases", "b : Bool", "false", "true"),
+                ("induction", "n : Nat", "zero", "succ n ih"),
+                ("match", "b : Bool", "false", "true"),
+            ]:
+                name = subject[0]
+                statement = f"import Init\ntheorem answer ({subject}) : {name} = {name} := "
+                before = statement + f"by\n  {operator} {name} with\n"
+                open_arm = f"  | {first} =>\n    skip -- retain α\n"
+                sibling = f"  | {second} => rfl\n"
+                source = before + open_arm + sibling
+                expected = before + open_arm + "    rfl\n" + sibling
+                for stage in (False, True):
+                    with self.subTest(operator=operator, stage=stage):
+                        content = source
+                        if stage:
+                            staged = self.run_tool(base, "repair_proofs", content, repairs=["insert_sorries"])
+                            self.assertIs(staged["okay"], True, staged)
+                            self.assertEqual(staged["repair_stats"]["insert_sorries"], 1)
+                            content = staged["content"]
+                        result = self.run_tool(base, "repair_proofs", content, repairs=["apply_terminal_tactics"],
+                                               terminal_tactics=["rfl"])
+                        self.assertIs(result["okay"], True, result)
+                        self.assertEqual(result["repair_stats"]["apply_terminal_tactics"], 1)
+                        self.assertEqual(result["content"], expected)
+                        verified = self.run_tool(base, "verify_proof", result["content"],
+                                                 formal_statement=statement + "sorry")
+                        self.assertIs(verified["okay"], True, verified)
+
     def test_terminal_repairs_keep_successful_sites_and_user_comments(self):
         prefix = ('import Init\n-- saved /- failed: no terminal tactic applied -/ and /- unsafe: could not replace -/\n'
                   'theorem pair (p : Prop) (h : p) : ')

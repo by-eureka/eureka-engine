@@ -584,6 +584,21 @@ class PackagedEngine(unittest.TestCase):
         self.assertIs(verified["okay"], True, verified)
         self.assertEqual(verified["failed_declarations"], [], verified)
 
+    def test_terminal_repair_runs_mathlib_inside_an_induction_arm(self):
+        equality = "(x + 1)^2 = x^2 + 2*x + 1"
+        statement = f"{self.imports}\ntheorem answer (n : Nat) (x : ℤ) : {equality} := "
+        before = statement + "by\n  induction n with\n  | zero =>\n    skip -- expand the square\n"
+        sibling = "  | succ n ih => exact ih\n"
+        repaired = self.run_tool("repair_proofs", content=before + sibling, ignore_imports=False,
+                                 repairs=["apply_terminal_tactics"], terminal_tactics=["ring"])
+        self.assertIs(repaired["okay"], True, repaired)
+        self.assertEqual(repaired["repair_stats"]["apply_terminal_tactics"], 1)
+        self.assertEqual(repaired["content"], before + "    ring\n" + sibling)
+        verified = self.run_tool("verify_proof", formal_statement=statement + "sorry",
+                                 content=repaired["content"], ignore_imports=False)
+        self.assertIs(verified["okay"], True, verified)
+        self.assertEqual(verified["failed_declarations"], [], verified)
+
     def test_terminal_repair_combines_mathlib_and_core_tactics(self):
         equation = "(n + 1)^2 = n^2 + 2*n + 1"
         statement = f"{self.imports}\ntheorem pairing (n : ℤ) : True ∧ {equation} := "
