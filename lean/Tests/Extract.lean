@@ -139,7 +139,33 @@ def extractionLocalOpens (base : BaseEnv) : IO Unit := do
           !env.contains `unused do
         throw <| IO.userError s!"the extracted source for {name} lost its scope: {content}"
 
+private def compoundMacroScopes (base : BaseEnv) : IO Unit := do
+  let setup := "import Init\nopen Lean\nmacro \"leave \" n:ident : command => `(command| end $n)\n" ++
+    "macro \"enter \" n:ident : command => `(command| namespace $n)\n" ++
+    "macro \"activateNumbers\" : command => do\n  let a ← `(command| open Bool)\n" ++
+    "  let b ← `(command| open Nat)\n  return ⟨mkNullNode #[a, b]⟩\n" ++
+    "macro \"emitTwo \" first:ident second:ident : command => do\n" ++
+    "  let a ← `(command| def $first : Nat := 1)\n  let b ← `(command| def $second : Nat := 2)\n" ++
+    "  return ⟨mkNullNode #[a, b]⟩\n"
+  let body := "namespace Outer\nemitTwo unusedA unusedB\ntheorem before : True := trivial\n" ++
+    "switchNS Outer => Next\nactivateNumbers\ntheorem carried : succ 0 = 1 := rfl\nend Next\n"
+  for (first, second) in [("end", "namespace"), ("leave", "enter")] do
+    let macroText := "macro \"switchNS \" old:ident \" => \" new:ident : command => do\n" ++
+      s!"  let close ← `(command| {first} $old)\n" ++
+      s!"  let opening ← `(command| {second} $new)\n  return ⟨mkNullNode #[close, opening]⟩\n"
+    let source := setup ++ macroText ++ body
+    for tool in [extractDecls, extractTheorems] do
+      let result ← extractResult base tool source
+      let docs ← IO.ofExcept (result.getObjVal? "documents")
+      let doc ← IO.ofExcept (docs.getObjVal? "Next.carried")
+      let content ← IO.ofExcept (doc.getObjValAs? String "content")
+      let replay ← process base {} (content ++ "\nexample : Nat.succ 0 = 1 := Next.carried\n")
+      unless !replay.hasErrors && replay.state.env.contains `Next.carried &&
+          !replay.state.env.contains `Outer.unusedA && !replay.state.env.contains `Outer.unusedB do
+        throw <| IO.userError s!"incorrect replay of a compound command macro: {content}"
+
 def extractionMacroScopes (base : BaseEnv) : IO Unit := do
+  compoundMacroScopes base
   let source := "import Init\nmacro \"enter \" name:ident : command => `(namespace $name)\n" ++
     "macro \"leave \" name:ident : command => `(end $name)\n" ++
     "macro \"activateNat\" : command => `(open Nat)\n" ++

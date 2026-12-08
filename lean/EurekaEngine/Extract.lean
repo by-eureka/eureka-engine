@@ -221,11 +221,11 @@ where
     else
       stx.getArgs.foldl (fun found child => visit env namespaces currNamespace opens child found) used
 
-private def preservesSourceScope (cmd : CmdInfo) (previousDepth : Nat)
+private def preservesSourceScope (cmd : CmdInfo) (contextChanged : Bool)
     (infos : Array (ContextInfo × Info)) : Bool := Id.run do
   let changesContext (stx : Syntax) :=
     isScopingCommand stx || (innerCommand stx).isOfKind ``Parser.Command.«export»
-  if previousDepth != cmd.scopeDepthAfter || changesContext cmd.stx then return true
+  if contextChanged || changesContext cmd.stx then return true
   let mut expanded := cmd.stx
   for (_, info) in infos do
     -- Follow the outer command's expansion. Macro calls inside proofs belong to the proof.
@@ -242,11 +242,16 @@ def sourceDependencies (p : Processed) : ExtractionIndex := Id.run do
   let mut producer : Std.HashMap Name Nat := {}
   let mut namespaceProducer : Std.HashMap Name Nat := {}
   let mut scopeCommands := #[]
-  let mut previousDepth := 0
+  let mut previousScopes := [""]
   for cmd in p.cmds do
     let infos := allInfos cmd
-    scopeCommands := scopeCommands.push (preservesSourceScope cmd previousDepth infos)
-    previousDepth := cmd.scopeDepthAfter
+    -- A macro can close and reopen scopes in one command. Keep persistent changes
+    -- in the elaborated context, even if the commands inside it leave the net depth unchanged.
+    let namespaceOrOpensChanged := p.cmds[cmd.index + 1]?.any fun next =>
+      cmd.currNamespace != next.currNamespace || cmd.openDecls != next.openDecls
+    let contextChanged := namespaceOrOpensChanged || previousScopes != cmd.scopeHeadersAfter
+    scopeCommands := scopeCommands.push (preservesSourceScope cmd contextChanged infos)
+    previousScopes := cmd.scopeHeadersAfter
     let mut refs : Array Name := #[]
     let constants := cmd.newConsts.map (fun n => (n, cmd.envAfter)) ++ cmd.exampleEnv?.toList.toArray
     for (n, env) in constants do
@@ -297,12 +302,10 @@ def selfContained (p : Processed) (_decls : Array Decl) (d : Decl) (localDeps : 
       for i in index.commandDeps[cmd.index]! do needed := needed.insert i
   let header := trim (byteSlice p.content 0 p.bodyPos.idx)
   let mut parts := if header.isEmpty then #[] else #[header]
-  let mut scopes : Array String := #[]
   for cmd in cmds do
     if needed.contains cmd.index then
       parts := parts.push (stxText p.content cmd.stx)
-      scopes := scopes.extract 0 (cmd.scopeDepthAfter - cmd.openedScopeHeaders.size) ++ cmd.openedScopeHeaders
-  for h in scopes.reverse do
+  for h in d.cmd.scopeHeadersAfter.take d.cmd.scopeDepthAfter do
     parts := parts.push (if h.isEmpty then "end" else "end " ++ (Name.mkSimple h).toString)
   return "\n\n".intercalate parts.toList
 

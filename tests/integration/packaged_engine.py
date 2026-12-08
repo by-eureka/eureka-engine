@@ -565,17 +565,22 @@ class PackagedEngine(unittest.TestCase):
 
     def test_mathlib_extraction_preserves_a_namespace_opened_by_a_macro(self):
         contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
-        case, = (row for row in contract["additional_cases"]
-                 if row["name"] == "extract a declaration in a namespace opened by a macro")
-        args = dict(case["args"], ignore_imports=False)
-        args["content"] = args["content"].replace("import Init", self.imports, 1)
-        extracted = self.run_tool(case["tool"], **args)
-        self.assertEqual(extracted["lean_messages"]["errors"], [], extracted)
-        content = extracted["documents"][case["document"]]["content"]
-        self.assertNotIn("def spare", content)
-        checked = self.run_tool("check", content=content + "\n" + case["consumer"], ignore_imports=False)
-        self.assertIs(checked["okay"], True, checked)
-        self.assertEqual(checked["failed_declarations"], [])
+        cases = {row["name"]: row for row in contract["additional_cases"]}
+        for name, unrelated in [
+            ("extract a declaration in a namespace opened by a macro", "def spare"),
+            ("extract a theorem after a compound namespace switch", "\nemitBoth unusedOne unusedTwo\n"),
+        ]:
+            with self.subTest(case=name):
+                case = cases[name]
+                args = dict(case["args"], ignore_imports=False)
+                args["content"] = args["content"].replace("import Init", self.imports, 1)
+                extracted = self.run_tool(case["tool"], **args)
+                self.assertEqual(extracted["lean_messages"]["errors"], [], extracted)
+                content = extracted["documents"][case["document"]]["content"]
+                self.assertNotIn(unrelated, content)
+                checked = self.run_tool("check", content=content + "\n" + case["consumer"], ignore_imports=False)
+                self.assertIs(checked["okay"], True, checked)
+                self.assertEqual(checked["failed_declarations"], [])
 
     def test_mathlib_extraction_respects_local_shadowing(self):
         identity = "(coefficient + add_comm)^2 = coefficient^2 + 2*coefficient*add_comm + add_comm^2"

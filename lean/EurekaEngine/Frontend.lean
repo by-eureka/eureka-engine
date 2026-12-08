@@ -59,6 +59,8 @@ structure CmdInfo where
   /-- Number of namespace and section frames still open after this command. -/
   scopeDepthAfter : Nat := 0
   openedScopeHeaders : Array String := #[]
+  /-- The scope stack after this command, innermost first and including the base scope. -/
+  scopeHeadersAfter : List String := [""]
   messages : Array Message
   trees : Array InfoTree
   wallMs : Nat
@@ -406,6 +408,7 @@ def process (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO Proce
       hasSectionVars := !scope.varDecls.isEmpty || hasLocalVariables cmd
       scopeDepthAfter := st.scopes.length - 1
       openedScopeHeaders := ((st.scopes.take (st.scopes.length - scopeDepthBefore)).reverse.map (·.header)).toArray
+      scopeHeadersAfter := st.scopes.map (·.header)
       messages, trees, wallMs := w1 - w0, heartbeats := hb1 - hb0
       envBefore, envAfter := st.env, newConsts, skipped := skipped?.isSome, aborted?, exampleEnv? }
     idx := idx + 1

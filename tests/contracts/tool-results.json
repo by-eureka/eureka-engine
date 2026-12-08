@@ -771,6 +771,16 @@
     },
     {
       "tool": "extract_decls",
+      "name": "extract a theorem after a compound namespace switch",
+      "args": {
+        "content": "import Init\nopen Lean\nmacro \"leave \" n:ident : command => `(command| end $n)\nmacro \"enter \" n:ident : command => `(command| namespace $n)\nmacro \"switchNS \" old:ident \" => \" new:ident : command => do\n  let close ← `(command| leave $old)\n  let opening ← `(command| enter $new)\n  return ⟨mkNullNode #[close, opening]⟩\nmacro \"activateNumbers\" : command => do\n  let a ← `(command| open Bool)\n  let b ← `(command| open Nat)\n  return ⟨mkNullNode #[a, b]⟩\nmacro \"emitBoth \" one:ident two:ident : command => do\n  let first ← `(command| def $one : Nat := 1)\n  let second ← `(command| def $two : Nat := 2)\n  return ⟨mkNullNode #[first, second]⟩\nnamespace Outer\nemitBoth unusedOne unusedTwo\ntheorem other : True := trivial\nswitchNS Outer => Next\nactivateNumbers\ntheorem carried : succ 0 = 1 := rfl\nend Next\n"
+      },
+      "expected": {"documents": {"Next.carried": {"kind": "theorem"}}},
+      "document": "Next.carried",
+      "consumer": "example : Nat.succ 0 = 1 := Next.carried"
+    },
+    {
+      "tool": "extract_decls",
       "name": "select an anonymous instance by its generated name",
       "args": {
         "content": "import Init\nnamespace Demo\ninstance : Inhabited (Option Nat) := ⟨some 11⟩\nend Demo\n",

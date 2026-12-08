@@ -2973,6 +2973,20 @@ end Other"""
                         self.assertIn("-- alternative\n-- theorem commentAnswer : True := by\n", content)
                         self.assert_importable(content, case["consumer"] + "\n", "MergedAlternateProof")
 
+    def test_extraction_replays_a_compound_namespace_switch(self):
+        cases = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())["additional_cases"]
+        case = next(row for row in cases if row["name"] == "extract a theorem after a compound namespace switch")
+        with core_gateway() as base:
+            for tool in ("extract_decls", "extract_theorems"):
+                with self.subTest(tool=tool):
+                    result = self.run_tool(base, tool, case["args"]["content"])
+                    self.assertEqual(result["lean_messages"]["errors"], [], result)
+                    content = result["documents"][case["document"]]["content"]
+                    self.assertIn("\nswitchNS Outer => Next\n", content)
+                    self.assertIn("\nactivateNumbers\n", content)
+                    self.assertNotIn("\nemitBoth unusedOne unusedTwo\n", content)
+                    self.assert_importable(content, case["consumer"] + "\n", "CompoundScopeExtraction")
+
     def test_scoped_merge_compiles_for_a_separate_consumer(self):
         cases = [
             ("namespaces", ["namespace A\ndef val : Nat := 1\nend A",
