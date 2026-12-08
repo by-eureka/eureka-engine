@@ -196,6 +196,18 @@ class PackagedEngine(unittest.TestCase):
         self.assertEqual(checked["lean_messages"]["errors"], [], checked)
         self.assertEqual(checked["lean_messages"]["warnings"], [], checked)
 
+    def test_repeated_mathlib_term_hole_lifts_both_goals(self):
+        source = (f"{self.imports}\ntheorem answer (x : ℤ) : (x + 1)^2 = x^2 + 2*x + 1 ∧ (x + 4) - 4 = x := by\n"
+                  "  constructor <;> exact (sorry)\n")
+        lifted = self.run_tool("sorry2lemma", content=source, ignore_imports=False, extract_errors=False,
+                               reconstruct_callsite=True, include_whole_context=False)
+        self.assertEqual(lifted["lean_messages"]["errors"], [], lifted["content"])
+        self.assertEqual(lifted["lemma_names"], ["answer.sorried", "answer.sorried_1"])
+        complete = lifted["content"].replace(":= sorry", ":= by ring")
+        verdict = self.run_tool("verify_proof", formal_statement=source, content=complete, ignore_imports=False)
+        self.assertIs(verdict["okay"], True, verdict)
+        self.assertEqual(verdict["failed_declarations"], [])
+
     def test_repair_and_lift_a_transformed_mathlib_proof(self):
         identity = "(x + 1)^2 = x^2 + 2*x + 1"
         local_type = f"(have claim := {identity}; claim)"

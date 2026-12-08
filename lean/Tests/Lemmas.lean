@@ -105,6 +105,33 @@ def proofOnlyUniverses (env : Environment) : IO Unit := do
           ((constValue? ci).any (·.getUsedConstants.contains `answer.h)) == reconstruct do
         throw <| IO.userError s!"universe context changed in a lifted proof: {output}\n{(← p.leanMessages).errors}"
 
+def repeatedTermHoles (env : Environment) : IO Unit := do
+  let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
+  let options := [("reconstruct_callsite", toJson true), ("include_whole_context", toJson false),
+    ("extract_errors", toJson false)]
+  let source := "import Init\ntheorem answer : (∀ x : Nat, x = x) ∧ (∀ x : Bool, x = x) := by\n" ++
+    "  constructor <;> intro x <;> exact (sorry)\n"
+  let args := Json.mkObj (("content", toJson source) :: options)
+  let .ok row ← (sorry2lemma base args none).run | throw <| IO.userError "could not lift the repeated term hole"
+  let names ← IO.ofExcept (row.getObjValAs? (Array String) "lemma_names")
+  let content ← IO.ofExcept (row.getObjValAs? String "content")
+  let p ← process base {} (content.replace ":= sorry" ":= rfl")
+  let some proof := (p.state.env.find? `answer).bind constValue? | throw <| IO.userError content
+  unless names == #["answer.sorried", "answer.sorried_1"] && !p.hasErrors && !proof.hasSorry &&
+      proof.getUsedConstants.contains `answer.sorried && proof.getUsedConstants.contains `answer.sorried_1 do
+    throw <| IO.userError s!"the shared hole lost a goal or its context: {content}\n{(← p.leanMessages).errors}"
+
+  let mixed := "import Init\nstructure Mixed where\n  proof : True\n  count : Nat\n" ++
+    "def answer : Mixed := by\n  constructor <;> exact (sorry)\n"
+  let args := Json.mkObj ([("content", toJson mixed), ("theorems_only", toJson false)] ++ options)
+  let .ok row ← (sorry2lemma base args none).run | throw <| IO.userError "could not lift a mixed shared hole"
+  let names ← IO.ofExcept (row.getObjValAs? (Array String) "lemma_names")
+  let content ← IO.ofExcept (row.getObjValAs? String "content")
+  let messages ← IO.ofExcept (row.getObjValAs? Msgs "tool_messages")
+  unless names == #["answer.sorried"] && (trim content).endsWith "  constructor <;> exact (sorry)" &&
+      messages.warnings.any (·.startsWith "kept a data-valued goal in place") do
+    throw <| IO.userError s!"a partial lift replaced a shared term: {row}"
+
 def recursiveLemmaBodies (env : Environment) : IO Unit := do
   let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
   let body := "    have dependent : True := by\n      exact match n with\n" ++

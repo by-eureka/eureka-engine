@@ -80,6 +80,7 @@ def main (args : List String) : IO Unit := do
   Tests.recursiveLemmaBodies env
   Tests.closedLemmaStatements env
   Tests.lemmaLifting env
+  Tests.repeatedTermHoles env
   Tests.proofLocalScopes env
   Tests.liftTermSnapshots env
   Tests.extractionTypeHashes base

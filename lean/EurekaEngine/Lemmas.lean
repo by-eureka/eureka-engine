@@ -434,14 +434,12 @@ def have2lemma : Tool := fun base args cancelTk? => do
 
 /-! ## sorry2lemma -/
 
-/-- A goal to lift: where it sits, its context and metavariable. -/
+/-- A source site and the goals to lift from its elaborations. -/
 structure Site where
   pos : RawPos
   endPos : RawPos
-  ctx : ContextInfo
-  goals : Array MVarId
-  /-- Each later execution of the same tactic can create goals in a different metavariable context. -/
-  contexts : Std.HashMap MVarId ContextInfo := {}
+  /-- Each execution of a shared source site can create goals in its own metavariable context. -/
+  goals : Array (ContextInfo × MVarId)
   /-- `sorried` or `unsolved`. -/
   kind : String
   /-- Whether the site is a term-level `sorry` (call site is a term, not a tactic). -/
@@ -465,28 +463,45 @@ def collectSites (cmd : CmdInfo) (body : Syntax) (extractSorries extractErrors :
       match byPos.get? b.idx with
       | some i =>
         sites := sites.modify i fun s =>
-          let newGoals := closed.filter (!s.goals.contains ·)
-          {s with goals := s.goals ++ newGoals, contexts := newGoals.foldl (fun m g => m.insert g ctx) s.contexts}
+          let newGoals := closed.filter fun g => !s.goals.any (·.2 == g)
+          { s with goals := s.goals ++ newGoals.map (fun g => (ctx, g)) }
       | none =>
         byPos := byPos.insert b.idx sites.size
-        sites := sites.push { pos := b, endPos := e, ctx, goals := closed, kind := "sorried", isTerm := false }
+        sites := sites.push {
+          pos := b, endPos := e, goals := closed.map (fun g => (ctx, g))
+          kind := "sorried", isTerm := false }
+    let mut seenTerms : Std.HashSet (Nat × Expr) := {}
     for (ctx, ti, tactics) in infos do
       if !ti.stx.isOfKind ``Parser.Term.sorry then continue
       let (some b, some e) := (ti.stx.getPos?, ti.stx.getTailPos?) | continue
-      if !inBody b || byPos.contains b.idx then continue
+      if !inBody b then continue
+      let previous := byPos.get? b.idx
+      -- A tactic `sorry` can also produce term information at its own position.
+      if (previous.bind fun i => sites[i]?).any (fun site => !site.isTerm) then continue
+      -- Each elaborated term `sorry` carries its own label, even at the same type.
+      let key := (b.idx, ti.expr)
+      if seenTerms.contains key then continue
       let some ty := ti.expectedType? | continue
       let (g, mctx) ← ctx.runMetaM ti.lctx do
         let g ← mkSiteGoal ty tactics
         return (g, ← getMCtx)
-      byPos := byPos.insert b.idx sites.size
-      sites := sites.push { pos := b, endPos := e, ctx := { ctx with mctx }, goals := #[g], kind := "sorried", isTerm := true }
+      seenTerms := seenTerms.insert key
+      let goal := ({ ctx with mctx }, g)
+      match previous with
+      | some i => sites := sites.modify i fun site => { site with goals := site.goals.push goal }
+      | none =>
+        byPos := byPos.insert b.idx sites.size
+        sites := sites.push { pos := b, endPos := e, goals := #[goal], kind := "sorried", isTerm := true }
   if extractErrors then
     -- Tactic blocks that end with goals open.
     for (ctx, ti) in tacticInfos cmd do
       if !(ti.stx.isOfKind ``Parser.Term.byTactic) then continue
       let (some b, some e) := (ti.stx.getPos?, ti.stx.getTailPos?) | continue
       if !inBody b || ti.goalsAfter.isEmpty then continue
-      sites := sites.push { pos := b, endPos := e, ctx := { ctx with mctx := ti.mctxAfter }, goals := ti.goalsAfter.toArray, kind := "unsolved", isTerm := false }
+      let ctx := { ctx with mctx := ti.mctxAfter }
+      sites := sites.push {
+        pos := b, endPos := e, goals := ti.goalsAfter.toArray.map (fun g => (ctx, g))
+        kind := "unsolved", isTerm := false }
     -- Terms that failed to elaborate (Lean inserted a synthetic sorry with the expected type).
     for (ctx, ti, tactics) in infos do
       if !ti.expr.isSyntheticSorry then continue
@@ -498,7 +513,7 @@ def collectSites (cmd : CmdInfo) (body : Syntax) (extractSorries extractErrors :
         let g ← mkSiteGoal ty tactics
         return (g, ← getMCtx)
       byPos := byPos.insert b.idx sites.size
-      sites := sites.push { pos := b, endPos := e, ctx := { ctx with mctx }, goals := #[g], kind := "unsolved", isTerm := true }
+      sites := sites.push { pos := b, endPos := e, goals := #[({ ctx with mctx }, g)], kind := "unsolved", isTerm := true }
   return sites.qsort fun a b => a.pos.idx < b.pos.idx
 
 def sorry2lemma : Tool := fun base args cancelTk? => do
@@ -528,10 +543,10 @@ def sorry2lemma : Tool := fun base args cancelTk? => do
     let parentType? := d.name?.bind fun n => (d.env.find? n).map (·.type)
     for site in sites do
       let mut calls : Array String := #[]
-      for g in site.goals do
+      for (ctx, g) in site.goals do
         let full := newLemmaName d (Name.mkSimple site.kind) p.state.env used
         let written := declarationName d.cmd.currNamespace full
-        let lifted ← tryIO <| liftGoal (site.contexts.getD g site.ctx) g written la.includeWholeContext ta.common.ppOptions d.cmd.levelNames
+        let lifted ← tryIO <| liftGoal ctx g written la.includeWholeContext ta.common.ppOptions d.cmd.levelNames
         match lifted with
         | .error e => tool := tool.warning e
         | .ok l =>
@@ -560,15 +575,16 @@ def sorry2lemma : Tool := fun base args cancelTk? => do
             calls := calls.push s!"sorry /- try using {ref} here -/"
           else
             calls := calls.push (l.call ref)
-      -- A single tactic can close both data and proof goals. Replace it only
-      -- when the reconstructed calls cover every goal it closed.
+      -- A source site can close both data and proof goals. Replace it only
+      -- when the reconstructed calls cover every goal at that site.
       if !calls.isEmpty && calls.size == site.goals.size then
         let text :=
-          if site.isTerm then calls[0]!
-          else if calls.size == 1 then
-            if calls[0]!.startsWith "sorry" then calls[0]! else s!"exact {calls[0]!}"
+          if calls.size == 1 then
+            let call := calls[0]!
+            if site.isTerm || call.startsWith "sorry" then call else s!"exact {call}"
           else
-            "first" ++ String.join (calls.toList.map fun c => s!" | exact {c}") |> fun s => s!"({s})"
+            let alternatives := "first" ++ String.join (calls.toList.map fun c => s!" | exact {c}")
+            if site.isTerm then s!"(by {alternatives})" else s!"({alternatives})"
         edits := edits.push { start := site.pos.idx, stop := site.endPos.idx, text }
     if !texts.isEmpty then edits := edits.push (insertBefore src d texts)
   transformResponse base ta cancelTk? p (applyEdits src edits) tool t0 #[("lemma_names", toJson lemmaNames)]

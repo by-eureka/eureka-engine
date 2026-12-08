@@ -698,6 +698,21 @@ end Other"""
                     self.assertEqual(result["tool_messages"]["errors"],
                                      [f"{kind} '{name}' does not match expected signature: universe parameters differ"])
 
+    def test_repeated_term_holes_respect_duplicate_merging(self):
+        source = "import Init\ntheorem answer : True ∧ True := by\n  constructor <;> exact (sorry)\n"
+        with core_gateway() as base:
+            for merge in (False, True):
+                with self.subTest(merge_duplicates=merge):
+                    lifted = self.run_tool(base, "sorry2lemma", source, reconstruct_callsite=True,
+                                           include_whole_context=False, extract_errors=False, merge_duplicates=merge)
+                    self.assertEqual(lifted["lean_messages"]["errors"], [], lifted["content"])
+                    names = ["answer.sorried"] if merge else ["answer.sorried", "answer.sorried_1"]
+                    self.assertEqual(lifted["lemma_names"], names)
+                    complete = lifted["content"].replace(":= sorry", ":= True.intro")
+                    verdict = self.run_tool(base, "verify_proof", complete, formal_statement=source)
+                    self.assertIs(verdict["okay"], True, verdict)
+                    self.assertEqual(verdict["failed_declarations"], [])
+
     def test_verify_each_stage_of_a_selected_repair(self):
         with core_gateway() as base:
             formal = "namespace Demo\ntheorem one : True := by sorry\ntheorem two : True := by sorry\nend Demo\n"
