@@ -266,6 +266,18 @@ class PackagedEngine(unittest.TestCase):
         self.assertIs(verdict["okay"], True, verdict)
         self.assertEqual(verdict["failed_declarations"], [])
 
+    def test_terminal_repair_recovers_a_definition_with_mathlib_holes(self):
+        header = f"{self.imports}\ndef answer : ℚ := "
+        source = header + "if (by sorry) then 2 / 3 else sorry\n"
+        result = self.run_tool("repair_proofs", content=source, theorems_only=False, ignore_imports=False,
+                               repairs=["apply_terminal_tactics"], terminal_tactics=["exact True", "exact 4 / 5"])
+        self.assertIs(result["okay"], True, result)
+        self.assertEqual(result["repair_stats"]["apply_terminal_tactics"], 2)
+        reader = result["content"] + "\nexample : answer = (2 : ℚ) / 3 := by norm_num [answer]\n"
+        checked = self.run_tool("check", content=reader, theorems_only=False, ignore_imports=False)
+        self.assertIs(checked["okay"], True, checked)
+        self.assertEqual(checked["failed_declarations"], [])
+
     def test_repeated_mathlib_term_hole_lifts_both_goals(self):
         source = (f"{self.imports}\ntheorem answer (x : ℤ) : (x + 1)^2 = x^2 + 2*x + 1 ∧ (x + 4) - 4 = x := by\n"
                   "  constructor <;> exact (sorry)\n")

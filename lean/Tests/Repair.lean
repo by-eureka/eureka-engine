@@ -219,6 +219,40 @@ def terminalRepairBoundaries (env : Environment) : IO Unit := do
   run (s!"theorem answer : {statement} := by\n  have h : {statement} := by\n    sorry\n  exact h\n")
     tactic tactic s!"example : {statement} := answer\n"
 
+def terminalRepairElaboratedHoles (env : Environment) : IO Unit := do
+  let base := repairBase env
+  let header := "import Init\ndef answer : Nat := "
+  let run (source : String) (tactics : Array String) :=
+    runProofTool repairProofs base source [("repairs", toJson #["apply_terminal_tactics"]),
+      ("terminal_tactics", toJson tactics), ("theorems_only", toJson false)]
+  for (condition, otherwise, count) in [
+      ("sorry", "3", 1), ("(by sorry)", "3", 1), ("sorry", "sorry", 2)] do
+    let source := s!"{header}if {condition} then 2 else {otherwise}\n"
+    let p ← process base {} source
+    let #[d] ← collectDecls p | throw <| IO.userError "expected the unfinished definition"
+    let health := declHealth p d
+    unless health.errors > 0 && health.sorries == count do
+      throw <| IO.userError s!"wrong hole count in {source}: {repr health}"
+    let repaired ← run source #["skip", "exact True", "exact 3"]
+    let output ← IO.ofExcept (repaired.getObjValAs? String "content")
+    let finalBranch := if otherwise == "sorry" then "(by exact 3)" else otherwise
+    unless (← IO.ofExcept (repaired.getObjValAs? Bool "okay")) &&
+        (← passCount repaired "repair_stats" "apply_terminal_tactics") == count &&
+        output == s!"{header}if (by exact True) then 2 else {finalBranch}\n" do
+      throw <| IO.userError s!"terminal repair could not finish the definition: {repaired}"
+    unless !(← process base {} (output ++ "example : answer = 2 := rfl\n")).hasErrors do
+      throw <| IO.userError "the repaired definition computes the wrong value"
+
+  let unreachable := header ++ "by\n  fail \"earlier diagnostic\"\n  sorry\n"
+  let p ← process base {} unreachable
+  let #[d] ← collectDecls p | throw <| IO.userError "expected the failing definition"
+  unless (declHealth p d).sorries == 0 do
+    throw <| IO.userError "counted a hole in a tactic that did not run"
+  let result ← run unreachable #["exact 3"]
+  unless (← IO.ofExcept (result.getObjValAs? String "content")) == unreachable &&
+      (← passCount result "repair_stats" "apply_terminal_tactics") == 0 do
+    throw <| IO.userError s!"edited an unreached hole: {result}"
+
 def nestedOptionRepairs (env : Environment) : IO Unit := do
   let base := repairBase env
   let broken := "set_option eurekaUnknownOuter true in"

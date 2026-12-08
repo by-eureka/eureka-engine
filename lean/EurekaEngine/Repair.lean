@@ -42,6 +42,21 @@ def countProofHoles (exprs : Array Expr) : Nat := runST fun σ => do
       return true
   return (← holes.get).size
 
+/-- Source sites that elaborated a hole even if the surrounding declaration failed. -/
+private def elaboratedHoleSites (d : Decl) : Nat := Id.run do
+  let mut sites : Std.HashSet Nat := {}
+  for (_, info) in allInfos d.cmd do
+    let some pos := info.stx.getPos? | continue
+    if !d.syn.containsPos pos then continue
+    let hasHole := match info with
+      | .ofTermInfo ti => ti.stx.isOfKind ``Parser.Term.sorry && ti.expr.hasNonSyntheticSorry
+      | .ofTacticInfo ti => ti.stx.isOfKind ``Parser.Tactic.tacticSorry &&
+          ti.goalsBefore.any fun goal =>
+            (ti.mctxAfter.eAssignment.find? goal).any Expr.hasNonSyntheticSorry
+      | _ => false
+    if hasHole then sites := sites.insert pos.idx
+  return sites.size
+
 def declHealth (p : Processed) (d : Decl) : DeclHealth := Id.run do
   let fm := p.inputCtx.fileMap
   let mut errors := 0
@@ -60,10 +75,17 @@ def declHealth (p : Processed) (d : Decl) : DeclHealth := Id.run do
     let constants := if d.cmd.newConsts.contains name then d.cmd.newConsts else d.cmd.newConsts.push name
     for c in constants do
       if !name.isPrefixOf c then continue
+      -- Older compilers add unlabeled placeholders to their intermediate definitions.
+      let compilerStage := match c with
+        | .str _ "_cstage1" | .str _ "_cstage2" => true
+        | _ => false
+      if c != name && compilerStage then continue
       if let some info := d.env.find? c then
         exprs := exprs.push info.type
         if let some value := constValue? info then exprs := exprs.push value
     sorries := max sorries (countProofHoles exprs)
+  if errors > 0 then
+    sorries := max sorries (elaboratedHoleSites d)
   return { errors, firstError := first, sorries }
 
 /-- Is the declaration healthy: no errors and no sorries? -/
@@ -282,12 +304,34 @@ private partial def delimitsTermHole (stx hole : Syntax) : Bool :=
   (stx.isOfKind ``Parser.Term.anonymousCtor && stx[1].getArgs.contains hole) ||
   stx.getArgs.any (delimitsTermHole · hole)
 
+/-- Match pre-existing errors by message and by their byte position after the edits.
+An error inside a replaced range cannot justify a new diagnostic. -/
+private def preservesErrors (before after : Processed) (edits : Array Edit) : IO Bool := do
+  if !after.hasErrors then return true
+  if !before.hasErrors then return false
+  let edits := orderedEdits edits
+  let mut remaining : Std.HashMap (Nat × String) Nat := {}
+  for m in before.allMessages do
+    if m.severity != .error then continue
+    let pos := (before.inputCtx.fileMap.ofPosition m.pos).idx
+    let some shifted := editedPosition? edits pos | continue
+    let key := (shifted, ← m.data.toString)
+    remaining := remaining.insert key (remaining.getD key 0 + 1)
+  for m in after.allMessages do
+    if m.severity != .error then continue
+    let key := ((after.inputCtx.fileMap.ofPosition m.pos).idx, ← m.data.toString)
+    let count := remaining.getD key 0
+    if count == 0 then return false
+    remaining := remaining.insert key (count - 1)
+  return true
+
 private def firstTerminalEdit (s : RepairState) (base : BaseEnv) (cfg : ProcessConfig) (d : Decl)
     (tactics : Array String) (makeEdit : String → Option Edit) (better : DeclHealth → DeclHealth → Bool) : IO (Option (RepairState × Edit)) := do
   for tac in tactics do
     let some edit := makeEdit tac | continue
     if let some improved ← tryEdit s base cfg d edit better then
-      return some (improved.bump "apply_terminal_tactics", edit)
+      if ← preservesErrors s.p improved.p #[edit] then
+        return some (improved.bump "apply_terminal_tactics", edit)
   return none
 
 private def terminalRepairs (base : BaseEnv) (cfg : ProcessConfig) (s0 : RepairState)
@@ -503,27 +547,6 @@ def deleteTacticEdit (src : String) (t : Syntax) : Option Edit := do
       return { start, stop, text := byteSlice src first separator }
   while start > 0 && byteAt? src (start - 1) == some 32 do start := start - 1
   return { start, stop := e.idx, text := "" }
-
-/-- Match pre-existing errors by message and by their byte position after the edits.
-An error inside a replaced range cannot justify a new diagnostic. -/
-private def preservesErrors (before after : Processed) (edits : Array Edit) : IO Bool := do
-  if !after.hasErrors then return true
-  if !before.hasErrors then return false
-  let edits := orderedEdits edits
-  let mut remaining : Std.HashMap (Nat × String) Nat := {}
-  for m in before.allMessages do
-    if m.severity != .error then continue
-    let pos := (before.inputCtx.fileMap.ofPosition m.pos).idx
-    let some shifted := editedPosition? edits pos | continue
-    let key := (shifted, ← m.data.toString)
-    remaining := remaining.insert key (remaining.getD key 0 + 1)
-  for m in after.allMessages do
-    if m.severity != .error then continue
-    let key := ((after.inputCtx.fileMap.ofPosition m.pos).idx, ← m.data.toString)
-    let count := remaining.getD key 0
-    if count == 0 then return false
-    remaining := remaining.insert key (count - 1)
-  return true
 
 /-- Re-elaboration can close a goal with a different fallback tactic. Check the selected
 declaration and its consumers with the same kernel comparison used by verify_proof. -/
