@@ -1,6 +1,6 @@
 # disprove
 
-Attempt to disprove theorems by proving the negation.
+Attempt to disprove theorems by proving their negations. Named theorems emitted by a command macro are included in elaboration order.
 
 ## HTTP API
 

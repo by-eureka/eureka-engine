@@ -36,10 +36,15 @@ def selectedDecls (p : Processed) (sel : Selection) (decls : Array Decl) : Engin
   if !sel.isActive then
     return decls.filter fun d => (!sel.theoremsOnly || d.syn.isTheorem) && d.syn.kind != "unknown"
   let fm := p.inputCtx.fileMap
-  let entries := decls.map fun d => (d.syn, syntacticName fm d.cmd.currNamespace d.syn)
-  match resolveSelection sel entries (reportedInstanceNames decls) with
+  let entries := decls.map fun d =>
+    let name := if d.name?.isSome && d.syn.shortName?.isSome then d.userName
+      else syntacticName fm d.cmd.currNamespace d.syn
+    (d.syn, name)
+  match resolveSelectionIndices sel entries (reportedInstanceNames decls) with
   | .error e => userError e
-  | .ok selected => return decls.filter (selected.includes ·.syn)
+  | .ok selected =>
+    return decls.zipIdx.filterMap fun (d, i) =>
+      if selected.binSearchContains i (· < ·) then some d else none
 
 /-- Run the elaborator for normally parse-only transforms when Lean has to generate a name. -/
 private def parseForTransform (base : BaseEnv) (cfg : ProcessConfig) (ta : TransformArgs) :

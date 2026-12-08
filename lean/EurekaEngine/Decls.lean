@@ -121,7 +121,8 @@ where
       match synDeclOf cmdIndex cmd stx with
       | some d => #[d]
       | none => #[]
-    else if stx.getKind.toString.endsWith "lemma" && stx.getNumArgs == 2 then
+    else if stx.getKind.toString.endsWith "lemma" && stx.getNumArgs == 2 &&
+        stx[1].getNumArgs ≥ 4 && stx[1][0].getAtomVal == "lemma" then
       match synDeclOf cmdIndex cmd stx with
       | some d => #[d]
       | none => #[]
@@ -255,21 +256,21 @@ def ResolvedSelection.includesStart (selection : ResolvedSelection) (start : Raw
 def ResolvedSelection.includes (selection : ResolvedSelection) (d : SynDecl) : Bool :=
   selection.includesStart d.startPos
 
-private def findNamedDecls (pool : Array (SynDecl × Name)) (reportedNames : Std.HashMap Nat Name)
-    (accept : Name → Bool) : Array (SynDecl × Name) :=
-  pool.filterMap fun (decl, written) =>
+private def findNamedDecls (pool : Array ((SynDecl × Name) × Nat)) (reportedNames : Std.HashMap Nat Name)
+    (accept : Name → Bool) : Array (Nat × Name) :=
+  pool.filterMap fun ((decl, written), index) =>
     if let some reported := reportedNames[decl.startPos.idx]?.filter accept then
-      some (decl, reported)
-    else if accept written then some (decl, written)
+      some (index, reported)
+    else if accept written then some (index, written)
     else none
 
 /-- Resolve names and indices against the source order. Reported names add selectors for the
-same declarations, so they do not add entries to the index or duplicate name matches. -/
-def resolveSelection (sel : Selection) (decls : Array (SynDecl × Name))
+same declarations. Return input indices so declarations can share a source position. -/
+def resolveSelectionIndices (sel : Selection) (decls : Array (SynDecl × Name))
     (reportedNames : Std.HashMap Nat Name := {}) (deferName : Name → Bool := fun _ => false) :
-    Except String ResolvedSelection := do
-  let pool := decls.filter fun (d, _) => !sel.theoremsOnly || d.isTheorem
-  let mut chosen : Array (SynDecl × Name) := #[]
+    Except String (Array Nat) := do
+  let pool := decls.zipIdx.filter fun ((d, _), _) => !sel.theoremsOnly || d.isTheorem
+  let mut chosen := #[]
   if let some names := sel.names? then
     for n in names do
       let target := n.toName
@@ -281,14 +282,21 @@ def resolveSelection (sel : Selection) (decls : Array (SynDecl × Name))
       if found.size > 1 then
         let cands := ", ".intercalate (found.map (toString ·.2)).toList
         throw s!"Ambiguous name '{n}': matches {cands}"
-      chosen := chosen.push found[0]!
+      chosen := chosen.push found[0]!.1
   if let some idxs := sel.indices? then
     for i in idxs do
       let j : Int := if i < 0 then (pool.size : Int) + i else i
       if j < 0 || j ≥ pool.size then
         throw s!"Index {i} out of range: the file has {pool.size} selectable declarations"
-      chosen := chosen.push pool[j.toNat]!
-  let starts := (chosen.map (·.1.startPos.idx)).qsort
+      chosen := chosen.push pool[j.toNat]!.2
+  return chosen.qsort
+
+/-- Resolve selectors to the positions used by source-based editing and elaboration. -/
+def resolveSelection (sel : Selection) (decls : Array (SynDecl × Name))
+    (reportedNames : Std.HashMap Nat Name := {}) (deferName : Name → Bool := fun _ => false) :
+    Except String ResolvedSelection := do
+  let indices ← resolveSelectionIndices sel decls reportedNames deferName
+  let starts := (indices.map fun i => decls[i]!.1.startPos.idx).qsort
   return { declarationStarts := starts }
 
 /-- Parse-only pass listing declarations with their syntactic names. -/

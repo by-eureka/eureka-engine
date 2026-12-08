@@ -126,6 +126,23 @@ class PackagedEngine(unittest.TestCase):
                 if "negation" in case:
                     self.assertEqual(result["negation"], case["negation"])
 
+    def test_mathlib_disproof_selects_a_macro_generated_theorem(self):
+        contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        case = next(row for row in contract["additional_cases"]
+                    if row["name"] == "disproof selects one theorem emitted by a command macro")
+        args = dict(case["args"], ignore_imports=False)
+        source = args.pop("content").replace("import Init", self.imports, 1)
+        for keyword in ("theorem", "lemma"):
+            with self.subTest(keyword=keyword):
+                content = source.replace("theorem $first", f"{keyword} $first", 1)
+                result = self.run_tool("disprove", content=content, **args)
+                self.assertEqual(result["lean_messages"]["errors"], [], result)
+                self.assertEqual(result["disproved_theorems"], case["expected"]["disproved_theorems"], result)
+                self.assertEqual(result["negated"], case["expected"]["negated"], result)
+                self.assertEqual(result["disproof_outcomes"], {"Trials.disputed": "counterexample"}, result)
+                self.assertEqual(list(result["results"]), ["Trials.disputed"], result)
+                self.assertIn("Found a counter-example!", result["results"]["Trials.disputed"])
+
     def test_mathlib_verifier_preserves_public_module_exports(self):
         source = ("module\npublic import Mathlib.Tactic.Ring\n"
                   "public theorem square_shift (x : ℤ) : (x + 1)^2 = x^2 + 2*x + 1 := by ring\n")

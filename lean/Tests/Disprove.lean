@@ -325,4 +325,54 @@ def disproofProofOnlyUniverses (env : Environment) : IO Unit := do
     unless lean.errors.isEmpty && proved == expected do
       throw <| IO.userError s!"unexpected disproofs with universe {level}: {result}"
 
+def disproofGeneratedDeclarations (env : Environment) : IO Unit := do
+  let base : BaseEnv :=
+    { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
+  let source := r#"import Init
+namespace Evidence
+scoped syntax "refute_here" : tactic
+macro_rules | `(tactic| refute_here) => `(tactic| exact id)
+end Evidence
+open Lean
+macro (name := verdict_macro) "claims " first:ident second:ident value:ident : command => do
+  let support ← `(command| syntax "claimSupportWord" : term)
+  let scopedClaim ← `(command| open scoped Evidence in theorem $first : False := sorry)
+  let otherClaim ← `(command| theorem $second : False := sorry)
+  let definition ← `(command| def $value : Nat := 42)
+  return ⟨mkNullNode #[support, scopedClaim, otherClaim, definition]⟩
+namespace Trials
+claims disputed sibling dataValue
+end Trials
+theorem outside : False := sorry
+"#
+  let disputed := ("Trials.disputed", "negation_proved")
+  let sibling := ("Trials.sibling", "inconclusive")
+  let outside := ("outside", "inconclusive")
+  for (selection, expected) in [([], #[disputed, sibling, outside]),
+      ([("names", toJson #["Trials.disputed"])], #[disputed]),
+      ([("names", toJson #["sibling"])], #[sibling]),
+      ([("indices", toJson (#[-2] : Array Int))], #[sibling]),
+      ([("indices", toJson (#[-4, 0] : Array Int)), ("theorems_only", toJson false)], #[disputed]),
+      ([("indices", toJson (#[2] : Array Int)), ("theorems_only", toJson false)], #[])] do
+    let args := Json.mkObj <| [("content", toJson source), ("terminal_tactics", toJson #["refute_here"])] ++ selection
+    let .ok result ← (disprove base args none).run
+      | throw <| IO.userError s!"could not select a generated theorem: {selection}"
+    let lean ← IO.ofExcept (result.getObjValAs? Msgs "lean_messages")
+    let outcomes ← IO.ofExcept (result.getObjVal? "disproof_outcomes")
+    let disproved ← IO.ofExcept (result.getObjValAs? (Array String) "disproved_theorems")
+    unless lean.errors.isEmpty && outcomes == Json.mkObj (expected.toList.map fun (name, outcome) => (name, toJson outcome)) &&
+        disproved == (expected.filter (·.2 == "negation_proved")).map (·.1) do
+      throw <| IO.userError s!"unexpected generated disproofs for {selection}: {result}"
+
+  let namedMacro := r#"import Init
+macro (name := refutation_lemma) "claim " n:ident : command => `(command| theorem $n : False := sorry)
+claim disputed
+"#
+  let args := Json.mkObj [("content", toJson namedMacro), ("terminal_tactics", toJson #["exact id"])]
+  let .ok result ← (disprove base args none).run
+    | throw <| IO.userError "could not process the macro named refutation_lemma"
+  let disproved ← IO.ofExcept (result.getObjValAs? (Array String) "disproved_theorems")
+  unless disproved == #["disputed"] do
+    throw <| IO.userError s!"the command named refutation_lemma lost its theorem: {result}"
+
 end Tests

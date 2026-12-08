@@ -8,7 +8,7 @@ import Lean
 import EurekaEngine.Compat
 import EurekaEngine.Util
 import EurekaEngine.Frontend
-import EurekaEngine.Decls
+import EurekaEngine.ElaboratedDecls
 import EurekaEngine.Check
 import EurekaEngine.Transform
 
@@ -38,20 +38,21 @@ def DisproofOutcome.describe : DisproofOutcome → String × String
   | .inconclusive => ("inconclusive", "Disprove: failed to prove negation.")
 
 /-- Find the context at the declaration, including any command-local opens or options. -/
-private partial def declarationContext? (stx : Syntax) (name : Name) (tree : InfoTree)
+private partial def declarationContext? (decl : SynDecl) (name : Name) (tree : InfoTree)
     (ctx? : Option ContextInfo := none) : Option ContextInfo := do
   match tree with
-  | .context inner child => declarationContext? stx name child (inner.mergeIntoOuter? ctx?)
+  | .context inner child => declarationContext? decl name child (inner.mergeIntoOuter? ctx?)
   | .node info children =>
     if let some ctx := ctx? then
       let isDeclaration := match info with
         | .ofCommandInfo command =>
-          command.stx.getKind == stx.getKind && command.stx.getPos? == stx.getPos?
+          command.stx == decl.decl &&
+          decl.shortName?.all (fun short => qualifyDeclName ctx.currNamespace short == userFacingName name)
         -- The members of a mutual block have term contexts and share a command node.
         | .ofTermInfo _ => ctx.parentDecl? == some name
         | _ => false
       if isDeclaration then return ctx
-    children.findSome? fun child => declarationContext? stx name child ctx?
+    children.findSome? fun child => declarationContext? decl name child ctx?
   | .hole _ => none
 
 private def runTacticOnWithImports (p : Processed) (auditedImports? : Option Environment)
@@ -138,7 +139,7 @@ def disprove : Tool := fun base args cancelTk? => do
   let cfg := { common.toConfig cancelTk? with captureReaderEnv := true }
   let p ← runProcess base cfg content common.timeoutSeconds
   let ppOpts := mergeOptions p.opts common.ppOptions
-  let decls ← tryIO (collectDecls p)
+  let decls ← tryIO (collectElaboratedDecls p)
   let chosen ← selectedDecls p sel decls
   let readerEnv := p.readerEnv?.getD p.state.env
   let auditedImports? ← if chosen.isEmpty then pure none else
@@ -157,7 +158,7 @@ def disprove : Tool := fun base args cancelTk? => do
     let negType := mkNot ci.type
     let negStr ← tryIO <| ppIn readerEnv ppOpts negType
     negated := negated.push (toString d.userName, Json.str negStr)
-    let scope? := d.cmd.trees.findSome? (declarationContext? d.syn.decl n ·)
+    let scope? := d.cmd.trees.findSome? (declarationContext? d.syn n ·)
     let contexts := none :: scope?.toList.map some
     -- The tactic can use universes from the theorem or section even when the goal cannot.
     let scopeLevels := ci.levelParams ++ d.cmd.levelNames
