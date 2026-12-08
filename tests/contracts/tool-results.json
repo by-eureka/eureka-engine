@@ -1180,6 +1180,18 @@
       },
       "contains": "def «widget» := 7",
       "consumer": "example : Fixture.read = 7 := rfl\nexample : Fixture.rooted = 7 := rfl"
+    },
+    {
+      "tool": "rename",
+      "name": "rename a declaration referenced by exported aliases",
+      "args": {
+        "content": "import Init\nnamespace Values\ndef original : Nat × Nat := (7, 8)\nend Values\nnamespace Public\nexport Values (original)\nend Public\nnamespace Forwarded\nexport Public (original)\nend Forwarded\nnamespace original\nexport Values (original)\nend original\ndef readExport (Values : Nat) := Public.original.snd -- preserve this comment\ndef readForwarded := Forwarded.original.fst + original.original.snd\nopen Public renaming original -> chosen in\ndef readLocal := chosen.fst\n",
+        "declarations": {
+          "Values.original": "Values.renamed"
+        }
+      },
+      "contains": "export Public (renamed)",
+      "consumer": "example : readExport 0 = 8 := rfl\nexample : readForwarded = 15 := rfl\nexample : readLocal = 7 := rfl\nexample : Public.renamed = Forwarded.renamed := rfl"
     }
   ]
 }
