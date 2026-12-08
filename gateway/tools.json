@@ -679,7 +679,7 @@
  },
  "extract_proof_states": {
   "title": "Extract Proof States",
-  "details": "Extract the tactic proof state at the end of each line of the given Lean code, as shown in a Lean editor's goal panel. Lines with no tactic proof state are omitted.",
+  "details": "Extract the tactic proof state at the end of each line of the given Lean code, as shown in a Lean editor's goal panel. A line can report several goals when a tactic runs on multiple branches. Trailing whitespace and comments can carry the last tactic's state. Lines with no tactic proof state are omitted.",
   "description": "extract the proof state at each line of a proof",
   "cli_output": {
    "mode": "json_stdout",

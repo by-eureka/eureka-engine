@@ -94,6 +94,8 @@ def main (args : List String) : IO Unit := do
   Tests.liftTermSnapshots env
   Tests.extractionTypeHashes base
   Tests.extractionLocalOpens base
+  Tests.proofStatesAtLineEnds base
+  Tests.proofStateOutputLimit base
   Tests.extractionNumeralTypes base
   Tests.extractAnonymousExamples base
   Tests.extractAnonymousInstance base

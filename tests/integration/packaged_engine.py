@@ -33,6 +33,20 @@ class PackagedEngine(unittest.TestCase):
         self.assertEqual(result["info"]["_executor_docker_image_id"], self.image_id)
         return result
 
+    def test_mathlib_proof_states_include_all_branches_and_the_last_comment(self):
+        source = (f"{self.imports}\ntheorem states (x : ℤ) : (x + 1)^2 = x^2 + 2*x + 1 ∧ True := by\n"
+                  "  constructor\n  all_goals\n    skip\n    first | ring | trivial -- both goals close\n"
+                  "def next := (7 : ℤ)\n")
+        result = self.run_tool("extract_proof_states", content=source, ignore_imports=False)
+        self.assertEqual(result["lean_messages"]["errors"], [], result)
+        self.assertFalse(result["truncated"], result)
+        first_line = len(self.imports.splitlines()) + 1
+        states = {row["line"]: row["proof_state"] for row in result["proof_states"]}
+        self.assertEqual(set(states), set(range(first_line, first_line + 5)), result)
+        self.assertIn("case left", states[first_line + 3])
+        self.assertIn("⊢ True", states[first_line + 3])
+        self.assertEqual(states[first_line + 4], "no goals")
+
     def test_mathlib_verification_from_the_candidate_image(self):
         with urlopen(self.base + "/v1/environments", timeout=10) as response:
             self.assertEqual([row["name"] for row in json.load(response)], [self.name])

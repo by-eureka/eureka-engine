@@ -420,7 +420,9 @@ def lineEnds (src : String) : Array Nat := Id.run do
   let bytes := src.toUTF8
   let mut out := #[]
   for i in [:bytes.size] do
-    if bytes[i]! == 10 then out := out.push i
+    if bytes[i]! == 10 then
+      let endPos := if i > 0 && bytes[i - 1]! == 13 then i - 1 else i
+      out := out.push endPos
   if bytes.size == 0 || bytes[bytes.size - 1]! != 10 then out := out.push bytes.size
   return out
 
@@ -436,18 +438,25 @@ def extractProofStates : Tool := fun base args cancelTk? => do
   let mut total := 0
   let mut truncated := false
   let mut tool : Msgs := {}
+  let mut cmdIndex := 0
   for i in [:ends.size] do
     let line := i + 1
     let hover : RawPos := RawPos.ofIdx ends[i]!
-    -- Which command holds this position?
-    let some cmd := p.cmds.find? fun c => c.startPos.idx ≤ hover.idx && hover.idx ≤ c.endPos.idx + 1 | continue
-    let mut results : List GoalsAtResult := []
-    for t in cmd.trees do
-      results := results ++ t.goalsAt? fm hover
-    let r :: _ := results | continue
-    let goals := if r.useAfter then r.tacticInfo.goalsAfter else r.tacticInfo.goalsBefore
-    let ctx := { r.ctxInfo with mctx := if r.useAfter then r.tacticInfo.mctxAfter else r.tacticInfo.mctxBefore }
-    let text ← tryIO (ppGoals ctx goals common.ppOptions)
+    while let some next := p.cmds[cmdIndex + 1]? do
+      if hover.idx < next.startPos.idx then break
+      cmdIndex := cmdIndex + 1
+    let some cmd := p.cmds[cmdIndex]? | break
+    -- The editor can show goals throughout whitespace and comments after the last tactic.
+    let stop := (cmd.stx.getTrailingTailPos?.getD cmd.endPos).idx
+    if hover.idx < cmd.startPos.idx || hover.idx > stop then continue
+    let results := cmd.trees.toList.flatMap (·.goalsAt? fm hover)
+    if results.isEmpty then continue
+    let blocks ← tryIO <| results.filterMapM fun r => do
+      let goals := if r.useAfter then r.tacticInfo.goalsAfter else r.tacticInfo.goalsBefore
+      if goals.isEmpty then return none
+      let ctx := { r.ctxInfo with mctx := if r.useAfter then r.tacticInfo.mctxAfter else r.tacticInfo.mctxBefore }
+      return some (← ppGoals ctx goals common.ppOptions)
+    let text := if blocks.isEmpty then "no goals" else "\n".intercalate blocks
     if total + text.length > cap then
       truncated := true
       tool := tool.warning s!"proof_states truncated at line {line}: the 10,000,000-character cap was reached"
