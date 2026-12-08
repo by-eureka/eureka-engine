@@ -1254,7 +1254,7 @@
     "name": "use_def_eq",
     "type": "checkbox",
     "description": "Use definitional equality for deduplication",
-    "details": "Merge matches each declaration's universe parameters by position. When a later proof uses different universe names, the exported theorem keeps its first signature. When `true`, merge compares types and definition values using equality after kernel reduction. When `false`, it compares the expressions structurally.\n\nDefaults to true.",
+    "details": "Merge matches each declaration's universe parameters by position. When a later proof completes a theorem, the exported theorem keeps its first signature, including its universe parameter names. When `true`, merge compares types and definition values using equality after kernel reduction. When `false`, it compares the expressions structurally.\n\nDefaults to true.",
     "default": true
    },
    {

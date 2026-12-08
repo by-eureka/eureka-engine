@@ -355,7 +355,8 @@ private def challengeUnit (signature : MergeDecl) (proofName : Name) : IO MergeU
   let type ← runMetaIn signature.env opts do
     return (← ppExpr (annotateNumeralTypes signature.type)).pretty
   let tokens := Parser.getTokenTable signature.env
-  let levels := ".{" ++ String.intercalate ", " (signature.levelParams.map (nameInSource · tokens)) ++ "}"
+  let levels := if signature.levelParams.isEmpty then ""
+    else ".{" ++ String.intercalate ", " (signature.levelParams.map (nameInSource · tokens)) ++ "}"
   let name := nameInSource signature.name tokens
   let helper := nameInSource (`_root_ ++ proofName) tokens
   let publicDecl := !signature.privateDecl && signature.env.header.isModule &&
@@ -464,7 +465,7 @@ def merge : Tool := fun base args cancelTk? => do
         | some m =>
           -- Prefer the complete proof; keep the other as an alternative.
           if d.mutualBlock || (!m.clean && d.clean) then
-            if m.isTheorem && d.isTheorem && m.levelParams != d.levelParams then
+            if m.isTheorem && d.isTheorem then
               challenges := challenges.insertIfNew m.name m
             merged := merged.set! j { d with alts := m.alts.push m.text ++ d.alts }
           else
@@ -481,9 +482,11 @@ def merge : Tool := fun base args cancelTk? => do
   for j in [:merged.size] do
     let some proof := merged[j]? | continue
     let some first := challenges[proof.name]? | continue
-    if first.levelParams == proof.levelParams then continue
+    let type := renamedExpr docMaps[first.doc]! first.type
+    if first.levelParams == proof.levelParams &&
+        type == renamedExpr docMaps[proof.doc]! proof.type then continue
     let some visibility := proof.syntax?.bind makeProofPrivate
-      | userError s!"cannot preserve the universe signature of '{first.name}'"
+      | userError s!"cannot preserve the challenge signature of '{first.name}'"
     let stem := proof.name.appendAfter "_merge_proof"
     let mut helper := stem
     let mut index := 1
@@ -495,7 +498,6 @@ def merge : Tool := fun base args cancelTk? => do
       (names.filter (·.1 != proof.sourceName)).push (proof.sourceName, helper)
     proofMaps := proofMaps.modify proof.doc (·.push (proof.name, helper))
     visibilityEdits := visibilityEdits.modify proof.doc (·.push visibility)
-    let type := renamedExpr docMaps[first.doc]! first.type
     let deps := (first.type.getUsedConstants.filter (isLocalConstant first.env ·)).map fun name =>
       let name := userFacingName name
       (renamedConst docMaps[first.doc]! name).getD name

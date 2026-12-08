@@ -86,10 +86,17 @@ def mergeChallengeSignatures (env : Environment) : IO Unit := do
   let protectedDecl := "namespace Exported\n" ++
     "protected theorem claim.{u} {α : Type u} (x : α) : x = x := sorry\nend Exported"
   let exportedProof := "namespace Exported\n" ++ alternate ++ "\nend Exported"
+  let folded := "theorem first : ¬False := sorry"
+  let unfolded := "theorem alternate : False → False := id"
+  let dependent := folded ++
+    "\ntheorem claim.{u} {α : Type u} (x : α) : x = x ∧ ¬False := sorry"
+  let dependentProof := unfolded ++ "\ntheorem proved.{v} {β : Type v} (y : β) : " ++
+    "y = y ∧ (False → False) := ⟨rfl, alternate⟩"
   for (first, second, target) in
       [(explicit, alternate, `claim), (explicit, grouped, `claim),
        (challenge, scopedProof, `Examples.claim),
-       (protectedDecl, exportedProof, `Exported.claim)] do
+       (protectedDecl, exportedProof, `Exported.claim), (folded, unfolded, `first),
+       (dependent, dependentProof, `claim)] do
     let initial ← process base {} first
     let args := Json.mkObj [("documents", toJson #[first, second])]
     let .ok result ← (merge base args none).run
@@ -135,8 +142,10 @@ def mergeDecisions (env : Environment) : IO Unit := do
     | _ => throw <| IO.userError "expected an invalid document list"
 
   let original := "theorem first : ¬False := sorry"
+  let replacement := "private theorem first_merge_proof : False → False := id\n\n" ++
+    "theorem first : Not False :=\n  @_root_.first_merge_proof"
   for (other, defEq, expected) in [
-      ("theorem alternate : False → False := id", true, "theorem first : False → False := id"),
+      ("theorem alternate : False → False := id", true, replacement),
       ("theorem alternate : False → False := id", false, original ++ "\n\ntheorem alternate : False → False := id"),
       ("theorem alternate : ¬False := first", true,
        original ++ "\n\n/-\n-- unsuccessful attempt\ntheorem first : ¬False := first\n-/")] do

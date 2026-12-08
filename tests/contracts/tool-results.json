@@ -255,6 +255,23 @@
   "additional_cases": [
     {
       "tool": "merge",
+      "name": "merge an unfolded theorem into the original challenge",
+      "args": {
+        "documents": [
+          "import Init\ntheorem first : ¬False := sorry",
+          "import Init\ntheorem alternate : False → False := id"
+        ]
+      },
+      "contains": "theorem first : Not False",
+      "expected": {
+        "tool_messages": {
+          "infos": ["merging `alternate` into `first` (document 2)"]
+        }
+      },
+      "consumer": "example : ¬False := first"
+    },
+    {
+      "tool": "merge",
       "name": "merge declarations across renamed Lean universes",
       "args": {
         "documents": [
