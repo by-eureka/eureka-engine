@@ -264,6 +264,15 @@ def tryEdit (s : RepairState) (base : BaseEnv) (cfg : ProcessConfig) (d : Decl) 
   | some after => return if better before (declHealth trial.p after) then some trial else none
   | none => return none
 
+private def optionAffectsSelection (s : RepairState) (cmd : CmdInfo) (node : Syntax)
+    (pos : RawPos) : Bool := Id.run do
+  let some range := node.getRange? | return true
+  -- A proof-local option is inside its declaration. A command wrapper contains it.
+  let affected := s.decls.filter fun d =>
+    d.cmd.index == cmd.index &&
+      (d.syn.containsPos pos || (range.start ≤ d.syn.startPos && d.syn.endPos ≤ range.stop))
+  return affected.isEmpty || affected.any (fun d => s.selectedStarts.contains (some d.syn.startPos.idx))
+
 /-- The `set_option` construct around a position: a `set_option … in` wrapper (command, term or
 tactic level), or a bare `set_option` command. -/
 def setOptionNodeAt? (cmd : CmdInfo) (pos : RawPos) : Option Syntax :=
@@ -413,7 +422,8 @@ private def terminalRepairs (base : BaseEnv) (cfg : ProcessConfig) (s0 : RepairS
   return s
 
 def runRepairs (base : BaseEnv) (cfg : ProcessConfig) (s0 : RepairState)
-    (passes : Array String) (terminalTactics : Array String) : IO RepairState := do
+    (passes : Array String) (terminalTactics : Array String)
+    (selectedOptionsOnly : Bool := false) : IO RepairState := do
   let mut s := s0
   let fm (s : RepairState) := s.p.inputCtx.fileMap
   for pass in repairs do
@@ -431,6 +441,7 @@ def runRepairs (base : BaseEnv) (cfg : ProcessConfig) (s0 : RepairState)
             if !(text.startsWith "unknown option" || text.startsWith "Unknown option") then continue
             let pos := (fm s).ofPosition m.pos
             let some node := setOptionNodeAt? cmd pos | continue
+            if selectedOptionsOnly && !optionAffectsSelection s cmd node pos then continue
             let span := if node.isOfKind ``Parser.Command.set_option then commandSpan s.content node
               else do
                 let b ← node.getPos?
@@ -527,7 +538,7 @@ def repairProofs : Tool := fun base args cancelTk? => do
   let decls ← tryIO (collectDecls p)
   let chosen ← selectedDecls p sel decls
   let s0 := ({ content := p.content, p, decls } : RepairState).select chosen
-  let s ← tryLeanIO common.timeoutSeconds (runRepairs base cfg s0 passes terminal)
+  let s ← tryLeanIO common.timeoutSeconds (runRepairs base cfg s0 passes terminal sel.isActive)
   let lean ← tryIO s.p.leanMessages
   let mut tool := s.tool
   if p.headerSubstituted then
