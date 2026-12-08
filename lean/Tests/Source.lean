@@ -142,6 +142,17 @@ def declarationRenames (env : Environment) : IO Unit := do
   unless !checked.hasErrors && (renamed.splitOn "chosen.fst").length == 2 do
     throw <| IO.userError s!"renaming broke an exported reference: {renamed}\n{(← checked.leanMessages).errors}"
 
+  let quoted := "namespace Values\ndef old : Nat := 5\nend Values\n" ++
+    "structure Box where\n  old : Nat\nopen Values in\n" ++
+    "macro \"openedFive\" : term => `(old)\n" ++
+    "macro \"localValue\" : term => `(let Values : Box := ⟨9⟩; Values.old)\n"
+  let (renamed, errors) ← run quoted [("Values.old", "Values.renamed")]
+  eqValue "rename in a macro quotation" errors #[]
+  let reader := "example : openedFive = 5 := rfl\nexample : localValue = 9 := rfl\n"
+  let compiled ← process base {} (renamed ++ reader)
+  unless !compiled.hasErrors && compiled.state.env.contains `Values.renamed do
+    throw <| IO.userError s!"renaming changed macro bindings: {renamed}\n{(← compiled.leanMessages).errors}"
+
   let recursiveSrc := "def tally (count count_1 : Nat) : Nat → Nat\n" ++
     "  | 0 => count_1\n  | n + 1 => tally count (count_1 + count) n -- preserve this comment\n"
   let (renamed, messages) ← run recursiveSrc [("tally", "count")]
