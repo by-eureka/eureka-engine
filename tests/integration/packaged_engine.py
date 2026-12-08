@@ -167,6 +167,17 @@ class PackagedEngine(unittest.TestCase):
         self.assertIs(verdict["okay"], True, verdict)
         self.assertEqual(verdict["failed_declarations"], [])
 
+    def test_lifted_mathlib_goal_preserves_integer_numerals(self):
+        source = f"{self.imports}\ntheorem answer : ((2 : ℤ) + 1)^2 = 9 := by exact (sorry)\n"
+        lifted = self.run_tool("sorry2lemma", content=source, ignore_imports=False, extract_errors=False,
+                               reconstruct_callsite=True, include_whole_context=False)
+        self.assertEqual(lifted["lean_messages"]["errors"], [], lifted["content"])
+        self.assertEqual(lifted["lemma_names"], ["answer.sorried"])
+        complete = lifted["content"].replace(":= sorry", ":= by ring")
+        verdict = self.run_tool("verify_proof", formal_statement=source, content=complete, ignore_imports=False)
+        self.assertIs(verdict["okay"], True, verdict)
+        self.assertEqual(verdict["failed_declarations"], [])
+
     def test_extracted_mathlib_proof_keeps_its_proof_local_namespace(self):
         source = (f"{self.imports}\ndef PackagedScope.seed := 7\n"
                   "theorem square_shift (x : ℤ) : (x + 1)^2 = x^2 + 2*x + 1 := by\n"

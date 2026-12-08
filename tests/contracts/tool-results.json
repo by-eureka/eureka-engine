@@ -450,6 +450,20 @@
     },
     {
       "tool": "have2lemma",
+      "name": "integer numerals in a lifted proof",
+      "args": {
+        "content": "import Init\ntheorem answer : (3 : Int) + 4 = 7 := by\n  have h : (3 : Int) + 4 = 7 := by decide\n  exact h",
+        "include_have_body": true,
+        "include_whole_context": false,
+        "reconstruct_callsite": true
+      },
+      "expected": {
+        "lemma_names": ["answer.h"]
+      },
+      "consumer": "example : (3 : Int) + 4 = 7 := answer.h\nexample : (3 : Int) + 4 = 7 := answer"
+    },
+    {
+      "tool": "have2lemma",
       "name": "explicit and section universes in a lifted proof",
       "args": {
         "content": "import Init\nset_option Elab.async false\nnamespace Universes\nuniverse u\ntheorem answer.{v} (α : Type u) (x : α) : x = x := by\n  have h : x = x := by\n    let T := Type v\n    rfl\n  exact h\nend Universes\n",
