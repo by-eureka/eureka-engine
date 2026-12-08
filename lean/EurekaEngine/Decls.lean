@@ -471,8 +471,12 @@ def constUsesSorry (env : Environment) (n : Name) (newConsts : Array Name) : Boo
     if n.isPrefixOf c && check c then return true
   return false
 
-/-- Axioms used by a constant, not descending into the constants in `stopAt` (permitted sorries). -/
-partial def collectAxiomsExcept (env : Environment) (n : Name) (stopAt : Array Name) : Array Name := Id.run do
+/-- Collect axioms from local declarations and an imported proof environment. -/
+partial def collectAxiomsExceptWithImports (env importEnv : Environment) (n : Name)
+    (stopAt : Array Name) : Array Name := Id.run do
+  let collectImported (c : Name) : Array Name :=
+    let _ : MonadEnv (StateM Environment) := { getEnv := get, modifyEnv := modify }
+    StateT.run' (m := Id) (Lean.collectAxioms c) importEnv
   let mut visited : Std.HashSet Name := {}
   let mut axioms : Array Name := #[]
   let mut stack : List Name := [n]
@@ -484,9 +488,14 @@ partial def collectAxiomsExcept (env : Environment) (n : Name) (stopAt : Array N
       if visited.contains c then continue
       visited := visited.insert c
       if c != n && stopAt.contains c then continue
+      -- Lean can expose only the type of an imported theorem. Its module records the real axioms.
+      if env.header.isModule && isImportedConstant env c then
+        for axiomName in collectImported c do
+          if !axioms.contains axiomName then axioms := axioms.push axiomName
+        continue
       match env.find? c with
       | some (.axiomInfo info) =>
-        axioms := axioms.push c
+        if !axioms.contains c then axioms := axioms.push c
         -- An assumption used in a proof can itself depend on another assumption.
         if c != n then stack := info.type.getUsedConstants.toList ++ stack
       | some ci =>
@@ -497,6 +506,19 @@ partial def collectAxiomsExcept (env : Environment) (n : Name) (stopAt : Array N
           stack := v.getUsedConstants.toList ++ stack
       | none => pure ()
   return axioms
+
+/-- Axioms used by a constant, not descending into the constants in `stopAt` (permitted sorries). -/
+def collectAxiomsExcept (env : Environment) (n : Name) (stopAt : Array Name) : Array Name :=
+  collectAxiomsExceptWithImports env env n stopAt
+
+/-- Load proof bodies for module imports from before Lean exported axiom dependencies. -/
+def legacyAxiomImports? (p : Processed) : IO (Option Environment) := do
+  unless p.importEnv.header.isModule && Lean.version.major == 4 && Lean.version.minor < 30 do
+    return none
+  -- Keep the proof bodies in a separate audit environment with no elaborator extensions.
+  let imports := p.importEnv.allImportedModuleNames.map fun name =>
+    ({ module := name, importAll := true } : Import)
+  some <$> importModules imports {} 0 (level := .private)
 
 /-- Axioms used by a constant that are not allowed. `allowed` may contain glob patterns
 ending in `*`. -/
@@ -510,8 +532,9 @@ def disallowedAxioms (axioms : Array Name) (allowed : Array String) (allowedName
 standard set (glob patterns ending in `*` allowed); `skipNames` are not checked for sorries or
 axioms (permitted sorries). A declaration "has errors" when elaboration did not produce its
 constant, or the kernel rejected it (Lean then adds it as an axiom of itself). -/
-def reportDecls (_p : Processed) (decls : Array Decl) (extraAllowedAxioms : Array String := #[])
+def reportDecls (p : Processed) (decls : Array Decl) (extraAllowedAxioms : Array String := #[])
     (skipNames : Array Name := #[]) (allowedNames : Array Name := #[]) : IO (Array DeclReport) := do
+  let auditedImports? ← if decls.isEmpty then pure none else legacyAxiomImports? p
   let mut out := #[]
   -- Full names of the permitted declarations, so axiom collection stops at them.
   let stopAt := decls.filterMap fun d' =>
@@ -525,7 +548,10 @@ def reportDecls (_p : Processed) (decls : Array Decl) (extraAllowedAxioms : Arra
       -- The declaration produced no constant: it did not compile.
       out := out.push { decl := d, hasErrors := true, usesSorry := false, badAxioms := #[], isUnsafe := false }
     | some n =>
-      let axioms := if permitted then #[] else collectAxiomsExcept env n stopAt
+      let axioms := if permitted then #[] else
+        match auditedImports? with
+        | some imported => collectAxiomsExceptWithImports env imported n stopAt
+        | none => collectAxiomsExcept env n stopAt
       -- A non-axiom that is its own axiom was rejected by the kernel and added as an axiom.
       let isAxiomDecl := match env.find? n with
         | some (.axiomInfo _) => true

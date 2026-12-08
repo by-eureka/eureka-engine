@@ -9,6 +9,17 @@
   { "name": "placeholder fails verification", "tool": "verify_proof", "args": {"formal_statement": "theorem demo : 1 + 1 = 2 := sorry", "content": "theorem demo : 1 + 1 = 2 := sorry"}, "okay": false },
   { "name": "changed statement fails verification", "tool": "verify_proof", "args": {"formal_statement": "theorem demo : 1 + 1 = 2 := sorry", "content": "theorem demo : True := by trivial"}, "okay": false },
   {
+    "name": "private proof fails public verification",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "theorem published : True := sorry",
+      "content": "private theorem published : True := True.intro"
+    },
+    "okay": false,
+    "failed_declarations": ["published"],
+    "tool_errors": ["Visibility mismatch for 'published': candidate declaration is private but expected public"]
+  },
+  {
     "name": "disproof quantifies an aliased answer",
     "tool": "verify_proof",
     "args": {
