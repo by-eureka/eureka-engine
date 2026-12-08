@@ -277,7 +277,7 @@ Each document in the `documents` dictionary contains:
     The declaration signature, e.g., `theorem foo (x : Nat) : x = x` or `def bar : Nat`.
 
 ??? "`type` · str · Pretty-printed type of the declaration"
-    The type of the declaration as pretty-printed by Lean.
+    Lean's pretty-printed type with annotations for non-default numeral types.
 
 ??? "`type_hash` · int | None · Hash of the canonical type expression"
     Hash of the type expression with term and universe binders compared by position. Renaming a bound variable preserves its hash. For comparisons with earlier Engine builds, re-extract polymorphic declarations to use the same universe naming convention.

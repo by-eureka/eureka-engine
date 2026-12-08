@@ -47,6 +47,7 @@ def main (args : List String) : IO Unit := do
   Tests.publishedInputErrors base
   Tests.verification env
   Tests.compareDeclarations env
+  Tests.verifyNumeralDiagnostics env
   Tests.verifyOpaqueValues env
   Tests.verifyAbstractAnswerDefinitions env
   Tests.verifyAllowedProofs env
@@ -87,6 +88,7 @@ def main (args : List String) : IO Unit := do
   Tests.liftTermSnapshots env
   Tests.extractionTypeHashes base
   Tests.extractionLocalOpens base
+  Tests.extractionNumeralTypes base
   Tests.extractAnonymousExamples base
   Tests.extractAnonymousInstance base
   Tests.extraction env
@@ -96,4 +98,5 @@ def main (args : List String) : IO Unit := do
   Tests.disproofTacticDiagnostics env
   Tests.disproofCancellation env
   Tests.disproofUniverses env
+  Tests.disproofNumeralTypes env
   Tests.disproofDeclarationScope env

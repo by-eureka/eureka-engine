@@ -57,6 +57,16 @@ def extraction (env : Environment) : IO Unit := do
       !(← IO.ofExcept (states.getObjValAs? Bool "truncated")) do
     throw <| IO.userError s!"missing intermediate or final proof state: {rows}"
 
+def extractionNumeralTypes (base : BaseEnv) : IO Unit := do
+  let source := "import Init\ntheorem answer : (1 : Int) - 2 ≠ 0 := by decide\n"
+  for tool in [extractDecls, extractTheorems] do
+    let result ← extractResult base tool source
+    let docs ← IO.ofExcept (result.getObjVal? "documents")
+    let doc ← IO.ofExcept (docs.getObjVal? "answer")
+    let type ← IO.ofExcept (doc.getObjValAs? String "type")
+    let checked ← process base {} ("import Init\nexample : " ++ type ++ " := by decide\n")
+    if checked.hasErrors then throw <| IO.userError s!"could not prove the extracted type: {type}"
+
 def extractionLocalOpens (base : BaseEnv) : IO Unit := do
   let source := "import Init\ndef Library.seed := 7\ndef Library.Nested.entry := 8\n" ++
     "def Library.Library.unrelated := 9\ndef unused := 10\n" ++
