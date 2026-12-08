@@ -747,11 +747,11 @@ private def recursiveBinding (r : RecursiveRef) (lctx : LocalContext)
     return (name, signature.pretty)
 
 /-- Rename resolved declarations and protect existing uses that a new name could shadow. -/
-def constantRenameEdits (p : Processed) (decls : Array Decl) (mapping : Array (Name × Name))
-    (includeQuotations := false) : IO (Array Edit) := do
+def constantRenameEdits (p : Processed) (decls : Array Decl) (mapping : Array (Name × Name)) :
+    IO (Array Edit) := do
   if mapping.isEmpty then return #[]
-  let mut edits := if includeQuotations then quotationRenameEdits p mapping else #[]
-  for r in collectConstantRefs p decls (sourceOnly := includeQuotations) do
+  let mut edits := quotationRenameEdits p mapping
+  for r in collectConstantRefs p decls (sourceOnly := true) do
     let c := userFacingName r.target
     let w := r.written.replacePrefix `_root_ .anonymous
     let dest := (renamedConst mapping c).getD c
@@ -811,7 +811,7 @@ def rename : Tool := fun base args cancelTk? => do
   let resolved := declared.filterMap fun c => do
     let dest ← renamedConst mapping c <|> mapping.findSome? fun (old, new) => renameSuffix c old new
     return (c, dest)
-  let edits ← tryIO (constantRenameEdits p decls resolved (includeQuotations := true))
+  let edits ← tryIO (constantRenameEdits p decls resolved)
   transformResponse base ta cancelTk? p (applyEdits p.content edits) tool t0
 
 /-! ## normalize -/

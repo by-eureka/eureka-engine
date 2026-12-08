@@ -95,7 +95,7 @@ def mergeDecls (doc : Nat) (p : Processed) : IO (Array MergeDecl) := do
       protectedDecl := isProtected p.state.env n }
   return out
 
-/-- Source edits to constant references and declaration names in the original environment. -/
+/-- Source edits to declaration names, references and quotation captures in the original environment. -/
 private def renameEdits (p : Processed) (mapping : Array (Name × Name)) : IO (Array Edit) := do
   if mapping.isEmpty then return #[]
   constantRenameEdits p (← collectDecls p) mapping
