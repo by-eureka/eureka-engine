@@ -72,6 +72,8 @@ To check the [HTTP proof result cases](tests/contracts/proof-results.json), run 
 
 In a [shared tool result case](tests/contracts/tool-results.json), add a compilable `formal_statement` beside `args` when testing a repair of invalid source. The provider, Workbench and CLI verify the repaired source against that statement. If the case supplies a `consumer`, they append it to the source before verification.
 
+For a `disprove` case, include `disproved_theorems`, `disproof_outcomes`, `results` and `negated` in `expected` so the Workbench can check the displayed verdict, message and goal for each theorem.
+
 The compiler matrix also runs the proof checks from the pinned image release client against each newly built worker. Update its commit in the [Engine workflow](.github/workflows/engine-tests.yml) when the [image qualification tests](https://github.com/by-eureka/image-builds/blob/main/scripts/smoke.py) change.
 
 The [packaged Engine check](.github/workflows/packaged-engine.yml) builds the release canary from the proposed worker and catalog on native x86-64 and ARM64 Linux. It checks the container entrypoint and sends a Mathlib proof through the Docker-backed HTTP gateway. To repeat the HTTP check with a local canary image, run `EUREKA_ENGINE_IMAGE=local/engine:proof-test EUREKA_ENGINE_ENVIRONMENT=lean-4.35.0 python3 -m unittest tests.integration.packaged_engine`, using the environment ID selected at build time.

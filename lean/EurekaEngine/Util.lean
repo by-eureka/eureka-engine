@@ -271,6 +271,16 @@ def sourceLineEndings (original output : String) : String := Id.run do
       lines := lines.push (if crlf && lines.size + 1 < edited.size then line ++ "\r" else line)
   return String.intercalate "\n" lines.toList
 
+/-- Group a tactic script without changing its layout, comments, or literals. -/
+def parenthesizeTacticScript (script : String) : String :=
+  s!"(\n{script}\n)"
+
+/-- Render a terminal candidate in a position that expects one tactic. -/
+def terminalScript (tac : String) : String :=
+  if tac.contains '\n' || tac.contains ';' || (tac.splitOn "--").length > 1 then
+    parenthesizeTacticScript tac
+  else tac
+
 /-- Indentation (number of leading spaces) of the line containing byte position `p`. -/
 def lineIndent (src : String) (p : RawPos) : Nat := Id.run do
   let fm := FileMap.ofString src

@@ -257,6 +257,21 @@ class PackagedEngine(unittest.TestCase):
         self.assertEqual(verdict["lean_messages"]["errors"], [], verdict)
         self.assertIs(verdict["negation"]["okay"], True, verdict)
 
+    def test_mathlib_disproof_runs_a_tactic_sequence(self):
+        header = f"{self.imports}\ninductive Domain where\n  | known\n  | other\n"
+        source = header + "theorem claim (_ : Domain) : (2 : ℤ) = 3 := sorry\n"
+        script = "intro h -- assume the claim\nhave bad := h Domain.known\nnorm_num at bad"
+        result = self.run_tool("disprove", content=source, ignore_imports=False, terminal_tactics=[script])
+        self.assertEqual(result["lean_messages"]["errors"], [], result)
+        self.assertEqual(result["disproof_outcomes"], {"claim": "negation_proved"}, result)
+        self.assertIn(script, result["results"]["claim"])
+        body = "\n".join("  " + line for line in script.splitlines())
+        candidate = header + f"theorem claim : {result['negated']['claim']} := by\n{body}\n"
+        verdict = self.run_tool("verify_proof", formal_statement=source, content=candidate,
+                                ignore_imports=False, verify_negation=True)
+        self.assertEqual(verdict["lean_messages"]["errors"], [], verdict)
+        self.assertIs(verdict["negation"]["okay"], True, verdict)
+
     def test_lifted_mathlib_proof_keeps_its_local_tactic_option(self):
         equation = "(n + 1)^2 = n^2 + 2*n + 1"
         statement = f"∀ n : ℤ, {equation}"

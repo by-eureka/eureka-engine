@@ -292,12 +292,6 @@ private def nextRepairSite? (stx : Syntax) (next : Nat) (matchesKind : Syntax �
     guard (next ≤ b.idx && b.idx < e.idx)
     return (node, b, e)
 
-private def terminalScript (tac : String) : String :=
-  -- Keep the script's layout and literals intact inside a single tactic.
-  if tac.contains '\n' || tac.contains ';' || (tac.splitOn "--").length > 1 then
-    s!"(\n{tac}\n)"
-  else tac
-
 private partial def delimitsTermHole (stx hole : Syntax) : Bool :=
   ((stx.isOfKind ``Parser.Command.declValSimple || stx.isOfKind ``Parser.Term.paren ||
     stx.isOfKind ``Parser.Term.typeAscription) && stx[1] == hole) ||
@@ -337,7 +331,8 @@ private def firstTerminalEdit (s : RepairState) (base : BaseEnv) (cfg : ProcessC
   if tactics.size < 2 then return none
   -- A site can run once per goal. Backtrack if a script succeeds without closing its goal.
   let combine (scripts : Array String) :=
-    "first" ++ String.join (scripts.toList.map fun tac => s!"\n| (\n{tac}\n) <;> done")
+    "first" ++ String.join
+      (scripts.toList.map fun tac => s!"\n| {parenthesizeTacticScript tac} <;> done")
   if let some result ← attempt (combine tactics) then return some result
   -- An unavailable tactic can prevent the whole fallback from parsing. Parse
   -- each edit in the original command so nested syntax scopes stay active.

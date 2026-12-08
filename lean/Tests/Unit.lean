@@ -114,6 +114,7 @@ def main (args : List String) : IO Unit := do
   Tests.extractMutualWithoutProofs env
   Tests.disproofAttempts env
   Tests.disproofTacticDiagnostics env
+  Tests.disproofTacticScripts env
   Tests.disproofCancellation env
   Tests.disproofUniverses env
   Tests.disproofNumeralTypes env

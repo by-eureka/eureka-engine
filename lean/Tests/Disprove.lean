@@ -111,6 +111,24 @@ def disproofTacticDiagnostics (env : Environment) : IO Unit := do
     (tryLeanIO 1 (runTacticOn p (mkConst ``True) "interruptedProof")).run
     | throw <| IO.userError "tactic evaluation consumed the interrupt"
 
+def disproofTacticScripts (env : Environment) : IO Unit := do
+  let base : BaseEnv :=
+    { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
+  let p ← process base {} "import Init\ntheorem ready : True := trivial\n"
+  let goal := mkNot (mkConst ``False)
+  let literal := "intro h\nlet label := \"α\nβ\"\nhave : label = \"α\\nβ\" := rfl\nexact h"
+  for script in ["intro h; exact h", "intro h\nexact h", "  intro h\n  exact h",
+      "intro h -- α\r\nexact h -- close β", literal] do
+    match ← runTacticOn p goal script with
+    | .proved => pure ()
+    | .failed message => throw <| IO.userError s!"script {repr script} failed: {message}"
+  for (script, expected) in [("intro h\nskip", "goals remain"),
+      ("intro h\nsorry", "proof is incomplete"), ("intro h\nexact", "could not parse tactic")] do
+    let .failed message ← runTacticOn p goal script
+      | throw <| IO.userError s!"accepted incomplete or malformed script {repr script}"
+    unless (message.splitOn expected).length > 1 do
+      throw <| IO.userError s!"wrong diagnostic for {repr script}: {message}"
+
 def disproofCancellation (env : Environment) : IO Unit := do
   let base : BaseEnv :=
     { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
