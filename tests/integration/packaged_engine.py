@@ -417,6 +417,18 @@ class PackagedEngine(unittest.TestCase):
                 self.assertIs(checked["okay"], True, checked)
                 self.assertEqual(checked["failed_declarations"], [])
 
+    def test_mathlib_merge_keeps_alternate_proof_text_inside_comments(self):
+        cases = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())["additional_cases"]
+        case = next(row for row in cases if row["name"] == "keep comment delimiters in an alternate proof")
+        documents = [doc.replace("import Init", self.imports, 1) for doc in case["args"]["documents"]]
+        merged = self.run_tool(case["tool"], **dict(case["args"], documents=documents, ignore_imports=False))
+        self.assertEqual(merged["lean_messages"]["errors"], [], merged)
+        self.assertIn(case["contains"], merged["content"])
+        checked = self.run_tool("check", content=merged["content"] + "\n" + case["consumer"],
+                                ignore_imports=False)
+        self.assertIs(checked["okay"], True, checked)
+        self.assertEqual(checked["failed_declarations"], [])
+
     def test_mathlib_merge_uses_a_proof_with_a_renamed_universe(self):
         signature = ("{{α : Type {level}}} [CommRing α] (x : α) : "
                      "(x + 1)^2 = x^2 + 2 * x + 1")

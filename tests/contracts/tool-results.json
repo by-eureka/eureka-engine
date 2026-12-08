@@ -280,6 +280,23 @@
     },
     {
       "tool": "merge",
+      "name": "keep comment delimiters in an alternate proof",
+      "args": {
+        "documents": [
+          "import Init\ntheorem commentAnswer : True := True.intro\n",
+          "import Init\ntheorem commentAnswer : True := by\n  let closeMarker := \"-/\"\n  let openMarker := \"/-\"\n  /- note α -/\n  trivial\ndef alternateTrail : Nat := 7\n"
+        ],
+        "include_alts_as_comments": true
+      },
+      "expected": {
+        "lean_messages": {"errors": []},
+        "tool_messages": {"errors": []}
+      },
+      "contains": "--   let closeMarker := \"-/\"\n--   let openMarker := \"/-\"\n--   /- note α -/",
+      "consumer": "example : True := commentAnswer\nexample : alternateTrail = 7 := rfl"
+    },
+    {
+      "tool": "merge",
       "name": "merge an unfolded theorem into the original challenge",
       "args": {
         "documents": [
