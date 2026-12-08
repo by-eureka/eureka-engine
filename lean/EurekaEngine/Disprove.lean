@@ -124,7 +124,7 @@ def disprove : Tool := fun base args cancelTk? => do
   let cfg := common.toConfig cancelTk?
   let p ← runProcess base cfg content common.timeoutSeconds
   let decls ← tryIO (collectDecls p)
-  let chosen ← selectedDecls base cfg content sel p decls
+  let chosen ← selectedDecls p sel decls
   let mut results : Array (String × Json) := #[]
   let mut outcomes : Array (String × Json) := #[]
   let mut negated : Array (String × Json) := #[]

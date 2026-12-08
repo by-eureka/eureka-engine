@@ -726,6 +726,27 @@
     },
     {
       "tool": "simplify_theorems",
+      "name": "simplify an anonymous instance by its reported name",
+      "args": {
+        "content": "import Init\nnamespace SelectionDemo\nclass Weight where\n  value : Nat\nnamespace Left\ninstance : Weight := by\n  have spare : True := trivial\n  exact ⟨7⟩\nend Left\nnamespace Right\ninstance : Weight := by\n  have spare : True := trivial\n  exact ⟨9⟩\nend Right\nend SelectionDemo\n",
+        "names": [
+          "SelectionDemo.Left.instWeight"
+        ],
+        "theorems_only": false,
+        "simplifications": [
+          "remove_unused_haves"
+        ]
+      },
+      "expected": {
+        "simplification_stats": {
+          "remove_unused_haves": 1
+        }
+      },
+      "contains": "namespace Left\ninstance : Weight := by\n  exact ⟨7⟩\nend Left",
+      "consumer": "example : @SelectionDemo.Weight.value SelectionDemo.Left.instWeight = 7 ∧ @SelectionDemo.Weight.value SelectionDemo.Right.instWeight = 9 := ⟨rfl, rfl⟩"
+    },
+    {
+      "tool": "simplify_theorems",
       "name": "proof alternatives and definition values",
       "args": {
         "content": "import Init\nnamespace Demo\ndef answer : Nat := by\n  have h : Nat := 7\n  first | exact h | exact 2\ndef clean : Nat := by\n  have h : Nat := 99\n  exact 5\nend Demo\ntheorem choice : True := by\n  first | trivial | exact True.intro\n",

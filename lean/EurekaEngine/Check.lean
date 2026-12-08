@@ -150,12 +150,14 @@ def check (base : BaseEnv) (args : Json) (cancelTk? : Option IO.CancelToken) : E
   let sel ← Selection.parse args
   let cfg := common.toConfig cancelTk?
   tryIO (trace "check: args parsed")
-  let selection ← prepareSelection base cfg content sel
-  let only? := selection.selected?
+  let selection ← prepareSelection base cfg content sel (allowReportedInstances := true)
   tryIO (trace "check: selection applied")
   let p ← runProcess base selection.config content common.timeoutSeconds
   tryIO (trace "check: processed")
-  let p := restrictToSelection p only?
+  let reported ← if selection.scanned?.isSome then tryIO (collectDecls p) else pure #[]
+  let only? ← selection.resolve sel reported
+  let provisional? := selection.scanned?.bind fun _ => selection.selected?
+  let p := restrictToSelection p only? provisional?
   let decls ← tryIO (collectDecls p)
   tryIO (trace "check: decls collected")
   let decls := match only? with

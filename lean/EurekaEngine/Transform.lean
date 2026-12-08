@@ -32,15 +32,24 @@ def TransformArgs.parse (args : Json) (theoremsOnlyDefault := true) : EngineM Tr
 
 /-- The selected declarations of a parsed file: all theorems (or all declarations) unless
 `names`/`indices` restrict them. -/
-def selectedDecls (base : BaseEnv) (cfg : ProcessConfig) (content : String) (sel : Selection)
-    (_p : Processed) (decls : Array Decl) : EngineM (Array Decl) := do
+def selectedDecls (p : Processed) (sel : Selection) (decls : Array Decl) : EngineM (Array Decl) := do
   if !sel.isActive then
     return decls.filter fun d => (!sel.theoremsOnly || d.syn.isTheorem) && d.syn.kind != "unknown"
-  let scanned ← tryIO (scanDecls base cfg content)
-  match resolveSelection sel scanned with
+  let fm := p.inputCtx.fileMap
+  let entries := decls.map fun d => (d.syn, syntacticName fm d.cmd.currNamespace d.syn)
+  match resolveSelection sel entries (reportedInstanceNames decls) with
   | .error e => userError e
-  | .ok selected =>
-    return decls.filter fun d => (!sel.theoremsOnly || d.syn.isTheorem) && selected.includes d.syn
+  | .ok selected => return decls.filter (selected.includes ·.syn)
+
+/-- Run the elaborator for normally parse-only transforms when Lean has to generate a name. -/
+private def parseForTransform (base : BaseEnv) (cfg : ProcessConfig) (ta : TransformArgs) :
+    EngineM (Processed × Array Decl × Bool) := do
+  let parsed ← runProcess base { cfg with elaborate := false } ta.content ta.common.timeoutSeconds
+  let decls ← tryIO (collectDecls parsed)
+  if ta.sel.requestsReportedInstances && decls.any (·.syn.isAnonymousInstance) then
+    let p ← runProcess base cfg ta.content ta.common.timeoutSeconds
+    return (p, ← tryIO (collectDecls p), true)
+  return (parsed, decls, false)
 
 /-- Build the response of a transformation: the new content, re-elaborated when `reparse`. -/
 def transformResponse (base : BaseEnv) (ta : TransformArgs) (cancelTk? : Option IO.CancelToken)
@@ -69,10 +78,8 @@ def theorem2lemma : Tool := fun base args cancelTk? => do
   let target ← Args.strD args "target" "lemma"
   if target != "lemma" && target != "theorem" then
     userError s!"invalid args: target: 'lemma' or 'theorem' expected, got '{target}'"
-  let cfg := { (ta.common.toConfig cancelTk?) with elaborate := false }
-  let p ← runProcess base cfg ta.content ta.common.timeoutSeconds
-  let decls ← tryIO (collectDecls p)
-  let chosen ← selectedDecls base cfg ta.content ta.sel p decls
+  let (p, decls, _) ← parseForTransform base (ta.common.toConfig cancelTk?) ta
+  let chosen ← selectedDecls p ta.sel decls
   let mut edits : Array Edit := #[]
   for d in chosen do
     if !d.syn.isTheorem then continue
@@ -109,12 +116,11 @@ def theorem2sorry : Tool := fun base args cancelTk? => do
   let t0 ← tryIO nowMs
   let ta ← TransformArgs.parse args
   let cfg := ta.common.toConfig cancelTk?
-  let p ← runProcess base {cfg with elaborate := false} ta.content ta.common.timeoutSeconds
-  let decls ← tryIO (collectDecls p)
-  let chosen ← selectedDecls base cfg ta.content ta.sel p decls
+  let (p, decls, elaborated) ← parseForTransform base cfg ta
+  let chosen ← selectedDecls p ta.sel decls
   let omitted (d : Decl) := d.syn.sig?.any fun sig => sig.isOfKind ``Parser.Command.optDeclSig && sig[1].getNumArgs == 0
   -- The usual theorem-only path can erase proofs without elaborating them.
-  let cmds ← if chosen.any omitted then do
+  let cmds ← if elaborated then pure p.cmds else if chosen.any omitted then do
     let typed ← runProcess base cfg ta.content ta.common.timeoutSeconds
     pure typed.cmds
   else pure #[]
@@ -287,7 +293,7 @@ def have2sorry : Tool := fun base args cancelTk? => do
   let cfg := ta.common.toConfig cancelTk?
   let p ← runProcess base cfg ta.content ta.common.timeoutSeconds
   let decls ← tryIO (collectDecls p)
-  let chosen ← selectedDecls base cfg ta.content ta.sel p decls
+  let chosen ← selectedDecls p ta.sel decls
   let mut edits : Array Edit := #[]
   let mut tool : Msgs := {}
   for d in chosen do
