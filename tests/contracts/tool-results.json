@@ -360,6 +360,23 @@
       "contains": "· exact id (by (\nfirst"
     },
     {
+      "tool": "repair_proofs",
+      "name": "repair a definition with an unresolved decidability instance",
+      "args": {
+        "content": "import Init\ndef answer : Nat := if (by sorry) then 2 else sorry\n",
+        "theorems_only": false,
+        "repairs": ["apply_terminal_tactics"],
+        "terminal_tactics": ["exact True", "exact 3"]
+      },
+      "formal_statement": "import Init\ndef answer : Nat := sorry\n",
+      "expected": {
+        "okay": true,
+        "repair_stats": {"apply_terminal_tactics": 2}
+      },
+      "contains": "if (by exact True) then 2 else (by exact 3)",
+      "consumer": "example : answer = 2 := rfl"
+    },
+    {
       "tool": "extract_theorems",
       "name": "keep namespaces from a proof-local open",
       "args": {

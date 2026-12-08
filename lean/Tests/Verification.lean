@@ -102,6 +102,24 @@ def verifyNumeralDiagnostics (env : Environment) : IO Unit := do
   unless (expected.splitOn "Int").length > 1 && (actual.splitOn "Int").length == 1 do
     throw <| IO.userError s!"the signature diagnostic lost the integer type: {message}"
 
+def verifyRepairedDefinition (env : Environment) : IO Unit := do
+  let base : BaseEnv :=
+    { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
+  let broken := "def answer : Nat := if (by sorry) then 2 else sorry\n"
+  let formal := "def answer : Nat := sorry\n"
+  let consumer := "example : answer = 2 := rfl\n"
+  let candidate := "def answer : Nat := 2\n" ++ consumer
+  let args := Json.mkObj [("formal_statement", toJson broken), ("content", toJson candidate)]
+  let .error (.user diagnostic) ← (verifyProof base args none).run
+    | throw <| IO.userError "verification accepted an ill-typed formal statement"
+  unless diagnostic.startsWith "formal_statement does not compile:" do
+    throw <| IO.userError s!"unexpected statement diagnostic: {diagnostic}"
+  expectVerdict (← verifySources env formal candidate) true #[]
+  let rejected ← verifySources env formal ("def answer : Nat := 3\n" ++ consumer)
+  let messages ← IO.ofExcept (rejected.getObjValAs? Msgs "lean_messages")
+  if (← IO.ofExcept (rejected.getObjValAs? Bool "okay")) || messages.errors.isEmpty then
+    throw <| IO.userError s!"verification missed the failing consumer: {rejected}"
+
 def verifyOpaqueValues (env : Environment) : IO Unit := do
   let formal := "opaque amount : Nat := 2\nopaque first.{u} {α : Type u} (a b : α) : α := a"
   let unchanged := formal.replace ".{u}" ".{v}" |>.replace "Type u" "Type v"
