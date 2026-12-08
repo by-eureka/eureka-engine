@@ -57,6 +57,31 @@ def liftedImplicitArguments (env : Environment) : IO Unit := do
   unless !p.hasErrors && !parent.hasSorry && parent.getUsedConstants.contains `answer.sorried do
     throw <| IO.userError s!"the reconstructed hole lost its strict implicit argument: {output}\n{(← p.leanMessages).errors}"
 
+def reconstructedLemmaCalls (env : Environment) : IO Unit := do
+  let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
+  let hole := "sorry/- keep α -/"
+  for (name, binders, goal, proof, solved, consumer) in [
+      ("answer", "(n : Nat)", "n = n", s!"And.intro {hole} (Eq.refl n)", "rfl", "answer 7"),
+      ("answer", "⦃n : Nat⦄", "True", s!"by\n  exact And.intro {hole} True.intro", "True.intro", "@answer 7"),
+      ("sorryAnswer", "(n : Nat)", "n = n", s!"by {hole}", "And.intro rfl rfl", "sorryAnswer 7")] do
+    let parentName := Name.mkSimple name
+    let liftedName := parentName ++ `sorried
+    let source := s!"import Init\ntheorem {name} {binders} : ({goal}) ∧ ({goal}) := {proof}\n"
+    let args := Json.mkObj [("content", toJson source), ("reconstruct_callsite", toJson true),
+      ("include_whole_context", toJson true), ("extract_errors", toJson false)]
+    let .ok result ← (sorry2lemma base args none).run | throw <| IO.userError "could not lift a term argument"
+    let output ← IO.ofExcept (result.getObjValAs? String "content")
+    let names ← IO.ofExcept (result.getObjValAs? (Array String) "lemma_names")
+    let messages ← IO.ofExcept (result.getObjValAs? Msgs "lean_messages")
+    unless names == #[liftedName.toString] && messages.errors.isEmpty &&
+        (output.splitOn "/- keep α -/").length == 2 do
+      throw <| IO.userError s!"the lifted call changed the enclosing proof: {output}\n{messages.errors}"
+    let complete := output.replace ":= sorry" s!":= {solved}"
+    let p ← process base {} (complete ++ s!"\nexample := {consumer}\n")
+    let some parent := (p.state.env.find? parentName).bind constValue? | throw <| IO.userError complete
+    unless !p.hasErrors && !parent.hasSorry && parent.getUsedConstants.contains liftedName do
+      throw <| IO.userError s!"the enclosing proof did not use the solved obligation: {complete}\n{(← p.leanMessages).errors}"
+
 def liftedNumeralTypes (env : Environment) : IO Unit := do
   let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
   let definitions := "import Init\nstructure Decimal where\n  value : Nat\n" ++

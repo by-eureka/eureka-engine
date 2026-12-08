@@ -240,6 +240,8 @@ result = await axle.sorry2lemma(content, environment="lean-4.35.0", extract_sorr
 ### `include_whole_context`, `reconstruct_callsite`
 Refer to the [have2lemma documentation](have2lemma.md#demo) for a detailed description and examples of these fields. `sorry2lemma` handles them in mostly the same way.
 
+A placeholder can be a function argument, as in `And.intro sorry (Eq.refl n)`. With reconstruction enabled, the generated lemma call is grouped as one argument, such as `And.intro (answer.sorried n) (Eq.refl n)`.
+
 **Multiple goals:** When a tactic runs the same `sorry` on multiple goals, the tool lifts each goal and uses `first` to select a matching lemma at the shared site. This works for term holes such as `constructor <;> exact (sorry)` and tactic holes such as the one below.
 ```lean
 -- Input

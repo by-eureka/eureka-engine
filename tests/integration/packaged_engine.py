@@ -278,6 +278,25 @@ class PackagedEngine(unittest.TestCase):
         self.assertIs(checked["okay"], True, checked)
         self.assertEqual(checked["failed_declarations"], [])
 
+    def test_lifted_mathlib_proof_argument_can_be_repaired(self):
+        identity = "(x + 1)^2 = x^2 + 2*x + 1"
+        source = (f"{self.imports}\ntheorem answer (x : ℤ) : {identity} ∧ x = x :=\n"
+                  "  And.intro sorry (Eq.refl x)\n")
+        lifted = self.run_tool("sorry2lemma", content=source, ignore_imports=False, extract_errors=False,
+                               reconstruct_callsite=True)
+        self.assertEqual(lifted["lean_messages"]["errors"], [], lifted)
+        self.assertEqual(lifted["lemma_names"], ["answer.sorried"])
+        repaired = self.run_tool("repair_proofs", content=lifted["content"], ignore_imports=False,
+                                 names=lifted["lemma_names"], repairs=["apply_terminal_tactics"],
+                                 terminal_tactics=["ring"])
+        self.assertIs(repaired["okay"], True, repaired)
+        self.assertEqual(repaired["repair_stats"]["apply_terminal_tactics"], 1)
+        consumer = "\nexample : (3 : ℤ)^2 = 2^2 + 2*2 + 1 := answer.sorried 2\n"
+        verdict = self.run_tool("verify_proof", content=repaired["content"] + consumer,
+                                formal_statement=source.replace("sorry", "(by ring)"), ignore_imports=False)
+        self.assertIs(verdict["okay"], True, verdict)
+        self.assertEqual(verdict["failed_declarations"], [])
+
     def test_repeated_mathlib_term_hole_lifts_both_goals(self):
         source = (f"{self.imports}\ntheorem answer (x : ℤ) : (x + 1)^2 = x^2 + 2*x + 1 ∧ (x + 4) - 4 = x := by\n"
                   "  constructor <;> exact (sorry)\n")

@@ -80,6 +80,7 @@ def main (args : List String) : IO Unit := do
   Tests.mergeScopes env
   Tests.coreLemmaLifting env
   Tests.liftedImplicitArguments env
+  Tests.reconstructedLemmaCalls env
   Tests.liftedNumeralTypes env
   Tests.typedLocalDefinitions env
   Tests.proofOnlyUniverses env

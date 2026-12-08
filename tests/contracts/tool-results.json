@@ -633,6 +633,20 @@
       ]
     },
     {
+      "tool": "sorry2lemma",
+      "name": "reconstruct a lifted proof used as a function argument",
+      "args": {
+        "content": "import Init\nnamespace TermArgument\ntheorem answer (n : Nat) : n = n ∧ n = n :=\n  And.intro sorry (Eq.refl n)\nend TermArgument\n",
+        "reconstruct_callsite": true,
+        "extract_errors": false
+      },
+      "expected": {
+        "lemma_names": ["TermArgument.answer.sorried"]
+      },
+      "consumer": "example (n : Nat) : n = n := TermArgument.answer.sorried n\nexample (n : Nat) : n = n ∧ n = n := TermArgument.answer n",
+      "unfinished": ["TermArgument.answer.sorried", "TermArgument.answer"]
+    },
+    {
       "tool": "simplify_theorems",
       "name": "proof alternatives and definition values",
       "args": {

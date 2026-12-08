@@ -602,7 +602,7 @@ def sorry2lemma : Tool := fun base args cancelTk? => do
         let text :=
           if calls.size == 1 then
             let call := calls[0]!
-            if site.isTerm || call.startsWith "sorry" then call else s!"exact {call}"
+            if site.isTerm then s!"({call})" else s!"exact {call}"
           else
             let alternatives := "first" ++ String.join (calls.toList.map fun c => s!" | exact {c}")
             if site.isTerm then s!"(by {alternatives})" else s!"({alternatives})"
