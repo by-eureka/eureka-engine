@@ -473,28 +473,28 @@ def normalizationValueFailsafe (env : Environment) : IO Unit := do
   let base ← initBase env
   let header := "import Init\nclass Weight where\n  value : Nat\n" ++
     "instance (priority := low) outer : Weight := ⟨2⟩\n" ++
-    "namespace Bonus\nscoped instance inner : Weight := ⟨7⟩\nend Bonus\n" ++
-    "open scoped Bonus\n"
+    "namespace Bonus\nscoped instance inner : Weight := ⟨7⟩\nend Bonus\n"
+  let opening := "open scoped Bonus\n"
   let passes := #["expand_decl_names", "expand_scoped_notations", "remove_sections", "remove_opens"]
   let removeOpens := #["remove_opens"]
   let wrapped := "macro \"asWritten \" inner:command : command => pure inner\n"
-  for (normalizations, decl, name, witness) in [
-      (passes, "def chosen := Weight.value", "chosen", "example : chosen = 2 := rfl\n"),
-      (passes, "theorem statement : Weight.value = Weight.value := rfl", "statement",
+  let quoted := "macro \"defineWeight \" name:ident : command => `(def $name : Nat := Weight.value)\n"
+  for (normalizations, macroSource, decl, name, witness) in [
+      (passes, "", "def chosen := Weight.value", "chosen", "example : chosen = 2 := rfl\n"),
+      (passes, "", "theorem statement : Weight.value = Weight.value := rfl", "statement",
         "example : (2 : Nat) = 2 := statement\n"),
-      (removeOpens, "macro \"defineWeight \" name:ident : command => `(def $name : Nat := Weight.value)\ndefineWeight chosen",
-        "chosen", "example : chosen = 2 := rfl\n"),
-      (removeOpens, wrapped ++ "asWritten theorem generated : Weight.value = Weight.value := rfl", "generated",
+      (removeOpens, quoted, "defineWeight chosen", "chosen", "example : chosen = 2 := rfl\n"),
+      (removeOpens, wrapped, "asWritten theorem generated : Weight.value = Weight.value := rfl", "generated",
         "example : (2 : Nat) = 2 := generated\n"),
-      (removeOpens, wrapped ++ "asWritten opaque hidden : Nat := Weight.value", "hidden",
+      (removeOpens, wrapped, "asWritten opaque hidden : Nat := Weight.value", "hidden",
         "example : Nat := hidden\n"),
-      (removeOpens, wrapped ++ "asWritten axiom generated : Weight.value = Weight.value", "generated",
+      (removeOpens, wrapped, "asWritten axiom generated : Weight.value = Weight.value", "generated",
         "example : (2 : Nat) = 2 := generated\n"),
-      (removeOpens, wrapped ++ "asWritten inductive GeneratedBox where | pack : Fin Weight.value → GeneratedBox",
+      (removeOpens, wrapped, "asWritten inductive GeneratedBox where | pack : Fin Weight.value → GeneratedBox",
         "GeneratedBox", "example : Fin 2 → GeneratedBox := GeneratedBox.pack\n"),
-      (removeOpens, wrapped ++ "asWritten private def hidden : Nat := Weight.value\ndef exported := hidden",
+      (removeOpens, wrapped, "asWritten private def hidden : Nat := Weight.value\ndef exported := hidden",
         "hidden", "example : exported = 2 := rfl\n")] do
-    let source := header ++ decl
+    let source := header ++ macroSource ++ opening ++ decl
     let run (failsafe : Bool) := transform base normalize source
       [("normalizations", toJson normalizations), ("failsafe", toJson failsafe)]
     let guarded ← run true
