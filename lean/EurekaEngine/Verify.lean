@@ -91,7 +91,7 @@ def typesMatch (env : Environment) (opts : Options) (useDefEq : Bool) (sorried :
 /-- Pretty-print an expression in an environment at the root scope. -/
 def ppIn (env : Environment) (opts : Options) (e : Expr) : IO String := do
   runMetaIn env opts do
-    return (← ppExpr e).pretty
+    return (← ppExpr (annotateNumeralTypes e)).pretty
 
 /-- The negation of a theorem statement for `verify_negation`: expand derived definitions
 and quantify the answers used by the theorem or its answer binders in declaration order. -/

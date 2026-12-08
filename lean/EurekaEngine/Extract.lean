@@ -314,7 +314,8 @@ def documentOf (p : Processed) (decls : Array Decl) (d : Decl) (o : ExtractOptio
   let (typeStr, typeHash, unfoldedHash, typeDepth, termDepth) ← match ci? with
     | some ci =>
       if full then
-        let s ← runMetaIn env (mergeOptions p.opts o.ppOptions) do return (← ppExpr ci.type).pretty
+        let s ← runMetaIn env (mergeOptions p.opts o.ppOptions) do
+          return (← ppExpr (annotateNumeralTypes ci.type)).pretty
         -- Bound universe names, like term binder names, are local to the declaration.
         let levels := (List.range ci.levelParams.length).map fun i => Level.param (.num .anonymous i)
         let hashType := ci.instantiateTypeLevelParams levels

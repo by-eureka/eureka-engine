@@ -271,6 +271,8 @@ See the corresponding [Github issue](https://github.com/AxiomMath/axiom-lean-eng
 
 ## Verification Error Messages
 
+Signature mismatches preserve the types of overloaded numerals in the expected and actual expressions.
+
 `tool_messages.errors` will match one of the following patterns:
 
 | Pattern | Meaning |

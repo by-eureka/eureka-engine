@@ -90,6 +90,18 @@ private def expectVerdict (result : Json) (okay : Bool) (failed : Array String) 
       (← IO.ofExcept (result.getObjValAs? (Array String) "failed_declarations")) == failed do
     throw <| IO.userError s!"expected {okay}, {failed}; got {result}"
 
+def verifyNumeralDiagnostics (env : Environment) : IO Unit := do
+  let formal := "theorem answer : (1 : Int) - 2 = 0 := sorry"
+  let candidate := "theorem answer : (1 : Nat) - 2 = 0 := rfl"
+  let result ← verifySources env formal candidate
+  expectVerdict result false #["answer"]
+  let msgs ← IO.ofExcept (result.getObjValAs? Msgs "tool_messages")
+  let [message] := msgs.errors.toList | throw <| IO.userError s!"unexpected errors: {msgs.errors}"
+  let [expected, actual] := message.splitOn ", got "
+    | throw <| IO.userError s!"expected a type comparison: {message}"
+  unless (expected.splitOn "Int").length > 1 && (actual.splitOn "Int").length == 1 do
+    throw <| IO.userError s!"the signature diagnostic lost the integer type: {message}"
+
 def verifyOpaqueValues (env : Environment) : IO Unit := do
   let formal := "opaque amount : Nat := 2\nopaque first.{u} {α : Type u} (a b : α) : α := a"
   let unchanged := formal.replace ".{u}" ".{v}" |>.replace "Type u" "Type v"

@@ -137,7 +137,7 @@ def disprove : Tool := fun base args cancelTk? => do
     -- Keep the named universes shared by the statement, its negation, and the tactic scope.
     let negType := mkNot ci.type
     let negStr ← tryIO <| runMetaIn p.state.env (mergeOptions p.opts common.ppOptions) do
-      return (← ppExpr negType).pretty
+      return (← ppExpr (annotateNumeralTypes negType)).pretty
     negated := negated.push (toString d.userName, Json.str negStr)
     let scope? := d.cmd.trees.findSome? (declarationContext? d.syn.decl n ·)
     let contexts := none :: scope?.toList.map some

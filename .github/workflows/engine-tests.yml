@@ -126,7 +126,7 @@ jobs:
             .["Frontend.c"].summary as $frontend | .["Decls.c"].summary as $decls |
             .["Compat.c"].summary as $compat | .["Util.c"].summary as $util |
             .["StrictProcess.c"].summary as $strict | .["Deadline.c"].summary as $deadline |
-            $check.lines.percent >= 52 and $check.branches.percent >= 46 and
+            $check.lines.percent >= 52.75 and $check.branches.percent >= 46.75 and
             $worker.lines.percent >= 71.5 and $worker.branches.percent >= 67 and
             $verify.lines.percent >= 49.5 and $verify.branches.percent >= 44.5 and
             $repair.lines.percent >= 49.5 and $repair.branches.percent >= 45.25 and

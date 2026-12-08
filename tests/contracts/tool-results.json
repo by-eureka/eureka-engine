@@ -254,6 +254,34 @@
   },
   "additional_cases": [
     {
+      "tool": "disprove",
+      "name": "negated goal with integer numerals",
+      "args": {
+        "content": "import Init\ntheorem answer : (1 : Int) - 2 = 0 := sorry\n",
+        "terminal_tactics": ["decide"]
+      },
+      "expected": {
+        "disproved_theorems": ["answer"],
+        "disproof_outcomes": {"answer": "negation_proved"},
+        "negated": {"answer": "¬(1 : Int) - (2 : Int) = (0 : Int)"},
+        "results": {"answer": "Disprove: goal is false! Proof of negation by decide."}
+      }
+    },
+    {
+      "tool": "extract_theorems",
+      "name": "extracted type with integer numerals",
+      "args": {
+        "content": "import Init\ntheorem answer : (1 : Int) - 2 ≠ 0 := by decide\n"
+      },
+      "expected": {
+        "documents": {
+          "answer": {"type": "(1 : Int) - (2 : Int) ≠ (0 : Int)"}
+        }
+      },
+      "document": "answer",
+      "consumer": "example : (1 : Int) - 2 ≠ 0 := answer"
+    },
+    {
       "tool": "have2lemma",
       "name": "lift a proof that uses implicit arguments outside its statement",
       "args": {

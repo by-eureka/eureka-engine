@@ -142,6 +142,20 @@ def disproofUniverses (env : Environment) : IO Unit := do
     let errors := (← checked.leanMessages).errors
     throw <| IO.userError s!"could not reuse the negation {statement}: {errors}\n{result}"
 
+def disproofNumeralTypes (env : Environment) : IO Unit := do
+  let base : BaseEnv :=
+    { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
+  let source := "import Init\ntheorem answer : (1 : Int) - 2 = 0 := sorry\n"
+  let args := Json.mkObj [("content", toJson source), ("terminal_tactics", toJson #["decide"])]
+  let .ok result ← (disprove base args none).run
+    | throw <| IO.userError "could not disprove the integer theorem"
+  let outcomes ← IO.ofExcept (result.getObjVal? "disproof_outcomes")
+  let negated ← IO.ofExcept (result.getObjVal? "negated")
+  let statement ← IO.ofExcept (negated.getObjValAs? String "answer")
+  let checked ← process base {} ("import Init\nexample : " ++ statement ++ " := by decide\n")
+  unless outcomes == Json.mkObj [("answer", toJson "negation_proved")] && !checked.hasErrors do
+    throw <| IO.userError s!"could not prove the returned integer negation: {statement}"
+
 def disproofDeclarationScope (env : Environment) : IO Unit := do
   let base : BaseEnv :=
     { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }

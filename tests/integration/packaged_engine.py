@@ -149,6 +149,16 @@ class PackagedEngine(unittest.TestCase):
         for field, expected in case["expected"].items():
             self.assertEqual(result[field], expected, field)
 
+    def test_mathlib_disproof_reports_a_reusable_integer_negation(self):
+        source = f"{self.imports}\ntheorem answer : (1 : ℤ) - 2 = 0 := sorry\n"
+        result = self.run_tool("disprove", content=source, ignore_imports=False, terminal_tactics=["norm_num"])
+        self.assertEqual(result["disproved_theorems"], ["answer"], result)
+        candidate = f"{self.imports}\ntheorem answer : {result['negated']['answer']} := by norm_num\n"
+        verdict = self.run_tool("verify_proof", formal_statement=source, content=candidate,
+                                ignore_imports=False, verify_negation=True)
+        self.assertEqual(verdict["lean_messages"]["errors"], [], verdict)
+        self.assertIs(verdict["negation"]["okay"], True, verdict)
+
     def test_lifted_mathlib_proof_retains_its_local_universe(self):
         identity = "(x + 1)^2 = x^2 + 2*x + 1"
         source = (f"{self.imports}\nset_option Elab.async false\nnamespace Packaged\n"

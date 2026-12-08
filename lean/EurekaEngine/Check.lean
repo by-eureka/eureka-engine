@@ -57,6 +57,17 @@ def CommonArgs.ppOptions (c : CommonArgs) : Options := Id.run do
     o := o.setBool `pp.fullNames true
   return mergeOptions o c.delabOptions
 
+/-- Keep non-default literal types when writing an elaborated expression as Lean source. -/
+def annotateNumeralTypes (type : Expr) : Expr :=
+  type.replace fun e =>
+    if e.isAppOfArity ``OfNat.ofNat 3 && !(e.getArg! 0).isConstOf ``Nat then
+      some <| mkMData (KVMap.empty.setBool `pp.numericTypes true) e
+    else if e.isAppOfArity ``OfScientific.ofScientific 5 && !(e.getArg! 0).isConstOf ``Float then
+      -- The scientific literal printer ignores pp.numericTypes. Show the
+      -- elaborated application, which carries the type as its first argument.
+      some <| mkMData (KVMap.empty.setBool `pp.explicit true) e
+    else none
+
 def Selection.parse (args : Json) (theoremsOnlyDefault : Bool := true) : EngineM Selection := do
   return {
     names? := ← Args.strList? args "names"

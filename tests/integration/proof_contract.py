@@ -1040,6 +1040,33 @@ end Other"""
             self.assertIs(checked["okay"], False, checked)
             self.assertTrue(checked["lean_messages"]["errors"])
 
+    def test_reported_expression_types_preserve_overloaded_numerals(self):
+        formal = "import Init\ntheorem answer : (1 : Int) - 2 = 0 := sorry\n"
+        proved = "import Init\ntheorem answer : (1 : Int) - 2 ≠ 0 := by decide\n"
+        with core_gateway() as base:
+            result = self.run_tool(base, "disprove", formal, terminal_tactics=["decide"])
+            self.assertEqual(result["disproof_outcomes"], {"answer": "negation_proved"})
+            candidate = f"import Init\ntheorem answer : {result['negated']['answer']} := by decide\n"
+            verdict = self.run_tool(base, "verify_proof", candidate, formal_statement=formal, verify_negation=True)
+            self.assertEqual(verdict["lean_messages"]["errors"], [], verdict)
+            self.assertIs(verdict["negation"]["okay"], True, verdict)
+
+            for tool in ("extract_decls", "extract_theorems"):
+                with self.subTest(tool=tool):
+                    result = self.run_tool(base, tool, proved)
+                    candidate = f"import Init\ntheorem answer : {result['documents']['answer']['type']} := by decide\n"
+                    verdict = self.run_tool(base, "verify_proof", candidate, formal_statement=proved)
+                    self.assertIs(verdict["okay"], True, verdict)
+
+            changed = "import Init\ntheorem answer : (1 : Nat) - 2 = 0 := rfl\n"
+            verdict = self.run_tool(base, "verify_proof", changed, formal_statement=formal)
+            self.assertIs(verdict["okay"], False, verdict)
+            self.assertEqual(verdict["failed_declarations"], ["answer"])
+            error, = verdict["tool_messages"]["errors"]
+            expected, actual = error.split(", got ")
+            self.assertIn("Int", expected)
+            self.assertNotIn("Int", actual)
+
     def test_disproof_preserves_universe_parameters(self):
         source = ("import Init\nnamespace Universes\n"
                   "theorem independent.{u, v} : ∀ (α : Type u) (β : Type v), α → β → False := sorry\n"
