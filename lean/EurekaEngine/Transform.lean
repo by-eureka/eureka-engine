@@ -559,10 +559,18 @@ private def collectConstantRefs (p : Processed) (decls : Array Decl)
       -- elaborator can attach another constant to the same span.
       let w := written.replacePrefix `_root_ .anonymous
       let stem := constantStem w (userFacingName c)
-      let aliasFields? := if forExpansion && stem == 0 then
-        (resolveGlobalNameCompat ctx.env ctx.currNamespace ctx.openDecls written).findSome?
-          fun (target, fields) => if target == c then some fields else none
-      else none
+      let needsResolution := if forExpansion then stem == 0 else stem < w.getNumParts
+      let aliasFields? :=
+        if !inSelector && needsResolution && (forExpansion || raw.toString == sliceStr p.content b e) then
+          -- A local `open … renaming …` keeps its chosen spelling when the source selector changes.
+          let explicitAlias := !forExpansion && ctx.openDecls.any fun
+            | .explicit alias target => alias.isPrefixOf w && target == c
+            | _ => false
+          if explicitAlias then none
+          else (resolveGlobalNameCompat ctx.env ctx.currNamespace ctx.openDecls written).findSome?
+            fun (target, fields) =>
+              if target == c && stem + fields.length != w.getNumParts then some fields else none
+        else none
       if stem == 0 && aliasFields?.isNone then continue
       seen := seen.insert (b.idx, e.idx)
       out := out.push {
@@ -750,7 +758,9 @@ def constantRenameEdits (p : Processed) (decls : Array Decl) (mapping : Array (N
     let short := rewrittenName w c dest false
     let shadowed := r.locals.any fun lctx =>
       r.currNamespace != dest.getPrefix || (lctx.findFromUserName? short.getRoot).any (!·.isImplementationDetail)
-    let spelling := if protect || rooted || shadowed || c.getPrefix != dest.getPrefix then
+    let spelling := if let some fields := r.aliasFields? then
+      `_root_ ++ fields.foldl Name.str dest
+    else if protect || rooted || shadowed || c.getPrefix != dest.getPrefix then
       -- Recursive references resolve through the elaborator's local declaration
       -- table, which stores full names without the global _root_ prefix.
       let name := rewrittenName w c dest true

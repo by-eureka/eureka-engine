@@ -1856,6 +1856,25 @@ end Other"""
         self.assertIn(case["contains"], renamed["content"])
         self.assert_importable(renamed["content"], case["consumer"], "ScopedNames")
 
+    def test_rename_keeps_exported_aliases_callable_from_another_module(self):
+        catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        case, = (row for row in catalog["additional_cases"]
+                 if row["name"] == "rename a declaration referenced by exported aliases")
+        options = case["args"].copy()
+        source = options.pop("content")
+        original_consumer = case["consumer"].replace(".renamed", ".original")
+        self.assert_importable(source, original_consumer, "OriginalExports")
+        with core_gateway() as base:
+            for reparse in (True, False):
+                with self.subTest(reparse=reparse):
+                    result = self.run_tool(base, case["tool"], source, reparse=reparse, **options)
+                    self.assertEqual(result["lean_messages"]["errors"], [], result)
+                    self.assertEqual(result["tool_messages"]["errors"], [], result)
+                    self.assertIn(case["contains"], result["content"])
+                    self.assertIn("chosen.fst", result["content"])
+                    self.assertIn("-- preserve this comment", result["content"])
+                    self.assert_importable(result["content"], case["consumer"], "RenamedExports")
+
     def test_rename_updates_macro_quotations_without_rebinding_locals(self):
         source = ("import Init\nnamespace Values\ndef old : Nat := 5\nend Values\n"
                   "structure Box where\n  old : Nat\n"
