@@ -1,17 +1,17 @@
 """Comparator-backed verification for `verify_proof` (an extension over AXLE's API).
 
-Lean FRO's Comparator is the gold-standard judge the harness in ~/eureka already uses: it builds
-the formal statement and the candidate in landrun sandboxes, exports both environments and
-replays the candidate through the kernel, so a proof that fools the elaborator cannot pass.
-It runs on the host (it needs landrun and a systemd user session), on a fresh copy of the
-harness's problem template, with the prebuilt Mathlib packages linked in.
+Comparator independently checks the formal statement and candidate using the harness template
+and prebuilt Mathlib packages. Lean 4.35 and newer provide it through Lake with bubblewrap.
+Older templates use the standalone Comparator with landrun. Both run in a transient systemd
+user unit.
 
 Settings (environment):
   COMPARATOR_ROOT       the harness checkout (default ~/eureka); its comparator/ build is used
   COMPARATOR_PACKAGES   prebuilt .lake/packages (default $COMPARATOR_ROOT/pool-packages-tapis)
   COMPARATOR_TEMPLATE   problem template (default $COMPARATOR_ROOT/examples/simple)
   COMPARATOR_TIMEOUT    seconds before the run is killed (default 1800)
-  COMPARATOR_ENVIRONMENT  the only environment whose toolchain matches the template (default lean-4.33.0)
+  COMPARATOR_ENVIRONMENT  the environment matching the template (defaults to its bundled
+                          toolchain version, or lean-4.33.0 for the standalone Comparator)
 
 Standard library only.
 """
@@ -19,6 +19,7 @@ Standard library only.
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -41,6 +42,17 @@ REJECTIONS = (
 )
 
 
+def _bundled_environment(template: Path) -> str | None:
+    try:
+        toolchain = (template / "lean-toolchain").read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeError):
+        return None
+    version = re.fullmatch(r"leanprover/lean4:v([0-9]+)\.([0-9]+)\.([0-9]+)", toolchain)
+    if version and tuple(map(int, version.groups())) >= (4, 35, 0):
+        return "lean-" + ".".join(version.groups())
+    return None
+
+
 @dataclass
 class ComparatorConfig:
     root: Path
@@ -48,16 +60,20 @@ class ComparatorConfig:
     template: Path
     timeout: int
     environment: str
+    bundled: bool = False
 
     @classmethod
     def from_env(cls) -> "ComparatorConfig":
         root = Path(os.environ.get("COMPARATOR_ROOT", Path.home() / "eureka")).expanduser()
+        template = Path(os.environ.get("COMPARATOR_TEMPLATE", root / "examples/simple"))
+        bundled_environment = _bundled_environment(template)
         return cls(
             root=root,
             packages=Path(os.environ.get("COMPARATOR_PACKAGES", root / "pool-packages-tapis")),
-            template=Path(os.environ.get("COMPARATOR_TEMPLATE", root / "examples/simple")),
+            template=template,
             timeout=int(os.environ.get("COMPARATOR_TIMEOUT", "1800")),
-            environment=os.environ.get("COMPARATOR_ENVIRONMENT", "lean-4.33.0"),
+            environment=os.environ.get("COMPARATOR_ENVIRONMENT", bundled_environment or "lean-4.33.0"),
+            bundled=bundled_environment is not None,
         )
 
     @property
@@ -70,14 +86,15 @@ class ComparatorConfig:
 
     def available(self) -> str | None:
         """None when Comparator can run here, else the reason it cannot."""
-        for path in (self.binary, self.lean4export):
-            if not path.is_file():
-                return f"missing {path} (run `lake build lean4export comparator` in {self.root / 'comparator'})"
+        if not self.bundled:
+            for path in (self.binary, self.lean4export):
+                if not path.is_file():
+                    return f"missing {path} (run `lake build lean4export comparator` in {self.root / 'comparator'})"
         if not (self.packages / "mathlib").is_dir():
             return f"missing prebuilt packages at {self.packages}"
         if not (self.template / "config.json").is_file():
             return f"missing template at {self.template}"
-        for tool in ("landrun", "systemd-run", "lake"):
+        for tool in ("bwrap" if self.bundled else "landrun", "systemd-run", "lake"):
             if shutil.which(tool) is None:
                 return f"{tool} is not in PATH"
         return None
@@ -112,17 +129,30 @@ def run_comparator(cfg: ComparatorConfig, formal_statement: str, content: str,
         config["theorem_names"] = theorem_names
         config["definition_names"] = definition_names
         (root / "config.json").write_text(json.dumps(config, indent=4) + "\n")
-        (root / ".lake").mkdir()
-        os.symlink(cfg.packages, root / ".lake/packages")
+        packages = root / ".lake/packages"
+        packages.parent.mkdir()
         path = f"{Path.home() / '.elan/bin'}:{Path.home() / '.local/bin'}:{os.environ.get('PATH', '')}"
         # A transient unit, so RuntimeMaxSec kills the whole process tree; it does not inherit
         # our environment, hence the explicit PATH.
         command = [
             "systemd-run", "--user", "--wait", "--pipe", "--quiet", "--collect",
             "--property=RestrictAddressFamilies=~AF_UNIX", f"--property=RuntimeMaxSec={cfg.timeout}",
-            f"-EPATH={path}", f"-ECOMPARATOR_LEAN4EXPORT={cfg.lean4export}",
-            "--working-directory", str(root), "--", "lake", "env", str(cfg.binary), "config.json",
+            f"-EPATH={path}",
         ]
+        if cfg.bundled:
+            # Lake's inner sandbox hides /home and /tmp. Mount the packages
+            # inside the project and prevent candidate code from changing them.
+            packages.mkdir()
+            verifier = [
+                "bwrap", "--die-with-parent", "--bind", "/", "/", "--dev-bind", "/dev", "/dev",
+                "--ro-bind", str(cfg.packages.resolve()), str(packages),
+                "--", "lake", "comparator", "--config", "config.json",
+            ]
+        else:
+            os.symlink(cfg.packages, packages)
+            command.append(f"-ECOMPARATOR_LEAN4EXPORT={cfg.lean4export}")
+            verifier = ["lake", "env", str(cfg.binary), "config.json"]
+        command.extend(["--working-directory", str(root), "--", *verifier])
         proc = subprocess.run(command, capture_output=True, text=True, timeout=cfg.timeout + 60)
         text = proc.stdout + "\n" + proc.stderr
         report = text[-65536:].strip()

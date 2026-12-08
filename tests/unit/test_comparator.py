@@ -52,6 +52,51 @@ class ComparatorAdapter(unittest.TestCase):
         with patch("gateway.comparator.shutil.which", side_effect=lambda name: name):
             self.assertIsNone(cfg.available())
 
+    def test_matches_the_comparator_to_the_template_toolchain(self):
+        toolchain = self.cfg.template / "lean-toolchain"
+        for value, environment, bundled in (
+            ("leanprover/lean4:v4.33.0", "lean-4.33.0", False),
+            ("not-a-release", "lean-4.33.0", False),
+            ("leanprover/lean4:v4.35.0", "lean-4.35.0", True),
+            ("leanprover/lean4:v4.36.1", "lean-4.36.1", True),
+        ):
+            with self.subTest(toolchain=value), patch.dict(os.environ):
+                del os.environ["COMPARATOR_ENVIRONMENT"]
+                toolchain.write_text(value + "\n")
+                cfg = ComparatorConfig.from_env()
+                self.assertEqual(cfg.environment, environment)
+                self.assertIs(cfg.bundled, bundled)
+        self.assertEqual(ComparatorConfig.from_env().environment, "test-env")
+
+    def test_bundled_comparator_uses_lake_and_mounts_the_packages_read_only(self):
+        (self.cfg.template / "lean-toolchain").write_text("leanprover/lean4:v4.35.0\n")
+        self.cfg = ComparatorConfig.from_env()
+        (self.cfg.packages / "mathlib").mkdir(parents=True)
+        with patch("gateway.comparator.shutil.which", side_effect=lambda name: None if name == "bwrap" else name):
+            self.assertEqual(self.cfg.available(), "bwrap is not in PATH")
+        with patch("gateway.comparator.shutil.which", side_effect=lambda name: name):
+            self.assertIsNone(self.cfg.available())
+
+        def complete(command, *, capture_output, text, timeout):
+            work = Path(command[command.index("--working-directory") + 1])
+            packages = work / ".lake/packages"
+            self.assertTrue(capture_output)
+            self.assertTrue(text)
+            self.assertTrue(packages.is_dir())
+            self.assertFalse(packages.is_symlink())
+            mount = command.index("--ro-bind")
+            self.assertEqual(command[mount + 1:mount + 3], [str(self.cfg.packages.resolve()), str(packages)])
+            self.assertEqual(command[-5:], ["--", "lake", "comparator", "--config", "config.json"])
+            self.assertIn("--property=RuntimeMaxSec=45", command)
+            self.assertEqual(timeout, 105)
+            self.assertEqual(json.loads((work / "config.json").read_text()),
+                             {"option": True, "theorem_names": ["keep"], "definition_names": ["value"]})
+            return subprocess.CompletedProcess(command, 0, "Your solution is okay!", "")
+
+        with patch("gateway.comparator.subprocess.run", side_effect=complete):
+            self.assertEqual(self.judge().verdict, "accepted")
+        self.assertEqual(list(self.work.iterdir()), [])
+
     def test_verifies_the_declared_names_in_an_isolated_template_copy(self):
         def complete(command, *, capture_output, text, timeout):
             work = Path(command[command.index("--working-directory") + 1])
