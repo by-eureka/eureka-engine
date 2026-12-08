@@ -86,13 +86,29 @@ private partial def sameSignatureSyntax (written parsed : Syntax) : Bool :=
     | .node _ a xs, .node _ b ys => a == b && xs.isEqv ys sameSignatureSyntax
     | _, _ => written == parsed
 
+/-- Namespaces entered between the original declaration and its generated lemma. -/
+private def enteredNamespaces (source : Name) : Name → List Name
+  | ns@(.str parent _) => if ns.isPrefixOf source then [] else enteredNamespaces source parent ++ [ns]
+  | _ => []
+
+private def activateLemmaNamespaces (namespaces : List Name) (type : Expr) : MetaM Bool := do
+  if namespaces.isEmpty then return false
+  -- Lean's qualified declaration opens its namespace, activating scoped instances.
+  for ns in namespaces do activateScoped ns
+  return (← changedInstanceAnalysis? type).isSome
+
 /-- Lift the goal `g` (living in `ctx`'s metavariable context) to a statement named `name`.
 For a copied `have`, `sourceLevels` supplies the universes used during elaboration. -/
 def liftGoal (ctx : ContextInfo) (g : MVarId) (name : Name) (wholeContext : Bool) (ppOpts : Options)
     (scopeLevels : List Name := []) (proof? : Option Expr := none) (declLevels : List Name := [])
-    (sourceLocals : Array FVarId := #[]) (sourceLevels : Array Name := #[]) :
+    (sourceLocals : Array FVarId := #[]) (sourceLevels : Array Name := #[])
+    (destination? : Option Name := none) :
     IO (Except String Lifted) := do
-  let ctx := { ctx with options := mergeOptions ctx.options ppOpts }
+  let destination := destination?.getD ctx.currNamespace
+  let newNamespaces := (enteredNamespaces ctx.currNamespace destination).filter ctx.env.isNamespace
+  let ctx := { ctx with
+    options := mergeOptions ctx.options ppOpts
+    currNamespace := destination }
   let tokens := Parser.getTokenTable ctx.env
   let renderName (n : Name) := nameInSource n tokens
   ctx.runMetaM {} do
@@ -190,8 +206,11 @@ def liftGoal (ctx : ContextInfo) (g : MVarId) (name : Name) (wholeContext : Bool
             mergeOptions defaults opts
           else opts
         let printedType := annotateNumeralTypes ty
+        let changedInstances ← activateLemmaNamespaces newNamespaces printedType
         let renderSignature (withNotation : Bool) := withOptions (fun opts =>
             let opts := signatureOptions opts
+            -- Signature printing can replace positional options while collecting binders.
+            let opts := if changedInstances then opts.setBool `pp.explicit true else opts
             if withNotation then opts else opts.setBool `pp.notation false) do
           let ((stx, remaining), _) ← PrettyPrinter.delabCore printedType (delab := do
             let id := mkIdent name
@@ -256,16 +275,22 @@ private def freshName (base : Name) (taken : Name → Bool) : Name := Id.run do
 def freshLemmaName (used : Array String) (base : String) : String :=
   (freshName (Name.mkSimple base) fun n => used.contains n.getString!).getString!
 
+private def lemmaNamespace (d : Decl) : Name :=
+  if d.syn.kind == "example" then d.cmd.currNamespace ++ d.userName else d.userName
+
 private def newLemmaName (d : Decl) (suffix : Name) (env : Environment) (used : Std.HashSet Name) : Name :=
-  let parent := if d.syn.kind == "example" then d.cmd.currNamespace ++ d.userName else d.userName
-  freshName (parent ++ suffix) fun n => used.contains n || env.contains n || !(getAliases env n false).isEmpty
+  freshName (lemmaNamespace d ++ suffix) fun n =>
+    used.contains n || env.contains n || !(getAliases env n false).isEmpty
 
 /-- Declaration identifiers are relative to the namespace at the insertion point. -/
 private def declarationName (ns full : Name) : Name :=
   if ns.isPrefixOf full then full.replacePrefix ns .anonymous else `_root_ ++ full
 
 private def callName (env : Environment) (ns full : Name) (lifted : Lifted) : String :=
-  let name := if ns.isAnonymous && !lifted.shadowsRoot then full else `_root_ ++ full
+  -- A reconstructed call may also be copied into the body of another lifted lemma.
+  let captures := (resolveGlobalNameCompat env full.getPrefix [] full).any fun (name, fields) =>
+    name != full && fields.isEmpty
+  let name := if ns.isAnonymous && !lifted.shadowsRoot && !captures then full else `_root_ ++ full
   nameInSource name (Parser.getTokenTable env)
 
 private def Lifted.call (l : Lifted) (ref : String) : String :=
@@ -433,6 +458,8 @@ def have2lemma : Tool := fun base args cancelTk? => do
     let terms := termInfosWithTacticContexts d.cmd
     let tactics := tacticInfos d.cmd
     let declLevels := declaredUniverses d
+    let destination := lemmaNamespace d
+    let references := if includeBody then copiedReferenceEdits p d.cmd destination else #[]
     let mut liftedHaves : Array HaveSite := #[]
     for h in haveNodes body do
       let some declNode := haveDeclNode? h | continue
@@ -471,7 +498,7 @@ def have2lemma : Tool := fun base args cancelTk? => do
         let full := newLemmaName d bound p.state.env used
         let written := declarationName d.cmd.currNamespace full
         let lifted ← tryIO <| liftGoal ctx g written la.includeWholeContext ta.common.ppOptions d.cmd.levelNames
-          proof? declLevels sourceLocals sourceLevels
+          proof? declLevels sourceLocals sourceLevels (some destination)
         match lifted with
         | .error e => tool := tool.warning e
         | .ok l =>
@@ -501,9 +528,13 @@ def have2lemma : Tool := fun base args cancelTk? => do
     let keyword := lemmaKeyword d.cmd.envBefore
     for h in liftedHaves.qsort (fun a b => a.stop < b.stop || (a.stop == b.stop && b.start < a.start)) do
       let proof := if includeBody then
-        let inner := calls.filterMap fun e => if h.start ≤ e.start && e.stop ≤ h.stop then
-          some {e with start := e.start - h.start, stop := e.stop - h.start} else none
-        applyEdits (byteSlice src h.start h.stop) inner
+        let inside (e : Edit) := h.start ≤ e.start && e.stop ≤ h.stop
+        let inner := calls.filter inside
+        let refs := references.filter fun e =>
+          inside e && !inner.any (fun call => e.start < call.stop && call.start < e.stop)
+        let edits := (inner ++ refs).map fun e =>
+          {e with start := e.start - h.start, stop := e.stop - h.start}
+        applyEdits (byteSlice src h.start h.stop) edits
       else "sorry"
       for p in h.proofs do
         let body := if !includeBody || p.bodyBinders.isEmpty then proof
@@ -671,7 +702,7 @@ def sorry2lemma : Tool := fun base args cancelTk? => do
         let full := newLemmaName d (Name.mkSimple site.kind) p.state.env used
         let written := declarationName d.cmd.currNamespace full
         let lifted ← tryIO <| liftGoal ctx g written la.includeWholeContext ta.common.ppOptions
-          d.cmd.levelNames (declLevels := declLevels)
+          d.cmd.levelNames (declLevels := declLevels) (destination? := some full.getPrefix)
         match lifted with
         | .error e => tool := tool.warning e
         | .ok l =>
