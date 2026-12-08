@@ -562,6 +562,19 @@
     },
     {
       "tool": "repair_proofs",
+      "name": "repair an implicit binder under a command-local option",
+      "args": {
+        "content": "import Init\nset_option autoImplicit false\nnamespace Demo\nset_option autoImplicit false in\nopen Nat in\nset_option autoImplicit /- keep α -/ false in\ntheorem identityEq (a : α) : a = a := rfl\nset_option autoImplicit false in\ntheorem ordinary : True := trivial\nend Demo\n",
+        "names": ["Demo.identityEq"],
+        "repairs": ["enable_autoImplicit"]
+      },
+      "formal_statement": "import Init\nset_option autoImplicit false\nnamespace Demo\nset_option autoImplicit false in\nopen Nat in\nset_option autoImplicit /- keep α -/ true in\ntheorem identityEq (a : α) : a = a := sorry\nset_option autoImplicit false in\ntheorem ordinary : True := trivial\nend Demo\n",
+      "expected": {"okay": true, "repair_stats": {"enable_autoImplicit": 1}},
+      "contains": "set_option autoImplicit /- keep α -/ true in",
+      "consumer": "example : (7 : Nat) = 7 := Demo.identityEq 7\nexample : True := Demo.ordinary"
+    },
+    {
+      "tool": "repair_proofs",
       "name": "repair two selected examples across a multiline edit",
       "args": {
         "content": "import Init\nexample : True := sorry\nexample : True := sorry\n",

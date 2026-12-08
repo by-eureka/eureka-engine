@@ -902,6 +902,25 @@ end Other"""
             self.assertIs(checked["okay"], True, checked)
             self.assertEqual(checked["lean_messages"]["errors"], [])
 
+    def test_repair_replaces_only_the_active_command_local_option(self):
+        cases = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())["additional_cases"]
+        case, = (row for row in cases if row["name"] == "repair an implicit binder under a command-local option")
+        args = case["args"]
+        with core_gateway() as base:
+            repaired = self.run_tool(base, case["tool"], args["content"], names=args["names"],
+                                     repairs=args["repairs"])
+            self.assertIs(repaired["okay"], True, repaired)
+            self.assertEqual(repaired["repair_stats"]["enable_autoImplicit"], 1)
+            expected = args["content"].replace("/- keep α -/ false", "/- keep α -/ true")
+            self.assertEqual(repaired["content"], expected)
+            verdict = self.run_tool(base, "verify_proof", repaired["content"] + case["consumer"],
+                                    formal_statement=case["formal_statement"])
+            self.assertIs(verdict["okay"], True, verdict)
+            repeated = self.run_tool(base, case["tool"], repaired["content"], names=args["names"],
+                                     repairs=args["repairs"])
+            self.assertEqual(repeated["content"], expected)
+            self.assertEqual(repeated["repair_stats"]["enable_autoImplicit"], 0)
+
     def test_indexed_proof_edits_respect_duplicate_declaration_positions(self):
         header = "import Init\n"
         cases = [

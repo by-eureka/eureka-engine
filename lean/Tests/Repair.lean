@@ -381,8 +381,54 @@ def nestedOptionRepairs (env : Environment) : IO Unit := do
       (← passCount untouched "repair_stats" "remove_unknown_options") == 0 do
     throw <| IO.userError s!"a diagnostic inside the proof removed its valid option: {untouched}"
 
+private def commandLocalOptionRepairs (base : BaseEnv) : IO Unit := do
+  let header := "import Init\nset_option autoImplicit false\n"
+  let scope := "set_option autoImplicit /- keep α -/ "
+  let proofText := "theorem chosen (a : α) : a = a := rfl\n"
+  let neighbor := "set_option autoImplicit false in\ntheorem neighbor : True := trivial\n"
+  let repair (source : String) := runProofTool repairProofs base source
+    [("names", toJson #["chosen"]), ("repairs", toJson #["enable_autoImplicit"])]
+  for (outer, gap) in [
+      ("", "\n"), ("", " "), ("set_option autoImplicit false in\nopen Nat in\n", "\n")] do
+    let source := header ++ outer ++ scope ++ "false in" ++ gap ++ proofText ++ neighbor
+    let expected := header ++ outer ++ scope ++ "true in" ++ gap ++ proofText ++ neighbor
+    let row ← repair source
+    let content ← IO.ofExcept (row.getObjValAs? String "content")
+    unless content == expected && (← IO.ofExcept (row.getObjValAs? Bool "okay")) &&
+        (← passCount row "repair_stats" "enable_autoImplicit") == 1 do
+      throw <| IO.userError s!"did not repair the active option wrapper: {row}"
+    let repeated ← repair content
+    unless (← IO.ofExcept (repeated.getObjValAs? String "content")) == expected &&
+        (← passCount repeated "repair_stats" "enable_autoImplicit") == 0 do
+      throw <| IO.userError s!"reapplying the option repair changed the source: {repeated}"
+  let broken := header ++ scope ++ "false in\ntheorem chosen : True := by exact missingProof\n"
+  let row ← repair broken
+  unless (← IO.ofExcept (row.getObjValAs? String "content")) == broken &&
+      !(← IO.ofExcept (row.getObjValAs? Bool "okay")) &&
+      (← passCount row "repair_stats" "enable_autoImplicit") == 0 do
+    throw <| IO.userError s!"changed the option for an unrelated proof error: {row}"
+  let available ← (do
+    try
+      let _ ← getOptionDecl `backward.isDefEq.respectTransparency
+      pure true
+    catch _ => pure false : IO Bool)
+  let preamble := "import Init\ndef hidden : Nat := 7\n" ++
+    "opaque marked {n : Nat} (k : Nat) : Nat := n + k\n" ++
+    "theorem strip (n : Nat) : @marked 7 n + 0 = @marked 7 n := Nat.add_zero _\n" ++
+    "set_option backward.isDefEq.respectTransparency "
+  let lemmaText := " in\ntheorem chosen : @marked hidden 1 + 0 = @marked hidden 1 := by\n  rw [strip]\n"
+  let source := preamble ++ "true" ++ lemmaText
+  let expected := if available then preamble ++ "false" ++ lemmaText else source
+  let row ← runProofTool repairProofs base source
+    [("names", toJson #["chosen"]), ("repairs", toJson #["relax_defeq_transparency"])]
+  unless (← IO.ofExcept (row.getObjValAs? String "content")) == expected &&
+      (← IO.ofExcept (row.getObjValAs? Bool "okay")) == available &&
+      (← passCount row "repair_stats" "relax_defeq_transparency") == (if available then 1 else 0) do
+    throw <| IO.userError s!"incorrect result for the command-local transparency option: {row}"
+
 def selectedOptionRepairs (env : Environment) : IO Unit := do
   let base := repairBase env
+  commandLocalOptionRepairs base
   let repair (source : String) (selector : String × Json) := runProofTool repairProofs base source
     [selector, ("theorems_only", toJson false), ("repairs", toJson #["remove_unknown_options"])]
   let header := "import Init\n"
