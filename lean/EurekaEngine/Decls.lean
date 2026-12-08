@@ -160,9 +160,10 @@ def isAuxiliaryName (env : Environment) (n : Name) : Bool :=
     | _ => false)
 
 /-- The constant introduced by this command under the declaration's written name. -/
-private def resolveByName (cmd : CmdInfo) (d : SynDecl) : Option Name := do
+def resolveWrittenDecl? (cmd : CmdInfo) (d : SynDecl) (scope : Name := cmd.currNamespace) :
+    Option Name := do
   let short ← d.shortName?
-  let base := qualifyDeclName cmd.currNamespace short
+  let base := qualifyDeclName scope short
   let candidates := [base, mkPrivateName cmd.envAfter base]
   candidates.find? cmd.newConsts.contains
 
@@ -208,7 +209,7 @@ def collectDecls (p : Processed) : IO (Array Decl) := do
         | some (n, env) => out := out.push { syn := d, cmd, name? := some n, userName, env }
         | none => out := out.push { syn := d, cmd, name? := none, userName, env := cmd.envAfter }
         continue
-      let name? ← match resolveByName cmd d with
+      let name? ← match resolveWrittenDecl? cmd d with
         | some n => pure (some n)
         | none => resolveByRanges p cmd d
       let userName ← match name? with

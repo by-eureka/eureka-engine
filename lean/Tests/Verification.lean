@@ -90,6 +90,45 @@ private def expectVerdict (result : Json) (okay : Bool) (failed : Array String) 
       (← IO.ofExcept (result.getObjValAs? (Array String) "failed_declarations")) == failed do
     throw <| IO.userError s!"expected {okay}, {failed}; got {result}"
 
+def verifyGeneratedDeclarations (env : Environment) : IO Unit := do
+  let header := "macro (name := active_claim_macro) \"claim \" n:ident \" : \" t:term \" := \" p:term : command =>\n" ++
+    "  `(command| theorem $n : $t := $p)\n"
+  let formal := header ++ "namespace Tasks\nclaim Trial.result : True := sorry\nend Tasks\n"
+  let complete := "theorem Tasks.Trial.result : True := trivial\n"
+  for (candidate, accepted, errors) in [
+      (complete, true, #[]),
+      (formal.replace "sorry" "trivial", true, #[]),
+      ("theorem unrelated : True := trivial\n", false, #["Missing required declaration 'Tasks.Trial.result'"]),
+      (formal, false, #["Declaration 'Tasks.Trial.result' is incomplete (uses 'sorry' or has errors)"]),
+      (complete.replace "theorem" "private theorem", false,
+        #["Visibility mismatch for 'Tasks.Trial.result': candidate declaration is private but expected public"])] do
+    let result ← verifySources env formal candidate
+    expectVerdict result accepted (if accepted then #[] else #["Tasks.Trial.result"])
+    let lean ← IO.ofExcept (result.getObjValAs? Msgs "lean_messages")
+    let tool ← IO.ofExcept (result.getObjValAs? Msgs "tool_messages")
+    unless lean.errors.isEmpty && tool.errors == errors do
+      throw <| IO.userError s!"unexpected verification of a generated theorem: {result}"
+  let pair := "open Lean\nmacro \"declare \" answer:ident claim:ident : command => do\n" ++
+    "  let defn ← `(command| def $answer : Nat := sorry)\n" ++
+    "  let thm ← `(command| theorem $claim : $answer = $answer := sorry)\n" ++
+    "  return ⟨mkNullNode #[defn, thm]⟩\nnamespace Tasks\ndeclare value result\nend Tasks\n"
+  let completed ← verifySources env pair
+    "namespace Tasks\ndef value : Nat := 7\ntheorem result : value = value := rfl\nend Tasks\n"
+  expectVerdict completed true #[]
+  let manifest ← IO.ofExcept (completed.getObjVal? "_formal_declarations")
+  unless manifest == Json.mkObj [("theorems", toJson #["Tasks.result"]), ("definitions", toJson #["Tasks.value"])] do
+    throw <| IO.userError s!"missing generated obligations in the Comparator input: {manifest}"
+  let mixed := "open Lean\nmacro \"setupProof \" n:ident : command => do\n" ++
+    "  let token ← `(command| syntax \"demoProofWord\" : term)\n" ++
+    "  let proof ← `(command| theorem $n : True := trivial)\n" ++
+    "  return ⟨mkNullNode #[token, proof]⟩\nsetupProof present\n"
+  expectVerdict (← verifySources env mixed "theorem present : True := trivial\n") true #[]
+  expectVerdict (← verifySources env mixed "#check True\n") false #["present"]
+  let refuted ← verifySources env (header ++ "claim refutable : False := sorry\n")
+    "theorem refutable : ¬ False := id\n" [("verify_negation", toJson true)]
+  expectVerdict refuted false #["refutable"]
+  expectVerdict (← IO.ofExcept (refuted.getObjVal? "negation")) true #[]
+
 def verifyNumeralDiagnostics (env : Environment) : IO Unit := do
   let formal := "theorem answer : (1 : Int) - 2 = 0 := sorry"
   let candidate := "theorem answer : (1 : Nat) - 2 = 0 := rfl"
