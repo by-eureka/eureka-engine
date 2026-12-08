@@ -168,7 +168,7 @@ See the corresponding [Github issue](https://github.com/AxiomMath/axiom-lean-eng
 ??? "`verify_negation` · bool · default: `False` · Also check whether `content` proves the negation of the statement"
     When `true`, AXLE additionally checks whether `content` proves the *negation* of
     `formal_statement` (i.e. disproves it) and reports the result in the `negation`
-    field. `negation.okay` is `true` when `content` is a valid proof of the negation.
+    field. `negation.okay` is `true` when `content` is a valid proof of the negation. If `formal_statement` has no named theorem, `negation.okay` is `false` and the response explains why.
 
     For ["find the answer" problems](#find-the-answer-problems), the sorried `def`s in
     `formal_statement` represent answers the statement claims exist. The negation

@@ -9,6 +9,26 @@
   { "name": "placeholder fails verification", "tool": "verify_proof", "args": {"formal_statement": "theorem demo : 1 + 1 = 2 := sorry", "content": "theorem demo : 1 + 1 = 2 := sorry"}, "okay": false },
   { "name": "changed statement fails verification", "tool": "verify_proof", "args": {"formal_statement": "theorem demo : 1 + 1 = 2 := sorry", "content": "theorem demo : True := by trivial"}, "okay": false },
   {
+    "name": "negation requires a named theorem",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "def witness : Nat := 0",
+      "content": "def witness : Nat := 0",
+      "verify_negation": true
+    },
+    "okay": true,
+    "failed_declarations": [],
+    "negation": {
+      "okay": false,
+      "failed_declarations": [],
+      "tool_messages": {
+        "errors": ["Cannot verify a negation without a named theorem in formal_statement"],
+        "warnings": [],
+        "infos": []
+      }
+    }
+  },
+  {
     "name": "private proof fails public verification",
     "tool": "verify_proof",
     "args": {
