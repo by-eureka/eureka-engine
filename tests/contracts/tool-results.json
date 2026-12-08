@@ -1168,6 +1168,27 @@
     },
     {
       "tool": "normalize",
+      "name": "normalize independent scopes while keeping opens used by quotations",
+      "args": {
+        "content": "import Init\nnamespace Values\ndef value : Nat := 5\nend Values\nsection Expired\nopen List\ndef count : Nat := List.length [0]\nend Expired\nsection Captured\nopen Values\nmacro \"standaloneRead\" : term => `(value)\nend Captured\nopen Nat in\nopen Values in\nmacro \"commandRead\" : term => `(value)\nnamespace Independent\nopen Nat\ndef keep := Nat.succ 6\nend Independent\n",
+        "normalizations": [
+          "expand_decl_names",
+          "expand_scoped_notations",
+          "remove_sections",
+          "remove_opens"
+        ]
+      },
+      "expected": {
+        "normalize_stats": {
+          "remove_sections": 6,
+          "remove_opens": 2
+        }
+      },
+      "contains": "def Independent.keep := Nat.succ 6",
+      "consumer": "example : standaloneRead = 5 := rfl\nexample : commandRead = 5 := rfl\nexample : Independent.keep = 7 := rfl\nexample : count = 1 := rfl"
+    },
+    {
+      "tool": "normalize",
       "name": "namespace-local notation",
       "args": {
         "content": "import Init\nnotation (priority := low) \"SCORE\" => (2 : Nat)\nnamespace Ratings\nopen Nat (succ)\nscoped notation (priority := high) \"SCORE\" => (succ 6)\nend Ratings\nnamespace Trial.Inner\nopen scoped Ratings\ndef chosen := SCORE\nend Inner\ndef afterInner := SCORE\nend Trial\nnamespace Disposable\ndef ambient := SCORE\nend Disposable"
