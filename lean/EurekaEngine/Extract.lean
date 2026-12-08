@@ -221,17 +221,24 @@ where
     else
       stx.getArgs.foldl (fun found child => visit env namespaces currNamespace opens child found) used
 
+/-- Lean elaborates each child of a null node returned by a command macro. -/
+private partial def unpackCommands (stx : Syntax) : Array Syntax :=
+  if stx.isOfKind nullKind then stx.getArgs.flatMap unpackCommands else #[stx]
+
 private def preservesSourceScope (cmd : CmdInfo) (infos : Array (ContextInfo × Info)) : Bool := Id.run do
   let changesContext (stx : Syntax) :=
     isScopingCommand stx || (innerCommand stx).isOfKind ``Parser.Command.«export»
   if cmd.scopeChanged || changesContext cmd.stx then return true
-  let mut expanded := cmd.stx
+  let mut expanded := #[cmd.stx]
   for (_, info) in infos do
-    -- Follow the outer command's expansion. Macro calls inside proofs belong to the proof.
+    -- Track only expansions of commands emitted by the outer macro.
     if let .ofMacroExpansionInfo expansion := info then
-      if expansion.stx == expanded then
-        expanded := expansion.output
-        if changesContext expanded then return true
+      -- Lean may wrap a declaration or an `in` command in a temporary scope.
+      if [``Parser.Command.declaration, ``Parser.Command.in].contains expansion.stx.getKind then continue
+      if let some i := expanded.findIdx? (· == expansion.stx) then
+        let commands := unpackCommands expansion.output
+        if commands.any changesContext then return true
+        expanded := expanded.eraseIdxIfInBounds i ++ commands
   return false
 
 /-- Earlier commands needed to replay each source command. Compute this once

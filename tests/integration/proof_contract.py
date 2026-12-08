@@ -2987,10 +2987,11 @@ end Other"""
                     self.assertNotIn("\nemitBoth unusedOne unusedTwo\n", content)
                     self.assert_importable(content, case["consumer"] + "\n", "CompoundScopeExtraction")
 
-    def test_extraction_replays_section_variables_and_escapes_scope_names(self):
+    def test_extraction_replays_section_variables_notation_and_scope_names(self):
         cases = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())["additional_cases"]
         names = (
             "extract a theorem with a variable introduced by a compound macro",
+            "extract a theorem using notation activated by a compound macro",
             "extract a theorem in a namespace named with a quoted keyword",
         )
         with core_gateway() as base:
