@@ -964,6 +964,17 @@
     },
     {
       "tool": "normalize",
+      "name": "expand names without capturing local Lean syntax",
+      "args": {
+        "content": "import Init\nnamespace Values\ndef gift : Nat × Nat := (7, 9)\nend Values\nsection\nopen Values (gift)\nlocal notation \"Values.gift\" => (42, 44)\ndef direct := gift\nend\nopen Values renaming gift → reward\ndef projected (Values : Nat) := reward.snd\n",
+        "normalizations": ["expand_decl_names", "expand_scoped_notations", "remove_opens"]
+      },
+      "expected": {"normalize_stats": {"expand_decl_names": 2, "remove_opens": 2}},
+      "contains": "def direct := Values.«gift»",
+      "consumer": "example : direct.1 = 7 ∧ projected 0 = 9 := ⟨rfl, rfl⟩"
+    },
+    {
+      "tool": "normalize",
       "name": "namespace-local notation",
       "args": {
         "content": "import Init\nnotation (priority := low) \"SCORE\" => (2 : Nat)\nnamespace Ratings\nopen Nat (succ)\nscoped notation (priority := high) \"SCORE\" => (succ 6)\nend Ratings\nnamespace Trial.Inner\nopen scoped Ratings\ndef chosen := SCORE\nend Inner\ndef afterInner := SCORE\nend Trial\nnamespace Disposable\ndef ambient := SCORE\nend Disposable"

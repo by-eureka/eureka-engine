@@ -181,6 +181,23 @@ class PackagedEngine(unittest.TestCase):
         self.assertIs(checked["okay"], True, checked)
         self.assertEqual(checked["failed_declarations"], [], checked)
 
+    def test_mathlib_expands_aliases_and_quotes_local_notation(self):
+        source = (f"{self.imports}\nnamespace NamedProof\n"
+                  "def gift : ℤ × ℤ := (7, 9)\nend NamedProof\nsection\nopen NamedProof (gift)\n"
+                  'local notation "NamedProof.gift" => ((42 : ℤ), (44 : ℤ))\n'
+                  "def chosen := gift\nend\nopen NamedProof renaming gift → reward\n"
+                  "def projected (NamedProof : Nat) := reward.snd\n")
+        rewritten = self.run_tool("normalize", content=source, ignore_imports=False,
+                                  normalizations=["expand_decl_names", "expand_scoped_notations", "remove_opens"])
+        self.assertEqual(rewritten["lean_messages"]["errors"], [], rewritten)
+        self.assertEqual(rewritten["tool_messages"]["warnings"], [], rewritten)
+        self.assertEqual(rewritten["normalize_stats"], {"expand_decl_names": 2, "remove_opens": 2})
+        self.assertIn("def chosen := NamedProof.«gift»", rewritten["content"])
+        proof = "\nexample (x : ℤ) : (chosen.1 + projected 0) * x = 16*x := by unfold chosen projected NamedProof.gift; ring\n"
+        checked = self.run_tool("check", content=rewritten["content"] + proof, ignore_imports=False)
+        self.assertIs(checked["okay"], True, checked)
+        self.assertEqual(checked["failed_declarations"], [], checked)
+
     def test_mathlib_normalization_keeps_local_notation_out_of_ambient_values(self):
         source = (
             f"{self.imports}\nnotation (priority := low) \"SHIFTVAL\" => (2 : ℤ)\n"
