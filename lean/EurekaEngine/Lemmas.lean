@@ -24,10 +24,10 @@ structure Lifted where
   signature : String
   /-- The closed statement, for deduplication. -/
   type : Expr
-  /-- Names of the explicit arguments, in order, for reconstructing the call site. -/
-  explicitArgs : Array String
-  /-- Preserve the original anonymous instances, even when two share the same type. -/
-  instanceArgs : Array String := #[]
+  /-- Local arguments in binder order, excluding local definitions. -/
+  callArgs : Array String
+  /-- Use `@` to pass the retained implicit arguments explicitly. -/
+  explicitCall : Bool := false
   /-- Universe arguments that the lifted proof uses without constraining its type. -/
   levelArgs : List String := []
   /-- The reconstructed call needs access to a shadowed or anonymous local name. -/
@@ -146,15 +146,13 @@ def liftGoal (ctx : ContextInfo) (g : MVarId) (name : Name) (wholeContext : Bool
           | .ok ordered => pure ordered
           | .error e => throwError e
         let levelArgs := ordered.map fun u => if proofOnly.contains u then u.toString else "_"
-        let explicitIds := reverted.filter fun id =>
-          let d := lctx.get! id
-          d.binderInfo.isExplicit && !d.isLet
-        let instanceIds := reverted.filter fun id =>
-          (named.get! id).userName.hasMacroScopes && (lctx.get! id).binderInfo.isInstImplicit
-        let exposeNames := !instanceIds.isEmpty || explicitIds.any (isShadowed original exposed)
-        let explicitArgs := explicitIds.map fun id => (exposed.get! id).userName.toString
-        let instanceArgs := instanceIds.map fun id =>
-          s!"({(lctx.get! id).userName} := {(exposed.get! id).userName})"
+        -- An implicit parameter can occur only in the copied proof, so the
+        -- goal does not necessarily give Lean enough information to infer it.
+        let arguments := reverted.filter fun id => !(lctx.get! id).isLet
+        let explicitCall := arguments.any fun id => !(lctx.get! id).binderInfo.isExplicit
+        let exposeNames := arguments.any fun id =>
+          (named.get! id).userName.hasMacroScopes || isShadowed original exposed id
+        let callArgs := arguments.map fun id => (exposed.get! id).userName.toString
         let hasInaccessible := renamed && reverted.any fun id =>
           (named.get! id).userName.hasMacroScopes && !(lctx.get! id).binderInfo.isInstImplicit
         let hasShadow := reverted.any (isShadowed original exposed)
@@ -189,7 +187,9 @@ def liftGoal (ctx : ContextInfo) (g : MVarId) (name : Name) (wholeContext : Bool
           else if isShadowed original exposed id &&
               (decl.lctx.findFromUserName? d.userName).any (·.fvarId == id) then "_"
           else d.userName.toString
-        return .ok { signature := sig, type := ty, explicitArgs, instanceArgs, levelArgs, exposeNames, bodyBinders, hasInaccessible, shadowsRoot }
+        return .ok {
+          signature := sig, type := ty, callArgs, explicitCall, levelArgs
+          exposeNames, bodyBinders, hasInaccessible, shadowsRoot }
     catch e =>
       return .error (← e.toMessageData.toString)
 
@@ -224,7 +224,8 @@ private def callName (ns full : Name) (lifted : Lifted) : String :=
 
 private def Lifted.call (l : Lifted) (ref : String) : String :=
   let ref := if l.levelArgs.isEmpty then ref else ref ++ ".{" ++ ", ".intercalate l.levelArgs ++ "}"
-  let term := " ".intercalate (ref :: (l.instanceArgs ++ l.explicitArgs).toList)
+  let ref := if l.explicitCall then "@" ++ ref else ref
+  let term := " ".intercalate (ref :: l.callArgs.toList)
   if l.exposeNames then s!"(by expose_names; exact {term})" else term
 
 /-- Core Lean has `theorem`; libraries can also register the `lemma` command. -/

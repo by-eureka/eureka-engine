@@ -153,6 +153,20 @@ class PackagedEngine(unittest.TestCase):
         self.assertIs(verdict["okay"], True, verdict)
         self.assertEqual(verdict["failed_declarations"], [])
 
+    def test_lifted_mathlib_proof_passes_a_proof_only_implicit_argument(self):
+        identity = "∀ x : ℤ, (x + 1)^2 = x^2 + 2*x + 1"
+        source = (f"{self.imports}\ntheorem squareShift {{n : Nat}} : {identity} := by\n"
+                  f"  have h : {identity} := by\n    let keep := n\n    intro x\n    ring\n  exact h\n")
+        lifted = self.run_tool("have2lemma", content=source, include_have_body=True,
+                               include_whole_context=False, reconstruct_callsite=True, ignore_imports=False)
+        self.assertEqual(lifted["lean_messages"]["errors"], [], lifted["content"])
+        self.assertEqual(lifted["lemma_names"], ["squareShift.h"])
+        reader = "example : (3 : ℤ)^2 = 2^2 + 2*2 + 1 := @squareShift.h 7 2\n"
+        verdict = self.run_tool("verify_proof", formal_statement=source,
+                                content=lifted["content"] + "\n" + reader, ignore_imports=False)
+        self.assertIs(verdict["okay"], True, verdict)
+        self.assertEqual(verdict["failed_declarations"], [])
+
     def test_extracted_mathlib_proof_keeps_its_proof_local_namespace(self):
         source = (f"{self.imports}\ndef PackagedScope.seed := 7\n"
                   "theorem square_shift (x : ℤ) : (x + 1)^2 = x^2 + 2*x + 1 := by\n"

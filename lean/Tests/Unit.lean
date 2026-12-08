@@ -74,6 +74,7 @@ def main (args : List String) : IO Unit := do
   Tests.mergeDecisions env
   Tests.mergeScopes env
   Tests.coreLemmaLifting env
+  Tests.liftedImplicitArguments env
   Tests.typedLocalDefinitions env
   Tests.proofOnlyUniverses env
   Tests.recursiveLemmaBodies env

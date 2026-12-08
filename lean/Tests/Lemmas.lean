@@ -30,6 +30,33 @@ def coreLemmaLifting (env : Environment) : IO Unit := do
     unless lifted.hasSorry == !finished do
       throw <| IO.userError s!"the lifted declaration has the wrong proof status: {output}"
 
+def liftedImplicitArguments (env : Environment) : IO Unit := do
+  let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
+  for (binders, proof, arguments) in [
+      ("{n : Nat}", "    let keep := n\n", "9"),
+      ("⦃n : Nat⦄", "    let keep := n\n", "9"),
+      ("{α : Type} [inh : Inhabited α]", "    let keep := @Inhabited.default α inh\n", "Nat inferInstance")] do
+    let source := s!"import Init\ntheorem answer {binders} : ∀ k : Nat, k = k := by\n" ++
+      "  have h : ∀ k : Nat, k = k := by\n" ++ proof ++ "    intro k\n    rfl\n  exact h\n"
+    let args := Json.mkObj [("content", toJson source), ("include_have_body", toJson true),
+      ("include_whole_context", toJson false), ("reconstruct_callsite", toJson true)]
+    let .ok row ← (have2lemma base args none).run | throw <| IO.userError "could not lift the implicit proof"
+    let output ← IO.ofExcept (row.getObjValAs? String "content")
+    let p ← process base {} (output ++ s!"\nexample : 7 = 7 := @answer.h {arguments} 7\n")
+    let some parent := (p.state.env.find? `answer).bind constValue? | throw <| IO.userError output
+    unless !p.hasErrors && !parent.hasSorry && parent.getUsedConstants.contains `answer.h do
+      throw <| IO.userError s!"the reconstructed call lost an implicit argument: {output}\n{(← p.leanMessages).errors}"
+
+  let source := "import Init\ntheorem answer ⦃n : Nat⦄ : True := by sorry\n"
+  let args := Json.mkObj [("content", toJson source), ("include_whole_context", toJson true),
+    ("reconstruct_callsite", toJson true)]
+  let .ok row ← (sorry2lemma base args none).run | throw <| IO.userError "could not lift the implicit hole"
+  let output ← IO.ofExcept (row.getObjValAs? String "content")
+  let p ← process base {} (output.replace ":= sorry" ":= True.intro")
+  let some parent := (p.state.env.find? `answer).bind constValue? | throw <| IO.userError output
+  unless !p.hasErrors && !parent.hasSorry && parent.getUsedConstants.contains `answer.sorried do
+    throw <| IO.userError s!"the reconstructed hole lost its strict implicit argument: {output}\n{(← p.leanMessages).errors}"
+
 def typedLocalDefinitions (env : Environment) : IO Unit := do
   let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
   let sourceStart := "import Init\ntheorem answer (n : Nat) : (0 : Nat) = 0 := by\n" ++
