@@ -2016,12 +2016,18 @@ end Other"""
         catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
         cases = {case["name"]: case for case in catalog["additional_cases"]}
         with core_gateway() as base:
-            for name in ("lift a proof with an included section variable",
-                         "lift a signature after local notation becomes ambiguous"):
-                with self.subTest(case=name):
+            for name, higher_priority in (
+                ("lift a proof with an included section variable", False),
+                ("lift a signature after local notation becomes ambiguous", False),
+                ("lift a signature after local notation becomes ambiguous", True),
+            ):
+                with self.subTest(case=name, higher_priority=higher_priority):
                     case = cases[name]
                     options = case["args"].copy()
                     source = options.pop("content")
+                    if higher_priority:
+                        source = source.replace('local notation "counter" => Unit',
+                                                'local notation (priority := high) "counter" => Unit')
                     lifted = self.run_tool(base, case["tool"], source, **options)
                     self.assertEqual(lifted["lemma_names"], case["expected"]["lemma_names"])
                     self.assertEqual(lifted["lean_messages"]["errors"], [], lifted)

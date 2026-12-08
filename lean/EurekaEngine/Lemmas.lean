@@ -74,6 +74,16 @@ private def contextBinderCount : Expr → Nat
   | .letE _ _ _ body _ | .forallE _ _ body _ => contextBinderCount body + 1
   | _ => 0
 
+/-- Compare a signature's syntax across printing and parsing. Parentheses and
+identifier metadata can change during printing, but a notation's kind must survive. -/
+private partial def sameSignatureSyntax (written parsed : Syntax) : Bool :=
+  if written.isOfKind ``Parser.Term.paren then sameSignatureSyntax written[1] parsed
+  else if parsed.isOfKind ``Parser.Term.paren then sameSignatureSyntax written parsed[1]
+  else match written, parsed with
+    | .ident _ _ a _, .ident _ _ b _ => a.eraseMacroScopes == b.eraseMacroScopes
+    | .node _ a xs, .node _ b ys => a == b && xs.isEqv ys sameSignatureSyntax
+    | _, _ => written == parsed
+
 /-- Lift the goal `g` (living in `ctx`'s metavariable context) to a statement named `name`. -/
 def liftGoal (ctx : ContextInfo) (g : MVarId) (name : Name) (wholeContext : Bool) (ppOpts : Options)
     (scopeLevels : List Name := []) (proof? : Option Expr := none) (declLevels : List Name := [])
@@ -187,15 +197,17 @@ def liftGoal (ctx : ContextInfo) (g : MVarId) (name : Name) (wholeContext : Bool
                 return (stx, reverted.size)
               let stx ← `(PrettyPrinter.Delaborator.declSigWithId| $head:term $groups* : $type)
               return (stx, contextBinderCount (← PrettyPrinter.Delaborator.SubExpr.getExpr)))
-          return ((← PrettyPrinter.ppTerm ⟨stx⟩).pretty, remaining)
-        let (sig, remaining) ← renderSignature true
-        -- Local notation can acquire a second interpretation after the binder
-        -- using it was elaborated. Print the underlying type in that case.
-        let parsed := Parser.runParserCategory ctx.env `command s!"theorem {sig} := sorry"
+          return ((← PrettyPrinter.ppTerm ⟨stx⟩).pretty, remaining, stx.raw[1])
+        let (sig, remaining, written) ← renderSignature true
+        -- Local notation can change after the binder using it was elaborated.
+        -- Verify the printed signature still parses with the same notation.
+        let parsed := (Parser.runParserCategory ctx.env `command s!"theorem {sig} := sorry").toOption
+          |>.bind fun cmd => ((declsInCommand 0 cmd)[0]?).bind (·.sig?)
         let (sig, remaining) ←
-          if parsed.toOption.any (fun stx => (stx.find? (·.isOfKind choiceKind)).isSome) then
-            renderSignature false
-          else pure (sig, remaining)
+          if parsed.any (sameSignatureSyntax written) then pure (sig, remaining)
+          else do
+            let (sig, remaining, _) ← renderSignature false
+            pure (sig, remaining)
         let bodyBinders := (reverted.extract (reverted.size - remaining) reverted.size).map fun id =>
           let d := original.get! id
           if d.userName.hasMacroScopes then renderName (lctx.get! id).userName

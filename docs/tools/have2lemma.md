@@ -1,6 +1,6 @@
 # have2lemma
 
-Lift local proofs introduced by `have` into standalone lemmas. In Core Lean, the extracted declaration uses the `theorem` keyword. Local data, such as `have n := 2`, stays in place and produces a tool warning. Each generated declaration inherits the `open … in` and `set_option … in` scopes and the local instance from the `classical` tactic at the original site. Generated lemmas declare their own section variables and instances, and reconstructed calls match those binders. When notation is ambiguous, Engine prints the underlying type in the lifted signature. Lifted statements preserve the types of overloaded numerals, such as `(3 : Int)`. A minimized context retains resolved local references in copied tactics, including `clear` and `guard_hyp`.
+Lift local proofs introduced by `have` into standalone lemmas. In Core Lean, the extracted declaration uses the `theorem` keyword. Local data, such as `have n := 2`, stays in place and produces a tool warning. Each generated declaration inherits the `open … in` and `set_option … in` scopes and the local instance from the `classical` tactic at the original site. Generated lemmas declare their own section variables and instances, and reconstructed calls match those binders. When notation parses differently at the generated declaration, Engine prints the underlying type. Lifted statements preserve the types of overloaded numerals, such as `(3 : Int)`. A minimized context retains resolved local references in copied tactics, including `clear` and `guard_hyp`.
 
 ## HTTP API
 

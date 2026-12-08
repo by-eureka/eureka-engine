@@ -75,6 +75,8 @@ def liftedSectionVariables (env : Environment) : IO Unit := do
       "@Counter.count ⟨4⟩ = @Counter.count ⟨4⟩", "⟨4⟩", "⟨4⟩"),
     (redefined, "Counter.count = Counter.count", "rfl",
       "@Counter.count ⟨4⟩ = @Counter.count ⟨4⟩", "⟨4⟩", "⟨4⟩"),
+    (redefined.replace "local notation \"counter\" => Unit" "local notation (priority := high) \"counter\" => Unit",
+      "Counter.count = Counter.count", "rfl", "@Counter.count ⟨4⟩ = @Counter.count ⟨4⟩", "⟨4⟩", "⟨4⟩"),
     (counter ++ "variable [i : Counter] in\n", "Counter.count = Counter.count", "rfl",
       "@Counter.count ⟨4⟩ = @Counter.count ⟨4⟩", "⟨4⟩", "⟨4⟩")]
   for (scope, type, proof, consumerType, minimalArgs, wholeArgs) in cases do

@@ -1684,7 +1684,7 @@
  },
  "have2lemma": {
   "title": "Extract Have Statements to Lemmas",
-  "details": "Lift local proofs introduced by `have` into standalone lemmas. In Core Lean, the extracted declaration uses the `theorem` keyword. Local data, such as `have n := 2`, stays in place and produces a tool warning. Each generated declaration inherits the `open … in` and `set_option … in` scopes and the local instance from the `classical` tactic at the original site. Generated lemmas declare their own section variables and instances, and reconstructed calls match those binders. When notation is ambiguous, Engine prints the underlying type in the lifted signature. Lifted statements preserve the types of overloaded numerals, such as `(3 : Int)`. A minimized context retains resolved local references in copied tactics, including `clear` and `guard_hyp`.",
+  "details": "Lift local proofs introduced by `have` into standalone lemmas. In Core Lean, the extracted declaration uses the `theorem` keyword. Local data, such as `have n := 2`, stays in place and produces a tool warning. Each generated declaration inherits the `open … in` and `set_option … in` scopes and the local instance from the `classical` tactic at the original site. Generated lemmas declare their own section variables and instances, and reconstructed calls match those binders. When notation parses differently at the generated declaration, Engine prints the underlying type. Lifted statements preserve the types of overloaded numerals, such as `(3 : Int)`. A minimized context retains resolved local references in copied tactics, including `clear` and `guard_hyp`.",
   "description": "extract have statements to standalone lemmas",
   "cli_output": {
    "mode": "lean_stdout",
@@ -2017,7 +2017,7 @@
  },
  "sorry2lemma": {
   "title": "Extract Sorries and Errors to Lemmas",
-  "details": "Lift propositional goals from `sorry` placeholders and error locations into standalone lemmas. This includes unfinished goals reported inside a focused tactic branch. In Core Lean, the extracted declaration uses the `theorem` keyword. A goal that asks for data, such as a value of type `Nat`, stays in place and produces a tool warning. Each generated declaration inherits the `open … in` and `set_option … in` scopes and the local instance from the `classical` tactic at the original site. Generated lemmas declare their own section variables and instances, and reconstructed calls match those binders. When notation is ambiguous, Engine prints the underlying type in the lifted signature. Lifted statements preserve the types of overloaded numerals, such as `(3 : Int)`.",
+  "details": "Lift propositional goals from `sorry` placeholders and error locations into standalone lemmas. This includes unfinished goals reported inside a focused tactic branch. In Core Lean, the extracted declaration uses the `theorem` keyword. A goal that asks for data, such as a value of type `Nat`, stays in place and produces a tool warning. Each generated declaration inherits the `open … in` and `set_option … in` scopes and the local instance from the `classical` tactic at the original site. Generated lemmas declare their own section variables and instances, and reconstructed calls match those binders. When notation parses differently at the generated declaration, Engine prints the underlying type. Lifted statements preserve the types of overloaded numerals, such as `(3 : Int)`.",
   "description": "extract sorries and errors to standalone lemmas",
   "cli_output": {
    "mode": "lean_stdout",
