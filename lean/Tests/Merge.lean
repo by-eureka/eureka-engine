@@ -92,13 +92,14 @@ def mergeChallengeSignatures (env : Environment) : IO Unit := do
     "\ntheorem claim.{u} {α : Type u} (x : α) : x = x ∧ ¬False := sorry"
   let dependentProof := unfolded ++ "\ntheorem proved.{v} {β : Type v} (y : β) : " ++
     "y = y ∧ (False → False) := ⟨rfl, alternate⟩"
-  for (first, second, target) in
-      [(explicit, alternate, `claim), (explicit, grouped, `claim),
-       (challenge, scopedProof, `Examples.claim),
-       (protectedDecl, exportedProof, `Exported.claim), (folded, unfolded, `first),
-       (dependent, dependentProof, `claim)] do
-    let initial ← process base {} first
-    let args := Json.mkObj [("documents", toJson #[first, second])]
+  let attributed := "namespace Q\ntheorem a : ¬False := sorry\nattribute [simp] a\n" ++
+    "theorem b : False → False := id\n#print a\nend Q"
+  for (documents, target) in
+      [(#[explicit, alternate], `claim), (#[explicit, grouped], `claim),
+       (#[challenge, scopedProof], `Examples.claim), (#[protectedDecl, exportedProof], `Exported.claim),
+       (#[folded, unfolded], `first), (#[dependent, dependentProof], `claim), (#[attributed], `Q.a)] do
+    let initial ← process base {} documents[0]!
+    let args := Json.mkObj [("documents", toJson documents)]
     let .ok result ← (merge base args none).run
       | throw <| IO.userError "could not merge the challenge and its alternate proof"
     let content ← IO.ofExcept (result.getObjValAs? String "content")

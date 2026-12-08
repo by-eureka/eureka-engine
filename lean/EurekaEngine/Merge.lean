@@ -38,7 +38,6 @@ structure MergeDecl where
   pos : Nat
   /-- A mutual block is emitted as one command, including all its members. -/
   mutualBlock : Bool := false
-  sourceName : Name := .anonymous
   syntax? : Option SynDecl := none
   privateDecl : Bool := false
   protectedDecl : Bool := false
@@ -92,7 +91,7 @@ def mergeDecls (doc : Nat) (p : Processed) : IO (Array MergeDecl) := do
       type := ci.type, value? := constValue? ci, levelParams := ci.levelParams, env := d.env
       text := stxText p.content d.cmd.stx, clean, deps, pos := d.cmd.startPos.idx
       mutualBlock := (innerCommand d.cmd.stx).isOfKind ``Parser.Command.mutual
-      sourceName := d.userName, syntax? := some d.syn, privateDecl := isPrivateName n
+      syntax? := some d.syn, privateDecl := isPrivateName n
       protectedDecl := isProtected p.state.env n }
   return out
 
@@ -494,8 +493,12 @@ def merge : Tool := fun base args cancelTk? => do
       helper := stem.appendAfter s!"_{index}"
       index := index + 1
     usedNames := usedNames.insert helper
+    let mapping := docMaps[proof.doc]!
+    let aliases := (originals[proof.doc]!).filterMap fun decl =>
+      let alias := decl.name
+      if (renamedConst mapping alias).getD alias == proof.name then some alias else none
     sourceMaps := sourceMaps.modify proof.doc fun names =>
-      (names.filter (·.1 != proof.sourceName)).push (proof.sourceName, helper)
+      (names.filter fun (n, _) => !aliases.contains n) ++ aliases.map (·, helper)
     proofMaps := proofMaps.modify proof.doc (·.push (proof.name, helper))
     visibilityEdits := visibilityEdits.modify proof.doc (·.push visibility)
     let deps := (first.type.getUsedConstants.filter (isLocalConstant first.env ·)).map fun name =>
