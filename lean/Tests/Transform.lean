@@ -75,6 +75,48 @@ def eraseLocalProofs (env : Environment) : IO Unit := do
     unless actual == header ++ expected ++ "\n" do
       throw <| IO.userError s!"unexpected local proof replacement:\n{actual}"
 
+def eraseInferredHaveTypes (env : Environment) : IO Unit := do
+  let base ← initBase env
+  let cases := [
+    ("(n : Nat) : n = n := by\n  have h : _ /- keep -/ ∧ True := ⟨Eq.refl n, True.intro⟩\n  exact h.1",
+      "have h : (n = n) /- keep -/ ∧ True := sorry"),
+    ("(n : Nat) : n = n := have h : _ := Eq.refl n; h",
+      "have h : (n = n) := sorry; h"),
+    ("(n : Nat) : n = n := by\n  have ⟨h, _⟩ : _ ∧ True := ⟨Eq.refl n, True.intro⟩\n  exact h",
+      "have ⟨h, _⟩ : (n = n) ∧ True := sorry"),
+    (": True := by\n  have h (n : _) : Nat := Nat.succ n\n  exact True.intro",
+      "have h (n : (Nat)) : Nat := sorry"),
+    (": True := by\n  have h n : Nat := Nat.succ n\n  exact True.intro",
+      "have h (n : Nat) : Nat := sorry"),
+    (": True := by\n  have h {n} := Nat.succ n\n  exact True.intro",
+      "have h {n : Nat} : Nat := sorry"),
+    (": True := by\n  have h (n /- keep -/ b) : Nat × Bool := (Nat.succ n, decide (b = true))\n  exact True.intro",
+      "have h (n : Nat) /- keep -/ (b : Bool) : Nat × Bool := sorry"),
+    (": True := by\n  have f : _ → True\n    | true => trivial\n    | false => trivial\n  exact f true",
+      "have f : (Bool) → True\n    := sorry"),
+    (": True := by\n  have f\n    | true => 1\n    | false => 0\n  exact True.intro",
+      ": Bool → Nat := sorry"),
+    (": True := by\n  have h : (∀ _ : Nat, True) := fun _ => True.intro\n  exact h 0",
+      "have h : (∀ _ : Nat, True) := sorry")]
+  for (body, expected) in cases do
+    let source := "import Init\ntheorem answer " ++ body ++ "\n"
+    let original ← process base {} source
+    if original.hasErrors then throw <| IO.userError s!"invalid fixture: {(← original.leanMessages).errors}"
+    let result ← transform base have2sorry source
+    let content ← output result
+    let warnings ← IO.ofExcept (result.getObjValAs? Msgs "tool_messages")
+    unless (content.splitOn expected).length == 2 && warnings.warnings.isEmpty do
+      throw <| IO.userError s!"unexpected proof erasure: {result}"
+  let split := "import Init\ntheorem answer : (∀ n : Nat, True) ∧ (∀ n : Bool, True) := by\n" ++
+    "  constructor <;> intro n <;> (have h%s := [n]; trivial)\n"
+  for annotation in [": List _", ""] do
+    let source := split.replace "h%s" (if annotation.isEmpty then "h" else "h " ++ annotation)
+    let result ← transform base have2sorry source
+    let content ← output result
+    let messages ← IO.ofExcept (result.getObjValAs? Msgs "tool_messages")
+    unless content == source && messages.warnings.any (fun w => (w.splitOn "different inferred types").length > 1) do
+      throw <| IO.userError s!"the shared binding changed types: {result}"
+
 def rewrittenNumeralTypes (env : Environment) : IO Unit := do
   let base ← initBase env
   let statement := "(1 : Int) - 2 ≠ 0"

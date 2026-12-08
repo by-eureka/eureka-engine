@@ -633,6 +633,18 @@
       ]
     },
     {
+      "tool": "have2sorry",
+      "name": "preserve a partially inferred type when erasing a proof",
+      "args": {
+        "content": "import Init\nnamespace InferredHave\ntheorem answer (n : Nat) : n = n := by\n  have h : _ /- keep -/ ∧ True := ⟨Eq.refl n, True.intro⟩\n  exact h.1\nend InferredHave\n"
+      },
+      "contains": "have h : (n = n) /- keep -/ ∧ True := sorry",
+      "consumer": "example (n : Nat) : n = n := InferredHave.answer n",
+      "unfinished": [
+        "InferredHave.answer"
+      ]
+    },
+    {
       "tool": "extract_proof_states",
       "name": "show all goal states through the final tactic comment",
       "args": {

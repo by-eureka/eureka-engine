@@ -25,6 +25,7 @@ def main (args : List String) : IO Unit := do
   let env ← EurekaEngine.importModulesCompat #[{ module := `Init }] {}
   Tests.sourceTransforms env
   Tests.eraseLocalProofs env
+  Tests.eraseInferredHaveTypes env
   Tests.rewrittenNumeralTypes env
   Tests.normalization env
   Tests.normalizationScopes env

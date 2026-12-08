@@ -166,38 +166,122 @@ def haveHasType (declNode : Syntax) : Bool :=
     a.isOfKind ``Parser.Term.typeSpec || (a.isOfKind ``Parser.Term.optType && a.getNumArgs > 0 && a[0].getNumArgs > 0) ||
     (a.getKind == nullKind && a.getNumArgs > 0 && a[0].isOfKind ``Parser.Term.typeSpec)
 
-/-- Replace the body of one `have` by `sorry`: the edit from after `:=` to the end of the
-declaration node, or over the match alternatives. When the have has no type ascription, the type is
-read from the info trees and inserted. -/
-def haveSorryEdit (src : String) (cmd : CmdInfo) (haveStx : Syntax) (ppOpts : Options) : IO (Option Edit × Option String) := do
-  let some declNode := haveDeclNode? haveStx | return (none, some "have without a body")
-  let args := declNode.getArgs
-  let some declEnd := declNode.getTailPos? | return (none, none)
-  -- `have h : T := body` or `have h := body`
-  if let some i := args.findIdx? (fun a => a.isAtom && a.getAtomVal == ":=") then
-    let assign := args[i]!
-    let some assignEnd := assign.getTailPos? | return (none, none)
-    let some assignStart := assign.getPos? | return (none, none)
-    if haveHasType declNode then
-      return (some { start := assignEnd.idx, stop := declEnd.idx, text := " sorry" }, none)
-    -- No type written: recover it from the elaborated body.
-    let body := args[i + 1]!
-    let bodyInfo? := (termInfos cmd).find? fun (_, ti) => ti.stx.getPos? == body.getPos? && ti.stx.getTailPos? == body.getTailPos?
-    match bodyInfo? with
-    | some (ctx, ti) =>
-      let ty ← ctx.runMetaM ti.lctx do
-        let ty ← inferType ti.expr
-        let ty ← instantiateMVars ty
-        return (← withOptions (fun o => mergeOptions o ppOpts) (ppExpr (annotateNumeralTypes ty))).pretty
-      return (some { start := assignStart.idx, stop := declEnd.idx, text := s!": {ty} := sorry" }, none)
-    | none =>
-      let pos := (FileMap.ofString src).toPosition (haveStx.getPos?.getD 0)
-      return (none, some s!"have at line {pos.line} has no type ascription and its type could not be recovered; left unchanged")
-  -- `have h : T | pat => …`
-  if let some alts := args.find? (·.isOfKind ``Parser.Term.matchAlts) then
-    let some b := alts.getPos? | return (none, none)
-    return (some { start := b.idx, stop := declEnd.idx, text := ":= sorry" }, none)
-  return (none, none)
+private abbrev HaveTermInfo := ContextInfo × TermInfo × List MetavarContext
+
+private def isHaveHole (stx : Syntax) : Bool :=
+  stx.isOfKind ``Parser.Term.hole || stx.isOfKind ``Parser.Term.syntheticHole
+
+private partial def haveHoles (acc : Array Syntax) (stx : Syntax) : Array Syntax :=
+  if isHaveHole stx then acc.push stx else stx.getArgs.foldl haveHoles acc
+
+private def haveTermInfosAt (terms : Array HaveTermInfo) (stx : Syntax) : Array HaveTermInfo :=
+  terms.filter fun (_, ti, _) =>
+    !ti.isBinder && ti.stx.getPos? == stx.getPos? && ti.stx.getTailPos? == stx.getTailPos?
+
+/-- A single source site may be elaborated in multiple branches of a tactic. -/
+private def renderHaveTerm (terms : Array HaveTermInfo) (ppOpts : Options)
+    (infer := false) : IO (Except String String) := do
+  let mut text? := none
+  for (ctx, ti, contexts) in terms do
+    let rendered ← (ctx.runMetaM ti.lctx do
+      let expr ← if infer then inferType ti.expr else pure ti.expr
+      let expr ← instantiateAtSite expr contexts
+      if expr.hasMVar || expr.hasSorry then return none
+      return some (← withOptions (fun o => mergeOptions o ppOpts)
+        (ppExpr (annotateNumeralTypes expr))).pretty).toBaseIO
+    let some text := rendered.toOption.join | return .error "its inferred type could not be recovered"
+    if text?.any (· != text) then return .error "it has different inferred types at the same source site"
+    text? := some text
+  let some text := text? | return .error "its inferred type could not be recovered"
+  return .ok text
+
+private def inferredHaveBinderNames (binder : Syntax) : Array Syntax :=
+  if binder.isIdent || binder.isOfKind ``Parser.Term.hole then #[binder]
+  else if binder[2].getNumArgs != 0 then #[]
+  else if (binder.isOfKind ``Parser.Term.explicitBinder && binder[3].getNumArgs == 0) ||
+      binder.isOfKind ``Parser.Term.implicitBinder || binder.isOfKind ``Parser.Term.strictImplicitBinder then
+    binder[1].getArgs
+  else #[]
+
+/-- An untyped binder group can infer a different type for each name. -/
+private def annotateHaveBinder (src : String) (terms : Array HaveTermInfo) (ppOpts : Options)
+    (binder : Syntax) (names : Array Syntax) : IO (Except String (Array Edit)) := do
+  let single := names[0]? == some binder
+  let (opening, closing) :=
+    if binder.isOfKind ``Parser.Term.implicitBinder then ("{", "}")
+    else if binder.isOfKind ``Parser.Term.strictImplicitBinder then ("⦃", "⦄")
+    else ("(", ")")
+  let mut edits := #[]
+  if !single then
+    let some closer := binder.getArgs.back? | return .error "a binder's range could not be recovered"
+    for bracket in #[binder[0], closer] do
+      let (some b, some e) := (bracket.getPos?, bracket.getTailPos?)
+        | return .error "a binder's range could not be recovered"
+      edits := edits.push ⟨b.idx, e.idx, ""⟩
+  for name in names do
+    let (some b, some e) := (name.getPos?, name.getTailPos?)
+      | return .error "a binder's range could not be recovered"
+    let candidates := (haveTermInfosAt terms name).filter fun (_, ti, _) => isHaveHole ti.stx
+    match ← renderHaveTerm candidates ppOpts with
+    | .ok type => edits := edits.push ⟨b.idx, e.idx, opening ++ sliceStr src b e ++ " : " ++ type ++ closing⟩
+    | .error reason => return .error reason
+  return .ok edits
+
+/-- Preserve type information that was inferred from the body before replacing it with `sorry`. -/
+def haveSorryEdits (src : String) (cmd : CmdInfo) (haveStx : Syntax)
+    (ppOpts : Options) : IO (Array Edit × Option String) := do
+  let some decl := haveDeclNode? haveStx | return (#[], some "have without a body")
+  let args := decl.getArgs
+  let some index := args.findIdx? (fun stx =>
+    (stx.isAtom && stx.getAtomVal == ":=") || stx.isOfKind ``Parser.Term.matchAlts)
+    | return (#[], none)
+  let body := args[index]!
+  let assigned := body.isAtom
+  let (some begin, some stop) := (body.getPos?, decl.getTailPos?) | return (#[], none)
+  let keep (reason : String) : Array Edit × Option String :=
+    let pos := (FileMap.ofString src).toPosition (haveStx.getPos?.getD begin)
+    (#[], some s!"have at line {pos.line} was kept because {reason}")
+  let typed := haveHasType decl
+  let holes := (args.extract 1 index).foldl haveHoles #[]
+  let binders := if decl.isOfKind ``Parser.Term.letIdDecl || decl.isOfKind ``Parser.Term.letEqnsDecl then
+    decl[1].getArgs.filterMap fun binder =>
+      let names := inferredHaveBinderNames binder
+      if names.isEmpty then none else some (binder, names)
+    else #[]
+  let terms := if typed && holes.isEmpty && binders.isEmpty then #[] else termInfosWithTacticContexts cmd
+  let mut edits := #[]
+  for (binder, names) in binders do
+    match ← annotateHaveBinder src terms ppOpts binder names with
+    | .ok annotated => edits := edits ++ annotated
+    | .error reason => return keep reason
+  for hole in holes do
+    let candidates := (haveTermInfosAt terms hole).filter fun (_, ti, _) => ti.stx.getKind == hole.getKind
+    -- Anonymous binders and pattern wildcards can have the same spelling.
+    if candidates.isEmpty then continue
+    let (some b, some e) := (hole.getPos?, hole.getTailPos?) | continue
+    match ← renderHaveTerm candidates ppOpts with
+    | .ok text => edits := edits.push ⟨b.idx, e.idx, "(" ++ text ++ ")"⟩
+    | .error reason => return keep reason
+  let edit ← if typed then
+    if assigned then
+      let some assignEnd := body.getTailPos? | return (#[], none)
+      pure ⟨assignEnd.idx, stop.idx, " sorry"⟩
+    else pure ⟨begin.idx, stop.idx, ":= sorry"⟩
+  else
+    -- Lean records the omitted result type on the binding's head, including
+    -- for equation-style bindings where the alternatives have no term info.
+    let inferred := (haveTermInfosAt terms decl[0]).filter fun (_, ti, _) => isHaveHole ti.stx
+    let type ← if !inferred.isEmpty || !assigned then
+      renderHaveTerm inferred ppOpts
+    else
+      let value := args[index + 1]!
+      let candidates := haveTermInfosAt terms value
+      let exact := candidates.filter fun (_, ti, _) => ti.stx.getKind == value.getKind
+      renderHaveTerm (if exact.isEmpty then candidates else exact) ppOpts (infer := true)
+    match type with
+    | .ok text => pure ⟨begin.idx, stop.idx, s!": {text} := sorry"⟩
+    | .error reason => return keep reason
+  return (edits.push edit, none)
 
 def have2sorry : Tool := fun base args cancelTk? => do
   let t0 ← tryIO nowMs
@@ -216,11 +300,13 @@ def have2sorry : Tool := fun base args cancelTk? => do
       -- binding intact, then resume at the continuation after its value.
       if let some pos := h.getPos? then
         if pos.idx < bindingEnd then continue
-      let (edit?, warn?) ← tryIO (haveSorryEdit p.content d.cmd h ta.common.ppOptions)
-      if let some e := edit? then
-        edits := edits.push e
+      let (changes, warn?) ← tryIO (haveSorryEdits p.content d.cmd h ta.common.ppOptions)
+      if let some e := changes.back? then
+        edits := edits ++ changes
         bindingEnd := e.stop
-      if let some w := warn? then tool := tool.warning w
+      if let some w := warn? then
+        tool := tool.warning w
+        if let some tail := (haveDeclNode? h).bind Syntax.getTailPos? then bindingEnd := tail.idx
   transformResponse base ta cancelTk? p (applyEdits p.content edits) tool t0
 
 /-! ## rename -/

@@ -273,15 +273,6 @@ private def withProofScopes (scopes : Array ProofScope) (pos : RawPos) (text : S
     if scope.start.idx ≤ pos.idx && pos.idx < scope.stop.idx then some scope.text else none
   String.join prefixes.toList ++ text
 
-/-- A term's snapshot can predate assignments made by its enclosing tactic. -/
-private def instantiateAtSite (expr : Expr) (tactics : List MetavarContext) : MetaM Expr := do
-  let resolved ← instantiateMVars expr
-  if !resolved.hasMVar then return resolved
-  for mctx in tactics do
-    let candidate ← withMCtx mctx (instantiateMVars expr)
-    if !candidate.hasMVar then return candidate
-  return resolved
-
 /-- Create a goal using the term's local declarations and available tactic assignments. -/
 def mkSiteGoal (type : Expr) (tactics : List MetavarContext) : MetaM MVarId := do
   let type ← instantiateAtSite type tactics

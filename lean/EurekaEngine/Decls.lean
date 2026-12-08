@@ -391,6 +391,16 @@ def termInfosWithTacticContexts (cmd : CmdInfo) :
     | .ofTermInfo ti => acc.push (ctx, ti, tactics)
     | _ => acc) acc none (some [])) #[]
 
+open Meta in
+/-- A term's snapshot can predate assignments made by its enclosing tactic. -/
+def instantiateAtSite (expr : Expr) (tactics : List MetavarContext) : MetaM Expr := do
+  let resolved ← instantiateMVars expr
+  if !resolved.hasMVar then return resolved
+  for mctx in tactics do
+    let candidate ← withMCtx mctx (instantiateMVars expr)
+    if !candidate.hasMVar then return candidate
+  return resolved
+
 /-- Pretty-print goals as the goal panel does. -/
 def ppGoals (ctx : ContextInfo) (goals : List MVarId) (opts : Options := {}) : IO String := do
   if goals.isEmpty then return "no goals"
