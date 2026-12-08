@@ -254,6 +254,18 @@ class PackagedEngine(unittest.TestCase):
         self.assertEqual(checked["lean_messages"]["errors"], [], checked)
         self.assertEqual(checked["lean_messages"]["warnings"], [], checked)
 
+    def test_terminal_repair_runs_a_mathlib_script_in_each_goal(self):
+        pair = "((1 : ℚ) + 1 = 2 ∧ (1 : ℚ) - 2 = -1)"
+        statement = f"{self.imports}\ntheorem answer : {pair} ∧ {pair} := "
+        result = self.run_tool("repair_proofs", content=statement + "by\n  constructor\n", ignore_imports=False,
+                               repairs=["apply_terminal_tactics"], terminal_tactics=["constructor\nall_goals norm_num"])
+        self.assertIs(result["okay"], True, result)
+        self.assertEqual(result["repair_stats"]["apply_terminal_tactics"], 1)
+        verdict = self.run_tool("verify_proof", formal_statement=statement + "sorry\n", content=result["content"],
+                                ignore_imports=False)
+        self.assertIs(verdict["okay"], True, verdict)
+        self.assertEqual(verdict["failed_declarations"], [])
+
     def test_repeated_mathlib_term_hole_lifts_both_goals(self):
         source = (f"{self.imports}\ntheorem answer (x : ℤ) : (x + 1)^2 = x^2 + 2*x + 1 ∧ (x + 4) - 4 = x := by\n"
                   "  constructor <;> exact (sorry)\n")

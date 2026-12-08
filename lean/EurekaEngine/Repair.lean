@@ -270,6 +270,18 @@ private def nextRepairSite? (stx : Syntax) (next : Nat) (matchesKind : Syntax �
     guard (next ≤ b.idx && b.idx < e.idx)
     return (node, b, e)
 
+private def terminalScript (tac : String) : String :=
+  -- Keep the script's layout and literals intact inside a single tactic.
+  if tac.contains '\n' || tac.contains ';' || (tac.splitOn "--").length > 1 then
+    s!"(\n{tac}\n)"
+  else tac
+
+private partial def delimitsTermHole (stx hole : Syntax) : Bool :=
+  ((stx.isOfKind ``Parser.Command.declValSimple || stx.isOfKind ``Parser.Term.paren ||
+    stx.isOfKind ``Parser.Term.typeAscription) && stx[1] == hole) ||
+  (stx.isOfKind ``Parser.Term.anonymousCtor && stx[1].getArgs.contains hole) ||
+  stx.getArgs.any (delimitsTermHole · hole)
+
 private def firstTerminalEdit (s : RepairState) (base : BaseEnv) (cfg : ProcessConfig) (d : Decl)
     (tactics : Array String) (makeEdit : String → Option Edit) (better : DeclHealth → DeclHealth → Bool) : IO (Option (RepairState × Edit)) := do
   for tac in tactics do
@@ -289,8 +301,12 @@ private def terminalRepairs (base : BaseEnv) (cfg : ProcessConfig) (s0 : RepairS
     let some d := s.selectedAt slot | break
     let some (site, b, e) := nextRepairSite? d.syn.core next (fun n =>
       n.isOfKind ``Parser.Tactic.tacticSorry || n.isOfKind ``Parser.Term.sorry) | break
-    let makeEdit (tac : String) : Option Edit := some {
-      start := b.idx, stop := e.idx, text := if site.isOfKind ``Parser.Term.sorry then s!"by {tac}" else tac }
+    let termHole := site.isOfKind ``Parser.Term.sorry
+    let delimited := termHole && delimitsTermHole d.syn.core site
+    let makeEdit (tac : String) : Option Edit := do
+      let script := terminalScript tac
+      let text := if !termHole then script else if delimited then s!"by {script}" else s!"(by {script})"
+      return { start := b.idx, stop := e.idx, text }
     match ← firstTerminalEdit s base cfg d tactics makeEdit (fun old new => new.errors ≤ old.errors && new.sorries < old.sorries) with
     | some (improved, edit) =>
       s := improved
@@ -308,7 +324,9 @@ private def terminalRepairs (base : BaseEnv) (cfg : ProcessConfig) (s0 : RepairS
     let some (node, goals) := ordered[0]? | break
     let some b := node.getPos? | break
     before := b.idx
-    let makeEdit := fun tac => appendTacticEdit s.content node (if goals > 1 then s!"all_goals {tac}" else tac)
+    let makeEdit := fun tac =>
+      let script := terminalScript tac
+      appendTacticEdit s.content node (if goals > 1 then s!"all_goals {script}" else script)
     match ← firstTerminalEdit s base cfg d tactics makeEdit (fun old new => new.errors < old.errors && new.sorries ≤ old.sorries) with
     | some (improved, _) => s := improved
     | none => s := unclosed s d b

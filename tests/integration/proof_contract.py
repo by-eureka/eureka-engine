@@ -859,6 +859,39 @@ end Other"""
                     self.assertEqual(repaired["content"], expected)
                     self.assertEqual(repaired["repair_stats"]["apply_terminal_tactics"], 2)
 
+    def test_terminal_repair_preserves_goal_and_term_boundaries(self):
+        contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        nested, = (case["args"] for case in contract["additional_cases"]
+                   if case["name"] == "repair nested tactic and function argument holes")
+        options = nested.copy()
+        nested_source = options.pop("content")
+        statement = "theorem answer : (True ∧ True) ∧ (True ∧ True)"
+        source = f"import Init\n{statement} := by\n  constructor\n"
+        with core_gateway() as base:
+            result = self.run_tool(base, "repair_proofs", nested_source, **options)
+            self.assertIs(result["okay"], True, result)
+            self.assertEqual(result["repair_stats"]["apply_terminal_tactics"], 2)
+            self.assert_importable(result["content"], "example : True := answer.2\n", "RepairedNestedProof")
+
+            for tactic in ("constructor\nall_goals trivial", "constructor; all_goals trivial"):
+                with self.subTest(tactic=tactic):
+                    result = self.run_tool(base, "repair_proofs", source, repairs=["apply_terminal_tactics"],
+                                           terminal_tactics=[tactic])
+                    self.assertIs(result["okay"], True, result)
+                    self.assertEqual(result["repair_stats"]["apply_terminal_tactics"], 1)
+                    self.assertIn(f"all_goals (\n{tactic}\n)", result["content"])
+                    verdict = self.run_tool(base, "verify_proof", result["content"],
+                                            formal_statement=f"{statement} := sorry\n")
+                    self.assertIs(verdict["okay"], True, verdict)
+
+            source = "import Init\ndef argument : Nat := Nat.add sorry 2\ndef preceding : Nat := sorry + 1\n"
+            result = self.run_tool(base, "repair_proofs", source, repairs=["apply_terminal_tactics"],
+                                   theorems_only=False, terminal_tactics=["first | exact 7 | exact 8"])
+            self.assertIs(result["okay"], True, result)
+            self.assertEqual(result["repair_stats"]["apply_terminal_tactics"], 2)
+            self.assert_importable(result["content"], "example : argument = 9 ∧ preceding = 8 := ⟨rfl, rfl⟩\n",
+                                   "RepairedArguments")
+
     def test_large_terminal_repair_completes_and_verifies(self):
         count = 51
         header = "import Init\ntheorem many : " + " ∧ ".join(["True"] * count) + " := "
