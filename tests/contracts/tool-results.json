@@ -791,6 +791,16 @@
     },
     {
       "tool": "extract_theorems",
+      "name": "extract a theorem using notation activated by a compound macro",
+      "args": {
+        "content": "import Init\nopen Lean\nnamespace Words\nscoped notation \"aTruth\" => True\nend Words\nmacro \"openWords\" : command => `(command| open scoped Words)\nmacro \"activateWords \" marker:ident : command => do\n  let opening ← `(command| openWords)\n  let definition ← `(command| def $marker : Nat := 2)\n  return ⟨mkNullNode #[mkNullNode #[opening], definition]⟩\nactivateWords tag\ntheorem marked : aTruth := trivial\n"
+      },
+      "expected": {"documents": {"marked": {"kind": "theorem"}}},
+      "document": "marked",
+      "consumer": "example : True := marked"
+    },
+    {
+      "tool": "extract_theorems",
       "name": "extract a theorem in a namespace named with a quoted keyword",
       "args": {
         "content": "import Init\nnamespace «if».Nested\ntheorem answer : True := trivial\nend «if».Nested\n"

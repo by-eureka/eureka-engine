@@ -171,9 +171,16 @@ def extractionMacroScopes (base : BaseEnv) : IO Unit := do
     "  let option ← `(command| set_option autoImplicit false)\n  return ⟨mkNullNode #[binder, option]⟩\n" ++
     "section\nsetupVar k\ntheorem keepsBinder : k = k := rfl\nend\n"
   let keywordScope := "import Init\nnamespace «if».Nested\ntheorem answer : True := trivial\nend «if».Nested\n"
+  let scopedNotation := "import Init\nopen Lean\nnamespace Words\nscoped notation \"aTruth\" => True\nend Words\n" ++
+    "macro \"openWords\" : command => `(command| open scoped Words)\n" ++
+    "macro \"activateWords \" marker:ident : command => do\n  let opening ← `(command| openWords)\n" ++
+    "  let definition ← `(command| def $marker : Nat := 2)\n" ++
+    "  return ⟨mkNullNode #[mkNullNode #[opening], definition]⟩\n" ++
+    "activateWords tag\ntheorem marked : aTruth := trivial\n"
   for tool in [extractDecls, extractTheorems] do
     for (input, name, consumer) in [
         (scopedVariables, "keepsBinder", "example (k : Nat) : k = k := keepsBinder k"),
+        (scopedNotation, "marked", "example : True := marked"),
         (keywordScope, "if.Nested.answer", "example : True := «if».Nested.answer")] do
       let result ← extractResult base tool input
       let docs ← IO.ofExcept (result.getObjVal? "documents")
