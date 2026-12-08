@@ -548,6 +548,32 @@ def deleteTacticEdit (src : String) (t : Syntax) : Option Edit := do
   while start > 0 && byteAt? src (start - 1) == some 32 do start := start - 1
   return { start, stop := e.idx, text := "" }
 
+/-- Drop a simp argument and its separator, keeping the comments between the tokens. -/
+def deleteSimpArgEdit (src : String) (stx : Syntax) (pos : RawPos) : Option Edit := do
+  let target := fun arg : Syntax =>
+    arg.isOfKind ``Parser.Tactic.simpLemma && arg.getPos? == some pos
+  -- The parser places each argument next to its comma in one separator array.
+  let list ← innermostAt stx pos fun node => node.isOfKind nullKind && node.getArgs.any target
+  let items := list.getArgs
+  let index ← items.findIdx? target
+  let arg ← items[index]!.getRange?
+  let commaAt := fun i => do
+    let tok ← items[i]?
+    guard (tok.getAtomVal == ",")
+    tok.getRange?
+  let spacesOnly := fun s : String => s.toList.all (· == ' ')
+  if let some comma := commaAt (index + 1) then
+    let gap := byteSlice src arg.stop.idx comma.start.idx
+    if spacesOnly gap then
+      let mut stop := comma.stop.idx
+      while byteAt? src stop == some 32 do stop := stop + 1
+      return ⟨arg.start.idx, stop, ""⟩
+    return ⟨arg.start.idx, comma.stop.idx, gap⟩
+  if let some comma := commaAt (index - 1) then
+    let gap := byteSlice src comma.stop.idx arg.start.idx
+    return ⟨comma.start.idx, arg.stop.idx, if spacesOnly gap then "" else gap⟩
+  return ⟨arg.start.idx, arg.stop.idx, ""⟩
+
 /-- Re-elaboration can close a goal with a different fallback tactic. Check the selected
 declaration and its consumers with the same kernel comparison used by verify_proof. -/
 private def trySimplification (s : RepairState) (base : BaseEnv) (cfg : ProcessConfig)
@@ -710,22 +736,7 @@ def simplifyTheorems : Tool := fun base args cancelTk? => do
           if !(text.startsWith "This simp argument is unused" || (text.splitOn "unused simp arg").length > 1) then continue
           let pos := s.p.inputCtx.fileMap.ofPosition m.pos
           if !d.syn.containsPos pos then continue
-          -- The argument node at the position, inside a `[...]` list: drop it with its comma.
-          let some arg := innermostAt d.cmd.stx pos (fun n => n.getPos? == some pos && n.getKind.toString.endsWith "simpLemma") | continue
-          let (some b, some e) := (arg.getPos?, arg.getTailPos?) | continue
-          let mut start := b.idx
-          let mut stop := e.idx
-          -- Prefer removing a following comma, else a preceding one.
-          let mut j := stop
-          while byteAt? s.content j == some 32 do j := j + 1
-          if byteAt? s.content j == some 44 then
-            stop := j + 1
-            while byteAt? s.content stop == some 32 do stop := stop + 1
-          else
-            let mut i := start
-            while i > 0 && byteAt? s.content (i - 1) == some 32 do i := i - 1
-            if i > 0 && byteAt? s.content (i - 1) == some 44 then start := i - 1
-          let edit : Edit := { start, stop, text := "" }
+          let some edit := deleteSimpArgEdit s.content d.cmd.stx pos | continue
           if let some s' ← tryLeanIO common.timeoutSeconds
               (trySimplification s base cfg d #[edit]) then
             s := s'.bump "apply_linter_hints"

@@ -51,6 +51,23 @@ def repairEdits (env : Environment) : IO Unit := do
     let #[first, _] := seqTactics seq | throw <| IO.userError "expected two inline tactics"
     repaired "delete the first inline tactic" source expected (deleteTacticEdit source first)
 
+def simpArgumentEdits (env : Environment) : IO Unit := do
+  for (source, target, expected) in [
+      ("simp only [Nat.mul_one, Nat.add_zero]", "Nat.mul_one", "simp only [Nat.add_zero]"),
+      ("simp only [Nat.add_zero, Nat.mul_one]", "Nat.mul_one", "simp only [Nat.add_zero]"),
+      ("simp [usingLemma (1, 2) /- keep , -/, Nat.add_zero]", "usingLemma (1, 2)",
+        "simp [ /- keep , -/ Nat.add_zero]"),
+      ("simp [Nat.mul_one]", "Nat.mul_one", "simp []")] do
+    let tactic ← IO.ofExcept (Parser.runParserCategory env `tactic source)
+    let some arg := (findNodes tactic (·.isOfKind ``Parser.Tactic.simpLemma)).find?
+        (fun arg => stxText source arg == target)
+      | throw <| IO.userError s!"missing simp argument in {source}"
+    let some pos := arg.getPos? | throw <| IO.userError "missing argument location"
+    repaired "delete a parsed simp argument" source expected (deleteSimpArgEdit source tactic pos)
+    discard <| IO.ofExcept (Parser.runParserCategory env `tactic expected)
+    unless (deleteSimpArgEdit source tactic 0).isNone do
+      throw <| IO.userError "a position outside the argument list changed the tactic"
+
 def simplifyTacticCandidates (env : Environment) : IO Unit := do
   for (source, expected) in [
       ("by focus focus (skip; exact True.intro)", #["skip", "exact True.intro"]),
@@ -388,6 +405,36 @@ def simplifySelectedProofs (env : Environment) : IO Unit := do
     unless text == expected && (← passCount result "simplification_stats" "remove_unused_haves") == 1 &&
         (← passCount result "simplification_stats" "apply_linter_hints") == (if emitsHints then 2 else 0) do
       throw <| IO.userError s!"unexpected simplification of the nested proof: {result}"
+
+def simplifyLinterHintTrivia (env : Environment) : IO Unit := do
+  unless (← getOptionDecls).contains `linter.unusedSimpArgs do return
+  let base := repairBase env
+  let header := "import Init\nset_option linter.unusedSimpArgs true\nnamespace Ω\n" ++
+    "theorem arithmetic (n m : Nat) : (n + 0, 0 + m) = (n, m) := by\n  "
+  let footer := "\nend Ω\n"
+  let reader := "example : (2 + 0, 0 + 3) = (2, 3) := Ω.arithmetic 2 3\n"
+  let simplify (src : String) := runProofTool simplifyTheorems base src
+    [("simplifications", toJson #["apply_linter_hints"])]
+  for (tactic, expected) in [
+      ("simp only [Nat.mul_one /- α, /- nested -/ -/, Nat.add_zero, Nat.zero_add]",
+        "simp only [ /- α, /- nested -/ -/ Nat.add_zero, Nat.zero_add]"),
+      ("simp only [Nat.add_zero, Nat.mul_one -- β, stays\n    , Nat.zero_add]",
+        "simp only [Nat.add_zero,  -- β, stays\n     Nat.zero_add]"),
+      ("simp only [Nat.add_zero, Nat.zero_add, /- γ -/ Nat.mul_one]",
+        "simp only [Nat.add_zero, Nat.zero_add /- γ -/ ]"),
+      ("simp [Nat.mul_one /- δ -/]", "simp [ /- δ -/]")] do
+    let result ← simplify (header ++ tactic ++ footer)
+    let text ← IO.ofExcept (result.getObjValAs? String "content")
+    let count ← passCount result "simplification_stats" "apply_linter_hints"
+    unless text == header ++ expected ++ footer && count == 1 do
+      throw <| IO.userError s!"the simp hint lost trivia or missed its target: {result}"
+    let compiled ← process base {} (text ++ reader)
+    unless !compiled.hasErrors do
+      throw <| IO.userError s!"the simplified proof did not compile: {(← compiled.leanMessages).errors}"
+    let repeated ← simplify text
+    unless (← IO.ofExcept (repeated.getObjValAs? String "content")) == text &&
+        (← passCount repeated "simplification_stats" "apply_linter_hints") == 0 do
+      throw <| IO.userError "simp argument simplification was not idempotent"
 
 def scopedProofRepairs (env : Environment) : IO Unit := do
   let base := repairBase env

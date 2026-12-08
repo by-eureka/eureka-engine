@@ -254,6 +254,16 @@
   },
   "additional_cases": [
     {
+      "tool": "simplify_theorems",
+      "name": "keep comments while applying simp hints",
+      "args": {
+        "content": "import Init\ntheorem hintProof (n : Nat) : n + 0 = n := by\n  simp only [Nat.mul_one /- keep α, -/\n    , Nat.add_zero]\n",
+        "simplifications": ["apply_linter_hints"]
+      },
+      "contains": "/- keep α, -/",
+      "consumer": "example : (7 : Nat) + 0 = 7 := hintProof 7"
+    },
+    {
       "tool": "extract_decls",
       "name": "extract dependencies through a shadowed name",
       "args": {
