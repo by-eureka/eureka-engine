@@ -57,6 +57,45 @@ def liftedImplicitArguments (env : Environment) : IO Unit := do
   unless !p.hasErrors && !parent.hasSorry && parent.getUsedConstants.contains `answer.sorried do
     throw <| IO.userError s!"the reconstructed hole lost its strict implicit argument: {output}\n{(← p.leanMessages).errors}"
 
+def liftedSectionVariables (env : Environment) : IO Unit := do
+  let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{module := `Init}], env }
+  let simple := "section\nvariable (n : Nat)\ninclude n\n"
+  let localInclude := "section\nvariable («match» : Nat)\ninclude «match» in\n"
+  let dependent := "section\nvariable (α : Type) (x : α)\ninclude x\n"
+  let counter := "class Counter where\n  count : Nat\nsection\n"
+  let redefined := counter ++ "local notation \"counter\" => Counter\nvariable [counter]\n" ++
+    "local notation \"counter\" => Unit\n"
+  let cases := [
+    (simple, "n = n", "rfl", "4 = 4", "4", "4"),
+    (localInclude, "«match» = «match»", "rfl", "4 = 4", "4", "4"),
+    (dependent, "True", "trivial", "True", "", "Nat 4"),
+    (counter ++ "variable [i : Counter]\n", "Counter.count = Counter.count", "rfl",
+      "@Counter.count ⟨4⟩ = @Counter.count ⟨4⟩", "⟨4⟩", "⟨4⟩"),
+    (counter ++ "variable [Counter]\n", "Counter.count = Counter.count", "rfl",
+      "@Counter.count ⟨4⟩ = @Counter.count ⟨4⟩", "⟨4⟩", "⟨4⟩"),
+    (redefined, "Counter.count = Counter.count", "rfl",
+      "@Counter.count ⟨4⟩ = @Counter.count ⟨4⟩", "⟨4⟩", "⟨4⟩"),
+    (counter ++ "variable [i : Counter] in\n", "Counter.count = Counter.count", "rfl",
+      "@Counter.count ⟨4⟩ = @Counter.count ⟨4⟩", "⟨4⟩", "⟨4⟩")]
+  for (scope, type, proof, consumerType, minimalArgs, wholeArgs) in cases do
+    for (tool, suffix, body) in [(have2lemma, "h", proof), (sorry2lemma, "sorried", "sorry")] do
+      for whole in [false, true] do
+        let source := s!"import Init\n{scope}theorem answer : {type} := by\n  have h : {type} := {body}\n  exact h\nend\n"
+        let args := Json.mkObj [("content", toJson source), ("include_have_body", toJson true),
+          ("include_whole_context", toJson whole), ("reconstruct_callsite", toJson true),
+          ("extract_errors", toJson false)]
+        let .ok result ← (tool base args none).run | throw <| IO.userError "could not lift the section proof"
+        let output ← IO.ofExcept (result.getObjValAs? String "content")
+        let names ← IO.ofExcept (result.getObjValAs? (Array String) "lemma_names")
+        let name := s!"answer.{suffix}"
+        let fields := if whole then wholeArgs else minimalArgs
+        let complete := output.replace ":= sorry" (":= " ++ proof)
+        let p ← process base {} (complete ++ s!"\nexample : {consumerType} := @{name} {fields}\n")
+        let some parent := (p.state.env.find? `answer).bind constValue? | throw <| IO.userError output
+        unless !p.hasErrors && names == #[name] && !parent.hasSorry &&
+            parent.getUsedConstants.contains name.toName do
+          throw <| IO.userError s!"a section binder changed the lifted signature: {output}\n{(← p.leanMessages).errors}"
+
 def quotedLiftedNames (env : Environment) : IO Unit := do
   let base : BaseEnv :=
     { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }

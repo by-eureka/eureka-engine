@@ -100,6 +100,7 @@ def main (args : List String) : IO Unit := do
   Tests.mergeSimpPatterns env
   Tests.coreLemmaLifting env
   Tests.liftedImplicitArguments env
+  Tests.liftedSectionVariables env
   Tests.quotedLiftedNames env
   Tests.reconstructedLemmaCalls env
   Tests.mergedLemmaBinderStyles env

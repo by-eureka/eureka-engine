@@ -170,21 +170,32 @@ def liftGoal (ctx : ContextInfo) (g : MVarId) (name : Name) (wholeContext : Bool
             mergeOptions defaults opts
           else opts
         let printedType := annotateNumeralTypes ty
-        let ((stx, remaining), _) ← withOptions signatureOptions <| PrettyPrinter.delabCore printedType (delab := do
-          let id := mkIdent name
-          let head : Term ← if levels.isEmpty then pure ⟨id.raw⟩ else do
-            let ls ← levels.mapM fun n => `(level| $(mkIdent n):ident)
-            `($id.{$ls,*})
-          delabLiftedBinders fun groups type => do
-            if hasShadow && !groups.isEmpty then
-              -- Introduce these binders inside the copied proof, where tactics
-              -- such as rename_i must see the original shadowing.
-              let ty ← `(∀ $groups*, $type)
-              let stx ← `(PrettyPrinter.Delaborator.declSigWithId| $head:term : $ty)
-              return (stx, reverted.size)
-            let stx ← `(PrettyPrinter.Delaborator.declSigWithId| $head:term $groups* : $type)
-            return (stx, contextBinderCount (← PrettyPrinter.Delaborator.SubExpr.getExpr)))
-        let sig := (← PrettyPrinter.ppTerm ⟨stx⟩).pretty
+        let renderSignature (withNotation : Bool) := withOptions (fun opts =>
+            let opts := signatureOptions opts
+            if withNotation then opts else opts.setBool `pp.notation false) do
+          let ((stx, remaining), _) ← PrettyPrinter.delabCore printedType (delab := do
+            let id := mkIdent name
+            let head : Term ← if levels.isEmpty then pure ⟨id.raw⟩ else do
+              let ls ← levels.mapM fun n => `(level| $(mkIdent n):ident)
+              `($id.{$ls,*})
+            delabLiftedBinders fun groups type => do
+              if hasShadow && !groups.isEmpty then
+                -- Introduce these binders inside the copied proof, where tactics
+                -- such as rename_i must see the original shadowing.
+                let ty ← `(∀ $groups*, $type)
+                let stx ← `(PrettyPrinter.Delaborator.declSigWithId| $head:term : $ty)
+                return (stx, reverted.size)
+              let stx ← `(PrettyPrinter.Delaborator.declSigWithId| $head:term $groups* : $type)
+              return (stx, contextBinderCount (← PrettyPrinter.Delaborator.SubExpr.getExpr)))
+          return ((← PrettyPrinter.ppTerm ⟨stx⟩).pretty, remaining)
+        let (sig, remaining) ← renderSignature true
+        -- Local notation can acquire a second interpretation after the binder
+        -- using it was elaborated. Print the underlying type in that case.
+        let parsed := Parser.runParserCategory ctx.env `command s!"theorem {sig} := sorry"
+        let (sig, remaining) ←
+          if parsed.toOption.any (fun stx => (stx.find? (·.isOfKind choiceKind)).isSome) then
+            renderSignature false
+          else pure (sig, remaining)
         let bodyBinders := (reverted.extract (reverted.size - remaining) reverted.size).map fun id =>
           let d := original.get! id
           if d.userName.hasMacroScopes then renderName (lctx.get! id).userName
@@ -246,7 +257,10 @@ def insertBefore (src : String) (d : Decl) (texts : Array String) : Edit :=
   let pos := d.cmd.startPos.idx
   -- Replay command-local opens, notation and options for each generated lemma.
   let inner := (innerCommand d.cmd.stx).getPos?.getD d.cmd.startPos
-  let scope := byteSlice src pos inner.idx
+  -- The lift writes its own binders. Lean's wildcard omission prevents
+  -- ambient section variables and instances from adding another set.
+  let omission := if d.cmd.hasSectionVars then "omit [_] in\n" else ""
+  let scope := byteSlice src pos inner.idx ++ omission
   -- Check for a blank line without decoding bytes from the preceding command.
   let bytes := src.toUTF8
   let hasBlankLine := pos ≥ 2 && bytes[pos - 2]? == some 10 && bytes[pos - 1]? == some 10
