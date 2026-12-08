@@ -64,6 +64,60 @@ def mergeComparisons (env : Environment) : IO Unit := do
     if sameValue useDefEq { poly with value? := none } { extra with value? := none } then
       throw <| IO.userError "declarations without values have different universe counts"
 
+def mergeChallengeSignatures (env : Environment) : IO Unit := do
+  let base : BaseEnv :=
+    { name := "core", headerText := "import Init", imports := #[{module := `Init}], env }
+  let explicit := "def claim_merge_proof := 7\n" ++
+    "theorem claim.{u} {α : Type u} (x : α) : x = x := sorry"
+  let alternate := "theorem proved.{v} {α : Type v} (x : α) : x = x := by\n" ++
+    "  let localType := ULift.{v} Unit\n  exact rfl"
+  let challenge := "namespace Examples\nsection\nuniverse original companion\n" ++
+    "variable {α : Type original} {β : Type companion} [Inhabited β]\n" ++
+    "theorem claim (x : α) : (x, (default : β)) = (x, default) := sorry\nend\nend Examples"
+  let scopedProof := "namespace Examples\nsection\nuniverse candidate companion original\n" ++
+    "variable {γ : Type candidate} {δ : Type companion} [Inhabited δ]\n" ++
+    "local notation \"pick\" => (default : δ)\n" ++
+    "theorem proved (y : γ) : (y, pick) = (y, pick) := by\n" ++
+    "  let localType := ULift.{candidate} Unit\n  exact rfl\n" ++
+    "theorem later (y : γ) : (y, pick) = (y, pick) ∧ True := ⟨proved y, trivial⟩\n" ++
+    "end\nend Examples"
+  let grouped := "mutual\ntheorem claim.{v} {α : Type v} (x : α) : x = x := rfl\n" ++
+    "theorem later.{v} {α : Type v} (x : α) : x = x ∧ True := ⟨claim x, trivial⟩\nend"
+  let protectedDecl := "namespace Exported\n" ++
+    "protected theorem claim.{u} {α : Type u} (x : α) : x = x := sorry\nend Exported"
+  let exportedProof := "namespace Exported\n" ++ alternate ++ "\nend Exported"
+  let folded := "theorem first : ¬False := sorry"
+  let unfolded := "theorem alternate : False → False := id"
+  let dependent := folded ++
+    "\ntheorem claim.{u} {α : Type u} (x : α) : x = x ∧ ¬False := sorry"
+  let dependentProof := unfolded ++ "\ntheorem proved.{v} {β : Type v} (y : β) : " ++
+    "y = y ∧ (False → False) := ⟨rfl, alternate⟩"
+  let attributed := "namespace Q\ntheorem a : ¬False := sorry\nattribute [simp] a\n" ++
+    "theorem b : False → False := id\n#print a\nend Q"
+  for (documents, target) in
+      [(#[explicit, alternate], `claim), (#[explicit, grouped], `claim),
+       (#[challenge, scopedProof], `Examples.claim), (#[protectedDecl, exportedProof], `Exported.claim),
+       (#[folded, unfolded], `first), (#[dependent, dependentProof], `claim), (#[attributed], `Q.a)] do
+    let initial ← process base {} documents[0]!
+    let args := Json.mkObj [("documents", toJson documents)]
+    let .ok result ← (merge base args none).run
+      | throw <| IO.userError "could not merge the challenge and its alternate proof"
+    let content ← IO.ofExcept (result.getObjValAs? String "content")
+    let tool ← IO.ofExcept (result.getObjValAs? Msgs "tool_messages")
+    unless tool.errors.isEmpty && tool.warnings.isEmpty do
+      throw <| IO.userError s!"unexpected merge diagnostics: {tool.errors ++ tool.warnings}"
+    let merged ← process base {} content
+    unless !initial.hasErrors && !merged.hasErrors do
+      throw <| IO.userError s!"merged source did not elaborate: {(← merged.leanMessages).errors}\n{content}"
+    let some (.thmInfo before) := initial.state.env.find? target
+      | throw <| IO.userError s!"missing challenge theorem {target}"
+    let some (.thmInfo after) := merged.state.env.find? target
+      | throw <| IO.userError s!"missing merged theorem {target}"
+    unless before.toConstantVal == after.toConstantVal && !after.value.hasSorry do
+      throw <| IO.userError s!"merge changed the challenge signature or left it unfinished: {content}"
+    unless isProtected initial.state.env target == isProtected merged.state.env target do
+      throw <| IO.userError s!"merge changed the challenge visibility: {content}"
+
 def mergeDecisions (env : Environment) : IO Unit := do
   let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{module := `Init}], env }
   let named := "import Init\nnamespace Ω\ndef x := 7\ndef y := x\ndef keep (x : Nat) := x\nend Ω\n"
@@ -89,8 +143,10 @@ def mergeDecisions (env : Environment) : IO Unit := do
     | _ => throw <| IO.userError "expected an invalid document list"
 
   let original := "theorem first : ¬False := sorry"
+  let replacement := "private theorem first_merge_proof : False → False := id\n\n" ++
+    "theorem first : Not False :=\n  @_root_.first_merge_proof"
   for (other, defEq, expected) in [
-      ("theorem alternate : False → False := id", true, "theorem first : False → False := id"),
+      ("theorem alternate : False → False := id", true, replacement),
       ("theorem alternate : False → False := id", false, original ++ "\n\ntheorem alternate : False → False := id"),
       ("theorem alternate : ¬False := first", true,
        original ++ "\n\n/-\n-- unsuccessful attempt\ntheorem first : ¬False := first\n-/")] do

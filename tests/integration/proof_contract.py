@@ -209,6 +209,22 @@ class ProviderContract(unittest.TestCase):
             with core_gateway(imports=public_header, lean_path=folder) as base:
                 public = self.run_tool(base, "check", public_proof)
                 self.assertIs(public["okay"], True, public)
+                begin = public_header + ("" if legacy else "public section\n") + "namespace Exported\n"
+                end = "\nend Exported\n" + ("" if legacy else "end\n")
+                first = begin + "protected theorem claim.{u} {α : Type u} (x : α) : x = x := sorry" + end
+                second = begin + "theorem proved.{v} {α : Type v} (x : α) : x = x := rfl" + end
+                merged = self.run_tool(base, "merge", "", documents=[first, second], ignore_imports=False)
+                source = merged["content"]
+                self.assertEqual(merged["lean_messages"]["errors"], [], source)
+                self.assertEqual(merged["tool_messages"]["errors"], [], source)
+                self.assertIn("protected theorem Exported.claim.{u}", source)
+                self.assertNotIn("sorry", source)
+                (folder / "ProtectedMerge.lean").write_text(source, encoding="utf-8")
+                (folder / "Reader.lean").write_text(
+                    "import ProtectedMerge\nexample (n : Nat) : n = n := Exported.claim.{0} n\n", encoding="utf-8")
+                for args in (["-o", "ProtectedMerge.olean", "ProtectedMerge.lean"], ["Reader.lean"]):
+                    compiled = compile(*args)
+                    self.assertEqual(compiled.returncode, 0, compiled.stdout + compiled.stderr + "\n" + source)
 
     def test_project_imports_are_scoped_to_the_submitted_proof(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -2278,6 +2294,7 @@ end Other"""
                 with self.subTest(use_def_eq=use_def_eq):
                     merged = self.run_tool(base, "merge", "", **case["args"], use_def_eq=use_def_eq)
                     source = merged["content"]
+                    self.assertIn(case["contains"], source)
                     self.assertEqual(merged["lean_messages"]["errors"], [], source)
                     self.assertEqual(merged["tool_messages"]["errors"], [], source)
                     self.assertEqual(merged["tool_messages"]["infos"], case["expected"]["tool_messages"]["infos"])

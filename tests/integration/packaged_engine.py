@@ -281,6 +281,7 @@ class PackagedEngine(unittest.TestCase):
         self.assertEqual(result["lean_messages"]["errors"], [], result)
         self.assertEqual(result["tool_messages"]["errors"], [], result)
         self.assertIn("merging `proved` into `expansion` (document 2)", result["tool_messages"]["infos"])
+        self.assertIn("theorem expansion.{u}", result["content"])
         self.assertNotIn("sorry", result["content"])
         consumer = f"\nuniverse w\nexample {signature.format(level='w')} := expansion.{{w}} x\n"
         checked = self.run_tool("check", content=result["content"] + consumer, ignore_imports=False)
