@@ -633,6 +633,36 @@
       ]
     },
     {
+      "tool": "sorry2lemma",
+      "name": "reconstruct a lifted proof used as a function argument",
+      "args": {
+        "content": "import Init\nnamespace TermArgument\ntheorem answer (n : Nat) : n = n ∧ n = n :=\n  And.intro sorry (Eq.refl n)\nend TermArgument\n",
+        "reconstruct_callsite": true,
+        "extract_errors": false
+      },
+      "expected": {
+        "lemma_names": ["TermArgument.answer.sorried"]
+      },
+      "consumer": "example (n : Nat) : n = n := TermArgument.answer.sorried n\nexample (n : Nat) : n = n ∧ n = n := TermArgument.answer n",
+      "unfinished": ["TermArgument.answer.sorried", "TermArgument.answer"]
+    },
+    {
+      "tool": "sorry2lemma",
+      "name": "reuse a lifted lemma across different binder styles",
+      "args": {
+        "content": "import Init\ntheorem answer : (∀ {a : Nat}, a = a) ∧ (∀ a : Nat, a = a) := by\n  constructor\n  · sorry\n  · intro x\n    sorry\n",
+        "reconstruct_callsite": true,
+        "merge_duplicates": true,
+        "include_whole_context": false,
+        "extract_errors": false
+      },
+      "expected": {
+        "lemma_names": ["answer.sorried"]
+      },
+      "consumer": "example : (7 : Nat) = 7 := @answer.sorried 7\nexample : (7 : Nat) = 7 := answer.2 7",
+      "unfinished": ["answer.sorried", "answer"]
+    },
+    {
       "tool": "simplify_theorems",
       "name": "proof alternatives and definition values",
       "args": {

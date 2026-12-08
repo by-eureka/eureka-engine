@@ -154,7 +154,7 @@ This tool is partially powered by [`extract_goal`](https://leanprover-community.
     The code with `sorry` and error positions lifted to top-level lemmas with their goals as types. Goals whose statements depend on a local `where` declaration or a member of the same `mutual` block stay in place and produce a warning.
 
 ??? "`lemma_names` · list · Names of newly created lemmas"
-    The qualified names of the generated obligations. For a placeholder in `Demo.answer`, the first available name is `Demo.answer.sorried`, then `Demo.answer.sorried_1`. With `merge_duplicates=true`, reused lemmas appear once.
+    The qualified names of the generated obligations. For a placeholder in `Demo.answer`, the first available name is `Demo.answer.sorried`, then `Demo.answer.sorried_1`. With `merge_duplicates=true`, reused lemmas appear once. Reconstructed calls explicitly supply retained arguments to reused lemmas, including when equivalent goals use different binder styles.
 
 ??? "`timings` · dict · Execution timing breakdown"
     Timing information in milliseconds for various stages of processing.
@@ -239,6 +239,8 @@ result = await axle.sorry2lemma(content, environment="lean-4.35.0", extract_sorr
 
 ### `include_whole_context`, `reconstruct_callsite`
 Refer to the [have2lemma documentation](have2lemma.md#demo) for a detailed description and examples of these fields. `sorry2lemma` handles them in mostly the same way.
+
+A placeholder can be a function argument, as in `And.intro sorry (Eq.refl n)`. With reconstruction enabled, the generated lemma call is grouped as one argument, such as `And.intro (answer.sorried n) (Eq.refl n)`.
 
 **Multiple goals:** When a tactic runs the same `sorry` on multiple goals, the tool lifts each goal and uses `first` to select a matching lemma at the shared site. This works for term holes such as `constructor <;> exact (sorry)` and tactic holes such as the one below.
 ```lean
