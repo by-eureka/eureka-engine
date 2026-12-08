@@ -252,8 +252,10 @@ def insertBefore (src : String) (d : Decl) (texts : Array String) : Edit :=
   -- Replay command-local opens, notation and options for each generated lemma.
   let inner := (innerCommand d.cmd.stx).getPos?.getD d.cmd.startPos
   let scope := byteSlice src pos inner.idx
-  -- A blank line before the block unless the file already has one there.
-  let lead := if pos ≥ 2 && byteSlice src (pos - 2) pos == "\n\n" then "" else "\n"
+  -- Check for a blank line without decoding bytes from the preceding command.
+  let bytes := src.toUTF8
+  let hasBlankLine := pos ≥ 2 && bytes[pos - 2]? == some 10 && bytes[pos - 1]? == some 10
+  let lead := if hasBlankLine then "" else "\n"
   { start := pos, stop := pos, text := lead ++ "\n\n".intercalate (texts.toList.map (scope ++ ·)) ++ "\n\n" }
 
 private structure ProofScope where
