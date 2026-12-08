@@ -91,7 +91,7 @@ private def expectVerdict (result : Json) (okay : Bool) (failed : Array String) 
     throw <| IO.userError s!"expected {okay}, {failed}; got {result}"
 
 def verifyGeneratedDeclarations (env : Environment) : IO Unit := do
-  let header := "macro \"claim \" n:ident \" : \" t:term \" := \" p:term : command =>\n" ++
+  let header := "macro (name := active_claim_macro) \"claim \" n:ident \" : \" t:term \" := \" p:term : command =>\n" ++
     "  `(command| theorem $n : $t := $p)\n"
   let formal := header ++ "namespace Tasks\nclaim Trial.result : True := sorry\nend Tasks\n"
   let complete := "theorem Tasks.Trial.result : True := trivial\n"

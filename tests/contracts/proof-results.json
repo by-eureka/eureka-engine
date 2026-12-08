@@ -23,7 +23,7 @@
     "name": "omitted macro-generated theorem fails verification",
     "tool": "verify_proof",
     "args": {
-      "formal_statement": "import Init\nmacro \"claim \" n:ident \" : \" t:term \" := \" p:term : command => `(command| theorem $n : $t := $p)\nnamespace Tasks\nclaim Trial.result : True := sorry\nend Tasks\n",
+      "formal_statement": "import Init\nmacro (name := active_claim_macro) \"claim \" n:ident \" : \" t:term \" := \" p:term : command => `(command| theorem $n : $t := $p)\nnamespace Tasks\nclaim Trial.result : True := sorry\nend Tasks\n",
       "content": "import Init\ntheorem unrelated : True := trivial\n"
     },
     "okay": false,
