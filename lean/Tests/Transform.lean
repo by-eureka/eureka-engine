@@ -96,6 +96,46 @@ def eraseDeclarationSignatures (env : Environment) : IO Unit := do
       diagnostics.warnings.size == 2 do
     throw <| IO.userError s!"an unresolved signature blocked or received an erasure: {partialResult}"
 
+def eraseSectionParameters (env : Environment) : IO Unit := do
+  let base ← initBase env
+  let cases := [
+    ("variable (value : Nat)\ndef read : Nat := value\n", "Nat → Nat"),
+    ("variable {n : Nat} (index : Fin (n + 1))\ndef read : Nat := index.val\n",
+      "(n : Nat) → Fin (n + 1) → Nat"),
+    ("variable (n : Nat) (index : Fin (n + 1))\ndef read : Fin (n + 1) := index\n",
+      "(n : Nat) → Fin (n + 1) → Fin (n + 1)"),
+    ("variable (α : Type) [Inhabited α]\ndef read : Bool := let _ := (default : α); true\n",
+      "(α : Type) → Inhabited α → Bool"),
+    ("variable (value : Nat)\ndef read := Nat.succ value\n", "Nat → Nat"),
+    ("variable (value : Nat)\ndef read : Nat := 7\n", "Nat"),
+    ("variable (value : Nat)\ndef read (value : Bool) : Bool := value\n", "Bool → Bool"),
+    ("variable (n : Nat) (index : Fin (n + 1))\ndef read (n : Bool) : Nat := index.val\n",
+      "(n : Nat) → Fin (n + 1) → Bool → Nat"),
+    ("variable (n : Nat)\nvariable (n : Nat)\ndef read : Fin (n + 1) := ⟨0, Nat.zero_lt_succ n⟩\n",
+      "(n : Nat) → Fin (n + 1)"),
+    ("variable (n : Nat)\nvariable (n : Nat)\ndef read : Nat := helper 0\n" ++
+      "where helper (x : Nat) : Nat := x + n\n", "Nat → Nat"),
+    ("variable (value : Nat)\nlocal notation \"value\" => (0 : Nat)\n" ++
+      "def read : Nat := «value»\n", "Nat → Nat"),
+    ("variable (value : Nat)\ndef read : Bool → Nat\n  | true => value\n  | false => 0\n",
+      "Nat → Bool → Nat"),
+    ("variable (value : Nat) in\ndef read : Nat := value\n", "Nat → Nat")]
+  for (body, signature) in cases do
+    let source := "import Init\nnamespace Scoped\n" ++ body ++ "end Scoped\n"
+    let caller := s!"example : {signature} := @Scoped.read\n"
+    let original ← process base {} (source ++ caller)
+    if original.hasErrors then
+      throw <| IO.userError s!"invalid section fixture: {body}\n{(← original.leanMessages).errors}"
+    let result ← transform base theorem2sorry source [
+      ("names", toJson #["Scoped.read"]), ("theorems_only", toJson false), ("reparse", toJson false)]
+    let rendered ← output result
+    let transformed ← process base {} (rendered ++ caller)
+    let some value := (transformed.state.env.find? `Scoped.read).bind constValue?
+      | throw <| IO.userError s!"erasure dropped Scoped.read: {rendered}"
+    let diagnostics ← IO.ofExcept (result.getObjValAs? Msgs "tool_messages")
+    unless value.hasSorry && !transformed.hasErrors && diagnostics.warnings.isEmpty do
+      throw <| IO.userError s!"erasure changed the section signature: {rendered}\n{(← transformed.leanMessages).errors}\n{diagnostics.warnings}"
+
 def eraseLocalProofs (env : Environment) : IO Unit := do
   let base ← initBase env
   let header := "import Init\ntheorem demo : True := "

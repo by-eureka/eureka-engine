@@ -54,6 +54,8 @@ structure CmdInfo where
   currNamespace : Name
   openDecls : List OpenDecl
   levelNames : List Name := []
+  /-- Whether a section variable can be in scope for this command. -/
+  hasSectionVars : Bool := false
   /-- Number of namespace and section frames still open after this command. -/
   scopeDepthAfter : Nat := 0
   openedScopeHeaders : Array String := #[]
@@ -302,6 +304,10 @@ private def commandAction? (elaborate : Bool) (cmd : Syntax) : Option (Command.C
   else if cmd.isOfKind ``Parser.Command.end then some (Command.elabEnd cmd)
   else none
 
+private partial def hasLocalVariables (cmd : Syntax) : Bool :=
+  cmd.isOfKind ``Parser.Command.in &&
+    (cmd[0].isOfKind ``Parser.Command.variable || hasLocalVariables cmd[2])
+
 /-- Process `content` on top of `base`. Throws an `IO.userError timeoutMarker` on cancellation. -/
 def process (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO Processed := do
   checkCancellation cfg.cancelTk?
@@ -390,6 +396,7 @@ def process (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO Proce
       index := idx, stx := cmd, elabStx, startPos := cmd.getPos?.getD cmdPos
       endPos := cmd.getTailPos?.getD ps.pos
       currNamespace := scope.currNamespace, openDecls := scope.openDecls, levelNames := scope.levelNames
+      hasSectionVars := !scope.varDecls.isEmpty || hasLocalVariables cmd
       scopeDepthAfter := st.scopes.length - 1
       openedScopeHeaders := ((st.scopes.take (st.scopes.length - scopeDepthBefore)).reverse.map (·.header)).toArray
       messages, trees, wallMs := w1 - w0, heartbeats := hb1 - hb0

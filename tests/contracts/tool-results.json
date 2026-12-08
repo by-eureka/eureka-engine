@@ -370,6 +370,18 @@
     },
     {
       "tool": "theorem2sorry",
+      "name": "erase a definition while retaining dependent section parameters",
+      "args": {
+        "content": "import Init\nnamespace SectionErasure\nsection\nvariable {n : Nat} (index : Fin (n + 1))\ndef read : Nat := index.val\nend\nend SectionErasure\n",
+        "names": ["SectionErasure.read"],
+        "theorems_only": false
+      },
+      "contains": "let _ := index",
+      "consumer": "example : (n : Nat) → Fin (n + 1) → Nat := @SectionErasure.read\nexample (index : Fin 3) : Nat := SectionErasure.read (n := 2) index",
+      "unfinished": ["SectionErasure.read"]
+    },
+    {
+      "tool": "theorem2sorry",
       "name": "erase an inferred result with integer numerals",
       "args": {
         "content": "import Init\ndef answer := (show (1 : Int) - 2 ≠ 0 from by decide)\n",
