@@ -476,24 +476,53 @@ def normalizationValueFailsafe (env : Environment) : IO Unit := do
     "namespace Bonus\nscoped instance inner : Weight := ⟨7⟩\nend Bonus\n" ++
     "open scoped Bonus\n"
   let passes := #["expand_decl_names", "expand_scoped_notations", "remove_sections", "remove_opens"]
-  for (decl, name, witness) in [
-      ("def chosen := Weight.value", "chosen", "example : chosen = 2 := rfl\n"),
-      ("theorem statement : Weight.value = Weight.value := rfl", "statement",
-        "example : (2 : Nat) = 2 := statement\n")] do
+  let removeOpens := #["remove_opens"]
+  let wrapped := "macro \"asWritten \" inner:command : command => pure inner\n"
+  for (normalizations, decl, name, witness) in [
+      (passes, "def chosen := Weight.value", "chosen", "example : chosen = 2 := rfl\n"),
+      (passes, "theorem statement : Weight.value = Weight.value := rfl", "statement",
+        "example : (2 : Nat) = 2 := statement\n"),
+      (removeOpens, "macro \"defineWeight \" name:ident : command => `(def $name : Nat := Weight.value)\ndefineWeight chosen",
+        "chosen", "example : chosen = 2 := rfl\n"),
+      (removeOpens, wrapped ++ "asWritten theorem generated : Weight.value = Weight.value := rfl", "generated",
+        "example : (2 : Nat) = 2 := generated\n"),
+      (removeOpens, wrapped ++ "asWritten opaque hidden : Nat := Weight.value", "hidden",
+        "example : Nat := hidden\n"),
+      (removeOpens, wrapped ++ "asWritten axiom generated : Weight.value = Weight.value", "generated",
+        "example : (2 : Nat) = 2 := generated\n"),
+      (removeOpens, wrapped ++ "asWritten inductive GeneratedBox where | pack : Fin Weight.value → GeneratedBox",
+        "GeneratedBox", "example : Fin 2 → GeneratedBox := GeneratedBox.pack\n"),
+      (removeOpens, wrapped ++ "asWritten private def hidden : Nat := Weight.value\ndef exported := hidden",
+        "hidden", "example : exported = 2 := rfl\n")] do
     let source := header ++ decl
     let run (failsafe : Bool) := transform base normalize source
-      [("normalizations", toJson passes), ("failsafe", toJson failsafe)]
+      [("normalizations", toJson normalizations), ("failsafe", toJson failsafe)]
     let guarded ← run true
     let messages ← IO.ofExcept (guarded.getObjValAs? Msgs "tool_messages")
     unless (← output guarded) == source && (← IO.ofExcept (guarded.getObjVal? "normalize_stats")) ==
         Json.mkObj [] && messages.warnings.any (fun msg => msg.startsWith "normalization changed" &&
-          (msg.splitOn s!"'{name}'").length > 1) do
+          ((msg.splitOn s!"'{name}'").length > 1 || (msg.splitOn s!"'{name}.").length > 1)) do
       throw <| IO.userError s!"failsafe missed the changed declaration: {guarded}"
     let unchecked ← run false
     let edited ← output unchecked
     unless (← IO.ofExcept (unchecked.getObjVal? "normalize_stats")) ==
         Json.mkObj [("remove_opens", toJson 1)] && !(← process base {} (edited ++ witness)).hasErrors do
       throw <| IO.userError s!"the explicit no-failsafe request did not remove the open: {unchecked}"
+
+def normalizationGeneratedNames (env : Environment) : IO Unit := do
+  let base ← initBase env
+  let source := "import Init\nmacro \"asWritten \" inner:command : command => pure inner\n" ++
+    "namespace Generated\nasWritten def value : Nat := 7\nasWritten theorem witness : True := trivial\n" ++
+    "end Generated\nnamespace Independent\ndef value : Nat := 3\nend Independent\n"
+  let expected := source.replace "namespace Independent\ndef value : Nat := 3\nend Independent\n"
+    "def Independent.value : Nat := 3\n"
+  let consumer := "example : Generated.value = 7 ∧ Independent.value = 3 := ⟨rfl, rfl⟩\n" ++
+    "example : True := Generated.witness\n"
+  let result ← transform base normalize source [("normalizations", toJson #["remove_sections"])]
+  let edited ← output result
+  unless edited == expected && (← IO.ofExcept (result.getObjVal? "normalize_stats")) ==
+      Json.mkObj [("remove_sections", toJson 2)] && !(← process base {} (edited ++ consumer)).hasErrors do
+    throw <| IO.userError s!"normalization changed a generated name or kept an independent namespace: {result}"
 
 def normalizationDiagnosticFailsafe (env : Environment) : IO Unit := do
   let base ← initBase env

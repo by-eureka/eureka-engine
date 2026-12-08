@@ -1692,6 +1692,46 @@ end Other"""
             self.assertEqual(unchecked["normalize_stats"], {"remove_opens": 1})
             self.assert_importable(unchecked["content"], "example : chosen = 2 := rfl", "ScopedUnchecked")
 
+    def test_normalization_preserves_declarations_emitted_by_macros(self):
+        cases = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())["additional_cases"]
+        case, = (row for row in cases if row["name"] == "keep a namespace with declarations produced by a macro")
+        source = case["args"]["content"]
+        reader = case["consumer"] + "\n"
+        scoped = (
+            "import Init\nclass Rating where\n  score : Nat\n"
+            "instance (priority := low) : Rating := ⟨2⟩\n"
+            "namespace Bonus\nscoped instance (priority := high) : Rating := ⟨7⟩\nend Bonus\n"
+            'macro "defineScore " name:ident : command => `(def $name : Nat := Rating.score)\n'
+            "open scoped Bonus\ndefineScore chosen\n"
+        )
+        with core_gateway() as base:
+            self.assert_importable(source, reader, "GeneratedBefore")
+            self.assert_importable(scoped, "example : chosen = 7 := rfl\n", "ScopedMacroBefore")
+            for ending in ("\n", "\r\n"):
+                with self.subTest(ending=repr(ending)):
+                    result = self.run_tool(base, "normalize", source.replace("\n", ending),
+                                           normalizations=case["args"]["normalizations"])
+                    self.assertEqual(result["lean_messages"]["errors"], [], result)
+                    self.assertEqual(result["tool_messages"]["warnings"], [], result)
+                    self.assertEqual(result["normalize_stats"], case["expected"]["normalize_stats"])
+                    content = result["content"]
+                    self.assertIn("namespace Generated", content)
+                    self.assertIn(case["contains"], content)
+                    self.assertEqual(content.count(ending), content.count("\n"))
+                    self.assert_importable(content, reader, "GeneratedAfter")
+
+                    original = scoped.replace("\n", ending)
+                    guarded = self.run_tool(base, "normalize", original, normalizations=["remove_opens"])
+                    self.assertEqual(guarded["content"], original, guarded)
+                    self.assertEqual(guarded["normalize_stats"], {})
+                    self.assertTrue(any("normalization changed" in msg and "Definition 'chosen'" in msg
+                                        for msg in guarded["tool_messages"]["warnings"]), guarded)
+                    unchecked = self.run_tool(base, "normalize", original, normalizations=["remove_opens"],
+                                              failsafe=False)
+                    self.assertEqual(unchecked["normalize_stats"], {"remove_opens": 1})
+                    self.assert_importable(unchecked["content"], "example : chosen = 2 := rfl\n",
+                                           "ScopedMacroUnchecked")
+
     def test_erasing_local_proofs_preserves_types_for_an_importing_module(self):
         contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
         case = contract["tools"]["have2sorry"]
