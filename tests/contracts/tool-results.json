@@ -349,6 +349,17 @@
     },
     {
       "tool": "merge",
+      "name": "merge documents without shadowing open names",
+      "args": {
+        "documents": [
+          "import Init\ndef seed : Nat := 5\n",
+          "import Init\nnamespace Extra\ndef seed : Nat := 7\nend Extra\nopen Extra in\nmacro \"otherSeed\" : term => `(seed)\nopen Extra in\ndef immediate : Nat := seed\n"
+        ]
+      },
+      "consumer": "example : seed = 5 := rfl\nexample : otherSeed = 7 := rfl\nexample : immediate = 7 := rfl"
+    },
+    {
+      "tool": "merge",
       "name": "merge declarations across renamed Lean universes",
       "args": {
         "documents": [

@@ -2776,6 +2776,20 @@ end Other"""
                     self.assertEqual(result["lean_messages"]["errors"], [], result)
                     self.assert_importable(result["content"], reader, "MergedExplicitRule")
 
+    def test_merge_preserves_references_under_cross_document_shadowing(self):
+        catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        case, = (row for row in catalog["additional_cases"]
+                 if row["name"] == "merge documents without shadowing open names")
+        first, second = case["args"]["documents"]
+        first_proof, *second_proofs = case["consumer"].splitlines()
+        self.assert_importable(first, first_proof, "OriginalRootName")
+        self.assert_importable(second, "\n".join(second_proofs), "OriginalOpenName")
+        with core_gateway() as base:
+            result = self.run_tool(base, case["tool"], "", **case["args"])
+        self.assertEqual(result["tool_messages"]["errors"], [], result)
+        self.assertEqual(result["lean_messages"]["errors"], [], result["content"])
+        self.assert_importable(result["content"], case["consumer"], "MergedOpenNames")
+
     def test_merge_compares_universe_parameters_by_position(self):
         contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
         case, = (row for row in contract["additional_cases"]

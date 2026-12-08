@@ -212,6 +212,15 @@ def mergeScopes (env : Environment) : IO Unit := do
   unless warnings.contains "Some command groups depend on one another. Check the merged file's Lean diagnostics." && !errors.isEmpty do
     throw <| IO.userError s!"expected a warning and the compiler error for the cyclic proofs: {cyclic}"
 
+  let root := "def seed : Nat := 5\n"
+  let opened := "namespace Extra\ndef seed : Nat := 7\nend Extra\n" ++
+    "open Extra in\nmacro \"otherSeed\" : term => `(seed)\nopen Extra in\ndef readSeed : Nat := seed\n"
+  let merged ← mergeSource #[root, opened]
+  let reader := "\nexample : otherSeed = 7 := rfl\nexample : readSeed = 7 := rfl\n"
+  let checked ← process base {} (merged ++ reader)
+  unless !checked.hasErrors do
+    throw <| IO.userError s!"another document changed how an open name resolves: {merged}\n{(← checked.leanMessages).errors}"
+
 def mergeSimpRegistrations (env : Environment) : IO Unit := do
   let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{module := `Init}], env }
   let swap := "theorem swap_for_merge (a b : Nat) : a + b = b + a := Nat.add_comm a b\n"
