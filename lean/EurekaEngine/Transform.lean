@@ -539,7 +539,7 @@ private partial def namespaceSelectors (s : Syntax) (acc : Array (RawPos × RawP
   else s.getArgs.foldl (fun xs child => namespaceSelectors child xs) acc
 
 private def collectConstantRefs (p : Processed) (decls : Array Decl)
-    (forExpansion := false) : Array ConstantRef := Id.run do
+    (forExpansion := false) (sourceOnly := false) : Array ConstantRef := Id.run do
   let mut out := #[]
   let mut seen : Std.HashSet (Nat × Nat) := {}
   for cmd in p.cmds do
@@ -554,7 +554,9 @@ private def collectConstantRefs (p : Processed) (decls : Array Decl)
       let (some b, some e) := (ti.stx.getPos?, ti.stx.getTailPos?) | continue
       if seen.contains (b.idx, e.idx) then continue
       let inSelector := selectors.any fun (start, stop) => start.idx ≤ b.idx && e.idx ≤ stop.idx
-      if forExpansion && (inSelector || raw.toString != sliceStr p.content b e) then continue
+      if forExpansion && inSelector then continue
+      -- A macro expansion may report a reference at the span of the macro call.
+      if (forExpansion || sourceOnly) && raw.toString != sliceStr p.content b e then continue
       let written := id.eraseMacroScopes
       -- For old.fst the reference to old owns the edit. The projection
       -- elaborator can attach another constant to the same span.
@@ -624,6 +626,75 @@ def renamedConst (mapping : Array (Name × Name)) (c : Name) : Option Name := Id
   | some (old, new) => some (c.replacePrefix old new)
   | none => none
 
+private partial def quotedIdents (stx : Syntax) (found : Array Syntax := #[]) : Array Syntax :=
+  if stx.isIdent then found.push stx
+  else if stx.isAnyAntiquot || stx.isOfKind hygieneInfoKind then found
+  else stx.getArgs.foldl (fun found child => quotedIdents child found) found
+
+/-- Update a quotation's captured declarations without changing the identifier's hygiene.
+An identifier with the same spelling may be a binder or field in the generated term.
+Splice an ident quotation with the updated capture list to preserve that local lookup. -/
+private def quotationRenameEdits (p : Processed) (mapping : Array (Name × Name)) :
+    Array Edit := Id.run do
+  let mut edits := #[]
+  let mut seen : Std.HashSet (Nat × Nat) := {}
+  let mut stem := "__eurekaQuote"
+  while (p.content.splitOn stem).length > 1 ||
+      mapping.any (fun (_, dest) => (dest.toString.splitOn stem).length > 1) do
+    stem := stem ++ "_"
+  let capture := stem ++ "Capture"
+  let prelude := s!"(do let {capture} (id : Lean.Ident) (targets : List Lean.Syntax.Preresolved) : " ++
+    "Lean.Ident := (match id.raw with | .ident info raw name previous => " ++
+    "⟨.ident info raw name (targets ++ previous.filter (fun | .namespace _ => true | _ => false))⟩ " ++
+    "| _ => id); "
+  for cmd in p.cmds do
+    for (ctx, ti) in termInfos cmd do
+      let outer := ti.stx
+      let quote := if outer.isOfKind ``Parser.Term.precheckedQuot then outer[1] else outer
+      unless quote.isQuot && Term.Quotation.hygiene.get ctx.options do continue
+      let .original .. := quote.getHeadInfo | continue
+      let (some start, some quoteStart, some stop) :=
+        (outer.getPos?, quote.getPos?, quote.getTailPos?) | continue
+      if seen.contains (quoteStart.idx, stop.idx) then continue
+      seen := seen.insert (quoteStart.idx, stop.idx)
+      let tokens := Parser.getTokenTable ctx.env
+      let mut bindings := ""
+      let mut slots : Std.HashMap String String := {}
+      let mut positions : Std.HashSet Nat := {}
+      for id in quotedIdents quote.getQuotContent do
+        let .ident (.original ..) raw written [] := id | continue
+        let (some b, some e) := (id.getPos?, id.getTailPos?) | continue
+        if positions.contains b.idx || raw.toString != sliceStr p.content b e then continue
+        let w := written.eraseMacroScopes
+        if (ti.lctx.findFromUserName? w.getRoot).isSome then continue
+        let targets := resolveGlobalNameCompat ctx.env ctx.currNamespace ctx.openDecls written
+        let renamed := targets.map fun (old, _) =>
+          let original := userFacingName old
+          (renamedConst mapping original).filter (· != original)
+        let protect := !targets.isEmpty && !(Name.isPrefixOf `_root_ w) &&
+          mapping.any fun (old, dest) => old != dest && constantStem w dest > 0
+        unless renamed.any Option.isSome || protect do continue
+        let spelling := raw.toString
+        let slot := slots[spelling]?.getD (stem ++ toString slots.size)
+        if !slots.contains spelling then
+          let captures := (targets.zip renamed).map fun ((old, fields), dest?) =>
+            let dest := dest?.getD old
+            let names := String.intercalate ", " (fields.map reprStr)
+            -- Resolve a private name during compilation, when its module prefix is known.
+            let target := if isPrivateName old then
+              "``_root_." ++ nameInSource (userFacingName dest) tokens
+            else "`" ++ nameInSource dest tokens
+            s!"Lean.Syntax.Preresolved.decl {target} [{names}]"
+          let targets := String.intercalate ", " captures
+          bindings := bindings ++ s!"let {slot} := {capture} (← `(ident| {spelling})) [{targets}]; "
+          slots := slots.insert spelling slot
+        edits := edits.push ⟨b.idx, e.idx, s!"${slot}:ident"⟩
+        positions := positions.insert b.idx
+      unless slots.isEmpty do
+        edits := edits.push ⟨start.idx, start.idx, prelude ++ bindings⟩
+        edits := edits.push ⟨stop.idx, stop.idx, ")"⟩
+  return edits
+
 /-- If `c` ends with the components of `old` (`Foo.bar` for `bar`), the name with that suffix
 replaced by `new`. -/
 def renameSuffix (c old new : Name) : Option Name :=
@@ -678,10 +749,11 @@ private def recursiveBinding (r : RecursiveRef) (lctx : LocalContext)
     return (name, signature.pretty)
 
 /-- Rename resolved declarations and protect existing uses that a new name could shadow. -/
-def constantRenameEdits (p : Processed) (decls : Array Decl) (mapping : Array (Name × Name)) : IO (Array Edit) := do
+def constantRenameEdits (p : Processed) (decls : Array Decl) (mapping : Array (Name × Name))
+    (includeQuotations := false) : IO (Array Edit) := do
   if mapping.isEmpty then return #[]
-  let mut edits := #[]
-  for r in collectConstantRefs p decls do
+  let mut edits := if includeQuotations then quotationRenameEdits p mapping else #[]
+  for r in collectConstantRefs p decls (sourceOnly := includeQuotations) do
     let c := userFacingName r.target
     let w := r.written.replacePrefix `_root_ .anonymous
     let dest := (renamedConst mapping c).getD c
@@ -741,7 +813,7 @@ def rename : Tool := fun base args cancelTk? => do
   let resolved := declared.filterMap fun c => do
     let dest ← renamedConst mapping c <|> mapping.findSome? fun (old, new) => renameSuffix c old new
     return (c, dest)
-  let edits ← tryIO (constantRenameEdits p decls resolved)
+  let edits ← tryIO (constantRenameEdits p decls resolved (includeQuotations := true))
   transformResponse base ta cancelTk? p (applyEdits p.content edits) tool t0
 
 /-! ## normalize -/
