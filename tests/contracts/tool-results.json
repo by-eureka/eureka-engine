@@ -500,6 +500,19 @@
     },
     {
       "tool": "repair_proofs",
+      "name": "repair nested open tactic blocks at a shared boundary",
+      "args": {
+        "content": "import Init\ntheorem nesting (n : Nat) : (True ∧ n = n) ∧ n + 0 = n := by\n  constructor\n  · constructor\n    · skip -- keep the inner proof note\n",
+        "repairs": ["insert_sorries", "apply_terminal_tactics"],
+        "terminal_tactics": ["exact True.intro", "rfl"]
+      },
+      "expected": {"okay": true, "repair_stats": {"insert_sorries": 3, "apply_terminal_tactics": 3}},
+      "contains": "skip; exact True.intro -- keep the inner proof note",
+      "formal_statement": "import Init\ntheorem nesting (n : Nat) : (True ∧ n = n) ∧ n + 0 = n := sorry\n",
+      "consumer": "example (n : Nat) : n = n := (nesting n).1.2\nexample (n : Nat) : n + 0 = n := (nesting n).2"
+    },
+    {
+      "tool": "repair_proofs",
       "name": "repair a definition with an unresolved decidability instance",
       "args": {
         "content": "import Init\ndef answer : Nat := if (by sorry) then 2 else sorry\n",

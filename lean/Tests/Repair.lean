@@ -261,6 +261,49 @@ def terminalRepairMixedGoals (env : Environment) : IO Unit := do
       (← IO.ofExcept (rejected.getObjValAs? String "content")) == header ++ "  skip\n" do
     throw <| IO.userError s!"an incomplete combination changed the proof: {rejected}"
 
+def nestedOpenGoalRepairs (env : Environment) : IO Unit := do
+  let base := repairBase env
+  let run (source : String) (pass : String) (tactics := #["trivial"]) :=
+    runProofTool repairProofs base source
+      [("repairs", toJson #[pass]), ("terminal_tactics", toJson tactics)]
+  for (body, statement, sites) in [
+      ("by { constructor; }\n", "True ∧ True", 1),
+      ("by constructor; · skip -- retain α\n", "True ∧ True", 2),
+      ("by { constructor; · skip }\n", "True ∧ True", 2),
+      ("by constructor; · constructor\n", "(True ∧ True) ∧ True", 2),
+      ("by constructor; · constructor; · skip -- retain α\n", "(True ∧ True) ∧ True", 3),
+      ("by\n  constructor\n  · constructor\n    · skip -- retain α\n", "(True ∧ True) ∧ True", 3),
+      ("by\n  constructor\n  all_goals exact (by { constructor; })\n",
+        "(True ∧ True) ∧ (True ∧ True)", 1)] do
+    let source := s!"import Init\ntheorem nested (α : Type) : {statement} := {body}"
+    let staged ← run source "insert_sorries"
+    let stagedSource ← IO.ofExcept (staged.getObjValAs? String "content")
+    unless (← IO.ofExcept (staged.getObjValAs? Bool "okay")) &&
+        (← passCount staged "repair_stats" "insert_sorries") == sites do
+      throw <| IO.userError s!"a placeholder escaped its tactic block: {staged}"
+    for input in [source, stagedSource] do
+      let closed ← run input "apply_terminal_tactics"
+      let output ← IO.ofExcept (closed.getObjValAs? String "content")
+      let checked ← process base {} output
+      let some proof := (checked.state.env.find? `nested).bind constValue?
+        | throw <| IO.userError output
+      unless (← IO.ofExcept (closed.getObjValAs? Bool "okay")) &&
+          (← passCount closed "repair_stats" "apply_terminal_tactics") == sites &&
+          !checked.hasErrors && !proof.hasSorry &&
+          (!hasText body "retain α" || hasText output "retain α") do
+        throw <| IO.userError s!"a terminal tactic escaped its block: {closed}"
+
+  let partialSource := "import Init\ntheorem partialProof (p : Prop) (hp : p) : False ∧ p := " ++
+    "by constructor; · skip\n"
+  let partialResult ← run partialSource "apply_terminal_tactics" #["exact hp"]
+  let partialOutput ← IO.ofExcept (partialResult.getObjValAs? String "content")
+  let diagnostics ← IO.ofExcept (partialResult.getObjValAs? Msgs "lean_messages")
+  unless !(← IO.ofExcept (partialResult.getObjValAs? Bool "okay")) &&
+      (← passCount partialResult "repair_stats" "apply_terminal_tactics") == 1 &&
+      diagnostics.errors.size == 1 && hasText diagnostics.errors[0]! "⊢ False" &&
+      hasText partialOutput "exact hp" do
+    throw <| IO.userError s!"the remaining inner goal blocked an independent repair: {partialResult}"
+
 def terminalRepairElaboratedHoles (env : Environment) : IO Unit := do
   let base := repairBase env
   let header := "import Init\ndef answer : Nat := "

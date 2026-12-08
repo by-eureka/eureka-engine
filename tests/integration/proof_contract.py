@@ -872,6 +872,29 @@ end Other"""
                     self.assertIs(verdict["okay"], True, verdict)
                     self.assertEqual(verdict["failed_declarations"], [])
 
+    def test_nested_open_blocks_can_be_repaired_in_two_stages(self):
+        catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        case, = (case for case in catalog["additional_cases"]
+                 if case["name"] == "repair nested open tactic blocks at a shared boundary")
+        args = case["args"]
+        with core_gateway() as base:
+            staged = self.run_tool(base, case["tool"], args["content"], repairs=["insert_sorries"])
+            self.assertIs(staged["okay"], True, staged)
+            self.assertEqual(staged["repair_stats"]["insert_sorries"], 3)
+            incomplete = self.run_tool(base, "verify_proof", staged["content"],
+                                       formal_statement=case["formal_statement"])
+            self.assertEqual(incomplete["failed_declarations"], ["nesting"])
+            repaired = self.run_tool(base, case["tool"], staged["content"],
+                                     repairs=["apply_terminal_tactics"],
+                                     terminal_tactics=args["terminal_tactics"])
+            self.assertIs(repaired["okay"], True, repaired)
+            self.assertEqual(repaired["repair_stats"]["apply_terminal_tactics"], 3)
+            self.assertIn(case["contains"], repaired["content"])
+            verified = self.run_tool(base, "verify_proof", repaired["content"],
+                                     formal_statement=case["formal_statement"])
+            self.assertIs(verified["okay"], True, verified)
+        self.assert_importable(repaired["content"], case["consumer"], "NestedTacticRepair")
+
     def test_repair_removes_nested_unknown_options_in_one_call(self):
         source = ("import Init\n"
                   "theorem term : True := set_option fakeOuter true in "

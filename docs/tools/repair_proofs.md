@@ -240,7 +240,7 @@ The first `rfl` closes the goal. Engine removes the remaining tactics and return
     theorem empty_proof : True ∧ True := by sorry
     ```
 
-    A block aborted by a failing tactic is left unchanged.
+    Nested blocks that end at the same position each get a placeholder at their own indentation. A block aborted by a failing tactic is left unchanged.
 
 ??? "`remove_extraneous_tactics`"
     When a proof is already complete but has extra tactics afterward, this repair removes the extraneous tactics. Comments on retained tactics stay in place. Comments on the same line as a removed tactic are removed with it.
@@ -260,7 +260,7 @@ The first `rfl` closes the goal. Engine removes the remaining tactics and return
     ```
 
 ??? "`apply_terminal_tactics`"
-    Tries terminal tactics wherever a proof is unfinished: in place of a `sorry`, and at the end of a tactic block that ran out of tactics with goals still open. In a multiline block, a new tactic is appended after any comments attached to the preceding tactic. Multiline scripts and tactic sequences run together at each hole or open goal. When a site needs different scripts, the repair tries the candidates in order for each goal until one closes it. A proof inserted into a larger term stays inside the original hole. A hole can still be repaired if Lean finished elaborating it before reporting an error in the enclosing declaration.
+    Tries terminal tactics wherever a proof is unfinished: in place of a `sorry`, and at the end of a tactic block that ran out of tactics with goals still open. Each open block gets its own repair. If the last tactic ends in a nested block, the repair continues the enclosing sequence on a new line at its original indentation. In multiline blocks, the added tactic follows comments attached to the preceding tactic. Multiline scripts and tactic sequences run together at each hole or open goal. When a site needs different scripts, the repair tries the candidates in order for each goal until one closes it. A proof inserted into a larger term stays inside the original hole. A hole can still be repaired if Lean finished elaborating it before reporting an error in the enclosing declaration.
 
     In `theorem foo : 1 = 1 := by sorry`, the proof is incomplete. This repair attempts to apply terminal tactics to complete the proof. The tactics to try can be customized via the `terminal_tactics` parameter (default: `["grind"]`).
 
