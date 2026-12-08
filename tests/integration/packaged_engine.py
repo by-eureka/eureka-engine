@@ -127,6 +127,22 @@ class PackagedEngine(unittest.TestCase):
         self.assertIs(verdict["okay"], True, verdict)
         self.assertEqual(verdict["failed_declarations"], [])
 
+    def test_proof_erasure_preserves_inferred_rational_types(self):
+        statement = "(1 : ℚ) - 2 = -1"
+        proof = f"(show {statement} from by norm_num)"
+        for tool, declaration, options in (
+            ("theorem2sorry", f"def answer := {proof}\n", {"theorems_only": False}),
+            ("have2sorry", f"theorem answer : {statement} := by\n  have h := {proof}\n  exact h\n", {}),
+        ):
+            with self.subTest(tool=tool):
+                erased = self.run_tool(tool, content=f"{self.imports}\n{declaration}", ignore_imports=False, **options)
+                self.assertEqual(erased["lean_messages"]["errors"], [], erased)
+                self.assertEqual(erased["content"].count(":= sorry"), 1)
+                checked = self.run_tool("check", content=erased["content"] + f"\nexample : {statement} := answer\n",
+                                        ignore_imports=False)
+                self.assertIs(checked["okay"], True, checked)
+                self.assertEqual(checked["failed_declarations"], ["answer"])
+
     def test_normalized_notation_from_the_candidate_image(self):
         contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
         for case in contract["additional_cases"]:

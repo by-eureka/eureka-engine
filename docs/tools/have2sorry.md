@@ -1,6 +1,6 @@
 # have2sorry
 
-Replace `have` statements in proofs with `sorry`. Useful for creating problem templates from solutions while keeping the overall proof structure intact.
+Replace proofs of `have` statements with `sorry`. Write out an inferred type with any overloaded numeral types it needs so the rest of the proof can still use the binding.
 
 ## HTTP API
 

@@ -1278,6 +1278,23 @@ end Other"""
             self.assertEqual(result["content"].count(":= sorry"), len(erased))
             self.assert_importable(result["content"], reader, "Erased")
 
+    def test_rewritten_numeral_types_compile_for_an_independent_consumer(self):
+        contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        cases = {case["name"]: case for case in contract["additional_cases"]}
+        names = ("erase an inferred result with integer numerals", "erase an inferred local proof with integer numerals",
+                 "expand scoped notation with integer numerals")
+        with core_gateway() as base:
+            for name in names:
+                with self.subTest(case=name):
+                    case = cases[name]
+                    options = case["args"].copy()
+                    source = options.pop("content")
+                    self.assert_importable(source, case["consumer"], "Original")
+                    rewritten = self.run_tool(base, case["tool"], source, **options)
+                    self.assertEqual(rewritten["lean_messages"]["errors"], [], rewritten["content"])
+                    self.assertNotEqual(rewritten["content"], source)
+                    self.assert_importable(rewritten["content"], case["consumer"], "Rewritten")
+
     def test_rename_preserves_values_for_an_independent_consumer(self):
         cases = [
             ("local parameter", "def old := 7\ndef read (renamed : Nat) := old",
