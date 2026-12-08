@@ -243,11 +243,9 @@ def haveSorryEdits (src : String) (cmd : CmdInfo) (haveStx : Syntax)
     (#[], some s!"have at line {pos.line} was kept because {reason}")
   let typed := haveHasType decl
   let holes := (args.extract 1 index).foldl haveHoles #[]
-  let binders := if decl.isOfKind ``Parser.Term.letIdDecl || decl.isOfKind ``Parser.Term.letEqnsDecl then
-    decl[1].getArgs.filterMap fun binder =>
-      let names := inferredHaveBinderNames binder
-      if names.isEmpty then none else some (binder, names)
-    else #[]
+  let binders := decl[1].getArgs.filterMap fun binder =>
+    let names := inferredHaveBinderNames binder
+    if names.isEmpty then none else some (binder, names)
   let terms := if typed && holes.isEmpty && binders.isEmpty then #[] else termInfosWithTacticContexts cmd
   let mut edits := #[]
   for (binder, names) in binders do
@@ -687,9 +685,11 @@ def normalizePass (p : Processed) (decls : Array Decl) (pass : String) (ppOpts :
     for cmd in p.cmds do
       if keep.contains cmd.index then continue
       let k := cmd.stx.getKind
+      let noncomputableSection := k.toString.endsWith "noncomputableSection" ||
+        (k == ``Parser.Command.section && cmd.stx[0].getArgs.any fun mod => mod[0].getAtomVal == "noncomputable")
       if k == ``Parser.Command.namespace || k == ``Parser.Command.section || k == ``Parser.Command.end ||
-         k.toString.endsWith "noncomputableSection" then
-        if k.toString.endsWith "noncomputableSection" then sawNoncomputable := true
+         noncomputableSection then
+        if noncomputableSection then sawNoncomputable := true
         if let some (b, e) := commandSpan src cmd.stx then
           edits := edits.push { start := b, stop := e, text := "" }
           count := count + 1

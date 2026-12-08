@@ -92,6 +92,12 @@ def eraseInferredHaveTypes (env : Environment) : IO Unit := do
       "have h {n : Nat} : Nat := sorry"),
     (": True := by\n  have h (n /- keep -/ b) : Nat × Bool := (Nat.succ n, decide (b = true))\n  exact True.intro",
       "have h (n : Nat) /- keep -/ (b : Bool) : Nat × Bool := sorry"),
+    (": True := by\n  have h ⦃n⦄ (_ : Bool) : Nat := Nat.succ n\n  exact True.intro",
+      "have h ⦃n : Nat⦄ (_ : Bool) : Nat := sorry"),
+    (": True := by\n  have h : (match some 1 with | some _ => True | none => False) := True.intro\n  exact h",
+      "have h : (match some 1 with | some _ => True | none => False) := sorry"),
+    ("(n : Nat) : n = n := by\n  have ⟨h, _⟩ := And.intro (Eq.refl n) True.intro\n  exact h",
+      ": n = n ∧ True := sorry"),
     (": True := by\n  have f : _ → True\n    | true => trivial\n    | false => trivial\n  exact f true",
       "have f : (Bool) → True\n    := sorry"),
     (": True := by\n  have f\n    | true => 1\n    | false => 0\n  exact True.intro",
@@ -116,6 +122,26 @@ def eraseInferredHaveTypes (env : Environment) : IO Unit := do
     let messages ← IO.ofExcept (result.getObjValAs? Msgs "tool_messages")
     unless content == source && messages.warnings.any (fun w => (w.splitOn "different inferred types").length > 1) do
       throw <| IO.userError s!"the shared binding changed types: {result}"
+
+def eraseHaveSelection (env : Environment) : IO Unit := do
+  let base ← initBase env
+  let header := "import Init\n"
+  let broken := "theorem broken : True := by\n  have h : _ := missingProof\n  exact True.intro\n"
+  let good := "theorem good : True := by\n  have h : _ := True.intro\n  exact h\n"
+  let result ← transform base have2sorry (header ++ broken ++ good)
+  let content ← IO.ofExcept (result.getObjValAs? String "content")
+  let messages ← IO.ofExcept (result.getObjValAs? Msgs "tool_messages")
+  unless content == header ++ broken ++ good.replace ": _ := True.intro" ": (True) := sorry" &&
+      messages.warnings.any (fun w => (w.splitOn "its inferred type could not be recovered").length > 1) do
+    throw <| IO.userError s!"an unresolved annotation prevented or corrupted another edit: {result}"
+
+  let source := header ++ good ++ good.replace "good" "second"
+  let selected ← transform base have2sorry source [("indices", toJson #[(-1 : Int)]), ("reparse", toJson false)]
+  let expected := header ++ good ++ (good.replace "good" "second").replace ": _ := True.intro" ": (True) := sorry"
+  unless (← output selected) == expected && !(← process base {} expected).hasErrors do
+    throw <| IO.userError s!"a partial type edit ignored the selection or required a reparse: {selected}"
+  let args := Json.mkObj [("content", toJson source), ("names", toJson #["missing"])]
+  let .error (.user _) ← (have2sorry base args none).run | throw <| IO.userError "invalid selection was accepted"
 
 def rewrittenNumeralTypes (env : Environment) : IO Unit := do
   let base ← initBase env
@@ -173,6 +199,15 @@ def normalization (env : Environment) : IO Unit := do
   unless (← IO.ofExcept (counts.getObjValAs? Nat "expand_scoped_notations")) == 2 &&
       !(← process base {} (expandedSrc ++ "example : a = 7 ∧ b = 7 := ⟨rfl, rfl⟩")).hasErrors do
     throw <| IO.userError s!"scoped notation lost its meaning: {expanded}"
+  let noncomputableSource := "import Init\nnamespace Settings\nnoncomputable section\n" ++
+    "def pick : Nat := Classical.choice (show Nonempty Nat from ⟨7⟩)\nend\nend Settings\n"
+  let flattened ← run noncomputableSource #["remove_sections"]
+  let flattenedSource ← output flattened
+  unless (flattenedSource.splitOn "noncomputable section").length == 2 &&
+      (← IO.ofExcept (flattened.getObjVal? "normalize_stats")) == Json.mkObj [("remove_sections", toJson 4)] &&
+      !(← process base {} (flattenedSource ++ "example : Nat := Settings.pick\n")).hasErrors do
+    throw <| IO.userError s!"namespace normalization lost the noncomputable declaration: {flattened}"
+
   let scopedOpen := "import Init\nnamespace V\ndef x := 7\nend V\nopen V in def read := x\n"
   let split ← run scopedOpen #["split_open_in_commands"]
   unless (← output split) == (scopedOpen.replace "open V in " "section\nopen V\n") ++ "end\n" do throw <| IO.userError s!"{split}"

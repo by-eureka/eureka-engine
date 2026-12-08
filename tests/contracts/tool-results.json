@@ -633,6 +633,22 @@
       ]
     },
     {
+      "tool": "normalize",
+      "name": "flatten a section with a noncomputable definition",
+      "args": {
+        "content": "import Init\nnamespace Settings\nnoncomputable section\ndef pick : Nat := Classical.choice (show Nonempty Nat from ⟨7⟩)\nend\nend Settings\n",
+        "normalizations": [
+          "remove_sections"
+        ]
+      },
+      "expected": {
+        "normalize_stats": {
+          "remove_sections": 4
+        }
+      },
+      "consumer": "example : Nat := Settings.pick"
+    },
+    {
       "tool": "have2sorry",
       "name": "preserve a partially inferred type when erasing a proof",
       "args": {
@@ -640,9 +656,11 @@
       },
       "contains": "have h : (n = n) /- keep -/ ∧ True := sorry",
       "consumer": "example (n : Nat) : n = n := InferredHave.answer n",
-      "unfinished": [
-        "InferredHave.answer"
-      ]
+      "unfinished": ["InferredHave.answer"],
+      "repair": {
+        "terminal_tactics": ["constructor <;> trivial"],
+        "applied": 1
+      }
     },
     {
       "tool": "extract_proof_states",
