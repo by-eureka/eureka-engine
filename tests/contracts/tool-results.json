@@ -405,6 +405,22 @@
     },
     {
       "tool": "repair_proofs",
+      "name": "close different open goals with different terminal tactics",
+      "args": {
+        "content": "import Init\ntheorem pairing (n : Nat) : True ∧ n = n := by\n  constructor\n  skip -- keep this comment\n",
+        "repairs": ["apply_terminal_tactics"],
+        "terminal_tactics": ["skip", "exact True.intro", "rfl"]
+      },
+      "formal_statement": "import Init\ntheorem pairing (n : Nat) : True ∧ n = n := sorry\n",
+      "expected": {
+        "okay": true,
+        "repair_stats": {"apply_terminal_tactics": 1}
+      },
+      "contains": "skip -- keep this comment\n  all_goals",
+      "consumer": "example : (7 : Nat) = 7 := (pairing 7).2"
+    },
+    {
+      "tool": "repair_proofs",
       "name": "repair a definition with an unresolved decidability instance",
       "args": {
         "content": "import Init\ndef answer : Nat := if (by sorry) then 2 else sorry\n",

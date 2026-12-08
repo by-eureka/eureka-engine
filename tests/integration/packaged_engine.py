@@ -364,6 +364,22 @@ class PackagedEngine(unittest.TestCase):
         self.assertEqual(checked["lean_messages"]["errors"], [], checked)
         self.assertEqual(checked["lean_messages"]["warnings"], [], checked)
 
+    def test_terminal_repair_combines_mathlib_and_core_tactics(self):
+        equation = "(n + 1)^2 = n^2 + 2*n + 1"
+        statement = f"{self.imports}\ntheorem pairing (n : ℤ) : True ∧ {equation} := "
+        source = statement + "by\n  constructor\n  all_goals sorry\n"
+        result = self.run_tool("repair_proofs", content=source, repairs=["apply_terminal_tactics"],
+                               terminal_tactics=["skip", "exact True.intro", "ring"])
+        self.assertIs(result["okay"], True, result)
+        self.assertEqual(result["repair_stats"]["apply_terminal_tactics"], 1, result)
+        self.assertEqual(result["lean_messages"]["errors"], [], result)
+        self.assertEqual(result["tool_messages"]["errors"], [], result)
+        consumer = f"\nexample (n : ℤ) : {equation} := (pairing n).2\n"
+        verdict = self.run_tool("verify_proof", content=result["content"] + consumer,
+                                formal_statement=statement + "sorry\n")
+        self.assertIs(verdict["okay"], True, verdict)
+        self.assertEqual(verdict["failed_declarations"], [], verdict)
+
     def test_terminal_repair_runs_a_mathlib_script_in_each_goal(self):
         pair = "((1 : ℚ) + 1 = 2 ∧ (1 : ℚ) - 2 = -1)"
         statement = f"{self.imports}\ntheorem answer : {pair} ∧ {pair} := "

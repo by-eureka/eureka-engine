@@ -943,6 +943,66 @@ end Other"""
             self.assert_importable(result["content"], "example : argument = 9 ∧ preceding = 8 := ⟨rfl, rfl⟩\n",
                                    "RepairedArguments")
 
+    def test_terminal_repair_tries_different_tactics_per_goal(self):
+        catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        case, = (row for row in catalog["additional_cases"]
+                 if row["name"] == "close different open goals with different terminal tactics")
+        options = dict(case["args"])
+        source = options.pop("content")
+        with core_gateway() as base:
+            for body, repairs in (
+                ("skip -- keep this comment", options["repairs"]),
+                ("all_goals sorry", options["repairs"]),
+                ("skip -- keep this comment", None),
+            ):
+                with self.subTest(body=body, repairs=repairs):
+                    broken = source.replace("skip -- keep this comment", body)
+                    args = {"terminal_tactics": options["terminal_tactics"]}
+                    if repairs is not None:
+                        args["repairs"] = repairs
+                    result = self.run_tool(base, "repair_proofs", broken, **args)
+                    self.assertIs(result["okay"], True, result)
+                    self.assertEqual(result["repair_stats"]["apply_terminal_tactics"], 1)
+                    self.assertEqual(result["lean_messages"]["errors"], [], result)
+                    self.assertEqual(result["tool_messages"]["errors"], [], result)
+                    result_source = result["content"]
+                    verdict = self.run_tool(base, "verify_proof", result_source,
+                                            formal_statement=case["formal_statement"])
+                    self.assertIs(verdict["okay"], True, verdict)
+                    self.assert_importable(result_source, case["consumer"] + "\n", "RepairedPairing")
+
+            neighbor = "theorem unrelated : True := missingRepairFixture\n"
+            result = self.run_tool(base, "repair_proofs", source + neighbor, **options)
+            self.assertIs(result["okay"], False, result)
+            self.assertEqual(result["repair_stats"]["apply_terminal_tactics"], 1)
+            self.assertEqual(result["tool_messages"]["errors"], [], result)
+            error, = result["lean_messages"]["errors"]
+            self.assertIn("missingRepairFixture", error)
+            self.assertTrue(result["content"].endswith(neighbor), result)
+
+    def test_terminal_repair_filters_unavailable_tactics_in_the_original_scope(self):
+        header = (
+            "import Init\nnamespace RepairTactics\n"
+            'scoped macro "solveHere" : tactic => `(tactic| exact True.intro)\n'
+            "end RepairTactics\n"
+        )
+        declaration = "theorem pairing (n : Nat) : True ∧ n = n := by\n"
+        cases = (
+            "open scoped RepairTactics in\n" + declaration + "  constructor\n  skip\n",
+            declaration + "  open scoped RepairTactics in\n    constructor\n    all_goals sorry\n",
+        )
+        with core_gateway() as base:
+            for code in cases:
+                with self.subTest(code=code):
+                    result = self.run_tool(base, "repair_proofs", header + code,
+                                           repairs=["apply_terminal_tactics"],
+                                           terminal_tactics=["unavailableTerminalTactic", "solveHere", "rfl"])
+                    self.assertIs(result["okay"], True, result)
+                    self.assertEqual(result["repair_stats"]["apply_terminal_tactics"], 1)
+                    self.assertNotIn("unavailableTerminalTactic", result["content"])
+                    self.assert_importable(result["content"], "example : (7 : Nat) = 7 := (pairing 7).2\n",
+                                           "ScopedTerminalTactics")
+
     def test_terminal_repair_can_recover_holes_from_a_failed_definition(self):
         contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
         case, = (case for case in contract["additional_cases"]
