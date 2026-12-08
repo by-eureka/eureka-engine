@@ -1753,7 +1753,7 @@
     "name": "include_have_body",
     "type": "checkbox",
     "description": "Include proof bodies in extracted lemmas",
-    "details": "If `true`, extracted lemmas include the original proof and the user-declared universes it needs. If `false`, they use `sorry` as placeholder. Defaults to false.\n\nA proof that calls a declaration from its own recursive block stays in place. The tool reports a warning and still lifts independent proofs.",
+    "details": "If `true`, extracted lemmas include the original proof and the user-declared universes it needs. When context is minimized, this keeps local instances needed to elaborate copied tactics. Universes used only to elaborate tactics stay in scope for the lifted proof. If `false`, they use `sorry` as placeholder. Defaults to false.\n\nA proof that calls a declaration from its own recursive block stays in place. The tool reports a warning and still lifts independent proofs.",
     "default": false
    },
    {
@@ -2097,7 +2097,7 @@
     "name": "reconstruct_callsite",
     "type": "checkbox",
     "description": "Replace sorry with lemma call",
-    "details": "If `true`, the original `sorry` is replaced with a call to the extracted lemma. The call passes retained local arguments, including implicit parameters and local instances. Names that coincide with keywords or local notation are quoted. Defaults to false.",
+    "details": "If `true`, the original `sorry` is replaced with a call to the extracted lemma. The call passes retained local arguments, including implicit parameters and local instances. It also passes known universe arguments of the emitted lemma, including when several holes share that lemma. Names that coincide with keywords or local notation are quoted. Defaults to false.",
     "default": false
    },
    {
