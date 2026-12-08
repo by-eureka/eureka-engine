@@ -1842,6 +1842,51 @@ end Other"""
                     self.assertEqual(result["tool_messages"]["errors"], [])
                     self.assert_importable(result["content"], reader, "Renamed")
 
+    def test_rename_keeps_exports_when_declarations_move_to_other_namespaces(self):
+        body = ("namespace Values\ndef moved : Nat := 7\ndef retained : Nat := 8\n"
+                "def toRoot : Nat := 5\nend Values\nnamespace Publication\n")
+        original = ("example : Publication.moved = 7 := rfl\n"
+                    "example : Publication.toRoot = 5 := rfl")
+        renamed = ("example : Publication.renamed = 7 := rfl\n"
+                   "example : Publication.rootName = 5 := rfl")
+        mapping = {"Values.moved": "Destination.renamed", "Values.toRoot": "rootName"}
+        cases = (
+            ("mixed", "export Values (\n  moved -- moved member\n  retained -- retained member\n)\n"
+             "export Values (toRoot) -- original export comment\n", True),
+            ("all moved", "export Values (moved toRoot) -- original export comment\n", False),
+            ("wrapped", "open Nat in export Values (moved retained) -- original export comment\n"
+             "export Values (toRoot)\n", True),
+        )
+        with core_gateway() as base:
+            for label, selectors, keeps_member in cases:
+                with self.subTest(export=label):
+                    contents = "import Init\n" + body + selectors + "end Publication\n"
+                    if label == "wrapped":
+                        contents = contents.replace("\n", "\r\n")
+                    keep = "\nexample : Publication.retained = 8 := rfl" if keeps_member else ""
+                    self.assert_importable(contents, original + keep, "OriginalMove")
+                    result = self.run_tool(base, "rename", contents, declarations=mapping)
+                    self.assertEqual(result["lean_messages"]["errors"], [], result["content"])
+                    self.assertEqual(result["tool_messages"]["errors"], [], result)
+                    if label == "wrapped":
+                        self.assertEqual(result["content"].count("\r\n"), result["content"].count("\n"))
+                    for comment in ("-- original export comment", "-- moved member", "-- retained member"):
+                        if comment in selectors:
+                            self.assertEqual(result["content"].count(comment), 1)
+                    self.assert_importable(result["content"], renamed + keep, "RenamedMove")
+
+        source = ("import Init\nnamespace Values\ndef old : Nat := 5\nend Values\n"
+                  "open Nat in export Values (old /- preserve inside -/) -- preserve after\n")
+        consumer = "example : rootName = 5 := rfl"
+        self.assert_importable(source, consumer.replace("rootName", "old"), "OriginalAtRoot")
+        with core_gateway() as base:
+            result = self.run_tool(base, "rename", source, declarations={"Values.old": "rootName"})
+        self.assertEqual(result["lean_messages"]["errors"], [], result["content"])
+        self.assertNotIn("export", result["content"])
+        self.assertIn("/- preserve inside -/", result["content"])
+        self.assertIn("-- preserve after", result["content"])
+        self.assert_importable(result["content"], consumer, "RenamedAtRoot")
+
     def test_rename_preserves_locally_scoped_notation_in_an_imported_module(self):
         catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
         case, = (case for case in catalog["additional_cases"]
