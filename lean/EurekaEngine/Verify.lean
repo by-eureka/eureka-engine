@@ -239,18 +239,22 @@ def verifyProof (base : BaseEnv) (args : Json) (cancelTk? : Option IO.CancelToke
     r.decl.syn.kind != "axiom" || candidate.any fun c =>
       c.decl.userName == r.decl.userName && c.decl.syn.kind != "axiom"
   let outcome ← tryIO <| verifyAgainst pc obligations candidate candDecls pc.opts useDefEq sorried reports false
+  let formalTheorems := formal.filter (·.decl.syn.isTheorem) |>.map (toString ·.decl.userName)
   let negation? ←
     if verifyNegation then
-      let derived := derivedAnswerDefs pf.state.env sorried
-      let neg ← tryIO <| verifyAgainst pc obligations candidate candDecls pc.opts useDefEq sorried reports true derived
-      pure (some neg)
+      if formalTheorems.isEmpty then
+        let tool := ({} : Msgs).error "Cannot verify a negation without a named theorem in formal_statement"
+        pure (some { okay := false, toolMsgs := tool, failed := #[] })
+      else
+        let derived := derivedAnswerDefs pf.state.env sorried
+        let neg ← tryIO <| verifyAgainst pc obligations candidate candDecls pc.opts useDefEq sorried reports true derived
+        pure (some neg)
     else pure none
   let td1 ← tryIO nowMs
   let t1 ← tryIO nowMs
   let fields ← tryIO <| baseResponse pc outcome.toolMsgs #[
     ("total_ms", t1 - t0), ("formal_statement_ms", tf1 - tf0), ("declarations_ms", td1 - td0), ("candidate_ms", tc1 - tc0)]
   -- Private field for the gateway's optional Comparator step: what the statement declares.
-  let formalTheorems := formal.filter (·.decl.syn.isTheorem) |>.map (toString ·.decl.userName)
   let formalDefs := formal.filter (·.sorriedDef) |>.map (toString ·.decl.userName)
   let mut obj := fields.toList ++ [
     ("okay", Json.bool outcome.okay),
