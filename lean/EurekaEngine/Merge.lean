@@ -358,11 +358,13 @@ private def challengeUnit (signature : MergeDecl) (proofName : Name) : IO MergeU
   let levels := ".{" ++ String.intercalate ", " (signature.levelParams.map (nameInSource · tokens)) ++ "}"
   let name := nameInSource signature.name tokens
   let helper := nameInSource (`_root_ ++ proofName) tokens
+  let publicDecl := !signature.privateDecl && signature.env.header.isModule &&
+    (Parser.runParserCategory signature.env `command "public section").isOk
   let visibility := if signature.privateDecl then "private "
     else if signature.protectedDecl then "protected "
-    else if signature.env.header.isModule then "public " else ""
+    else if publicDecl then "public " else ""
   let text := s!"{visibility}theorem {name}{levels} : {type} :=\n  @{helper}{levels}"
-  let text := if signature.protectedDecl && !signature.privateDecl && signature.env.header.isModule then
+  let text := if signature.protectedDecl && publicDecl then
     "public section\n" ++ text ++ "\nend"
     else text
   return { text, provides := #[signature.name], needs := #[proofName] ++ signature.deps }

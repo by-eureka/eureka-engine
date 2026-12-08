@@ -209,6 +209,22 @@ class ProviderContract(unittest.TestCase):
             with core_gateway(imports=public_header, lean_path=folder) as base:
                 public = self.run_tool(base, "check", public_proof)
                 self.assertIs(public["okay"], True, public)
+                begin = public_header + ("" if legacy else "public section\n") + "namespace Exported\n"
+                end = "\nend Exported\n" + ("" if legacy else "end\n")
+                first = begin + "protected theorem claim.{u} {α : Type u} (x : α) : x = x := sorry" + end
+                second = begin + "theorem proved.{v} {α : Type v} (x : α) : x = x := rfl" + end
+                merged = self.run_tool(base, "merge", "", documents=[first, second], ignore_imports=False)
+                source = merged["content"]
+                self.assertEqual(merged["lean_messages"]["errors"], [], source)
+                self.assertEqual(merged["tool_messages"]["errors"], [], source)
+                self.assertIn("protected theorem Exported.claim.{u}", source)
+                self.assertNotIn("sorry", source)
+                (folder / "ProtectedMerge.lean").write_text(source, encoding="utf-8")
+                (folder / "Reader.lean").write_text(
+                    "import ProtectedMerge\nexample (n : Nat) : n = n := Exported.claim.{0} n\n", encoding="utf-8")
+                for args in (["-o", "ProtectedMerge.olean", "ProtectedMerge.lean"], ["Reader.lean"]):
+                    compiled = compile(*args)
+                    self.assertEqual(compiled.returncode, 0, compiled.stdout + compiled.stderr + "\n" + source)
 
     def test_project_imports_are_scoped_to_the_submitted_proof(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -2286,19 +2302,6 @@ end Other"""
                     self.assertNotIn("def copy_1", source)
                     self.assertNotIn("sorry", source)
                     self.assert_importable(source, case["consumer"], "MergedUniverses")
-
-    def test_merge_keeps_a_protected_theorem_public_in_module_mode(self):
-        header = "module\npublic import Init\npublic section\nnamespace Exported\n"
-        first = header + "protected theorem claim.{u} {α : Type u} (x : α) : x = x := sorry\nend Exported\nend"
-        second = header + "theorem proved.{v} {α : Type v} (x : α) : x = x := rfl\nend Exported\nend"
-        with core_gateway() as base:
-            merged = self.run_tool(base, "merge", "", documents=[first, second], ignore_imports=False)
-        source = merged["content"]
-        self.assertEqual(merged["lean_messages"]["errors"], [], source)
-        self.assertEqual(merged["tool_messages"]["errors"], [], source)
-        self.assertIn("protected theorem Exported.claim.{u}", source)
-        self.assertNotIn("sorry", source)
-        self.assert_importable(source, "example (n : Nat) : n = n := Exported.claim.{0} n", "ProtectedMerge")
 
     def test_merge_preserves_distinct_universe_signatures(self):
         shared = "def holdsFor.{z} (_ : Type z) : Prop := True\n"
