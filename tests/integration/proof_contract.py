@@ -446,14 +446,19 @@ class ProviderContract(unittest.TestCase):
             self.assertEqual(selected["lean_messages"]["errors"], [])
             self.assertFalse(selected["documents"]["witness"]["is_sorry"])
 
-            collision = (f"import Init\nnamespace Helpers\ntheorem {short} : True := by exact Nat.zero\n"
-                         f"end Helpers\n{definition}")
-            exact = self.run_tool(base, "extract_decls", collision, names=[short], ignore_imports=False)
-            self.assertEqual(set(exact.get("documents", {})), {short}, exact)
-            self.assertEqual(exact["lean_messages"]["errors"], [], exact)
-            qualified = self.run_tool(base, "extract_decls", collision, names=[f"Helpers.{short}"])
-            self.assertEqual(set(qualified.get("documents", {})), {f"Helpers.{short}"}, qualified)
-            self.assertTrue(qualified["lean_messages"]["errors"], qualified)
+            custom = ('macro "asOne" first:command _second:command : command => pure first\n'
+                      "asOne #check Nat #check Int\n")
+            for commands in ("", custom):
+                with self.subTest(custom_command=bool(commands)):
+                    collision = (f"import Init\n{commands}namespace Helpers\n"
+                                 f"theorem {short} : True := by exact Nat.zero\n"
+                                 f"end Helpers\n{definition}")
+                    exact = self.run_tool(base, "extract_decls", collision, names=[short], ignore_imports=False)
+                    self.assertEqual(set(exact.get("documents", {})), {short}, exact)
+                    self.assertEqual(exact["lean_messages"]["errors"], [], exact)
+                    qualified = self.run_tool(base, "extract_decls", collision, names=[f"Helpers.{short}"])
+                    self.assertEqual(set(qualified.get("documents", {})), {f"Helpers.{short}"}, qualified)
+                    self.assertTrue(qualified["lean_messages"]["errors"], qualified)
 
     def test_share_reported_instance_selectors_across_tools(self):
         header = "import Init\nclass Weight where\n  value : Nat\n"
@@ -1364,6 +1369,28 @@ end Other"""
             checked = self.run_tool(base, "check", bad_statement, names=["finished"])
             self.assertIs(checked["okay"], False, checked)
             self.assertTrue(checked["lean_messages"]["errors"])
+
+    def test_selected_diagnostics_survive_custom_command_boundaries(self):
+        cases = json.loads((ROOT / "tests/contracts/proof-results.json").read_text())
+        case = next(row for row in cases if row["name"] == "selected mutual proof keeps its error after a custom command")
+        source = case["args"]["content"]
+        with core_gateway() as base:
+            for selection in ({"names": case["args"]["names"]}, {"indices": [-1]}):
+                with self.subTest(selection=selection):
+                    checked = self.run_tool(base, "check", source, **selection)
+                    self.assertIs(checked["okay"], False, checked)
+                    self.assertEqual(checked["failed_declarations"], case["failed_declarations"])
+                    errors = checked["lean_messages"]["errors"]
+                    self.assertEqual(len(errors), 1, checked)
+                    self.assertIn("True.intro", errors[0])
+                    self.assertEqual(checked["tool_messages"]["infos"], [
+                        "-:6:28: info: unsolved goals at error:\n⊢ False",
+                    ])
+                    for tool in ("extract_decls", "extract_theorems"):
+                        extracted = self.run_tool(base, tool, source, **selection)
+                        self.assertEqual(list(extracted["documents"]), ["bad"])
+                        self.assertEqual(extracted["lean_messages"]["errors"], errors, extracted)
+                        self.assertEqual(extracted["documents"]["bad"]["declaration_messages"]["errors"], errors)
 
     def test_reported_expression_types_preserve_overloaded_numerals(self):
         formal = "import Init\ntheorem answer : (1 : Int) - 2 = 0 := sorry\n"

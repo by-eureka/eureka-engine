@@ -392,7 +392,8 @@ def extractImpl (base : BaseEnv) (args : Json) (cancelTk? : Option IO.CancelToke
   let cfg := { (common.toConfig cancelTk?) with elaborateExamples := true, elaborate }
   let mut tool : Msgs := {}
   let sel : Selection := { names?, indices?, theoremsOnly := theoremsOnlyTool }
-  let prepared ← prepareSelection base cfg content sel (allowReportedInstances := !theoremsOnlyTool)
+  let prepared ← prepareSelection base cfg content sel common.timeoutSeconds
+    (allowReportedInstances := !theoremsOnlyTool)
   let mut cfg := prepared.config
   if sel.isActive then
     tool := tool.warning "names/indices given: documents cover the selection and each document's `content` is empty"

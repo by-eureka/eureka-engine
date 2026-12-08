@@ -91,7 +91,7 @@ For interactive compilation feedback without an API, try the [Lean 4 Web Playgro
 ## Output Fields
 
 ??? "`okay` · bool · True if the Lean code compiles"
-    Returns `true` if the code compiles without errors. Warnings don't affect this value.
+    Returns `true` if the code compiles without errors. Warnings don't affect this value. An error in a selected proof also makes `okay` false when the tool skips another member of its `mutual` block.
 
     This only reflects compilation. It does **not** mean the code is a complete, valid proof: a declaration that uses `sorry`, disallowed axioms, or unsafe definitions still compiles and leaves `okay` as `true`. Those findings are reported in `tool_messages.warnings` (with the offending names in `failed_declarations`). If you need to know whether the input is a real proof, also check that `failed_declarations` is empty, or better yet, use [`verify_proof`](verify_proof.md).
 

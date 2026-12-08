@@ -245,7 +245,6 @@ structure Selection where
 def Selection.isActive (s : Selection) : Bool := s.names?.isSome || s.indices?.isSome
 
 structure ResolvedSelection where
-  commands : Std.HashSet Nat
   /-- Sorted byte offsets of declaration starts in the processed source. -/
   declarationStarts : Array Nat
 
@@ -288,9 +287,8 @@ def resolveSelection (sel : Selection) (decls : Array (SynDecl × Name))
       if j < 0 || j ≥ pool.size then
         throw s!"Index {i} out of range: the file has {pool.size} selectable declarations"
       chosen := chosen.push pool[j.toNat]!
-  let cmds := chosen.foldl (fun (s : Std.HashSet Nat) (d, _) => s.insert d.cmdIndex) {}
   let starts := (chosen.map (·.1.startPos.idx)).qsort
-  return { commands := cmds, declarationStarts := starts }
+  return { declarationStarts := starts }
 
 /-- Parse-only pass listing declarations with their syntactic names. -/
 def scanDecls (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO (Array (SynDecl × Name)) := do
@@ -310,36 +308,10 @@ structure PreparedSelection where
 def SynDecl.isAnonymousInstance (decl : SynDecl) : Bool :=
   decl.kind == "instance" && decl.shortName?.isNone
 
-/-- Lean's instance name generator uses the stem `inst`. Extraction can also report a
-source-position name when there is no elaborated constant. -/
-private def couldBeReportedInstanceName : Name → Bool
-  | .str ns stem => stem.startsWith "inst" || (ns.isAnonymous && stem.startsWith "_decl_")
-  | _ => false
-
-def Selection.requestsReportedInstances (sel : Selection) : Bool :=
-  !sel.theoremsOnly && sel.names?.any (fun names => names.any (couldBeReportedInstanceName ·.toName))
-
 /-- Keep reported names keyed by source position so they cannot affect declaration indices. -/
 def reportedInstanceNames (decls : Array Decl) : Std.HashMap Nat Name :=
   decls.foldl (init := {}) fun names decl =>
     if decl.syn.isAnonymousInstance then names.insert decl.syn.startPos.idx decl.userName else names
-
-/-- Pre-scan the declarations to decide which theorem bodies to elaborate. Extraction can
-finish matching instance names after the same elaboration pass has generated them. -/
-def prepareSelection (base : BaseEnv) (cfg : ProcessConfig) (content : String) (sel : Selection)
-    (allowReportedInstances : Bool := false) : EngineM PreparedSelection := do
-  if !sel.isActive then return { config := cfg }
-  let decls ← tryIO (scanDecls base cfg content)
-  let pending := allowReportedInstances && sel.requestsReportedInstances && decls.any (·.1.isAnonymousInstance)
-  match resolveSelection sel decls (deferName := fun name => pending && couldBeReportedInstanceName name) with
-  | .error e => userError e
-  | .ok selected =>
-    let skip (_ : Name) (decl : Syntax) :=
-      decl.getPos?.any (!selected.includesStart ·)
-    return {
-      config := { cfg with skipProofs := .some skip }
-      selected? := some selected
-      scanned? := if pending then some decls else none }
 
 def PreparedSelection.resolve (prepared : PreparedSelection) (sel : Selection) (decls : Array Decl) :
     EngineM (Option ResolvedSelection) := do
