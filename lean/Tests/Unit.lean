@@ -98,6 +98,7 @@ private def runMergeTests (env : Lean.Environment) : IO Unit := do
 private def runLemmaTests (env : Lean.Environment) : IO Unit := do
   Tests.coreLemmaLifting env
   Tests.liftedImplicitArguments env
+  Tests.liftedSectionVariables env
   Tests.quotedLiftedNames env
   Tests.reconstructedLemmaCalls env
   Tests.mergedLemmaBinderStyles env

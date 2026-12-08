@@ -255,6 +255,32 @@
   "additional_cases": [
     {
       "tool": "have2lemma",
+      "name": "lift a proof with an included section variable",
+      "args": {
+        "content": "section\nvariable (n : Nat)\ninclude n\ntheorem answer : n = n := by\n  have h : n = n := rfl\n  exact h\nend\n",
+        "include_have_body": true,
+        "include_whole_context": false,
+        "reconstruct_callsite": true
+      },
+      "expected": {"lemma_names": ["answer.h"]},
+      "contains": "have h : n = n := answer.h n",
+      "consumer": "example : 4 = 4 := answer.h 4\nexample : 4 = 4 := answer 4"
+    },
+    {
+      "tool": "have2lemma",
+      "name": "lift a signature after local notation becomes ambiguous",
+      "args": {
+        "content": "class Counter where\n  count : Nat\nsection\nlocal notation \"counter\" => Counter\nvariable [counter]\nlocal notation \"counter\" => Unit\ntheorem answer : Counter.count = Counter.count := by\n  have h : Counter.count = Counter.count := rfl\n  exact h\nend\n",
+        "include_have_body": true,
+        "include_whole_context": false,
+        "reconstruct_callsite": true
+      },
+      "expected": {"lemma_names": ["answer.h"]},
+      "contains": "theorem answer.h",
+      "consumer": "example : @Counter.count ⟨4⟩ = @Counter.count ⟨4⟩ := @answer.h ⟨4⟩"
+    },
+    {
+      "tool": "have2lemma",
       "name": "lift a proof whose quoted binder shadows notation",
       "args": {
         "content": "local notation \"widget\" => true\nlocal notation \"answer.h\" => false\ntheorem answer («widget» : Nat) : «widget» = «widget» := by\n  have h : «widget» = «widget» := rfl\n  exact h\n",

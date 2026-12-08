@@ -2082,6 +2082,79 @@ end Other"""
             self.assert_importable(repaired["content"],
                                    "example (n : Nat) : n = n ∧ True := CoreProof.answer n", "CoreRepair")
 
+    def test_lifted_section_bindings_replay_in_a_separate_module(self):
+        catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        cases = {case["name"]: case for case in catalog["additional_cases"]}
+        with core_gateway() as base:
+            for name, higher_priority in (
+                ("lift a proof with an included section variable", False),
+                ("lift a signature after local notation becomes ambiguous", False),
+                ("lift a signature after local notation becomes ambiguous", True),
+            ):
+                with self.subTest(case=name, higher_priority=higher_priority):
+                    case = cases[name]
+                    options = case["args"].copy()
+                    source = options.pop("content")
+                    if higher_priority:
+                        source = source.replace('local notation "counter" => Unit',
+                                                'local notation (priority := high) "counter" => Unit')
+                    lifted = self.run_tool(base, case["tool"], source, **options)
+                    self.assertEqual(lifted["lemma_names"], case["expected"]["lemma_names"])
+                    self.assertEqual(lifted["lean_messages"]["errors"], [], lifted)
+                    self.assertEqual(lifted["tool_messages"]["errors"], [], lifted)
+                    self.assertIn(case["contains"], lifted["content"])
+                    self.assertIs(self.run_tool(base, "verify_proof", lifted["content"],
+                                               formal_statement=source)["okay"], True)
+                    self.assert_importable(lifted["content"], case["consumer"], "IncludedLift")
+
+            hole = ("import Init\nclass Counter where\n  count : Nat\nsection\n"
+                    "variable [Counter] in\ntheorem answer : Counter.count = Counter.count := by\n"
+                    "  have h : Counter.count = Counter.count := sorry\n  exact h\nend\n")
+            lifted = self.run_tool(base, "sorry2lemma", hole, include_whole_context=False,
+                                   reconstruct_callsite=True, extract_errors=False)
+            self.assertEqual(lifted["lemma_names"], ["answer.sorried"])
+            self.assertEqual(lifted["lean_messages"]["errors"], [], lifted)
+            self.assertEqual(lifted["tool_messages"]["errors"], [], lifted)
+            repaired = self.run_tool(base, "repair_proofs", lifted["content"], names=lifted["lemma_names"],
+                                     repairs=["apply_terminal_tactics"], terminal_tactics=["rfl"])
+            self.assertEqual(repaired["repair_stats"]["apply_terminal_tactics"], 1)
+            self.assertIs(self.run_tool(base, "verify_proof", repaired["content"],
+                                       formal_statement=hole)["okay"], True)
+            equality = "@Counter.count ⟨4⟩ = @Counter.count ⟨4⟩"
+            self.assert_importable(repaired["content"],
+                                   f"example : {equality} := @answer.sorried ⟨4⟩\n"
+                                   f"example : {equality} := @answer ⟨4⟩", "InstanceLift")
+
+    def test_lifted_proof_survives_normalization_and_merge(self):
+        source = ("import Init\nsection\nvariable (n : Nat)\ninclude n\n"
+                  "theorem answer : n = n ∧ True := by\n"
+                  "  have h : n = n := rfl\n  exact ⟨h, trivial⟩\nend\n"
+                  "section Cleanup\ndef normalizedValue : Nat := 7\nend Cleanup\n")
+        with core_gateway() as base:
+            lifted = self.run_tool(base, "have2lemma", source, include_have_body=True,
+                                   include_whole_context=False, reconstruct_callsite=True)
+            self.assertEqual(lifted["lemma_names"], ["answer.h"], lifted)
+            self.assertEqual(lifted["lean_messages"]["errors"], [], lifted)
+            self.assertEqual(lifted["tool_messages"]["errors"], [], lifted)
+            normalized = self.run_tool(base, "normalize", lifted["content"],
+                                       normalizations=["remove_sections", "expand_decl_names"])
+            self.assertNotIn("section Cleanup", normalized["content"])
+            self.assertIn("include n", normalized["content"])
+            self.assertEqual(normalized["lean_messages"]["errors"], [], normalized)
+            self.assertEqual(normalized["tool_messages"]["errors"], [], normalized)
+            merged = self.run_tool(base, "merge", "", ignore_imports=False, documents=[
+                normalized["content"], "import Init\ndef independentFlag : Bool := true\n",
+            ])
+            self.assertEqual(merged["lean_messages"]["errors"], [], merged)
+            self.assertEqual(merged["tool_messages"]["errors"], [], merged)
+            verified = self.run_tool(base, "verify_proof", merged["content"], formal_statement=source)
+            self.assertIs(verified["okay"], True, verified)
+            self.assert_importable(merged["content"],
+                                   "example : 4 = 4 := answer.h 4\n"
+                                   "example : 4 = 4 ∧ True := answer 4\n"
+                                   "example : normalizedValue = 7 := rfl\n"
+                                   "example : independentFlag = true := rfl\n", "ComposedLift")
+
     def test_lifted_quoted_names_compile_in_a_separate_module(self):
         catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
         by_name = {case["name"]: case for case in catalog["additional_cases"]}
