@@ -339,11 +339,25 @@
       },
       "expected": {
         "okay": true,
-        "content": "import Init\nexample : True := by exact (\n  True.intro)\nexample : True := by exact (\n  True.intro)\n",
+        "content": "import Init\nexample : True := by (\nexact (\n  True.intro)\n)\nexample : True := by (\nexact (\n  True.intro)\n)\n",
         "repair_stats": {
           "apply_terminal_tactics": 2
         }
       }
+    },
+    {
+      "tool": "repair_proofs",
+      "name": "repair nested tactic and function argument holes",
+      "args": {
+        "content": "import Init\ntheorem answer : True ∧ True := by\n  constructor\n  · sorry\n    done\n  · exact id sorry\n",
+        "repairs": ["apply_terminal_tactics"],
+        "terminal_tactics": ["first\n| exact True.intro\n| trivial"]
+      },
+      "expected": {
+        "okay": true,
+        "repair_stats": {"apply_terminal_tactics": 2}
+      },
+      "contains": "· exact id (by (\nfirst"
     },
     {
       "tool": "extract_theorems",

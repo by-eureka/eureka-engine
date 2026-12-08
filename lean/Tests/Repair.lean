@@ -184,6 +184,41 @@ def repairSelection (env : Environment) : IO Unit := do
       (← passCount result "repair_stats" "apply_terminal_tactics") == 1 do
     throw <| IO.userError s!"the selected example did not survive an earlier edit: {result}"
 
+def terminalRepairBoundaries (env : Environment) : IO Unit := do
+  let base := repairBase env
+  let run (source tactic expected reader : String) (count := 1) := do
+    let result ← runProofTool repairProofs base ("import Init\n" ++ source)
+      [("repairs", toJson #["apply_terminal_tactics"]), ("terminal_tactics", toJson #[tactic]),
+       ("theorems_only", toJson false)]
+    let repaired ← IO.ofExcept (result.getObjValAs? String "content")
+    unless (← IO.ofExcept (result.getObjValAs? Bool "okay")) && hasText repaired expected &&
+        (← passCount result "repair_stats" "apply_terminal_tactics") == count do
+      throw <| IO.userError s!"terminal repair lost a boundary: {result}"
+    let checked ← runProofTool check base (repaired ++ reader) [("theorems_only", toJson false)]
+    unless (← IO.ofExcept (checked.getObjValAs? Bool "okay")) &&
+        (← IO.ofExcept (checked.getObjValAs? (Array String) "failed_declarations")).isEmpty do
+      throw <| IO.userError s!"terminal repair changed the continuation: {checked}"
+
+  let tactic := "first\n| exact True.intro\n| trivial"
+  run ("theorem answer : True ∧ True := by\n  constructor\n  · sorry\n    done\n  · trivial\n")
+    tactic (s!"· (\n{tactic}\n)\n    done\n  · trivial") "example : True := answer.2\n"
+  run ("theorem answer : True := by\n  have h : True := by\n    skip -- keep this\n  exact h\n")
+    tactic (s!"skip -- keep this\n    (\n{tactic}\n)\n  exact h") "example : True := answer\n"
+  for body in ["constructor", "constructor\n  all_goals sorry"] do
+    run (s!"theorem answer : (True ∧ True) ∧ (True ∧ True) := by\n  {body}\n")
+      "constructor\nall_goals trivial" "all_goals (\nconstructor\nall_goals trivial\n)"
+      "example : True := answer.2.2\n"
+  run "def argument : Nat := Nat.add sorry 2\ndef preceding : Nat := sorry + 1\n"
+    "first | exact 7 | exact 8" "(by first | exact 7 | exact 8) + 1"
+    "example : argument = 9 ∧ preceding = 8 := ⟨rfl, rfl⟩\n" 2
+  run "def argument : Nat := Nat.add sorry 2\n" "exact 7 -- supply the first summand"
+    "exact 7 -- supply the first summand\n)) 2" "example : argument = 9 := rfl\n"
+  let literal := "\"first\nsecond\""
+  let statement := s!"{literal} = {literal}"
+  let tactic := s!"first\n| exact (rfl : {statement})\n| done"
+  run (s!"theorem answer : {statement} := by\n  have h : {statement} := by\n    sorry\n  exact h\n")
+    tactic tactic s!"example : {statement} := answer\n"
+
 def nestedOptionRepairs (env : Environment) : IO Unit := do
   let base := repairBase env
   let broken := "set_option eurekaUnknownOuter true in"

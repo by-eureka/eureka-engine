@@ -129,7 +129,7 @@ jobs:
             $check.lines.percent >= 52.75 and $check.branches.percent >= 46.75 and
             $worker.lines.percent >= 71.5 and $worker.branches.percent >= 67 and
             $verify.lines.percent >= 49.5 and $verify.branches.percent >= 44.5 and
-            $repair.lines.percent >= 49.5 and $repair.branches.percent >= 45.25 and
+            $repair.lines.percent >= 50.5 and $repair.branches.percent >= 46.25 and
             $transform.lines.percent >= 53 and $transform.branches.percent >= 48.75 and
             $dispatch.lines.percent >= 85 and $dispatch.branches.percent >= 58 and
             $lemmas.lines.percent >= 50.1 and $lemmas.branches.percent >= 44 and
