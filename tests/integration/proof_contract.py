@@ -1466,6 +1466,36 @@ end Other"""
                     self.assertEqual(result["content"].count(eol), result["content"].count("\n"))
                     self.assert_importable(result["content"], reader, "Normalized")
 
+    def test_normalization_failsafe_rejects_a_replacement_diagnostic(self):
+        scope = "namespace Ω\ndef present := 7\n"
+        invalid_open = "open MissingNormalizeNamespace\n"
+        catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        case, = (row for row in catalog["additional_cases"]
+                 if row["name"] == "remove an obsolete diagnostic while preserving the normalized declaration")
+        passes = case["args"]["normalizations"]
+        with core_gateway() as base:
+            for ending in ("\n", "\r\n"):
+                with self.subTest(ending=repr(ending)):
+                    source = ("import Init\n" + scope + "#check present\nend Ω\n" + invalid_open).replace("\n", ending)
+                    original = self.run_tool(base, "check", source)
+                    errors = original["lean_messages"]["errors"]
+                    self.assertEqual(len(errors), 1, original)
+                    self.assertIn("MissingNormalizeNamespace", errors[0])
+                    guarded = self.run_tool(base, "normalize", source, normalizations=passes)
+                    self.assertEqual(guarded["content"], source)
+                    self.assertEqual(guarded["lean_messages"]["errors"], errors)
+                    self.assertEqual(guarded["normalize_stats"], {})
+                    unchecked = self.run_tool(base, "normalize", source, normalizations=passes, failsafe=False)
+                    self.assertEqual(len(unchecked["lean_messages"]["errors"]), 1, unchecked)
+                    self.assertRegex(unchecked["lean_messages"]["errors"][0].lower(),
+                                     r"unknown identifier (['`])present\1")
+
+                    correctable = case["args"]["content"].replace("\n", ending)
+                    fixed = self.run_tool(base, "normalize", correctable, normalizations=passes)
+                    self.assertEqual(fixed["lean_messages"]["errors"], [])
+                    self.assertEqual(fixed["normalize_stats"], case["expected"]["normalize_stats"])
+                    self.assert_importable(fixed["content"], case["consumer"] + "\n", "NormalizedDiagnostics")
+
     def test_expanded_names_preserve_notation_scopes_and_open_aliases(self):
         catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
         case, = (row for row in catalog["additional_cases"]

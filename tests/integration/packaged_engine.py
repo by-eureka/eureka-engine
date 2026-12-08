@@ -264,6 +264,20 @@ class PackagedEngine(unittest.TestCase):
                                  formal_statement=source, ignore_imports=False)
         self.assertIs(verified["okay"], True, verified)
 
+    def test_mathlib_normalization_rejects_a_replacement_diagnostic(self):
+        source = (f"{self.imports}\nnamespace NormDiagnostics\n"
+                  "theorem diagnosticWitness (x : ℤ) : (x + 1)^2 = x^2 + 2*x + 1 := by ring\n"
+                  "#check diagnosticWitness\nend NormDiagnostics\nopen MissingNormalizeNamespace\n")
+        original = self.run_tool("check", content=source, ignore_imports=False)
+        errors = original["lean_messages"]["errors"]
+        self.assertEqual(len(errors), 1, original)
+        self.assertIn("MissingNormalizeNamespace", errors[0])
+        result = self.run_tool("normalize", content=source, ignore_imports=False,
+                               normalizations=["remove_sections", "remove_opens"])
+        self.assertEqual(result["content"], source)
+        self.assertEqual(result["lean_messages"]["errors"], errors)
+        self.assertEqual(result["normalize_stats"], {})
+
     def test_generated_instance_name_round_trips_in_mathlib(self):
         source = (self.imports + "\nnamespace Packaged\n"
                   "instance : Inhabited (Option ℤ) := ⟨some 11⟩\nend Packaged\n")

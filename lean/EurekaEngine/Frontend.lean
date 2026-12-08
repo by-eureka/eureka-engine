@@ -432,6 +432,28 @@ def Processed.leanMessages (p : Processed) : IO Msgs := do
 def Processed.hasErrors (p : Processed) : Bool :=
   p.allMessages.any (·.severity == .error)
 
+/-- Every remaining error must match an original message at a surviving source position.
+Each edit stage is relative to the source produced by the preceding stage. -/
+def preservesErrors (before after : Processed) (stages : Array (Array Edit)) : IO Bool := do
+  if !after.hasErrors then return true
+  if !before.hasErrors then return false
+  let stages := stages.map orderedEdits
+  let mut remaining : Std.HashMap (Nat × String) Nat := {}
+  for m in before.allMessages do
+    if m.severity != .error then continue
+    let start := (before.inputCtx.fileMap.ofPosition m.pos).idx
+    let shifted := stages.foldl (fun pos edits => pos.bind (editedPosition? edits)) (some start)
+    let some pos := shifted | continue
+    let key := (pos, ← m.data.toString)
+    remaining := remaining.insert key (remaining.getD key 0 + 1)
+  for m in after.allMessages do
+    if m.severity != .error then continue
+    let key := ((after.inputCtx.fileMap.ofPosition m.pos).idx, ← m.data.toString)
+    let count := remaining.getD key 0
+    if count == 0 then return false
+    remaining := remaining.insert key (count - 1)
+  return true
+
 /-- Run a scratch `CommandElabM` computation. Use the final environment and root scope for
 fully qualified output, or restore the environment and scope captured for a declaration. -/
 def Processed.runCmd (p : Processed) (x : Command.CommandElabM α) (extraOpts : Options := {})

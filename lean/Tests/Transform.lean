@@ -495,6 +495,58 @@ def normalizationValueFailsafe (env : Environment) : IO Unit := do
         Json.mkObj [("remove_opens", toJson 1)] && !(← process base {} (edited ++ witness)).hasErrors do
       throw <| IO.userError s!"the explicit no-failsafe request did not remove the open: {unchecked}"
 
+def normalizationDiagnosticFailsafe (env : Environment) : IO Unit := do
+  let base ← initBase env
+  let header := "import Init\n"
+  let body := "namespace Ω\ndef present := 7\nend Ω\n"
+  let invalidOpen := "open MissingNormalizeNamespace\n"
+  let invalidCheck := "#check missingNormalizeName\n"
+  let source := header ++ (body.replace "end Ω" "#check present\nend Ω") ++ invalidOpen
+  let run (source : String) (failsafe := true) :=
+    transform base normalize source
+      [("normalizations", toJson #["remove_sections", "remove_opens"]), ("failsafe", toJson failsafe)]
+  let original ← process base {} source
+  let originalMessages ← original.leanMessages
+  let guarded ← run source
+  let guardedSource ← IO.ofExcept (guarded.getObjValAs? String "content")
+  let guardedMessages ← IO.ofExcept (guarded.getObjValAs? Msgs "lean_messages")
+  let warnings ← IO.ofExcept (guarded.getObjValAs? Msgs "tool_messages")
+  unless originalMessages.errors.size == 1 && guardedSource == source &&
+      guardedMessages.errors == originalMessages.errors &&
+      warnings.warnings.any (·.startsWith "normalization introduced errors") &&
+      (← IO.ofExcept (guarded.getObjVal? "normalize_stats")) == Json.mkObj [] do
+    throw <| IO.userError s!"failsafe accepted a changed diagnostic: {guarded}"
+  let unchecked ← run source false
+  let uncheckedMessages ← IO.ofExcept (unchecked.getObjValAs? Msgs "lean_messages")
+  unless uncheckedMessages.errors.size == 1 && uncheckedMessages.errors != originalMessages.errors &&
+      (← IO.ofExcept (unchecked.getObjVal? "normalize_stats")) ==
+        Json.mkObj [("remove_sections", toJson 2), ("remove_opens", toJson 1)] do
+    throw <| IO.userError s!"explicitly unguarded normalization did not run both passes: {unchecked}"
+
+  -- The matching diagnostic survives a namespace edit and then removal of the preceding open.
+  let shifted ← run (header ++ "open Nat\n" ++ body ++ invalidCheck)
+  let shiftedSource ← IO.ofExcept (shifted.getObjValAs? String "content")
+  let shiftedMessages ← IO.ofExcept (shifted.getObjValAs? Msgs "lean_messages")
+  unless shiftedSource == header ++ "def Ω.present := 7\n" ++ invalidCheck &&
+      shiftedMessages.errors.size == 1 do
+    throw <| IO.userError s!"failsafe rejected a surviving diagnostic: {shifted}"
+  let resolved ← run (header ++ invalidOpen ++ body)
+  unless (← output resolved) == header ++ "def Ω.present := 7\n" do
+    throw <| IO.userError s!"failsafe rejected removal of a diagnostic: {resolved}"
+
+  let good := "#check Nat\n"
+  let before ← process base {} (header ++ invalidCheck ++ good)
+  let split := header.utf8ByteSize + invalidCheck.utf8ByteSize
+  let edits : Array Edit := #[
+    { start := header.utf8ByteSize, stop := split, text := good },
+    { start := split, stop := split + good.utf8ByteSize, text := invalidCheck }]
+  let after ← process base {} (applyEdits before.content edits)
+  let beforeMessages ← before.leanMessages
+  let afterMessages ← after.leanMessages
+  unless beforeMessages.errors.size == 1 && afterMessages.errors.size == 1 &&
+      !(← preservesErrors before after #[edits]) do
+    throw <| IO.userError "an identical error at a replacement site matched a removed diagnostic"
+
 def commandLocalOpens (env : Environment) : IO Unit := do
   let base ← initBase env
   let header := "import Init\n"

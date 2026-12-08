@@ -1076,6 +1076,17 @@
     },
     {
       "tool": "normalize",
+      "name": "remove an obsolete diagnostic while preserving the normalized declaration",
+      "args": {
+        "content": "import Init\nopen MissingNormalizeNamespace\nnamespace Ω\ndef present := 7\nend Ω\n",
+        "normalizations": ["remove_sections", "remove_opens"]
+      },
+      "expected": {"normalize_stats": {"remove_sections": 2, "remove_opens": 1}},
+      "contains": "def Ω.present := 7",
+      "consumer": "example : Ω.present = 7 := rfl"
+    },
+    {
+      "tool": "normalize",
       "name": "namespace-local notation",
       "args": {
         "content": "import Init\nnotation (priority := low) \"SCORE\" => (2 : Nat)\nnamespace Ratings\nopen Nat (succ)\nscoped notation (priority := high) \"SCORE\" => (succ 6)\nend Ratings\nnamespace Trial.Inner\nopen scoped Ratings\ndef chosen := SCORE\nend Inner\ndef afterInner := SCORE\nend Trial\nnamespace Disposable\ndef ambient := SCORE\nend Disposable"

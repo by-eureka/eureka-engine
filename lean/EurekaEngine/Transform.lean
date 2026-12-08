@@ -1064,9 +1064,9 @@ def normalize : Tool := fun base args cancelTk? => do
   if passes.contains "remove_opens" && !(passes.contains "expand_decl_names" && passes.contains "expand_scoped_notations") then
     tool := tool.warning "remove_opens changes how names and notations resolve; combine it with expand_decl_names and expand_scoped_notations"
   let p0 ← runProcess base cfg content common.timeoutSeconds
-  let originalErrors := (p0.allMessages.filter (·.severity == .error)).size
   let mut stats : NormalizeStats := {}
   let mut current := p0
+  let mut editStages := #[]
   -- Passes run in a fixed order, each on a fresh elaboration of the previous output.
   for pass in normalizations do
     if !passes.contains pass then continue
@@ -1075,9 +1075,13 @@ def normalize : Tool := fun base args cancelTk? => do
     for w in warnings do tool := tool.warning w
     if edits.isEmpty then continue
     stats := stats.bump pass count
+    if failsafe then editStages := editStages.push edits
     let next := applyEdits current.content edits
     current ← runProcess base cfg next common.timeoutSeconds
-  let introducedErrors := failsafe && (current.allMessages.filter (·.severity == .error)).size > originalErrors
+  let introducedErrors ←
+    if failsafe && current.content != p0.content then
+      tryLeanIO common.timeoutSeconds do return !(← preservesErrors p0 current editStages)
+    else pure false
   let change? ← if failsafe && !introducedErrors && current.content != p0.content then
     tryLeanIO common.timeoutSeconds (firstNormalizationChange p0 current cancelTk?)
   else pure none
