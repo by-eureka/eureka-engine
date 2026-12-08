@@ -926,6 +926,30 @@ end Other"""
             self.assertIs(untouched["okay"], False)
             self.assertIn("Unknown option `pretend`", untouched["lean_messages"]["errors"][0])
 
+    def test_option_repairs_leave_unselected_declarations_for_a_second_request(self):
+        header = "import Init\nnamespace ScopedOptions\n"
+        first = "def chosen : Nat := 7\n"
+        second = "def neighbor : Nat := 9\n"
+        other = "def neighbor : Nat := set_option eurekaUnknownNeighbor true in 9\n"
+        end = "end ScopedOptions\n"
+        source = (header + "set_option eurekaUnknownFile true\n"
+                  "set_option eurekaUnknownCommand true in\n" + first + other + end)
+        with core_gateway() as base:
+            staged = self.run_tool(base, "repair_proofs", source, names=["ScopedOptions.chosen"],
+                                    theorems_only=False, repairs=["remove_unknown_options"])
+            self.assertIs(staged["okay"], False, staged)
+            self.assertEqual(staged["content"], header + first + other + end)
+            self.assertEqual(staged["repair_stats"]["remove_unknown_options"], 2)
+            self.assertEqual(len(staged["lean_messages"]["errors"]), 1)
+            self.assertIn("eurekaUnknownNeighbor", staged["lean_messages"]["errors"][0])
+            completed = self.run_tool(base, "repair_proofs", staged["content"], indices=[1],
+                                       theorems_only=False, repairs=["remove_unknown_options"])
+            self.assertIs(completed["okay"], True, completed)
+            self.assertEqual(completed["repair_stats"]["remove_unknown_options"], 1)
+            self.assertEqual(completed["content"], header + first + second + end)
+        self.assert_importable(completed["content"], "example : ScopedOptions.chosen + ScopedOptions.neighbor = 16 := rfl",
+                               "OptionSelection")
+
     def test_terminal_repair_of_an_applied_hole(self):
         source = "import Init\ntheorem applied : True := (sorry : True → True) (sorry : True)\n"
         with core_gateway() as base:

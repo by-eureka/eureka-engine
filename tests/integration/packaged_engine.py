@@ -86,6 +86,25 @@ class PackagedEngine(unittest.TestCase):
         self.assertEqual(verified["failed_declarations"], [])
         self.assertEqual(verified["content"], source)
 
+    def test_option_repair_preserves_unselected_mathlib_declarations(self):
+        first = "def chosen (x : ℤ) := (x + 1)^2\n"
+        second = "def neighbor (x : ℤ) := x^2 + 2*x + 1\n"
+        pending = "def neighbor (x : ℤ) := set_option eurekaUnknownNeighbor true in x^2 + 2*x + 1\n"
+        source = f"{self.imports}\nset_option eurekaUnknownWrapper true in\n" + first + pending
+        args = dict(ignore_imports=False, repairs=["remove_unknown_options"], theorems_only=False)
+        staged = self.run_tool("repair_proofs", content=source, names=["chosen"], **args)
+        self.assertIs(staged["okay"], False, staged)
+        self.assertEqual(staged["content"], f"{self.imports}\n" + first + pending)
+        self.assertEqual(staged["repair_stats"]["remove_unknown_options"], 1)
+        completed = self.run_tool("repair_proofs", content=staged["content"], indices=[1], **args)
+        self.assertIs(completed["okay"], True, completed)
+        self.assertEqual(completed["content"], f"{self.imports}\n" + first + second)
+        self.assertEqual(completed["repair_stats"]["remove_unknown_options"], 1)
+        proof = "\nexample (x : ℤ) : chosen x = neighbor x := by unfold chosen neighbor; ring\n"
+        checked = self.run_tool("check", content=completed["content"] + proof, ignore_imports=False)
+        self.assertIs(checked["okay"], True, checked)
+        self.assertEqual(checked["failed_declarations"], [], checked)
+
     def test_repair_selects_a_reported_mathlib_instance_name(self):
         statement = "(x + 1)^2 = x^2 + 2*x + 1"
         source = (f"{self.imports}\nnamespace PackagedSelection\n"

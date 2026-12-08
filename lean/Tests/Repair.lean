@@ -373,6 +373,42 @@ def nestedOptionRepairs (env : Environment) : IO Unit := do
       (← passCount untouched "repair_stats" "remove_unknown_options") == 0 do
     throw <| IO.userError s!"a diagnostic inside the proof removed its valid option: {untouched}"
 
+def selectedOptionRepairs (env : Environment) : IO Unit := do
+  let base := repairBase env
+  let repair (source : String) (selector : String × Json) := runProofTool repairProofs base source
+    [selector, ("theorems_only", toJson false), ("repairs", toJson #["remove_unknown_options"])]
+  let header := "import Init\n"
+  let fileOption := "set_option eurekaUnknownFile true\n"
+  let shared := "set_option eurekaUnknownCommand true in\n"
+  let unknown := "set_option eurekaUnknownLocal true in"
+  let other := "set_option eurekaUnknownNeighbor true in"
+  let otherCommand := "set_option eurekaUnknownNeighborWrapper true in\n"
+  for (source, first, finished, count, remaining, reader) in [
+      (header ++ fileOption ++ shared ++
+        s!"theorem chosen : True := by\n  {unknown}\n    trivial\n" ++
+        otherCommand ++ s!"theorem neighbor : True := {other} trivial\n",
+        header ++ "theorem chosen : True := by\n  trivial\n" ++ otherCommand ++
+        s!"theorem neighbor : True := {other} trivial\n",
+        header ++ "theorem chosen : True := by\n  trivial\ntheorem neighbor : True := trivial\n",
+        3, 2, "example : True ∧ True := ⟨chosen, neighbor⟩\n"),
+      (header ++ shared ++
+        s!"mutual\n  def chosen : Nat := {unknown} 7\n  def neighbor : Nat := {other} 9\nend\n",
+        header ++ s!"mutual\n  def chosen : Nat := 7\n  def neighbor : Nat := {other} 9\nend\n",
+        header ++ "mutual\n  def chosen : Nat := 7\n  def neighbor : Nat := 9\nend\n",
+        2, 1, "example : chosen + neighbor = 16 := rfl\n")] do
+    let staged ← repair source ("names", toJson #["chosen"])
+    let output ← IO.ofExcept (staged.getObjValAs? String "content")
+    let diagnostics ← IO.ofExcept (staged.getObjValAs? Msgs "lean_messages")
+    unless output == first && (← passCount staged "repair_stats" "remove_unknown_options") == count &&
+        !diagnostics.errors.isEmpty && diagnostics.errors.all (hasText · "eurekaUnknownNeighbor") do
+      throw <| IO.userError s!"an option repair changed an unselected declaration: {staged}"
+    let complete ← repair output ("indices", toJson #[1])
+    let result ← IO.ofExcept (complete.getObjValAs? String "content")
+    unless result == finished && (← IO.ofExcept (complete.getObjValAs? Bool "okay")) &&
+        (← passCount complete "repair_stats" "remove_unknown_options") == remaining &&
+        !(← process base {} (result ++ reader)).hasErrors do
+      throw <| IO.userError s!"the remaining option could not be repaired independently: {complete}"
+
 def simplifyBinders (env : Environment) : IO Unit := do
   let base := repairBase env
   let header := "import Init\nset_option linter.unusedVariables true\n"
