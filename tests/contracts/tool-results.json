@@ -1192,6 +1192,20 @@
       },
       "contains": "export Public (renamed)",
       "consumer": "example : readExport 0 = 8 := rfl\nexample : readForwarded = 15 := rfl\nexample : readLocal = 7 := rfl\nexample : Public.renamed = Forwarded.renamed := rfl"
+    },
+    {
+      "tool": "rename",
+      "name": "swap declarations captured by a Lean macro",
+      "args": {
+        "content": "import Init\nnamespace Values\ndef old : Nat := 5\ndef newValue : Nat := 7\ndef pair : Nat × Nat := (11, 13)\nend Values\nmacro \"quotedSum\" x:term : term =>\n  `(Values.old + ($x) + Values.old + Values.newValue + Values.pair.fst)\nopen Values in\nmacro \"localIdentity\" : term => `(fun old : Nat => old)\nmacro \"originalSpelling\" : term => `(\"Values.old\")\ndef immediate : Nat := quotedSum 3\n",
+        "declarations": {
+          "Values.old": "Values.newValue",
+          "Values.newValue": "Values.old",
+          "Values.pair": "Values.coordinates"
+        }
+      },
+      "contains": "def immediate : Nat := quotedSum 3",
+      "consumer": "example : (quotedSum 3) = 31 := rfl\nexample : localIdentity 9 = 9 := rfl\nexample : originalSpelling = \"Values.old\" := rfl\nexample : immediate = 31 := rfl"
     }
   ]
 }
