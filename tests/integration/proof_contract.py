@@ -873,6 +873,34 @@ end Other"""
             self.assertIs(verdict["okay"], True, verdict)
             self.assertEqual(verdict["failed_declarations"], [])
 
+    def test_response_deadline_keeps_late_diagnostics_out_of_the_cache(self):
+        with tempfile.TemporaryDirectory() as folder, core_gateway(imports="import Lean", reuse_worker=True) as base:
+            started = Path(folder) / "diagnostic-started"
+            source = (
+                "import Lean\nopen Lean Elab Command\n"
+                'elab "#delayed_msg" : command => do\n'
+                "  logInfo <| .ofLazy (fun _ => do\n"
+                f'    discard <| (IO.FS.writeFile {json.dumps(str(started))} "started").toBaseIO\n'
+                "    IO.sleep 1500\n"
+                '    return Dynamic.mk (m!"delayed diagnostic" : MessageData)) (fun _ => false)\n'
+                "#delayed_msg\ntheorem answer : True := trivial\n"
+            )
+            result = self.run_tool(base, "check", source, timeout_seconds=1)
+            self.assertTrue(started.is_file(), "deadline fired before response formatting")
+            self.assertEqual(result.get("error_type"), "LeanTimeout", result)
+            self.assertEqual(result["error"], "lean worker timeout after 1.0s")
+
+            retried = self.run_tool(base, "check", source, timeout_seconds=5)
+            self.assertIs(retried["okay"], True, retried)
+            self.assertIs(retried["info"]["cached_response"], False, retried)
+            self.assertTrue(any("delayed diagnostic" in msg for msg in retried["lean_messages"]["infos"]), retried)
+
+            started.unlink()
+            cached = self.run_tool(base, "check", source, timeout_seconds=1)
+            self.assertIs(cached["okay"], True, cached)
+            self.assertIs(cached["info"]["cached_response"], True, cached)
+            self.assertFalse(started.exists(), "cache hit rendered the diagnostic again")
+
     def test_deadline_during_environment_linting(self):
         with tempfile.TemporaryDirectory() as folder, core_gateway(imports="import Lean") as base:
             started = Path(folder) / "lint-started"

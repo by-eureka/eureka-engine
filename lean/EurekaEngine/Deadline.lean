@@ -50,6 +50,9 @@ def Watchdog.withTimeout (watchdog : Watchdog) (milliseconds : UInt32)
   let atMs := (← IO.monoMsNow) + milliseconds.toNat
   watchdog.state.atomically do set (State.armed atMs token)
   watchdog.changed.notifyOne
-  try run token finally watchdog.state.atomically do set State.idle
+  try run token finally watchdog.state.atomically do
+    -- The action can finish after the deadline, before the next watcher poll.
+    if (← IO.monoMsNow) ≥ atMs then token.set
+    set State.idle
 
 end EurekaEngine.Deadline

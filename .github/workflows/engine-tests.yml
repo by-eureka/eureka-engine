@@ -127,7 +127,7 @@ jobs:
             .["Compat.c"].summary as $compat | .["Util.c"].summary as $util |
             .["StrictProcess.c"].summary as $strict | .["Deadline.c"].summary as $deadline |
             $check.lines.percent >= 52 and $check.branches.percent >= 46 and
-            $worker.lines.percent >= 69 and $worker.branches.percent >= 65.5 and
+            $worker.lines.percent >= 71.5 and $worker.branches.percent >= 67 and
             $verify.lines.percent >= 49.5 and $verify.branches.percent >= 44.5 and
             $repair.lines.percent >= 49.5 and $repair.branches.percent >= 45.25 and
             $transform.lines.percent >= 52.5 and $transform.branches.percent >= 48 and
@@ -141,7 +141,7 @@ jobs:
             $compat.lines.percent >= 55 and $compat.branches.percent >= 66 and
             $util.lines.percent >= 53 and $util.branches.percent >= 55 and
             $strict.lines.percent >= 49 and $strict.branches.percent >= 42.5 and
-            $deadline.lines.percent >= 46.5 and $deadline.branches.percent >= 44' "$report"
+            $deadline.lines.percent >= 48.5 and $deadline.branches.percent >= 45' "$report"
       - name: Check pinned worker protocol coverage
         if: matrix.version == 'pinned'
         run: |
@@ -150,7 +150,7 @@ jobs:
             .["Deadline.c"].summary as $deadline |
             $main.lines.percent >= 50 and $main.branches.percent >= 46 and
             $strict.lines.percent >= 42.5 and $strict.branches.percent >= 35.5 and
-            $deadline.lines.percent >= 43.5 and $deadline.branches.percent >= 41' "$RUNNER_TEMP/lean-native-protocol.json"
+            $deadline.lines.percent >= 45.75 and $deadline.branches.percent >= 42.25' "$RUNNER_TEMP/lean-native-protocol.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: matrix.coverage != ''
         with:
