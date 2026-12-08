@@ -344,8 +344,8 @@ private def sectionLocalCandidates (lctx : LocalContext) (locals : Array FVarId)
 
 /-- The auxiliary recursive binding has the signature before Lean adds section parameters.
 Recover the generalized prefix from the original constant and its body context. -/
-private def sectionErasurePlaceholder (d : Decl) (terms : Array HaveTermInfo) (edit : Edit) :
-    IO (Except String String) := do
+private def sectionErasureRefs (d : Decl) (terms : Array HaveTermInfo) (edit : Edit) :
+    IO (Except String (Array String × Bool)) := do
   let unavailable := "its section parameters could not be recovered"
   let some name := d.name? | return .error unavailable
   let some constant := d.env.find? name | return .error unavailable
@@ -376,7 +376,7 @@ private def sectionErasurePlaceholder (d : Decl) (terms : Array HaveTermInfo) (e
         unless fromSignature.fvarSet.contains id do
           retain := retain.push id
       unless matched == count && (← isDefEq generalized localType) do return none
-      if retain.isEmpty then return some "sorry"
+      if retain.isEmpty then return some (#[], false)
       let tokens := Parser.getTokenTable ctx.env
       let direct := (retain.mapM ti.lctx.getRoundtrippingUserName?).filter
         (·.all (!·.hasMacroScopes))
@@ -384,22 +384,47 @@ private def sectionErasurePlaceholder (d : Decl) (terms : Array HaveTermInfo) (e
         withExposedNames do
           let lctx ← getLCtx
           pure (retain.map (fun id => (lctx.get! id).userName), true)
-      -- Lean still generalizes section variables mentioned by the placeholder.
-      let refs := names.foldl (fun text n => text ++ "let _ := " ++ nameInSource n tokens ++ "; ") ""
-      return some (if expose then "(by expose_names; " ++ refs ++ "exact sorry)" else
-        "(" ++ refs ++ "sorry)")).toBaseIO
-    if let .ok (some placeholder) := result then return .ok placeholder
+      return some (names.map (nameInSource · tokens), expose)).toBaseIO
+    if let .ok (some refs) := result then return .ok refs
   return .error unavailable
 
-private def inferredErasureEdits (src : String) (d : Decl) (cmd : CmdInfo) (edit : Edit)
+private def declaredLevelParams (d : Decl) : List Name :=
+  match d.syn.declId? with
+  | some id => ((expandDeclIdCore id).2[1].getArgs.getEvenElems.map Syntax.getId).toList
+  | none => []
+
+private def bodyLevelParams (d : Decl) : List Name :=
+  let written := declaredLevelParams d
+  match d.name?.bind d.env.find? with
+  | some info =>
+    let typeLevels := (collectLevelParams {} info.type).params
+    let levels := info.levelParams ++ written.filter (!info.levelParams.contains ·)
+    levels.filter (!typeLevels.contains ·)
+  | none => written
+
+/-- Scoped variables can introduce universe parameters through their binder types. -/
+private partial def introducesUniverseParams (stx : Syntax) : Bool :=
+  stx.isOfKind ``Parser.Command.universe ||
+    stx.isOfKind ``Parser.Command.variable ||
+    (stx.isOfKind ``Parser.Command.in && (introducesUniverseParams stx[0] || introducesUniverseParams stx[2]))
+
+private def inferredErasureEdits (src : String) (d : Decl) (edit : Edit)
     (opts : Options) : IO (Except String (Array Edit)) := do
   let some body := d.syn.body? | return .ok #[edit]
-  let terms := termInfosWithTacticContexts cmd
+  let hasLevels := (d.name?.bind d.env.find?).any (fun info => !info.levelParams.isEmpty)
+  let opts := if hasLevels then opts.setBool `pp.universes true else opts
+  let terms := termInfosWithTacticContexts d.cmd
   let infer (stx : Syntax) :=
     renderHaveTerm ((haveTermInfosAt terms stx).filter fun (_, ti, _) => isHaveHole ti.stx) opts
-  let placeholder ← if mayCaptureSectionVars d then sectionErasurePlaceholder d terms edit
-    else pure (.ok "sorry")
-  let .ok placeholder := placeholder | return placeholder.map fun _ => #[]
+  let sectionRefs ← if mayCaptureSectionVars d then sectionErasureRefs d terms edit
+    else pure (.ok (#[], false))
+  let .ok (sectionRefs, expose) := sectionRefs | return sectionRefs.map fun _ => #[]
+  let tokens := Parser.getTokenTable d.cmd.envBefore
+  let levelRefs := (bodyLevelParams d).toArray.map (fun name => "Sort " ++ nameInSource name tokens)
+  -- Let bindings retain dependencies without changing the declaration's signature.
+  let refs := (sectionRefs ++ levelRefs).foldl (fun text ref => text ++ "let _ := " ++ ref ++ "; ") ""
+  let placeholder := if refs.isEmpty then "sorry" else if expose then
+    "(by expose_names; " ++ refs ++ "exact sorry)" else "(" ++ refs ++ "sorry)"
   let mut edits : Array Edit := #[]
   let mut bodyEdit := { edit with text := ":= " ++ placeholder }
   if omittedResult d then
@@ -432,28 +457,32 @@ def theorem2sorry : Tool := fun base args cancelTk? => do
   let t0 ← tryIO nowMs
   let ta ← TransformArgs.parse args
   let cfg := ta.common.toConfig cancelTk?
-  let (p, decls, elaborated) ← if ta.sel.theoremsOnly then parseForTransform base cfg ta else do
-    let typed ← runProcess base cfg ta.content ta.common.timeoutSeconds
-    pure (typed, ← tryIO (collectDecls typed), true)
-  let chosen ← selectedDecls p ta.sel decls
-  let needsTypes (d : Decl) :=
+  let signatureNeedsTypes (d : Decl) :=
     omittedResult d || (d.syn.body?.bind attachedWhere?).isSome || mayCaptureSectionVars d
-  -- The usual theorem-only path can erase proofs without elaborating them.
-  let cmds ← if elaborated then pure p.cmds else if chosen.any needsTypes then do
+  let elaborateOriginal : EngineM (Processed × Array Decl) := do
     let typed ← runProcess base cfg ta.content ta.common.timeoutSeconds
-    pure typed.cmds
-  else pure #[]
+    let decls ← tryIO (collectDecls typed)
+    return (typed, ← selectedDecls typed ta.sel decls)
+  let (p, chosen) ← if !ta.sel.theoremsOnly then elaborateOriginal else do
+    let (parsed, decls, typed) ← parseForTransform base cfg ta
+    if typed then pure (parsed, ← selectedDecls parsed ta.sel decls) else do
+      let firstLevelCommand := parsed.cmds.find? (introducesUniverseParams ·.stx)
+      let needsOriginal (d : Decl) :=
+        signatureNeedsTypes d || !(declaredLevelParams d).isEmpty ||
+          firstLevelCommand.any (fun cmd => cmd.index ≤ d.cmd.index)
+      -- Elaborating the source can make additional scoped names available for selection.
+      match ← tryIO (selectedDecls parsed ta.sel decls).run with
+      | .ok chosen => if chosen.any needsOriginal then elaborateOriginal else pure (parsed, chosen)
+      | .error err =>
+        if firstLevelCommand.isSome || decls.any needsOriginal then elaborateOriginal else throw err
   let mut edits : Array Edit := #[]
   let mut tool : Msgs := {}
   for d in chosen do
     if d.syn.kind == "axiom" || d.syn.kind == "inductive" || d.syn.kind == "structure" ||
        d.syn.kind == "class" || d.syn.kind == "class inductive" then continue
     let some e := sorryBodyEdit p.content d | continue
-    if needsTypes d then
-      let changes ← tryIO do
-        let some cmd := cmds[d.cmd.index]?
-          | return .error "its elaborated declaration was unavailable"
-        inferredErasureEdits p.content d cmd e ta.common.ppOptions
+    if signatureNeedsTypes d || !(bodyLevelParams d).isEmpty then
+      let changes ← tryIO (inferredErasureEdits p.content d e ta.common.ppOptions)
       match changes with
       | .ok delta => edits := edits ++ delta
       | .error reason => tool := tool.warning s!"The body of '{d.userName}' was kept because {reason}"
