@@ -75,6 +75,17 @@ def declarationRenames (env : Environment) : IO Unit := do
   eqValue "import-only name does not rewrite references" untouched ("import Init\n" ++ imported ++ "\n")
   eqValue "missing declaration" errors #["Declaration 'Nat.succ' not found"]
 
+  let scopedSource := "namespace Fixture\nsection\nlocal notation \"widget\" => (42 : Nat)\n" ++
+    "def old := 7\ndef read := old\nend\n" ++
+    "section\nlocal notation \"_root_.Fixture.widget\" => (99 : Nat)\n" ++
+    "def rooted := _root_.Fixture.old\nend\nend Fixture\n"
+  let (renamed, errors) ← run scopedSource [("Fixture.old", "Fixture.widget")]
+  eqValue "rename under local notation diagnostics" errors #[]
+  let reader := "example : Fixture.read = 7 := rfl\nexample : Fixture.rooted = 7 := rfl\n"
+  let compiled ← process base {} (renamed ++ reader)
+  unless !compiled.hasErrors && compiled.state.env.contains `Fixture.widget do
+    throw <| IO.userError s!"renaming under notation changed the proof: {renamed}\n{(← compiled.leanMessages).errors}"
+
   let recursiveSrc := "def tally (count count_1 : Nat) : Nat → Nat\n" ++
     "  | 0 => count_1\n  | n + 1 => tally count (count_1 + count) n -- preserve this comment\n"
   let (renamed, messages) ← run recursiveSrc [("tally", "count")]

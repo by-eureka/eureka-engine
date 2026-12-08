@@ -976,6 +976,16 @@
       },
       "consumer": "example : True := answer.sorried\nexample : (1 : Nat) = 1 := answer.sorried_1",
       "unfinished": ["answer.sorried", "answer.sorried_1", "answer"]
+    },
+    {
+      "tool": "rename",
+      "name": "rename a declaration under local Lean notation",
+      "args": {
+        "content": "import Init\nnamespace Fixture\nsection\nlocal notation \"widget\" => (42 : Nat)\ndef old := 7\ndef read := old\nend\nsection\nlocal notation \"_root_.Fixture.widget\" => (99 : Nat)\ndef rooted := _root_.Fixture.old\nend\nend Fixture\n",
+        "declarations": {"Fixture.old": "Fixture.widget"}
+      },
+      "contains": "def «widget» := 7",
+      "consumer": "example : Fixture.read = 7 := rfl\nexample : Fixture.rooted = 7 := rfl"
     }
   ]
 }

@@ -1595,6 +1595,20 @@ end Other"""
                     self.assertEqual(result["tool_messages"]["errors"], [])
                     self.assert_importable(result["content"], reader, "Renamed")
 
+    def test_rename_preserves_locally_scoped_notation_in_an_imported_module(self):
+        catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        case, = (case for case in catalog["additional_cases"]
+                 if case["name"] == "rename a declaration under local Lean notation")
+        options = case["args"].copy()
+        source = options.pop("content")
+        self.assert_importable(source, case["consumer"], "OriginalNames")
+        with core_gateway() as base:
+            renamed = self.run_tool(base, case["tool"], source, **options)
+        self.assertEqual(renamed["tool_messages"]["errors"], [], renamed)
+        self.assertEqual(renamed["lean_messages"]["errors"], [], renamed)
+        self.assertIn(case["contains"], renamed["content"])
+        self.assert_importable(renamed["content"], case["consumer"], "ScopedNames")
+
     def test_root_recursive_renames_remain_callable_from_another_module(self):
         cases = [
             ("generated name already in scope",
