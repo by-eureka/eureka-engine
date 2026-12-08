@@ -1875,6 +1875,68 @@ end Other"""
                     self.assertIn("-- preserve this comment", result["content"])
                     self.assert_importable(result["content"], case["consumer"], "RenamedExports")
 
+    def test_rename_updates_macro_quotations_without_rebinding_locals(self):
+        source = ("import Init\nnamespace Values\ndef old : Nat := 5\nend Values\n"
+                  "structure Box where\n  old : Nat\n"
+                  "macro \"five\" : term => `(Values.old)\n"
+                  "open Values in\nmacro \"openedFive\" : term => `(old)\n"
+                  "macro \"localValue\" : term => `(let Values : Box := ⟨9⟩; Values.old)\n"
+                  "def immediate : Nat := five\n")
+        consumer = ("example : five = 5 := rfl\nexample : openedFive = 5 := rfl\n"
+                    "example : localValue = 9 := rfl\nexample : immediate = 5 := rfl")
+        self.assert_importable(source, consumer, "OriginalQuotes")
+        with core_gateway() as base:
+            result = self.run_tool(base, "rename", source, declarations={"Values.old": "Values.renamed"})
+        self.assertEqual(result["lean_messages"]["errors"], [], result["content"])
+        self.assertEqual(result["tool_messages"]["errors"], [], result)
+        self.assert_importable(result["content"], consumer, "RenamedQuotes")
+        self.assertIn("def immediate : Nat := five", result["content"])
+
+    def test_rename_preserves_prechecked_tactic_and_private_quotations(self):
+        source = ("import Init\nnamespace Values\ndef old : Nat := 5\n"
+                  "private def secret : Nat := 6\n"
+                  "macro \"six\" : term => `(secret)\nend Values\n"
+                  "macro \"five\" : term => ``(Values.old)\n"
+                  "macro \"proveFive\" : tactic => `(tactic| exact (rfl : Values.old = 5))\n")
+        consumer = ("example : five = 5 := rfl\nexample : five = 5 := by proveFive\n"
+                    "example : six = 6 := rfl")
+        self.assert_importable(source, consumer, "OriginalQuotationKinds")
+        with core_gateway() as base:
+            result = self.run_tool(base, "rename", source,
+                                   declarations={"Values.old": "Values.renamed", "Values.secret": "Values.hidden"})
+        self.assertEqual(result["tool_messages"]["errors"], [], result)
+        self.assertEqual(result["lean_messages"]["errors"], [], result["content"])
+        self.assert_importable(result["content"], consumer, "RenamedQuotationKinds")
+
+    def test_rename_preserves_macro_captures_in_a_simultaneous_swap(self):
+        catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        case, = (case for case in catalog["additional_cases"]
+                 if case["name"] == "swap declarations captured by a Lean macro")
+        options = case["args"].copy()
+        source = options.pop("content")
+        self.assert_importable(source, case["consumer"], "OriginalCaptures")
+        with core_gateway() as base:
+            result = self.run_tool(base, case["tool"], source, **options)
+        self.assertEqual(result["tool_messages"]["errors"], [], result)
+        self.assertEqual(result["lean_messages"]["errors"], [], result["content"])
+        self.assertIn(case["contains"], result["content"])
+        self.assert_importable(result["content"], case["consumer"], "SwappedCaptures")
+
+    def test_rename_updates_nested_quotations_and_protects_existing_captures(self):
+        source = ("import Init\ndef shared : Nat := 7\n"
+                  "namespace Values\ndef old : Nat := 5\n"
+                  "macro \"readShared\" : term => `(shared)\nend Values\n"
+                  "macro \"defineFive\" : command => "
+                  "`(command| macro \"nestedFive\" : term => `(Values.old))\n")
+        consumer = ("defineFive\nexample : nestedFive = 5 := rfl\n"
+                    "example : readShared = 7 := rfl")
+        self.assert_importable(source, consumer, "OriginalNestedQuotes")
+        with core_gateway() as base:
+            result = self.run_tool(base, "rename", source, declarations={"Values.old": "Values.shared"})
+        self.assertEqual(result["tool_messages"]["errors"], [], result)
+        self.assertEqual(result["lean_messages"]["errors"], [], result["content"])
+        self.assert_importable(result["content"], consumer, "RenamedNestedQuotes")
+
     def test_root_recursive_renames_remain_callable_from_another_module(self):
         cases = [
             ("generated name already in scope",
