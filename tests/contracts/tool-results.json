@@ -343,6 +343,23 @@
       }
     },
     {
+      "tool": "disprove",
+      "name": "prove a negation with a terminal tactic sequence",
+      "args": {
+        "content": "import Init\ntheorem conjecture : ∀ n : Nat, n ≠ n := sorry\n",
+        "terminal_tactics": [
+          "intro h\nexact",
+          "intro h\nsorry",
+          "intro h -- assume the universal claim α\nexact h 0 rfl -- choose zero"
+        ]
+      },
+      "expected": {
+        "disproved_theorems": ["conjecture"],
+        "disproof_outcomes": {"conjecture": "negation_proved"},
+        "results": {"conjecture": "Disprove: goal is false! Proof of negation by intro h -- assume the universal claim α\nexact h 0 rfl -- choose zero."}
+      }
+    },
+    {
       "tool": "extract_theorems",
       "name": "extracted type with integer numerals",
       "args": {

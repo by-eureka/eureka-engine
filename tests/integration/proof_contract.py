@@ -1241,6 +1241,33 @@ end Other"""
             self.assertIn("Int", expected)
             self.assertNotIn("Int", actual)
 
+    def test_disproof_compiles_a_negation_from_a_terminal_tactic_sequence(self):
+        contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        case, = (case for case in contract["additional_cases"]
+                 if case["name"] == "prove a negation with a terminal tactic sequence")
+        formal = case["args"]["content"]
+        attempts = case["args"]["terminal_tactics"]
+        with core_gateway() as base:
+            for ignore_imports in (True, False):
+                with self.subTest(ignore_imports=ignore_imports):
+                    failed = self.run_tool(base, "disprove", formal, terminal_tactics=attempts[:-1],
+                                           ignore_imports=ignore_imports)
+                    self.assertEqual(failed["disproved_theorems"], [], failed)
+                    self.assertEqual(failed["disproof_outcomes"], {"conjecture": "inconclusive"}, failed)
+                    result = self.run_tool(base, "disprove", formal, terminal_tactics=attempts,
+                                           ignore_imports=ignore_imports)
+                    self.assertEqual(result["lean_messages"]["errors"], [], result)
+                    for field, expected in case["expected"].items():
+                        self.assertEqual(result[field], expected, field)
+                    body = "\n".join("  " + line for line in attempts[-1].splitlines())
+                    candidate = f"import Init\ntheorem conjecture : {result['negated']['conjecture']} := by\n{body}\n"
+                    verdict = self.run_tool(base, "verify_proof", candidate, formal_statement=formal,
+                                            verify_negation=True, ignore_imports=ignore_imports)
+                    self.assertEqual(verdict["lean_messages"]["errors"], [], verdict)
+                    self.assertIs(verdict["negation"]["okay"], True, verdict)
+                    self.assert_importable(candidate, "example : ¬ (∀ n : Nat, n ≠ n) := conjecture\n",
+                                           "ScriptDisproof")
+
     def test_disproof_preserves_universe_parameters(self):
         source = ("import Init\nnamespace Universes\n"
                   "theorem independent.{u, v} : ∀ (α : Type u) (β : Type v), α → β → False := sorry\n"

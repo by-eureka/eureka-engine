@@ -460,9 +460,10 @@ class CompiledWorkerProtocol(unittest.TestCase):
         claim = "theorem claim : 0 < 0 := sorry\n"
         local = ("namespace Scoped\nprivate theorem witness : ¬ (0 < 0) := Nat.lt_irrefl 0\n"
                  'local notation "proofHere" => witness\n' + claim + "end Scoped\n")
+        script = "skip -- keep the local proof scope\nexact proofHere"
         _, replies = self.exchange(["--imports", "import Init"], [
             {"id": name, "tool": "disprove", "args": {
-                "content": source, "names": [name], "terminal_tactics": ["exact proofHere"],
+                "content": source, "names": [name], "terminal_tactics": [script],
                 "timeout_seconds": 10,
             }}
             for name, source in (("Scoped.claim", local), ("claim", claim))
@@ -495,7 +496,7 @@ class CompiledWorkerProtocol(unittest.TestCase):
             _, replies = self.exchange(["--imports", "import Lean"], [
                 {"id": "deadline", "tool": "disprove", "args": {
                     "content": source, "timeout_seconds": 1, "terminal_tactics": [
-                        "delayedDecide", "fallbackDecide",
+                        "skip\ndelayedDecide", "fallbackDecide",
                     ],
                 }},
                 {"id": "next", "tool": "check", "args": {"content": proof}},

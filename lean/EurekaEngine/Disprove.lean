@@ -60,7 +60,7 @@ def runTacticOn (p : Processed) (type : Expr) (tac : String)
     (scopeLevels : List Name := []) : IO TacticOutcome := do
   checkCancellation cancelTk?
   let env := (context?.map (·.env)).getD p.state.env
-  let stx ← match Parser.runParserCategory env `tactic tac with
+  let stx ← match Parser.runParserCategory env `tactic (terminalScript tac) with
     | .ok stx => pure stx
     | .error e => return .failed s!"could not parse tactic '{tac}': {e}"
   try
