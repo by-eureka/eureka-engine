@@ -615,6 +615,19 @@
     },
     {
       "tool": "repair_proofs",
+      "name": "close an open named tactic branch",
+      "args": {
+        "content": "import Init\ntheorem answer : (1 : Nat) = 1 ∧ (2 : Nat) = 2 := by\n  constructor\n  case left =>\n    skip -- keep this proof note\n  case right => rfl\n",
+        "repairs": ["apply_terminal_tactics"],
+        "terminal_tactics": ["rfl"]
+      },
+      "formal_statement": "import Init\ntheorem answer : (1 : Nat) = 1 ∧ (2 : Nat) = 2 := sorry\n",
+      "expected": {"okay": true, "repair_stats": {"apply_terminal_tactics": 1}},
+      "contains": "case left =>\n    skip -- keep this proof note\n    rfl\n  case right => rfl",
+      "consumer": "example : (1 : Nat) = 1 := answer.1"
+    },
+    {
+      "tool": "repair_proofs",
       "name": "repair nested open tactic blocks at a shared boundary",
       "args": {
         "content": "import Init\ntheorem nesting (n : Nat) : (True ∧ n = n) ∧ n + 0 = n := by\n  constructor\n  · constructor\n    · skip -- keep the inner proof note\n",
