@@ -326,6 +326,7 @@ private structure ConstantRef where
   written : Name
   target : Name
   currNamespace : Name
+  env : Environment
   /-- Only ordinary term references resolve against local hypotheses. -/
   locals : Option LocalContext
   recursive? : Option RecursiveRef := none
@@ -375,7 +376,7 @@ private def collectConstantRefs (p : Processed) (decls : Array Decl) : Array Con
       if constantStem w (userFacingName c) == 0 || seen.contains (b.idx, e.idx) then continue
       seen := seen.insert (b.idx, e.idx)
       let inSelector := selectors.any fun (start, stop) => start.idx ≤ b.idx && e.idx ≤ stop.idx
-      out := out.push ⟨b, e, written, c, ctx.currNamespace, if inSelector then none else some ti.lctx,
+      out := out.push ⟨b, e, written, c, ctx.currNamespace, ctx.env, if inSelector then none else some ti.lctx,
         ti.expr.getAppFn.fvarId?.map fun id => ⟨ctx, id, cmd.stx⟩⟩
   for d in decls do
     let some n := d.name? | continue
@@ -384,7 +385,8 @@ private def collectConstantRefs (p : Processed) (decls : Array Decl) : Array Con
     let (some b, some e) := (id.getPos?, id.getTailPos?) | continue
     if seen.contains (b.idx, e.idx) then continue
     seen := seen.insert (b.idx, e.idx)
-    out := out.push ⟨b, e, id.getId.eraseMacroScopes, userFacingName n, d.cmd.currNamespace, none, none⟩
+    out := out.push ⟨b, e, id.getId.eraseMacroScopes, userFacingName n, d.cmd.currNamespace,
+      d.cmd.envBefore, none, none⟩
   return out
 
 /-- Locations, written names and resolved targets of constant references and declaration identifiers. -/
@@ -478,7 +480,6 @@ private def recursiveBinding (r : RecursiveRef) (lctx : LocalContext)
 /-- Rename resolved declarations and protect existing uses that a new name could shadow. -/
 def constantRenameEdits (p : Processed) (decls : Array Decl) (mapping : Array (Name × Name)) : IO (Array Edit) := do
   if mapping.isEmpty then return #[]
-  let tokens := Parser.getTokenTable p.state.env
   let mut edits := #[]
   for r in collectConstantRefs p decls do
     let c := userFacingName r.target
@@ -488,6 +489,7 @@ def constantRenameEdits (p : Processed) (decls : Array Decl) (mapping : Array (N
     let protect := dest == c && r.locals.isSome && !rooted &&
       mapping.any fun (old, new) => old != new && new != c && constantStem w new > 0
     unless dest != c || protect do continue
+    let tokens := Parser.getTokenTable r.env
     let short := rewrittenName w c dest false
     let shadowed := r.locals.any fun lctx =>
       r.currNamespace != dest.getPrefix || (lctx.findFromUserName? short.getRoot).any (!·.isImplementationDetail)

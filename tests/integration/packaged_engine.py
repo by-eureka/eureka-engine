@@ -147,6 +147,21 @@ class PackagedEngine(unittest.TestCase):
         verdict = self.run_tool("verify_proof", content=witness, formal_statement=source, ignore_imports=False)
         self.assertIs(verdict["okay"], True, verdict)
 
+    def test_mathlib_rename_preserves_section_local_notation(self):
+        source = (f"{self.imports}\nnamespace ScopedRename\nsection\n"
+                  'local notation "polynomial" => (0 : ℤ)\n'
+                  "def shifted (x : ℤ) := (x + 1)^2\n"
+                  "def evaluate (x : ℤ) := shifted x\nend\nend ScopedRename\n")
+        renamed = self.run_tool("rename", content=source, ignore_imports=False,
+                                declarations={"ScopedRename.shifted": "ScopedRename.polynomial"})
+        self.assertEqual(renamed["lean_messages"]["errors"], [], renamed)
+        self.assertIn("def «polynomial» (x : ℤ)", renamed["content"])
+        consumer = ("\nexample (x : ℤ) : ScopedRename.evaluate x = x^2 + 2*x + 1 := by\n"
+                    "  unfold ScopedRename.evaluate ScopedRename.polynomial\n  ring\n")
+        checked = self.run_tool("check", content=renamed["content"] + consumer, ignore_imports=False)
+        self.assertIs(checked["okay"], True, checked)
+        self.assertEqual(checked["failed_declarations"], [], checked)
+
     def test_mathlib_normalization_keeps_local_notation_out_of_ambient_values(self):
         source = (
             f"{self.imports}\nnotation (priority := low) \"SHIFTVAL\" => (2 : ℤ)\n"

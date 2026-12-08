@@ -1,6 +1,6 @@
 # rename
 
-Rename declarations in Lean code.
+Rename declarations and their references in Lean code. Names that match keywords or notation at the edit site are quoted.
 
 ## HTTP API
 
