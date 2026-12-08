@@ -837,7 +837,7 @@
     "name": "declarations",
     "type": "dict",
     "description": "Map from old declaration names to new names",
-    "details": "A dictionary mapping original declaration names to their new names (JSON format).\nAll references to renamed declarations are updated throughout the code.\n\nCLI supports `key=val,key=val` format or `--declarations-file mapping.json`.",
+    "details": "A dictionary mapping original declaration names to their new names (JSON format).\nAll references to renamed declarations are updated throughout the code. Moving a declaration updates its export to the destination namespace and retains other members under their original export.\n\nCLI supports `key=val,key=val` format or `--declarations-file mapping.json`.",
     "required": true,
     "placeholder": "{\"foo\": \"bar\"}",
     "cli_dict_inline": true,
