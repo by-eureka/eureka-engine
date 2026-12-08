@@ -2571,6 +2571,11 @@ end Other"""
             ("nested haves", "have2lemma", "theorem answer : True := by\n  have outer : True := by\n"
              "    have inner : True := trivial\n    exact inner\n  exact outer", ["answer.outer", "answer.inner"],
              "example : True ∧ True := ⟨answer.outer, answer.inner⟩", "answer"),
+            ("shadowed nested call", "have2lemma",
+             "namespace answer.answer\ntheorem inner : False → False := id\nend answer.answer\n"
+             "theorem answer : True := by\n  have outer : True := by\n"
+             "    have inner : True := trivial\n    exact inner\n  exact outer", ["answer.outer", "answer.inner"],
+             "example : True ∧ True := ⟨answer.outer, answer.inner⟩", "answer"),
             ("quantified have", "have2lemma", "theorem answer : 0 = 0 := by\n"
              "  have h : ∀ n : Nat, n = n := fun n => rfl\n  exact h 0", ["answer.h"],
              "example : 3 = 3 := answer.h 3", "answer"),
@@ -2607,6 +2612,27 @@ end Other"""
                     extracted = self.run_tool(base, "extract_decls", result["content"])["documents"]
                     refs = extracted[parent]["local_value_dependencies"]
                     self.assertTrue(any(name in refs for name in expected), (expected, refs))
+
+    def test_lifted_lemmas_resolve_global_references_in_their_new_namespace(self):
+        cases = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())["additional_cases"]
+        wanted = (
+            "lift a proof without capturing a name in the lemma namespace",
+            "lift a hole without changing its proposition in the lemma namespace",
+            "lift a proof without replacing its instance in the lemma namespace",
+        )
+        with core_gateway() as base:
+            for name in wanted:
+                case = next(row for row in cases if row["name"] == name)
+                with self.subTest(fixture=name):
+                    args = dict(case["args"])
+                    source = args.pop("content")
+                    original = self.run_tool(base, "check", source)
+                    self.assertEqual(original["lean_messages"]["errors"], [], original)
+                    result = self.run_tool(base, case["tool"], source, **args)
+                    self.assertEqual(result["lean_messages"]["errors"], [], result["content"])
+                    self.assertEqual(result["tool_messages"]["errors"], [], result)
+                    self.assertEqual(result["lemma_names"], case["expected"]["lemma_names"])
+                    self.assert_importable(result["content"], case["consumer"] + "\n", "LiftedNamespace")
 
     def test_only_propositions_are_exported_as_lemmas(self):
         catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())

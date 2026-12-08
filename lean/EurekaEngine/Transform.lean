@@ -620,6 +620,22 @@ def rewrittenIdent (written c c' : Name) (fullName := false) : String :=
 def expandedIdent (written c : Name) : String :=
   if constantStem written c == 0 then written.toString else rewrittenIdent written c c true
 
+/-- Protect written global references when a term is copied into another namespace. -/
+def copiedReferenceEdits (p : Processed) (cmd : CmdInfo) (destination : Name) : Array Edit := Id.run do
+  let mut edits := #[]
+  for ref in collectConstantRefs { p with cmds := #[cmd] } #[] (forExpansion := true) do
+    if ref.currNamespace == destination || ref.recursive?.isSome ||
+        (`_root_).isPrefixOf ref.written then continue
+    let resolve ns := resolveGlobalNameCompat ref.env ns ref.openDecls ref.written
+    if resolve ref.currNamespace == resolve destination then continue
+    let full := userFacingName ref.target
+    let spelling := match ref.aliasFields? with
+      | some fields => fields.foldl Name.str full
+      | none => rewrittenName ref.written full full true
+    let text := nameInSource (`_root_ ++ spelling) (Parser.getTokenTable ref.env)
+    edits := edits.push { start := ref.start.idx, stop := ref.stop.idx, text }
+  return edits
+
 /-- The new name of a constant under a renaming map (prefix-aware: renaming `enum` also renames
 `enum.caseA`). -/
 def renamedConst (mapping : Array (Name × Name)) (c : Name) : Option Name := Id.run do
