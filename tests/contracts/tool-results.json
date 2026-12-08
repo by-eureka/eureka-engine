@@ -346,6 +346,20 @@
     },
     {
       "tool": "have2lemma",
+      "name": "a shared have elaborated with different local types",
+      "args": {
+        "content": "import Init\ntheorem answer : (∀ x : Nat, x = x) ∧ (∀ x : Bool, x = x) := by\n  constructor <;> intro x\n  all_goals\n    have h : x = x := by rfl\n    exact h",
+        "include_have_body": true,
+        "include_whole_context": false,
+        "reconstruct_callsite": true
+      },
+      "expected": {
+        "lemma_names": ["answer.h", "answer.h_1"]
+      },
+      "consumer": "example : (2 : Nat) = 2 := answer.h 2\nexample : true = true := answer.h_1 true\nexample : (∀ x : Nat, x = x) ∧ (∀ x : Bool, x = x) := answer"
+    },
+    {
+      "tool": "have2lemma",
       "name": "lifting a proof inside a term-local open",
       "args": {
         "content": "import Init\nnamespace Hidden\ntheorem ready : True := trivial\nend Hidden\ntheorem answer : True := open Hidden in by\n  have useful : True := ready\n  exact useful\ntheorem outside : True := by\n  fail_if_success exact ready\n  trivial\n",

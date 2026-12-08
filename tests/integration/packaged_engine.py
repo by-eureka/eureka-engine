@@ -116,6 +116,17 @@ class PackagedEngine(unittest.TestCase):
         self.assertIs(checked["okay"], True, checked)
         self.assertEqual(checked["failed_declarations"], [])
 
+    def test_lifted_shared_have_retains_both_mathlib_proofs(self):
+        source = (f"{self.imports}\ntheorem answer : (∀ x : ℤ, x = x) ∧ (∀ x : ℚ, x = x) := by\n"
+                  "  constructor <;> intro x\n  all_goals\n    have h : x = x := by ring\n    exact h\n")
+        lifted = self.run_tool("have2lemma", content=source, ignore_imports=False, include_have_body=True,
+                               reconstruct_callsite=True, include_whole_context=False)
+        self.assertEqual(lifted["lean_messages"]["errors"], [], lifted["content"])
+        self.assertEqual(lifted["lemma_names"], ["answer.h", "answer.h_1"])
+        verdict = self.run_tool("verify_proof", formal_statement=source, content=lifted["content"], ignore_imports=False)
+        self.assertIs(verdict["okay"], True, verdict)
+        self.assertEqual(verdict["failed_declarations"], [])
+
     def test_normalized_notation_from_the_candidate_image(self):
         contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
         for case in contract["additional_cases"]:

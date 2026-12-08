@@ -281,6 +281,45 @@ def lemmaLifting (env : Environment) : IO Unit := do
   let (holes, _) ← run sorry2lemma bad [("extract_sorries", toJson false)]
   unless holes == #["broken.unsolved"] do throw <| IO.userError s!"missing synthetic error site: {holes}"
 
+def repeatedHaveBodies (env : Environment) : IO Unit := do
+  let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
+  let options := [("reconstruct_callsite", toJson true), ("include_whole_context", toJson false)]
+  let run (source : String) (includeBody : Bool) := do
+    let args := Json.mkObj ([("content", toJson source), ("include_have_body", toJson includeBody)] ++ options)
+    let .ok row ← (have2lemma base args none).run | throw <| IO.userError "could not lift the repeated have"
+    return row
+  for body in ["rfl", "by rfl"] do
+    let source := "import Init\ntheorem answer : (∀ x : Nat, x = x) ∧ (∀ x : Bool, x = x) := by\n" ++
+      s!"  constructor <;> intro x\n  all_goals\n    have h : x = x := {body}\n    exact h\n"
+    for includeBody in [false, true] do
+      let row ← run source includeBody
+      let names ← IO.ofExcept (row.getObjValAs? (Array String) "lemma_names")
+      let content ← IO.ofExcept (row.getObjValAs? String "content")
+      let complete := if includeBody then content else content.replace ":= sorry" ":= rfl"
+      let p ← process base {} complete
+      let some proof := (p.state.env.find? `answer).bind constValue? | throw <| IO.userError complete
+      unless names == #["answer.h", "answer.h_1"] && !p.hasErrors && !proof.hasSorry &&
+          proof.getUsedConstants.contains `answer.h && proof.getUsedConstants.contains `answer.h_1 do
+        throw <| IO.userError s!"the shared have lost a proof context: {complete}\n{(← p.leanMessages).errors}"
+
+  let common := "import Init\ntheorem answer : True ∧ True := by\n" ++
+    "  constructor <;> (have h : True := True.intro; exact h)\n"
+  let row ← run common true
+  let names ← IO.ofExcept (row.getObjValAs? (Array String) "lemma_names")
+  let content ← IO.ofExcept (row.getObjValAs? String "content")
+  unless names == #["answer.h"] && !(← process base {} content).hasErrors do
+    throw <| IO.userError s!"equivalent executions duplicated the shared lemma: {row}"
+
+  let mixed := "import Init\ntheorem answer : (True → True) ∧ (Nat → True) := by\n" ++
+    "  constructor <;> intro x <;> (have h := x; trivial)\n"
+  let row ← run mixed true
+  let names ← IO.ofExcept (row.getObjValAs? (Array String) "lemma_names")
+  let content ← IO.ofExcept (row.getObjValAs? String "content")
+  let messages ← IO.ofExcept (row.getObjValAs? Msgs "tool_messages")
+  unless names == #["answer.h"] && (trim content).endsWith "constructor <;> intro x <;> (have h := x; trivial)" &&
+      messages.warnings.any (·.startsWith "kept a data-valued goal in place") do
+    throw <| IO.userError s!"a partial lift replaced a shared have: {row}"
+
 def closedLemmaStatements (env : Environment) : IO Unit := do
   let base : BaseEnv :=
     { name := "core", headerText := "import Init", imports := #[{module := `Init}], env }
