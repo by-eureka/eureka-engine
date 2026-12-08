@@ -2055,6 +2055,36 @@ end Other"""
                                    f"example : {equality} := @answer.sorried ⟨4⟩\n"
                                    f"example : {equality} := @answer ⟨4⟩", "InstanceLift")
 
+    def test_lifted_proof_survives_normalization_and_merge(self):
+        source = ("import Init\nsection\nvariable (n : Nat)\ninclude n\n"
+                  "theorem answer : n = n ∧ True := by\n"
+                  "  have h : n = n := rfl\n  exact ⟨h, trivial⟩\nend\n"
+                  "section Cleanup\ndef normalizedValue : Nat := 7\nend Cleanup\n")
+        with core_gateway() as base:
+            lifted = self.run_tool(base, "have2lemma", source, include_have_body=True,
+                                   include_whole_context=False, reconstruct_callsite=True)
+            self.assertEqual(lifted["lemma_names"], ["answer.h"], lifted)
+            self.assertEqual(lifted["lean_messages"]["errors"], [], lifted)
+            self.assertEqual(lifted["tool_messages"]["errors"], [], lifted)
+            normalized = self.run_tool(base, "normalize", lifted["content"],
+                                       normalizations=["remove_sections", "expand_decl_names"])
+            self.assertNotIn("section Cleanup", normalized["content"])
+            self.assertIn("include n", normalized["content"])
+            self.assertEqual(normalized["lean_messages"]["errors"], [], normalized)
+            self.assertEqual(normalized["tool_messages"]["errors"], [], normalized)
+            merged = self.run_tool(base, "merge", "", ignore_imports=False, documents=[
+                normalized["content"], "import Init\ndef independentFlag : Bool := true\n",
+            ])
+            self.assertEqual(merged["lean_messages"]["errors"], [], merged)
+            self.assertEqual(merged["tool_messages"]["errors"], [], merged)
+            verified = self.run_tool(base, "verify_proof", merged["content"], formal_statement=source)
+            self.assertIs(verified["okay"], True, verified)
+            self.assert_importable(merged["content"],
+                                   "example : 4 = 4 := answer.h 4\n"
+                                   "example : 4 = 4 ∧ True := answer 4\n"
+                                   "example : normalizedValue = 7 := rfl\n"
+                                   "example : independentFlag = true := rfl\n", "ComposedLift")
+
     def test_lifted_quoted_names_compile_in_a_separate_module(self):
         catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
         by_name = {case["name"]: case for case in catalog["additional_cases"]}
