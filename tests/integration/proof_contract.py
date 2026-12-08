@@ -2449,6 +2449,24 @@ end Other"""
                     self.assertIs(checked["okay"], True, checked)
                     self.assertEqual(checked["lean_messages"]["errors"], [])
 
+    def test_merged_simp_registration_survives_import(self):
+        catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        examples = {
+            "merge duplicate proofs while preserving a simp registration": "swap_for_merge",
+            "merge convertible proofs while preserving the original simp rewrite": "merge_rule",
+        }
+        cases = {row["name"]: row for row in catalog["additional_cases"]}
+        with core_gateway() as base:
+            for name, theorem in examples.items():
+                with self.subTest(name=name):
+                    case = cases[name]
+                    for source in case["args"]["documents"]:
+                        self.assert_importable(source, "", "OriginalSimp")
+                    merged = self.run_tool(base, case["tool"], "", **case["args"])
+                    self.assertEqual(merged["lean_messages"]["errors"], [], merged)
+                    self.assert_importable(merged["content"], case["consumer"], "MergedSimp")
+                    self.assertEqual(merged["content"].count(f"theorem {theorem} "), 1)
+
     def test_merge_compares_universe_parameters_by_position(self):
         contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
         case, = (row for row in contract["additional_cases"]
