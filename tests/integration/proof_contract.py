@@ -892,6 +892,32 @@ end Other"""
             self.assert_importable(result["content"], "example : argument = 9 ∧ preceding = 8 := ⟨rfl, rfl⟩\n",
                                    "RepairedArguments")
 
+    def test_terminal_repair_can_recover_holes_from_a_failed_definition(self):
+        source = "import Init\ndef answer : Nat := if (by sorry) then 2 else sorry\n"
+        with core_gateway() as base:
+            before = self.run_tool(base, "check", source, theorems_only=False)
+            self.assertIs(before["okay"], False, before)
+            self.assertTrue(any("Decidable" in error for error in before["lean_messages"]["errors"]))
+            options = {"repairs": ["apply_terminal_tactics"], "theorems_only": False}
+            declined = self.run_tool(base, "repair_proofs", source, terminal_tactics=["skip"], **options)
+            self.assertEqual(declined["content"], source)
+            self.assertEqual(declined["lean_messages"]["errors"], before["lean_messages"]["errors"])
+            self.assertEqual(declined["repair_stats"]["apply_terminal_tactics"], 0)
+
+            partial = self.run_tool(base, "repair_proofs", source, terminal_tactics=["exact True"], **options)
+            self.assertIs(partial["okay"], False, partial)
+            self.assertEqual(partial["lean_messages"]["errors"], [])
+            self.assertEqual(partial["repair_stats"]["apply_terminal_tactics"], 1)
+            self.assertIn("if (by exact True) then 2 else sorry", partial["content"])
+
+            complete = self.run_tool(base, "repair_proofs", partial["content"], terminal_tactics=["exact 3"], **options)
+            self.assertIs(complete["okay"], True, complete)
+            self.assertEqual(complete["repair_stats"]["apply_terminal_tactics"], 1)
+            verdict = self.run_tool(base, "verify_proof", complete["content"],
+                                    formal_statement="import Init\ndef answer : Nat := sorry\n")
+            self.assertIs(verdict["okay"], True, verdict)
+            self.assert_importable(complete["content"], "example : answer = 2 := rfl\n", "RecoveredDefinition")
+
     def test_large_terminal_repair_completes_and_verifies(self):
         count = 51
         header = "import Init\ntheorem many : " + " ∧ ".join(["True"] * count) + " := "
