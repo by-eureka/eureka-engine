@@ -641,6 +641,18 @@ def commandLocalOpens (env : Environment) : IO Unit := do
       (← output (← run flatSrc passes)) == flatSrc do
     throw <| IO.userError s!"removing the open should also remove its section: {flat}"
 
+  let quotes := header ++ "namespace Values\ndef value : Nat := 5\nend Values\n" ++
+    "section Expired\nopen List\nend Expired\n" ++
+    "open Values in\nmacro \"five\" : term => `(value)\n"
+  let result ← run quotes (passes.push "expand_scoped_notations")
+  let text ← output result
+  let stats ← IO.ofExcept (result.getObjVal? "normalize_stats")
+  let checked ← process base {} (text ++ "example : five = 5 := rfl\n")
+  unless !checked.hasErrors && (stats.getObjValAs? Nat "remove_opens").toOption == some 1 &&
+      (stats.getObjValAs? Nat "remove_sections").toOption == some 4 &&
+      (text.splitOn "open Values in").length == 2 && (text.splitOn "open List").length == 1 do
+    throw <| IO.userError s!"normalization changed a quotation's scope: {result}"
+
 def namespaceOpens (env : Environment) : IO Unit := do
   let base ← initBase env
   let run (source : String) := transform base normalize source [("normalizations", toJson #["remove_sections"])]
