@@ -2662,6 +2662,26 @@ end Other"""
                         self.assert_importable(body, f"example : True := {name}\n"
                                                "example : Library.Nested.entry = 8 := rfl\n", "ProofLocalOpen")
 
+    def test_extraction_replays_scope_commands_produced_by_macros(self):
+        cases = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())["additional_cases"]
+        case, = (row for row in cases if row["name"] == "extract a declaration in a namespace opened by a macro")
+        source = case["args"]["content"]
+        readers = {
+            case["document"]: case["consumer"],
+            "outside": "example : True := _root_.outside",
+            "withOpen": "example : Nat.succ 0 = 1 := _root_.withOpen",
+        }
+        with core_gateway() as base:
+            for tool in ("extract_decls", "extract_theorems"):
+                for ending in ("\n", "\r\n"):
+                    result = self.run_tool(base, tool, source.replace("\n", ending))
+                    self.assertEqual(result["lean_messages"]["errors"], [], result)
+                    for name, reader in readers.items():
+                        with self.subTest(tool=tool, ending=repr(ending), name=name):
+                            text = result["documents"][name]["content"]
+                            self.assertNotIn("def spare", text)
+                            self.assert_importable(text, reader + "\n", "MacroScopeExtraction")
+
     def test_scoped_merge_compiles_for_a_separate_consumer(self):
         cases = [
             ("namespaces", ["namespace A\ndef val : Nat := 1\nend A",

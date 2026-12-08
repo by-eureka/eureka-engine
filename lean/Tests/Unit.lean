@@ -120,6 +120,7 @@ def main (args : List String) : IO Unit := do
   Tests.extractionSyntacticShadowing base
   Tests.reportedInstanceSelection base
   Tests.extractionLocalOpens base
+  Tests.extractionMacroScopes base
   Tests.extractionInferredTacticDependencies base
   Tests.proofStatesAtLineEnds base
   Tests.proofStateOutputLimit base

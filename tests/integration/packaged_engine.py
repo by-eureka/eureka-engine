@@ -535,6 +535,20 @@ class PackagedEngine(unittest.TestCase):
         self.assertIs(verdict["okay"], True, verdict)
         self.assertEqual(verdict["failed_declarations"], [])
 
+    def test_mathlib_extraction_preserves_a_namespace_opened_by_a_macro(self):
+        contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        case, = (row for row in contract["additional_cases"]
+                 if row["name"] == "extract a declaration in a namespace opened by a macro")
+        args = dict(case["args"], ignore_imports=False)
+        args["content"] = args["content"].replace("import Init", self.imports, 1)
+        extracted = self.run_tool(case["tool"], **args)
+        self.assertEqual(extracted["lean_messages"]["errors"], [], extracted)
+        content = extracted["documents"][case["document"]]["content"]
+        self.assertNotIn("def spare", content)
+        checked = self.run_tool("check", content=content + "\n" + case["consumer"], ignore_imports=False)
+        self.assertIs(checked["okay"], True, checked)
+        self.assertEqual(checked["failed_declarations"], [])
+
     def test_mathlib_extraction_respects_local_shadowing(self):
         identity = "(coefficient + add_comm)^2 = coefficient^2 + 2*coefficient*add_comm + add_comm^2"
         statement = f"theorem expanded (coefficient add_comm : ℚ) : {identity}"
