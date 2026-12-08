@@ -137,6 +137,21 @@ class PackagedEngine(unittest.TestCase):
         self.assertIs(checked["okay"], True, checked)
         self.assertEqual(checked["failed_declarations"], ["SectionErasure.square"])
 
+    def test_packaged_erasure_preserves_universe_parameter_order(self):
+        catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        case, = (row for row in catalog["additional_cases"]
+                 if row["name"] == "erase a definition while preserving universe parameter order")
+        args = case["args"].copy()
+        args["content"] = args["content"].replace("import Init", self.imports, 1)
+        erased = self.run_tool(case["tool"], **args, ignore_imports=False)
+        self.assertEqual(erased["lean_messages"]["errors"], [], erased)
+        self.assertEqual(erased["tool_messages"]["warnings"], [], erased)
+        self.assertIn(case["contains"], erased["content"])
+        checked = self.run_tool("check", content=erased["content"] + "\n" + case["consumer"],
+                                ignore_imports=False)
+        self.assertIs(checked["okay"], True, checked)
+        self.assertEqual(checked["failed_declarations"], ["UniverseErasure.answer"])
+
     def test_repair_selects_a_reported_mathlib_instance_name(self):
         statement = "(x + 1)^2 = x^2 + 2*x + 1"
         source = (f"{self.imports}\nnamespace PackagedSelection\n"

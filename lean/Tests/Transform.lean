@@ -136,6 +136,54 @@ def eraseSectionParameters (env : Environment) : IO Unit := do
     unless value.hasSorry && !transformed.hasErrors && diagnostics.warnings.isEmpty do
       throw <| IO.userError s!"erasure changed the section signature: {rendered}\n{(← transformed.leanMessages).errors}\n{diagnostics.warnings}"
 
+def eraseUniverseBodyReferences (env : Environment) : IO Unit := do
+  let base ← initBase env
+  let cases := [
+    (false, "universe u\ndef answer : Nat := (fun (_ : Type (u + 1)) => 3) (Type u)\n",
+      "example : Nat := answer.{2}\n"),
+    (false, "def answer.{u} : Nat := (fun (_ : Type (u + 1)) => 3) (Type u)\n",
+      "example : Nat := answer.{2}\n"),
+    (false, "universe u v\ndef answer : Type v := (fun (_ : Type (u + 1)) => PUnit.{v + 1}) (Type u)\n",
+      "example : Type 3 := answer.{2, 3}\n"),
+    (false, "universe u v\ndef answer := (none : Option (PUnit.{u + 1} × PUnit.{v + 1}))\n",
+      "example : Option (PUnit.{3} × PUnit.{4}) := answer.{2, 3}\n"),
+    (true, "universe u\ntheorem answer : True := by\n  let _ := Type u\n  exact True.intro\n",
+      "example : True := answer.{2}\n"),
+    (true, "section\nvariable (x : Type u)\n" ++
+      "theorem answer : True := by\n  let _ := Type u\n  exact True.intro\nend\n",
+      "example : True := answer.{2}\n"),
+    (true, "theorem answer.{u} : True := by\n  let _ := Type u\n  exact True.intro\n",
+      "example : True := answer.{2}\n")]
+  for (theoremsOnly, declaration, caller) in cases do
+    let source := "import Init\n" ++ declaration
+    let original ← process base {} (source ++ caller)
+    if original.hasErrors then
+      throw <| IO.userError s!"invalid universe fixture: {(← original.leanMessages).errors}"
+    let result ← transform base theorem2sorry source [
+      ("names", toJson #["answer"]), ("theorems_only", toJson theoremsOnly), ("reparse", toJson false)]
+    let rendered ← output result
+    let transformed ← process base {} (rendered ++ caller)
+    let originalParams := (original.state.env.find? `answer).map ConstantInfo.levelParams
+    let some constant := transformed.state.env.find? `answer
+      | throw <| IO.userError s!"erasure dropped answer: {rendered}"
+    unless !transformed.hasErrors && some constant.levelParams == originalParams &&
+        (constValue? constant).any Expr.hasSorry do
+      throw <| IO.userError s!"erasure changed the universe signature: {rendered}\n{(← transformed.leanMessages).errors}"
+  let invalid := "import Init\ntheorem answer.{u} : True := unavailableProof\n"
+  let rendered ← output (← transform base theorem2sorry invalid)
+  let compiled ← process base {} (rendered ++ "example : True := answer.{2}\n")
+  if compiled.hasErrors then
+    throw <| IO.userError s!"erasure lost an explicit universe from a broken proof: {rendered}"
+  IO.FS.withTempDir fun dir => do
+    let marker := dir / "elaborated"
+    let source := "import Init\ntheorem answer : True := True.intro\nuniverse u\n" ++
+      s!"#eval IO.FS.writeFile {reprStr marker.toString} \"unselected\"\n"
+    let result ← transform base theorem2sorry source [
+      ("names", toJson #["answer"]), ("reparse", toJson false)]
+    unless (← output result) == source.replace "True := True.intro" "True := sorry" &&
+        !(← marker.pathExists) do
+      throw <| IO.userError "a later universe caused elaboration of an unrelated proof"
+
 def eraseLocalProofs (env : Environment) : IO Unit := do
   let base ← initBase env
   let header := "import Init\ntheorem demo : True := "

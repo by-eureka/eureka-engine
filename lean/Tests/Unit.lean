@@ -26,6 +26,7 @@ def main (args : List String) : IO Unit := do
   Tests.sourceTransforms env
   Tests.eraseDeclarationSignatures env
   Tests.eraseSectionParameters env
+  Tests.eraseUniverseBodyReferences env
   Tests.eraseLocalProofs env
   Tests.eraseInferredHaveTypes env
   Tests.eraseHaveSelection env

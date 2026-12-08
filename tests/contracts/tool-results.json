@@ -382,6 +382,29 @@
     },
     {
       "tool": "theorem2sorry",
+      "name": "erase a definition while preserving universe parameter order",
+      "args": {
+        "content": "import Init\nnamespace UniverseErasure\nuniverse u v w\nvariable (seed : PUnit.{u + 1})\ndef answer := (fun (_ : Type (w + 1)) => helper seed PUnit.unit.{v + 1}) (Type w)\nwhere helper a b := (a, b)\nend UniverseErasure\n",
+        "names": ["UniverseErasure.answer"],
+        "theorems_only": false
+      },
+      "contains": "let _ := Sort w",
+      "consumer": "example : PUnit.{3} → PUnit.{3} × PUnit.{4} := UniverseErasure.answer.{2, 3, 5}\nexample : PUnit.{3} → PUnit.{4} → PUnit.{3} × PUnit.{4} := UniverseErasure.answer.helper.{2, 3, 5}",
+      "unfinished": ["UniverseErasure.answer"]
+    },
+    {
+      "tool": "theorem2sorry",
+      "name": "erase a theorem while retaining a command-local universe",
+      "args": {
+        "content": "import Init\nnamespace UniverseProof\nset_option Elab.async false in\nuniverse u in\ntheorem witness : True := by\n  let _ := Type u\n  exact True.intro\nend UniverseProof\n",
+        "names": ["UniverseProof.witness"]
+      },
+      "contains": "let _ := Sort u",
+      "consumer": "example : True := UniverseProof.witness.{2}",
+      "unfinished": ["UniverseProof.witness"]
+    },
+    {
+      "tool": "theorem2sorry",
       "name": "erase an inferred result with integer numerals",
       "args": {
         "content": "import Init\ndef answer := (show (1 : Int) - 2 ≠ 0 from by decide)\n",

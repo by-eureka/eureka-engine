@@ -1644,6 +1644,25 @@ end Other"""
                     self.assertIn(case["contains"], result["content"])
                     self.assertNotIn(":= index.val", result["content"])
 
+    def test_erased_universe_parameters_compile_for_an_independent_consumer(self):
+        catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        cases = {case["name"]: case for case in catalog["additional_cases"]}
+        names = ("erase a definition while preserving universe parameter order",
+                 "erase a theorem while retaining a command-local universe")
+        with core_gateway() as base:
+            for name in names:
+                case = cases[name]
+                args = case["args"].copy()
+                source = args.pop("content")
+                self.assert_importable(source, case["consumer"], "OriginalUniverses")
+                for reparse in (True, False):
+                    with self.subTest(name=name, reparse=reparse):
+                        result = self.run_tool(base, case["tool"], source, reparse=reparse, **args)
+                        self.assertEqual(result["lean_messages"]["errors"], [], result)
+                        self.assertEqual(result["tool_messages"]["warnings"], [], result)
+                        self.assert_importable(result["content"], case["consumer"], "ErasedUniverses")
+                        self.assertIn(case["contains"], result["content"])
+
     def test_rewritten_numeral_types_compile_for_an_independent_consumer(self):
         contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
         cases = {case["name"]: case for case in contract["additional_cases"]}
