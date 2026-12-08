@@ -2123,6 +2123,31 @@ end Other"""
                     self.assertIn(kept, result["content"])
                     self.assert_importable(result["content"], reader, "Lifted")
 
+    def test_lift_unsolved_goal_from_a_focused_branch(self):
+        statement = "import Init\ntheorem answer : True ∧ (0 : Nat) = 0 := "
+        source = statement + "by\n  constructor\n  · exact (sorry : True)\n  · skip\n"
+        with core_gateway() as base:
+            result = self.run_tool(base, "sorry2lemma", source, extract_sorries=False,
+                                   extract_errors=True, reconstruct_callsite=True)
+            self.assertEqual(result["lemma_names"], ["answer.unsolved"])
+            self.assertIn("exact (sorry : True)", result["content"])
+            self.assertIn("· skip", result["content"])
+            lemma = self.run_tool(base, "repair_proofs", result["content"], names=["answer.unsolved"],
+                                  repairs=["apply_terminal_tactics"], terminal_tactics=["rfl"])
+            self.assertEqual(lemma["repair_stats"]["apply_terminal_tactics"], 1, lemma)
+            self.assertIn("exact (sorry : True)", lemma["content"])
+            self.assertIn("· skip", lemma["content"])
+            repaired = self.run_tool(base, "repair_proofs", lemma["content"], names=["answer"],
+                                      repairs=["apply_terminal_tactics"],
+                                      terminal_tactics=["exact answer.unsolved", "exact True.intro"])
+            self.assertIs(repaired["okay"], True, repaired)
+            self.assertEqual(repaired["repair_stats"]["apply_terminal_tactics"], 2, repaired)
+            candidate = repaired["content"]
+            self.assertIn("exact answer.unsolved", candidate)
+            self.assert_importable(candidate, "example : True ∧ (0 : Nat) = 0 := answer\n", "FocusedGoals")
+            verdict = self.run_tool(base, "verify_proof", candidate, formal_statement=statement + "sorry")
+            self.assertIs(verdict["okay"], True, verdict)
+
     def test_lifted_hole_forwards_a_strict_implicit_binder(self):
         source = "import Init\ntheorem answer ⦃n : Nat⦄ : True := by\n  exact (sorry : True)\n"
         with core_gateway() as base:

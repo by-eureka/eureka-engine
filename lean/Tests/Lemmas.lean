@@ -378,6 +378,48 @@ def lemmaLifting (env : Environment) : IO Unit := do
   let (holes, _) ← run sorry2lemma bad [("extract_sorries", toJson false)]
   unless holes == #["broken.unsolved"] do throw <| IO.userError s!"missing synthetic error site: {holes}"
 
+def focusedUnsolvedGoals (env : Environment) : IO Unit := do
+  let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{module := `Init}], env }
+  let source := "import Init\ntheorem answer : True ∧ (0 : Nat) = 0 := by\n" ++
+    "  constructor\n  · exact (sorry : True)\n  · skip\n"
+  let cases := [
+    (false, false, #[]), (true, false, #["answer.sorried"]),
+    (false, true, #["answer.unsolved"]), (true, true, #["answer.sorried", "answer.unsolved"])]
+  for (sorries, errors, expected) in cases do
+    let args := Json.mkObj [("content", toJson source), ("extract_sorries", toJson sorries),
+      ("extract_errors", toJson errors), ("reconstruct_callsite", toJson true)]
+    let .ok result ← (sorry2lemma base args none).run | throw <| IO.userError "could not lift focused goals"
+    let content ← IO.ofExcept (result.getObjValAs? String "content")
+    let names ← IO.ofExcept (result.getObjValAs? (Array String) "lemma_names")
+    unless names == expected do throw <| IO.userError s!"unexpected lifted goals: {content}"
+    if errors then
+      let filled := content.replace "  · skip" "  · exact answer.unsolved"
+      let p ← process base {} (filled ++ "\nexample : (0 : Nat) = 0 := answer.unsolved\n")
+      unless !p.hasErrors do throw <| IO.userError s!"lifted the wrong focused goal: {filled}"
+
+  let source := "import Init\ntheorem branches : (∀ n : Nat, n = 0 → n = 0) ∧ " ++
+    "(∀ b : Bool, b = true → b = true) := by\n" ++
+    "  constructor\n  · intro n h\n    skip\n  · intro b h\n    skip\n"
+  let args := Json.mkObj [("content", toJson source), ("include_whole_context", toJson true)]
+  let .ok result ← (sorry2lemma base args none).run | throw <| IO.userError "could not lift both focused goals"
+  let names ← IO.ofExcept (result.getObjValAs? (Array String) "lemma_names")
+  let output ← IO.ofExcept (result.getObjValAs? String "content")
+  unless names == #["branches.unsolved", "branches.unsolved_1"] do
+    throw <| IO.userError s!"unexpected focused goals: {output}"
+  let witnesses := "\nexample (n : Nat) (h : n = 0) : n = 0 := branches.unsolved n h\n" ++
+    "example (b : Bool) (h : b = true) : b = true := branches.unsolved_1 b h\n"
+  let liftedDeclarations := (output.splitOn "theorem branches :").head!
+  let p ← process base {} (liftedDeclarations ++ witnesses)
+  unless !p.hasErrors do
+    throw <| IO.userError s!"a lifted goal lost its focused context: {(← p.leanMessages).errors}"
+
+  let source := "import Init\ntheorem pair : True ∧ True := by\n  constructor\n"
+  let .ok result ← (sorry2lemma base (Json.mkObj [("content", toJson source)]) none).run
+    | throw <| IO.userError "could not lift unfinished goals"
+  let names ← IO.ofExcept (result.getObjValAs? (Array String) "lemma_names")
+  unless names == #["pair.unsolved", "pair.unsolved_1"] do
+    throw <| IO.userError s!"expected one lemma per unfinished goal: {names}"
+
 def repeatedHaveBodies (env : Environment) : IO Unit := do
   let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
   let options := [("reconstruct_callsite", toJson true), ("include_whole_context", toJson false)]

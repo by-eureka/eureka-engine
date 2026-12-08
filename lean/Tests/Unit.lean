@@ -104,6 +104,7 @@ def main (args : List String) : IO Unit := do
   Tests.copiedTacticLocals env
   Tests.proofOnlyUniverses env
   Tests.recursiveLemmaBodies env
+  Tests.focusedUnsolvedGoals env
   Tests.repeatedHaveBodies env
   Tests.closedLemmaStatements env
   Tests.lemmaLifting env
