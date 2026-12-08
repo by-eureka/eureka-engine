@@ -1,6 +1,6 @@
 # merge
 
-Combine multiple Lean files into a single file.
+Combine multiple Lean files into a single file. Merged duplicates retain their `simp` registrations in their source scopes. When convertible theorem statements define different rewrites, the merged file keeps the original rewrite statement.
 
 ## HTTP API
 

@@ -244,10 +244,30 @@ private def pushMergeScopes (scopes : Array MergeScope) (doc : Nat) (cmd : CmdIn
     out := out.push { doc, pos := cmd.startPos.idx, depth, opening, closing := if h.isEmpty then "end" else "end " ++ label }
   return out
 
+private def simpAttrs (d : MergeDecl) : Array Syntax :=
+  match d.syntax? with
+  | none => #[]
+  | some syn =>
+    -- declModifiers holds optional @[…] with the comma-separated attributes.
+    syn.modifiers[1][0][1].getArgs.getEvenElems.filter (·[1].isOfKind ``Parser.Attr.simp)
+
+/-- A duplicate's simplification registration still matters in its source scope. -/
+private def simpRegistration (p : Processed) (cmd : CmdInfo) (d : MergeDecl)
+    (target : Name) : Option String := do
+  let attrs := simpAttrs d
+  guard (!attrs.isEmpty)
+  let opens := (innerCommand cmd.stx).getPos?.map fun start =>
+    sliceStr p.content cmd.startPos start
+  let targetText := nameInSource (`_root_ ++ target) (Parser.getTokenTable cmd.envAfter)
+  let registrations := ", ".intercalate ((attrs.map (stxText p.content)).toList)
+  return opens.getD "" ++ "attribute [" ++ registrations ++ "] " ++ targetText
+
 private def mergeUnits (doc : Nat) (p : Processed) (originals winners : Array MergeDecl)
-    (mapping : Array (Name × Name)) (edits : Array Edit) (includeAlts : Bool) : Array MergeUnit := Id.run do
+    (mapping : Array (Name × Name)) (forwarders : Std.HashMap Name (Name × MergeUnit))
+    (edits : Array Edit) (includeAlts : Bool) : Array MergeUnit := Id.run do
   let mapped := fun n => (renamedConst mapping n).getD n
-  let positions := originals.foldl (fun (s : Std.HashSet Nat) d => s.insert d.pos) {}
+  let originalsAt := originals.foldl (init := ({} : Std.HashMap Nat (Array MergeDecl))) fun atPos d =>
+    atPos.insert d.pos ((atPos.getD d.pos #[]).push d)
   let mut chosenAt : Std.HashMap Nat (Array MergeDecl) := {}
   for d in winners do
     if d.doc == doc then chosenAt := chosenAt.insert d.pos ((chosenAt.getD d.pos #[]).push d)
@@ -270,12 +290,22 @@ private def mergeUnits (doc : Nat) (p : Processed) (originals winners : Array Me
       opaqueDepth := none
     let pos := cmd.startPos.idx
     let chosen := chosenAt.getD pos #[]
-    if positions.contains pos && chosen.isEmpty then continue
-    let mut text := renamedText (stxText p.content cmd.stx) pos edits
+    let removed := if chosen.isEmpty then originalsAt.getD pos #[] else #[]
+    let helpers := removed.filterMap (fun d => (forwarders[d.name]?).map Prod.snd)
+    let registrations := removed.filterMap fun d =>
+      let target := ((forwarders[d.name]?).map Prod.fst).getD (mapped d.name)
+      (simpRegistration p cmd d target).map (target, ·)
+    let mut text := if removed.isEmpty then renamedText (stxText p.content cmd.stx) pos edits
+      else "\n\n".intercalate (registrations.map Prod.snd).toList
     if text.isEmpty then continue
     let mut needs := chosen.flatMap (·.deps)
-    if chosen.isEmpty then
+    if !registrations.isEmpty then
+      needs := registrations.map Prod.fst
+    else if chosen.isEmpty then
       needs := (termInfos cmd).flatMap fun (_, ti) => ti.expr.getUsedConstants.map fun n => mapped (userFacingName n)
+    else if !forwarders.isEmpty then
+      needs := needs ++ (termInfos cmd).flatMap fun (_, ti) =>
+        ti.expr.getUsedConstants.filterMap fun n => (forwarders[userFacingName n]?).map Prod.fst
     if opaqueDepth.isNone then
       if !cmd.openedScopeHeaders.isEmpty then
         scopes := pushMergeScopes scopes doc cmd text
@@ -285,8 +315,10 @@ private def mergeUnits (doc : Nat) (p : Processed) (originals winners : Array Me
       if depth < before then
         scopes := scopes.filter (·.depth ≤ depth)
         continue
-      if isScopeSetting cmd.stx then
+      if isScopeSetting cmd.stx || !registrations.isEmpty then
         if scopes.isEmpty then scopes := #[root]
+        let scopedNeeds := scopes.flatMap (·.needs)
+        units := units ++ helpers.map (fun u => {u with scopes, needs := u.needs ++ scopedNeeds})
         scopes := scopes.modify (scopes.size - 1) fun f => {f with setup := f.setup.push text, needs := f.needs ++ needs}
         units := units.push {scopes, needs := scopes.flatMap (·.needs)}
         continue
@@ -301,9 +333,11 @@ private def mergeUnits (doc : Nat) (p : Processed) (originals winners : Array Me
     let provided := chosen.map (·.name)
     let scopedNeeds := scopes.flatMap (·.needs)
     if opaqueDepth.isSome then
+      let groupedText := "\n\n".intercalate ((helpers.map (·.text)).push text).toList
       group := {
-        provides := group.provides ++ provided, needs := group.needs ++ needs ++ scopedNeeds
-        text := if group.text.isEmpty then text else group.text ++ "\n\n" ++ text}
+        provides := group.provides ++ provided ++ helpers.flatMap (·.provides)
+        needs := group.needs ++ needs ++ scopedNeeds ++ helpers.flatMap (·.needs)
+        text := if group.text.isEmpty then groupedText else group.text ++ "\n\n" ++ groupedText}
       if opaqueDepth == some depth then
         pieces := pieces.push group
         group := {}
@@ -346,8 +380,9 @@ private def makeProofPrivate (decl : SynDecl) : Option Edit := do
   let start ← ((decl.modifiers.getArgs.toList.drop 3).findSome? (·.getPos?)) <|> decl.core.getPos?
   return { start := start.idx, stop := start.idx, text := "private " }
 
-/-- Export the challenge type at root scope, with no ambient universe or variable binders. -/
-private def challengeUnit (signature : MergeDecl) (proofName : Name) : IO MergeUnit := do
+/-- State the original theorem with its elaborated binders and an explicit proof reference. -/
+private def theoremForwarder (signature : MergeDecl) (proofName : Name)
+    (qualifyName : Bool := false) : IO MergeUnit := do
   let opts := ({} : Options).setBool `pp.universes true |>.setBool `pp.explicit true
     |>.setBool `pp.fullNames true |>.setBool `pp.piBinderNames true |>.setBool `pp.notation false
     |>.setBool `pp.proofs true |>.setBool `pp.deepTerms true
@@ -356,7 +391,7 @@ private def challengeUnit (signature : MergeDecl) (proofName : Name) : IO MergeU
   let tokens := Parser.getTokenTable signature.env
   let levels := if signature.levelParams.isEmpty then ""
     else ".{" ++ String.intercalate ", " (signature.levelParams.map (nameInSource · tokens)) ++ "}"
-  let name := nameInSource signature.name tokens
+  let name := nameInSource (if qualifyName then `_root_ ++ signature.name else signature.name) tokens
   let helper := nameInSource (`_root_ ++ proofName) tokens
   let publicDecl := !signature.privateDecl && signature.env.header.isModule &&
     (Parser.runParserCategory signature.env `command "public section").isOk
@@ -368,6 +403,20 @@ private def challengeUnit (signature : MergeDecl) (proofName : Name) : IO MergeU
     "public section\n" ++ text ++ "\nend"
     else text
   return { text, provides := #[signature.name], needs := #[proofName] ++ signature.deps }
+
+private def freshHelperName (stem : Name) (used : Std.HashSet Name) (processed : Array Processed) :
+    Name := Id.run do
+  let mut helper := stem
+  let mut index := 1
+  while used.contains helper || processed.any (·.state.env.contains helper) do
+    helper := stem.appendAfter s!"_{index}"
+    index := index + 1
+  return helper
+
+private def signatureDeps (decl : MergeDecl) (mapping : Array (Name × Name)) : Array Name :=
+  (decl.type.getUsedConstants.filter (isLocalConstant decl.env ·)).map fun name =>
+    let name := userFacingName name
+    (renamedConst mapping name).getD name
 
 def merge : Tool := fun base args cancelTk? => do
   let t0 ← tryIO nowMs
@@ -486,12 +535,7 @@ def merge : Tool := fun base args cancelTk? => do
         type == renamedExpr docMaps[proof.doc]! proof.type then continue
     let some visibility := proof.syntax?.bind makeProofPrivate
       | userError s!"cannot preserve the challenge signature of '{first.name}'"
-    let stem := proof.name.appendAfter "_merge_proof"
-    let mut helper := stem
-    let mut index := 1
-    while usedNames.contains helper || processed.any (·.state.env.contains helper) do
-      helper := stem.appendAfter s!"_{index}"
-      index := index + 1
+    let helper := freshHelperName (proof.name.appendAfter "_merge_proof") usedNames processed
     usedNames := usedNames.insert helper
     let mapping := docMaps[proof.doc]!
     let aliases := (originals[proof.doc]!).filterMap fun decl =>
@@ -501,22 +545,44 @@ def merge : Tool := fun base args cancelTk? => do
       (names.filter fun (n, _) => !aliases.contains n) ++ aliases.map (·, helper)
     proofMaps := proofMaps.modify proof.doc (·.push (proof.name, helper))
     visibilityEdits := visibilityEdits.modify proof.doc (·.push visibility)
-    let deps := (first.type.getUsedConstants.filter (isLocalConstant first.env ·)).map fun name =>
-      let name := userFacingName name
-      (renamedConst docMaps[first.doc]! name).getD name
-    let signature := { first with type, deps }
-    wrappers := wrappers.push (← tryIO <| challengeUnit signature helper)
+    let signature := { first with type, deps := signatureDeps first docMaps[first.doc]! }
+    wrappers := wrappers.push (← tryIO <| theoremForwarder signature helper)
     preserved := preserved.push signature
     merged := merged.set! j { proof with name := helper }
   merged := merged.map fun entry =>
     { entry with deps := entry.deps.map fun n => (renamedConst proofMaps[entry.doc]! n).getD n }
+  let retained := merged.foldl (init := ({} : Std.HashMap Name MergeDecl)) fun acc d =>
+    acc.insert d.name {d with type := renamedExpr sourceMaps[d.doc]! d.type}
+  let retained := preserved.foldl (fun acc d => acc.insert d.name d) retained
+  let retainedPositions := merged.foldl (init := ({} : Std.HashSet (Nat × Nat)))
+    fun acc d => acc.insert (d.doc, d.pos)
   let mut units := #[]
   for i in [:processed.size] do
     let some p := processed[i]? | continue
     let mapping := sourceMaps[i]!
-    let edits ← if proofMaps[i]!.isEmpty then pure docEdits[i]!
-      else tryIO <| renameEdits p mapping
-    units := units ++ mergeUnits i p originals[i]! merged mapping
+    let mut forwarders : Std.HashMap Name (Name × MergeUnit) := {}
+    for d in originals[i]! do
+      if !d.isTheorem || retainedPositions.contains (i, d.pos) || (simpAttrs d).isEmpty then continue
+      let target := (renamedConst mapping d.name).getD d.name
+      let some proof := retained[target]? | continue
+      let type := renamedExpr mapping d.type
+      if sameType false {d with type} proof then continue
+      -- Definitional equality suffices for sharing a proof. Simp uses the
+      -- original pattern and replacement, even when they are convertible.
+      let helper := freshHelperName (target.appendAfter "_merge_simp") usedNames processed
+      usedNames := usedNames.insert helper
+      let signature := {d with
+        name := helper, type, deps := signatureDeps d mapping
+        privateDecl := true, protectedDecl := false}
+      let forwarder ← tryIO <| theoremForwarder signature target (qualifyName := true)
+      forwarders := forwarders.insert d.name (helper, forwarder)
+    -- Later uses of the old name, including `attribute [-simp]` and
+    -- `simp only`, must resolve to the same rewrite as the registration.
+    let referenceMap := (mapping.filter fun (n, _) => !forwarders.contains n) ++
+      forwarders.toArray.map (fun (source, (helper, _)) => (source, helper))
+    let edits ← if proofMaps[i]!.isEmpty && forwarders.isEmpty then pure docEdits[i]!
+      else tryIO <| renameEdits p referenceMap
+    units := units ++ mergeUnits i p originals[i]! merged referenceMap forwarders
       (edits ++ visibilityEdits[i]!) includeAlts
   units := units ++ wrappers
   if common.ignoreImports then

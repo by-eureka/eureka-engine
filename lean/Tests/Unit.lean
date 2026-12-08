@@ -92,6 +92,8 @@ def main (args : List String) : IO Unit := do
   Tests.mergeChallengeSignatures env
   Tests.mergeDecisions env
   Tests.mergeScopes env
+  Tests.mergeSimpRegistrations env
+  Tests.mergeSimpPatterns env
   Tests.coreLemmaLifting env
   Tests.liftedImplicitArguments env
   Tests.quotedLiftedNames env

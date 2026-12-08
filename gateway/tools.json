@@ -1213,7 +1213,7 @@
  },
  "merge": {
   "title": "Merge Lean Files",
-  "details": "Combine multiple Lean files into a single file.",
+  "details": "Combine multiple Lean files into a single file. Merged duplicates retain their `simp` registrations in their source scopes. When convertible theorem statements define different rewrites, the merged file keeps the original rewrite statement.",
   "description": "combine multiple Lean files into a single file",
   "cli_output": {
    "mode": "lean_stdout",

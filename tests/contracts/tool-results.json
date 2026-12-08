@@ -297,6 +297,30 @@
     },
     {
       "tool": "merge",
+      "name": "merge duplicate proofs while preserving a simp registration",
+      "args": {
+        "documents": [
+          "import Init\ntheorem swap_for_merge (a b : Nat) : a + b = b + a := Nat.add_comm a b\n",
+          "import Init\n@[simp] theorem swap_for_merge (a b : Nat) : a + b = b + a := Nat.add_comm a b\ntheorem uses_simp (a b : Nat) : a + b = b + a ∧ True := by simp\n"
+        ]
+      },
+      "contains": "attribute [simp] _root_.swap_for_merge",
+      "consumer": "example (a b : Nat) : a + b = b + a ∧ True := by simp"
+    },
+    {
+      "tool": "merge",
+      "name": "merge convertible proofs while preserving the original simp rewrite",
+      "args": {
+        "documents": [
+          "import Init\ndef mergeNode (x : Nat) : Nat := x\ndef mergeLeft (x : Nat) : Nat := x\ndef mergeRight (x : Nat) : Nat := x\ntheorem merge_rule (x : Nat) : mergeNode x = mergeLeft x := rfl\n",
+          "import Init\ndef mergeNode (x : Nat) : Nat := x\ndef mergeLeft (x : Nat) : Nat := x\ndef mergeRight (x : Nat) : Nat := x\n@[simp] theorem merge_rule (x : Nat) : mergeNode x = mergeRight x := rfl\nexample (x : Nat) : mergeNode x = x := by\n  conv => lhs; simp\n  guard_target =ₛ mergeRight x = x\n  rfl\n"
+        ]
+      },
+      "contains": "attribute [simp]",
+      "consumer": "example (x : Nat) : mergeNode x = x := by\n  conv => lhs; simp\n  guard_target =ₛ mergeRight x = x\n  rfl"
+    },
+    {
+      "tool": "merge",
       "name": "merge declarations across renamed Lean universes",
       "args": {
         "documents": [

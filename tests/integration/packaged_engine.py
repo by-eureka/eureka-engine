@@ -370,6 +370,22 @@ class PackagedEngine(unittest.TestCase):
         self.assertEqual(verdict["lean_messages"]["errors"], [], verdict)
         self.assertIs(verdict["negation"]["okay"], True, verdict)
 
+    def test_mathlib_merge_keeps_simp_registration(self):
+        catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        cases = {row["name"]: row for row in catalog["additional_cases"]}
+        for name in ("merge duplicate proofs while preserving a simp registration",
+                     "merge convertible proofs while preserving the original simp rewrite"):
+            with self.subTest(name=name):
+                case = cases[name]
+                documents = [doc.replace("import Init", self.imports, 1) for doc in case["args"]["documents"]]
+                merged = self.run_tool(case["tool"], documents=documents, ignore_imports=False)
+                self.assertEqual(merged["lean_messages"]["errors"], [], merged)
+                self.assertIn(case["contains"], merged["content"])
+                checked = self.run_tool("check", content=merged["content"] + "\n" + case["consumer"],
+                                        ignore_imports=False)
+                self.assertIs(checked["okay"], True, checked)
+                self.assertEqual(checked["failed_declarations"], [])
+
     def test_mathlib_merge_uses_a_proof_with_a_renamed_universe(self):
         signature = ("{{α : Type {level}}} [CommRing α] (x : α) : "
                      "(x + 1)^2 = x^2 + 2 * x + 1")

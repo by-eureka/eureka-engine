@@ -202,4 +202,68 @@ def mergeScopes (env : Environment) : IO Unit := do
   unless warnings.contains "Some command groups depend on one another. Check the merged file's Lean diagnostics." && !errors.isEmpty do
     throw <| IO.userError s!"expected a warning and the compiler error for the cyclic proofs: {cyclic}"
 
+def mergeSimpRegistrations (env : Environment) : IO Unit := do
+  let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{module := `Init}], env }
+  let swap := "theorem swap_for_merge (a b : Nat) : a + b = b + a := Nat.add_comm a b\n"
+  let internal := "theorem uses_simp (a b : Nat) : a + b = b + a ∧ True := by simp\n"
+  let caller := "example (a b : Nat) : a + b = b + a ∧ True := by simp\n"
+  let noLeak := "example (a b : Nat) : a + b = b + a := by\n" ++
+    "  fail_if_success solve | simp\n  exact Nat.add_comm a b\n"
+  let cases := [
+    (swap, "@[simp] " ++ swap ++ internal, caller),
+    (swap, "open Nat in\nset_option maxRecDepth 128 in\n@[simp] " ++ swap ++ internal, caller),
+    ("private " ++ swap, "@[simp] private " ++ swap ++ internal, ""),
+    (swap, "section\n@[local simp] " ++ swap ++ internal ++ "end\n", noLeak),
+    (swap, "section\nlocal notation \"pick\" => Nat\n@[local simp] " ++ swap ++
+      internal.replace ": Nat" ": pick" ++ "end\n", noLeak),
+    (swap, "namespace Scope\n@[scoped simp] " ++ swap ++ "end Scope\n" ++
+      "open scoped Scope in\n" ++ internal, noLeak ++ "open scoped Scope in\n" ++ caller),
+    ("@[simp] " ++ swap.replace "Nat.add_comm a b" "sorry" ++ internal, swap, caller)]
+  for (first, second, witness) in cases do
+    let documents := #[first, second].map ("import Init\n" ++ ·)
+    let args := Json.mkObj [("documents", toJson documents)]
+    let result ← (merge base args none).run
+    let .ok result := result | throw <| IO.userError "merge could not preserve the simp registration"
+    let rendered ← IO.ofExcept (result.getObjValAs? String "content")
+    let checked ← process base {} (rendered ++ witness)
+    if checked.hasErrors then
+      throw <| IO.userError s!"merge changed the simp scope: {rendered}\n{(← checked.leanMessages).errors}"
+    unless (rendered.splitOn "theorem swap_for_merge").length == 2 do
+      throw <| IO.userError s!"merge repeated the simp theorem: {rendered}"
+
+def mergeSimpPatterns (env : Environment) : IO Unit := do
+  let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{module := `Init}], env }
+  let defs := "def mergeNode (x : Nat) : Nat := x\ndef mergeLeft (x : Nat) : Nat := x\n" ++
+    "def mergeRight (x : Nat) : Nat := x\n"
+  let rule := "theorem merge_rule (x : Nat) : mergeNode x = mergeLeft x := rfl\n"
+  let rightRule := rule.replace "mergeLeft" "mergeRight"
+  let other := "@[simp 1100] theorem competitor (x : Nat) : mergeNode (x + 1) = mergeRight (x + 1) := rfl\n"
+  let witness (rhs : String) := "example (x : Nat) : mergeNode (x + 1) = x + 1 := by\n" ++
+    "  conv => lhs; simp\n" ++ s!"  guard_target =ₛ {rhs} (x + 1) = x + 1\n  rfl\n"
+  let cases := [
+    (defs ++ "@[simp 1000] " ++ rule ++ other ++ witness "mergeRight",
+      defs ++ "@[simp 1200] " ++ rule ++ other ++ witness "mergeLeft", witness "mergeLeft"),
+    (defs ++ "@[simp 1200] " ++ rule.replace "rfl" "sorry" ++ other ++ witness "mergeLeft",
+      defs ++ "@[simp 1000] " ++ rule, witness "mergeLeft"),
+    (defs ++ rule, defs ++ "@[simp] " ++ rightRule ++ witness "mergeRight", witness "mergeRight"),
+    (defs ++ rule, defs ++ "@[simp] " ++ rightRule ++
+      (witness "mergeRight").replace "lhs; simp" "lhs; simp only [merge_rule]" ++
+      "attribute [-simp] merge_rule\n" ++ witness "mergeNode", witness "mergeRight"),
+    (defs ++ rule, defs ++ "namespace Rules\nlocal notation \"node\" => mergeNode\n" ++
+      "@[local simp] " ++ rightRule.replace "mergeNode" "node" ++
+      witness "mergeRight" ++ "end Rules\n", "")]
+  for (first, second, downstream) in cases do
+    let documents := #[first, second].map ("import Init\n" ++ ·)
+    for source in documents do
+      let original ← process base {} source
+      if original.hasErrors then
+        throw <| IO.userError s!"invalid simp fixture: {(← original.leanMessages).errors}"
+    let args := Json.mkObj [("documents", toJson documents)]
+    let .ok result ← (merge base args none).run
+      | throw <| IO.userError "could not merge the simp patterns"
+    let rendered ← IO.ofExcept (result.getObjValAs? String "content")
+    let checked ← process base {} (rendered ++ downstream)
+    if checked.hasErrors || (rendered.splitOn "sorry").length > 1 then
+      throw <| IO.userError s!"merge changed the simp pattern: {rendered}\n{(← checked.leanMessages).errors}"
+
 end Tests
