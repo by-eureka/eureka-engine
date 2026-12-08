@@ -193,11 +193,11 @@ def verifyDeclarationVisibility (env : Environment) : IO Unit := do
     throw <| IO.userError s!"unexpected visibility diagnostics: {result}"
 
 def verifyModuleImports (env : Environment) : IO Unit := do
-  unless (Parser.runParserCategory env `command "public section").isOk do return
-  let header := "module\npublic import Init\n"
-  let statement := header ++ "public theorem swapped (x y : Nat) : x + y = y + x := "
+  let exported := if (Parser.runParserCategory env `command "public section").isOk then "public " else ""
+  let header := s!"module\n{exported}import Init\n"
+  let statement := header ++ s!"{exported}theorem swapped (x y : Nat) : x + y = y + x := "
   let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
-  let base ← loadStrictHeaders base {} #[statement]
+  let base ← loadStrictHeaders base (({} : Options).setBool `experimental.module true) #[statement]
   let args := Json.mkObj [("formal_statement", toJson (statement ++ "sorry")),
     ("content", toJson (statement ++ "Nat.add_comm x y")), ("ignore_imports", toJson false)]
   let .ok result ← (verifyProof base args none).run

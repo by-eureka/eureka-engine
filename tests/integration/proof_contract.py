@@ -789,6 +789,7 @@ end Other"""
             env.setdefault("ELAN_TOOLCHAIN", (ROOT / "lean/lean-toolchain").read_text().strip())
             command = ["lean", "-o", "ImportedProofs.olean", "ImportedProofs.lean"]
             options = {}
+            public = "public "
             build = subprocess.run(command, cwd=folder, env=env, capture_output=True, text=True, timeout=30)
             output = build.stdout + build.stderr
             if "keyword is experimental" in output:
@@ -797,18 +798,21 @@ end Other"""
                 build = subprocess.run(command, cwd=folder, env=env, capture_output=True, text=True, timeout=30)
                 output = build.stdout + build.stderr
             if "ImportedProofs.lean:2:0: error: unexpected identifier; expected command" in output:
-                self.skipTest("this Lean version predates public module exports")
+                public = ""
+                (folder / "ImportedProofs.lean").write_text(dependency.replace("public ", ""), encoding="utf-8")
+                build = subprocess.run(command, cwd=folder, env=env, capture_output=True, text=True, timeout=30)
+                output = build.stdout + build.stderr
             self.assertEqual(build.returncode, 0, output)
             with core_gateway(lean_path=folder) as base:
+                header = f"module\n{public}import ImportedProofs\n"
                 for source, error in [
-                    ("public theorem claim (x y : Nat) : x + y = y + x := proved x y", None),
-                    ("public theorem claim : False := assumed", "fixtureAssumption"),
-                    ("public theorem claim : True := incomplete", "incomplete (uses 'sorry' or has errors)"),
+                    ("theorem claim (x y : Nat) : x + y = y + x := proved x y", None),
+                    ("theorem claim : False := assumed", "fixtureAssumption"),
+                    ("theorem claim : True := incomplete", "incomplete (uses 'sorry' or has errors)"),
                 ]:
                     with self.subTest(source=source):
-                        header = "module\npublic import ImportedProofs\n"
-                        formal = header + source.split(":=", 1)[0] + ":= sorry\n"
-                        result = self.run_tool(base, "verify_proof", header + source, formal_statement=formal,
+                        formal = header + public + source.split(":=", 1)[0] + ":= sorry\n"
+                        result = self.run_tool(base, "verify_proof", header + public + source, formal_statement=formal,
                                                ignore_imports=False, global_options=options)
                         self.assertEqual(result["lean_messages"]["errors"], [], result)
                         self.assertIs(result["okay"], error is None, result)
@@ -818,6 +822,23 @@ end Other"""
                             self.assertEqual(diagnostics, [])
                         else:
                             self.assertTrue(any(error in diagnostic for diagnostic in diagnostics), result)
+                statement = header + public + "theorem claim : False := "
+                hidden = self.run_tool(base, "verify_proof", statement + "fixtureAssumption",
+                                       formal_statement=statement + "sorry", ignore_imports=False,
+                                       global_options=options)
+                self.assertIs(hidden["okay"], False, hidden)
+                self.assertTrue(any("fixtureAssumption" in error for error in hidden["lean_messages"]["errors"]),
+                                hidden)
+                for claim, tactic, outcome in [
+                    ("(2 : Nat) + 3 ≠ 3 + 2", "exact fun h => h (proved 2 3)", "negation_proved"),
+                    ("True", "exact fun _ => assumed", "inconclusive"),
+                ]:
+                    with self.subTest(disproof=claim):
+                        source = header + public + f"theorem claim : {claim} := sorry\n"
+                        disproof = self.run_tool(base, "disprove", source, terminal_tactics=[tactic],
+                                                 ignore_imports=False, global_options=options)
+                        self.assertEqual(disproof["lean_messages"]["errors"], [])
+                        self.assertEqual(disproof["disproof_outcomes"], {"claim": outcome})
 
     def test_verifier_identifies_a_changed_universe_signature(self):
         with core_gateway() as base:
