@@ -126,6 +126,8 @@ def compareDecl (envC : Environment) (opts : Options) (useDefEq : Bool) (sorried
   let some cand := cand? | return #[s!"Missing required declaration '{n}'"]
   if req.decl.syn.kind != cand.decl.syn.kind && !(req.decl.syn.kind == "theorem" && cand.decl.syn.kind == "theorem") then
     return #[s!"Kind mismatch for '{n}': candidate has {kindWord cand.decl} but expected {kindWord req.decl}"]
+  if !isPrivateName req.name && isPrivateName cand.name then
+    return #[s!"Visibility mismatch for '{n}': candidate declaration is private but expected public"]
   -- Instantiate the candidate's universe parameters with the statement's names.
   let what := if req.decl.syn.isTheorem then "Theorem" else "Definition"
   if req.info.levelParams.length != cand.info.levelParams.length then

@@ -173,6 +173,37 @@ def verifyAllowedProofs (env : Environment) : IO Unit := do
   expectVerdict neg false #["claim"]
   expectVerdict (← IO.ofExcept (neg.getObjVal? "negation")) true #[]
 
+def verifyDeclarationVisibility (env : Environment) : IO Unit := do
+  let statement := "namespace Proofs\ntheorem published : True := sorry\n" ++
+    "def answer : Nat := sorry\nprivate theorem helper : True := sorry\nend Proofs\n"
+  let solution := statement.replace "True := sorry" "True := True.intro"
+    |>.replace "Nat := sorry" "Nat := 7"
+  expectVerdict (← verifySources env statement solution) true #[]
+  expectVerdict (← verifySources env statement (solution.replace "private theorem helper" "theorem helper"))
+    true #[]
+  let hidden := solution.replace "theorem published" "private theorem published"
+    |>.replace "def answer" "private def answer"
+  let result ← verifySources env statement hidden
+  expectVerdict result false #["Proofs.published", "Proofs.answer"]
+  let lean ← IO.ofExcept (result.getObjValAs? Msgs "lean_messages")
+  let tool ← IO.ofExcept (result.getObjValAs? Msgs "tool_messages")
+  unless lean.errors.isEmpty && tool.errors == #[
+      "Visibility mismatch for 'Proofs.published': candidate declaration is private but expected public",
+      "Visibility mismatch for 'Proofs.answer': candidate declaration is private but expected public"] do
+    throw <| IO.userError s!"unexpected visibility diagnostics: {result}"
+
+def verifyModuleImports (env : Environment) : IO Unit := do
+  unless (Parser.runParserCategory env `command "public section").isOk do return
+  let header := "module\npublic import Init\n"
+  let statement := header ++ "public theorem swapped (x y : Nat) : x + y = y + x := "
+  let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
+  let base ← loadStrictHeaders base {} #[statement]
+  let args := Json.mkObj [("formal_statement", toJson (statement ++ "sorry")),
+    ("content", toJson (statement ++ "Nat.add_comm x y")), ("ignore_imports", toJson false)]
+  let .ok result ← (verifyProof base args none).run
+    | throw <| IO.userError "could not verify the proof with a public module import"
+  expectVerdict result true #[]
+
 def verifyQuantifiedNegations (env : Environment) : IO Unit := do
   let options := [("verify_negation", toJson true)]
   let formal := "def count : Nat := sorry\ndef unused : Unit := sorry\ndef flag : Bool := sorry\n" ++

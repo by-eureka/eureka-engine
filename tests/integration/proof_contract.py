@@ -34,6 +34,9 @@ class ProviderContract(unittest.TestCase):
                         self.assertTrue(result["lean_messages"]["errors"])
                     if case["tool"] == "verify_proof":
                         self.assertNotIn("_formal_declarations", result)
+                    if "tool_errors" in case:
+                        self.assertEqual(result["lean_messages"]["errors"], [])
+                        self.assertEqual(result["tool_messages"]["errors"], case["tool_errors"])
                     if "negation" in case:
                         self.assertEqual(result["lean_messages"]["errors"], [])
                         self.assertEqual(result["negation"], case["negation"])
@@ -751,6 +754,70 @@ end Other"""
                     self.assertIs(result["okay"], False, result)
                     self.assertIs(result["negation"]["okay"], accepted, result)
                     self.assertEqual(result["negation"]["failed_declarations"], [] if accepted else ["claim"])
+
+    def test_verifier_preserves_importable_theorems(self):
+        formal = "import Init\nnamespace Proofs\ntheorem published : True := sorry\nend Proofs\n"
+        public = formal.replace("sorry", "True.intro")
+        private = public.replace("theorem published", "private theorem published")
+        with core_gateway() as base:
+            for ignore_imports in (True, False):
+                with self.subTest(ignore_imports=ignore_imports):
+                    accepted = self.run_tool(base, "verify_proof", public, formal_statement=formal,
+                                             ignore_imports=ignore_imports)
+                    self.assertIs(accepted["okay"], True, accepted)
+                    self.assert_importable(accepted["content"], "example : True := Proofs.published\n",
+                                           "VerifiedPublicProof")
+                    rejected = self.run_tool(base, "verify_proof", private, formal_statement=formal,
+                                             ignore_imports=ignore_imports)
+                    self.assertEqual(rejected["lean_messages"]["errors"], [])
+                    self.assertIs(rejected["okay"], False, rejected)
+                    self.assertEqual(rejected["failed_declarations"], ["Proofs.published"])
+                    self.assertEqual(rejected["tool_messages"]["errors"], [
+                        "Visibility mismatch for 'Proofs.published': candidate declaration is private but expected public",
+                    ])
+
+    def test_verifier_checks_axioms_of_imported_module_theorems(self):
+        dependency = ("module\npublic import Init\n"
+                      "private axiom fixtureAssumption : False\n"
+                      "public theorem proved (x y : Nat) : x + y = y + x := Nat.add_comm x y\n"
+                      "public theorem assumed : False := fixtureAssumption\n"
+                      "public theorem incomplete : True := sorry\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "ImportedProofs.lean").write_text(dependency, encoding="utf-8")
+            env = dict(os.environ, LEAN_PATH=tmp)
+            env.setdefault("ELAN_TOOLCHAIN", (ROOT / "lean/lean-toolchain").read_text().strip())
+            command = ["lean", "-o", "ImportedProofs.olean", "ImportedProofs.lean"]
+            options = {}
+            build = subprocess.run(command, cwd=folder, env=env, capture_output=True, text=True, timeout=30)
+            output = build.stdout + build.stderr
+            if "keyword is experimental" in output:
+                command.insert(1, "-Dexperimental.module=true")
+                options["experimental.module"] = True
+                build = subprocess.run(command, cwd=folder, env=env, capture_output=True, text=True, timeout=30)
+                output = build.stdout + build.stderr
+            if "ImportedProofs.lean:2:0: error: unexpected identifier; expected command" in output:
+                self.skipTest("this Lean version predates public module exports")
+            self.assertEqual(build.returncode, 0, output)
+            with core_gateway(lean_path=folder) as base:
+                for source, error in [
+                    ("public theorem claim (x y : Nat) : x + y = y + x := proved x y", None),
+                    ("public theorem claim : False := assumed", "fixtureAssumption"),
+                    ("public theorem claim : True := incomplete", "incomplete (uses 'sorry' or has errors)"),
+                ]:
+                    with self.subTest(source=source):
+                        header = "module\npublic import ImportedProofs\n"
+                        formal = header + source.split(":=", 1)[0] + ":= sorry\n"
+                        result = self.run_tool(base, "verify_proof", header + source, formal_statement=formal,
+                                               ignore_imports=False, global_options=options)
+                        self.assertEqual(result["lean_messages"]["errors"], [], result)
+                        self.assertIs(result["okay"], error is None, result)
+                        self.assertEqual(result["failed_declarations"], [] if error is None else ["claim"])
+                        diagnostics = result["tool_messages"]["errors"]
+                        if error is None:
+                            self.assertEqual(diagnostics, [])
+                        else:
+                            self.assertTrue(any(error in diagnostic for diagnostic in diagnostics), result)
 
     def test_verifier_identifies_a_changed_universe_signature(self):
         with core_gateway() as base:

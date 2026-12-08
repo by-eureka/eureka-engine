@@ -473,6 +473,9 @@ def constUsesSorry (env : Environment) (n : Name) (newConsts : Array Name) : Boo
 
 /-- Axioms used by a constant, not descending into the constants in `stopAt` (permitted sorries). -/
 partial def collectAxiomsExcept (env : Environment) (n : Name) (stopAt : Array Name) : Array Name := Id.run do
+  let collectImported (c : Name) : Array Name :=
+    let _ : MonadEnv (StateM Environment) := { getEnv := get, modifyEnv := modify }
+    StateT.run' (m := Id) (Lean.collectAxioms c) env
   let mut visited : Std.HashSet Name := {}
   let mut axioms : Array Name := #[]
   let mut stack : List Name := [n]
@@ -484,9 +487,14 @@ partial def collectAxiomsExcept (env : Environment) (n : Name) (stopAt : Array N
       if visited.contains c then continue
       visited := visited.insert c
       if c != n && stopAt.contains c then continue
+      -- Lean can expose only the type of an imported theorem. Its module records the real axioms.
+      if env.header.isModule && isImportedConstant env c then
+        for axiomName in collectImported c do
+          if !axioms.contains axiomName then axioms := axioms.push axiomName
+        continue
       match env.find? c with
       | some (.axiomInfo info) =>
-        axioms := axioms.push c
+        if !axioms.contains c then axioms := axioms.push c
         -- An assumption used in a proof can itself depend on another assumption.
         if c != n then stack := info.type.getUsedConstants.toList ++ stack
       | some ci =>
