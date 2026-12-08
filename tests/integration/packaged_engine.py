@@ -141,6 +141,16 @@ class PackagedEngine(unittest.TestCase):
                 self.assertIs(checked["okay"], True, checked)
                 self.assertEqual(checked["failed_declarations"], [])
 
+    def test_mathlib_disproof_uses_the_enclosing_universe(self):
+        source = (f"{self.imports}\ninductive Domain where\n  | known\n  | other\n"
+                  "section\nuniverse u\ntheorem inside (x : Domain) : x ≠ x := sorry\nend\n"
+                  "theorem outside (x : Domain) : x ≠ x := sorry\n")
+        tactic = "exact (by let T := Type u; exact fun h => h Domain.known rfl)"
+        result = self.run_tool("disprove", content=source, ignore_imports=False, terminal_tactics=[tactic])
+        self.assertEqual(result["lean_messages"]["errors"], [], result)
+        self.assertEqual(result["disproof_outcomes"], {"inside": "negation_proved", "outside": "inconclusive"},
+                         result)
+
     def test_disproof_checks_the_proof_from_the_candidate_image(self):
         contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
         case, = (case for case in contract["additional_cases"] if case["name"] == "kernel-checked disproof fallback")

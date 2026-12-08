@@ -180,4 +180,21 @@ def disproofDeclarationScope (env : Environment) : IO Unit := do
     unless lean.errors.isEmpty && proved == expected do
       throw <| IO.userError s!"disproof with {tactic} returned {result}"
 
+def disproofProofOnlyUniverses (env : Environment) : IO Unit := do
+  let base : BaseEnv :=
+    { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
+  let source := "import Init\nsection\nuniverse v\n" ++
+    "theorem sectionTarget : False := sorry\n" ++
+    "theorem explicitTarget.{u} : False := by\n  let T := Type u\n  sorry\n" ++
+    "end\ntheorem outside : False := sorry\n"
+  for (level, expected) in [("u", #["explicitTarget"]), ("v", #["sectionTarget", "explicitTarget"])] do
+    let tactic := s!"exact (by let T := Type {level}; exact id)"
+    let args := Json.mkObj [("content", toJson source), ("terminal_tactics", toJson #[tactic])]
+    let .ok result ← (disprove base args none).run
+      | throw <| IO.userError "disproof with a local universe failed"
+    let lean ← IO.ofExcept (result.getObjValAs? Msgs "lean_messages")
+    let proved ← IO.ofExcept (result.getObjValAs? (Array String) "disproved_theorems")
+    unless lean.errors.isEmpty && proved == expected do
+      throw <| IO.userError s!"unexpected disproofs with universe {level}: {result}"
+
 end Tests
