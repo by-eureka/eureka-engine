@@ -79,15 +79,30 @@ def declarationRenames (env : Environment) : IO Unit := do
     "def oldRoot : Nat := 5\nend Original\nnamespace Publication\n" ++
     "export Original (old stay) -- keep this comment\nexport Original (oldRoot)\nend Publication\n" ++
     "namespace Forwarded\nexport Original (old oldRoot)\nend Forwarded\n"
-  let (renamed, messages) ← run renamedExports
-    [("Original.old", "Destination.renamed"), ("Original.oldRoot", "rootName")]
-  eqValue "moved export diagnostics" messages #[]
   let readers := "example : Publication.renamed = 7 := rfl\n" ++
     "example : Publication.stay = 8 := rfl\nexample : Publication.rootName = 5 := rfl\n" ++
     "example : Forwarded.renamed = 7 := rfl\nexample : Forwarded.rootName = 5 := rfl\n"
-  let compiled ← process base {} (renamed ++ readers)
-  unless !compiled.hasErrors && (renamed.splitOn "-- keep this comment").length == 2 do
-    throw <| IO.userError s!"moving a declaration broke its export: {renamed}\n{(← compiled.leanMessages).errors}"
+  for ending in ["\n", "\r\n"] do
+    let (renamed, messages) ← run (renamedExports.replace "\n" ending)
+      [("Original.old", "Destination.renamed"), ("Original.oldRoot", "rootName")]
+    eqValue "moved export diagnostics" messages #[]
+    let compiled ← process base {} (renamed ++ readers)
+    unless !compiled.hasErrors && (renamed.splitOn "-- keep this comment").length == 2 do
+      throw <| IO.userError s!"moving a declaration broke its export: {renamed}\n{(← compiled.leanMessages).errors}"
+
+  let declarations := "namespace Origin\ndef first : Nat := 7\ndef second : Nat := 8\nend Origin\n"
+  for (exports, mapping, readers) in [
+      ("export Origin (first second)",
+        [("Origin.first", "One.renamed"), ("Origin.second", "Two.next")],
+        "example : (renamed, next) = (7, 8) := rfl\n"),
+      ("namespace Public\nexport Origin (first second)\nend Public\n",
+        [("Origin.first", "Public.renamed")],
+        "example : (Public.renamed, Public.second) = (7, 8) := rfl\n")] do
+    let (renamed, messages) ← run (declarations ++ exports) mapping
+    eqValue "moved export diagnostics" messages #[]
+    let compiled ← process base {} (renamed ++ readers)
+    if compiled.hasErrors then
+      throw <| IO.userError s!"moving a declaration broke its export: {renamed}\n{(← compiled.leanMessages).errors}"
 
   let inRoot := "namespace RootTest\ndef old : Nat := 5\nend RootTest\n" ++
     "export RootTest (old /- retain inside -/) -- retain after\n"
