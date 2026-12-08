@@ -2705,6 +2705,7 @@ end Other"""
                         with self.subTest(tool=tool, ending=repr(ending), name=name):
                             text = result["documents"][name]["content"]
                             self.assertNotIn("def spare", text)
+                            self.assertNotIn("\nemit unused\n", text)
                             self.assert_importable(text, reader + "\n", "MacroScopeExtraction")
 
     def test_scoped_merge_compiles_for_a_separate_consumer(self):

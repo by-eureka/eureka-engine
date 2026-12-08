@@ -673,7 +673,7 @@
       "tool": "extract_theorems",
       "name": "extract a declaration in a namespace opened by a macro",
       "args": {
-        "content": "import Init\nmacro \"enter \" name:ident : command => `(namespace $name)\nmacro \"leave \" name:ident : command => `(end $name)\nmacro \"activateNat\" : command => `(open Nat)\nenter Trial.Inner\nopen Nat in def spare := succ 1\ntheorem inside : True := trivial\nleave Trial.Inner\ntheorem outside : True := trivial\nactivateNat\ntheorem withOpen : succ 0 = 1 := rfl\n"
+        "content": "import Init\nmacro \"enter \" name:ident : command => `(namespace $name)\nmacro \"leave \" name:ident : command => `(end $name)\nmacro \"activateNat\" : command => `(open Nat)\nmacro \"activateNumbers\" : command => `(activateNat)\nmacro \"emit \" n:ident : command => `(def $n := 19)\nenter Trial.Inner\nopen Nat in def spare := succ 1\nemit unused\ntheorem inside : True := trivial\nleave Trial.Inner\ntheorem outside : True := trivial\nactivateNumbers\ntheorem withOpen : succ 0 = 1 := rfl\n"
       },
       "expected": {
         "documents": {

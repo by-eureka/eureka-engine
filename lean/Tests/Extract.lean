@@ -143,9 +143,11 @@ def extractionMacroScopes (base : BaseEnv) : IO Unit := do
   let source := "import Init\nmacro \"enter \" name:ident : command => `(namespace $name)\n" ++
     "macro \"leave \" name:ident : command => `(end $name)\n" ++
     "macro \"activateNat\" : command => `(open Nat)\n" ++
-    "enter Trial.Inner\nopen Nat in def spare := succ 1\ntheorem inside : True := trivial\n" ++
+    "macro \"activateNumbers\" : command => `(activateNat)\n" ++
+    "macro \"emit \" n:ident : command => `(def $n := 19)\n" ++
+    "enter Trial.Inner\nopen Nat in def spare := succ 1\nemit unused\ntheorem inside : True := trivial\n" ++
     "leave Trial.Inner\ntheorem outside : True := trivial\n" ++
-    "activateNat\ntheorem withOpen : succ 0 = 1 := rfl\n"
+    "activateNumbers\ntheorem withOpen : succ 0 = 1 := rfl\n"
   for tool in [extractDecls, extractTheorems] do
     let result ← extractResult base tool source
     let docs ← IO.ofExcept (result.getObjVal? "documents")
@@ -158,8 +160,9 @@ def extractionMacroScopes (base : BaseEnv) : IO Unit := do
       let replay ← process base {} (content ++ "\n" ++ reader)
       unless !replay.hasErrors && replay.state.env.contains name.toName &&
           !replay.state.env.contains `Trial.Inner.spare &&
+          !replay.state.env.contains `Trial.Inner.unused &&
           (content.splitOn "\nleave Trial.Inner\n").length == (if keepClose then 2 else 1) &&
-          (content.splitOn "\nactivateNat\n").length == (if keepOpen then 2 else 1) do
+          (content.splitOn "\nactivateNumbers\n").length == (if keepOpen then 2 else 1) do
         throw <| IO.userError s!"the extracted source for {name} lost its macro scope: {content}"
 
 /-- Test the public hashes without relying on a compiler-specific hash value. -/
