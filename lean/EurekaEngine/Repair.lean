@@ -290,6 +290,20 @@ def setOptionNodeAt? (cmd : CmdInfo) (pos : RawPos) : Option Syntax :=
   | some w => some w
   | none => innermostAt cmd.stx pos (·.isOfKind ``Parser.Command.set_option)
 
+/-- Change the value in the innermost matching command wrapper, which takes precedence. -/
+private def commandOptionEdit (cmd : CmdInfo) (name : Name) (value : String) : Edit := Id.run do
+  let mut inner := cmd.stx
+  let mut current := none
+  while inner.isOfKind ``Parser.Command.in do
+    let wrapper := inner[0]
+    if wrapper.isOfKind ``Parser.Command.set_option && wrapper[1].getId == name then
+      current := wrapper.getArgs.back?.bind (·.getRange?)
+    inner := inner[2]
+  if let some range := current then
+    return { start := range.start.idx, stop := range.stop.idx, text := value }
+  let start := cmd.startPos.idx
+  return { start, stop := start, text := s!"set_option {name} {value} in\n" }
+
 /-- Tactic blocks that ended with goals open, and the number of goals at that block. -/
 def openGoalBlocks (p : Processed) (d : Decl) : IO (Array (Syntax × Nat)) := do
   let messages ← d.cmd.messages.filterM fun m => do
@@ -442,10 +456,13 @@ def runRepairs (base : BaseEnv) (cfg : ProcessConfig) (s0 : RepairState)
         s ← s.apply base cfg edits
         for _ in edits do s := s.bump pass
     | "enable_autoImplicit" | "relax_defeq_transparency" =>
-      let optionName := if pass == "enable_autoImplicit" then "autoImplicit true" else "backward.isDefEq.respectTransparency false"
+      let (optionName, optionValue) := if pass == "enable_autoImplicit" then
+        (`autoImplicit, "true")
+      else
+        (`backward.isDefEq.respectTransparency, "false")
       let available ← (do
         try
-          let _ ← getOptionDecl (if pass == "enable_autoImplicit" then `autoImplicit else `backward.isDefEq.respectTransparency)
+          let _ ← getOptionDecl optionName
           pure true
         catch _ => pure false : IO Bool)
       if !available then continue
@@ -459,7 +476,7 @@ def runRepairs (base : BaseEnv) (cfg : ProcessConfig) (s0 : RepairState)
             let t ← m.data.toString
             return m.severity == .error && (t.startsWith "unknown identifier" || t.startsWith "Unknown identifier")
           if !hasUnknown then continue
-        let edit : Edit := { start := d.cmd.startPos.idx, stop := d.cmd.startPos.idx, text := s!"set_option {optionName} in\n" }
+        let edit := commandOptionEdit d.cmd optionName optionValue
         if let some s' ← tryEdit s base cfg d edit (fun before after => after.errors == 0 || after.firstError > before.firstError) then
           s := s'.bump pass
     | "insert_sorries" =>
