@@ -269,7 +269,7 @@ def verifyProof (base : BaseEnv) (args : Json) (cancelTk? : Option IO.CancelToke
   if pf.hasErrors then
     let msgs ← tryIO (bucketMessages pf.allMessages)
     userError s!"formal_statement does not compile: {msgs.errors.getD 0 ""}"
-  let formalDecls ← tryIO (collectDecls pf)
+  let formalDecls ← tryIO (collectVerificationDecls pf)
   let formal ← tryIO (requiredDecls pf formalDecls)
   -- The candidate; the proofs of permitted sorries are not elaborated.
   let permittedNames := permitted.map String.toName
@@ -281,7 +281,7 @@ def verifyProof (base : BaseEnv) (args : Json) (cancelTk? : Option IO.CancelToke
   let tc0 ← tryIO nowMs
   let pc ← runProcess base cfgC content common.timeoutSeconds
   let tc1 ← tryIO nowMs
-  let candDecls ← tryIO (collectDecls pc)
+  let candDecls ← tryIO (collectVerificationDecls pc)
   let candidate ← tryIO (requiredDecls pc candDecls)
   let sorried := formal.filter (·.sorriedDef) |>.map (·.name)
   let td0 ← tryIO nowMs

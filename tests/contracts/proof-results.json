@@ -20,6 +20,50 @@
   { "name": "placeholder fails verification", "tool": "verify_proof", "args": {"formal_statement": "theorem demo : 1 + 1 = 2 := sorry", "content": "theorem demo : 1 + 1 = 2 := sorry"}, "okay": false },
   { "name": "changed statement fails verification", "tool": "verify_proof", "args": {"formal_statement": "theorem demo : 1 + 1 = 2 := sorry", "content": "theorem demo : True := by trivial"}, "okay": false },
   {
+    "name": "omitted macro-generated theorem fails verification",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "import Init\nmacro \"claim \" n:ident \" : \" t:term \" := \" p:term : command => `(command| theorem $n : $t := $p)\nnamespace Tasks\nclaim Trial.result : True := sorry\nend Tasks\n",
+      "content": "import Init\ntheorem unrelated : True := trivial\n"
+    },
+    "okay": false,
+    "failed_declarations": ["Tasks.Trial.result"],
+    "tool_errors": ["Missing required declaration 'Tasks.Trial.result'"]
+  },
+  {
+    "name": "unfinished macro-generated proof fails verification",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "import Init\nmacro \"claim \" n:ident \" : \" t:term \" := \" p:term : command => `(command| theorem $n : $t := $p)\nclaim result : True := sorry\n",
+      "content": "import Init\nmacro \"claim \" n:ident \" : \" t:term \" := \" p:term : command => `(command| theorem $n : $t := $p)\nclaim result : True := sorry\n"
+    },
+    "okay": false,
+    "failed_declarations": ["result"],
+    "tool_errors": ["Declaration 'result' is incomplete (uses 'sorry' or has errors)"]
+  },
+  {
+    "name": "generated theorem verifies without the parser helper",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "import Init\nopen Lean\nmacro \"setupProof \" n:ident : command => do\n  let token ← `(command| syntax \"demoProofWord\" : term)\n  let proof ← `(command| theorem $n : True := trivial)\n  return ⟨mkNullNode #[token, proof]⟩\nsetupProof present\n",
+      "content": "import Init\ntheorem present : True := trivial\n"
+    },
+    "okay": true,
+    "failed_declarations": []
+  },
+  {
+    "name": "negation of a macro-generated theorem verifies",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "import Init\nmacro \"claim \" n:ident \" : \" t:term \" := \" p:term : command => `(command| theorem $n : $t := $p)\nclaim refutable : False := sorry\n",
+      "content": "import Init\ntheorem refutable : ¬ False := id\n",
+      "verify_negation": true
+    },
+    "okay": false,
+    "failed_declarations": ["refutable"],
+    "negation": {"okay": true, "failed_declarations": [], "tool_messages": {"errors": [], "warnings": [], "infos": []}}
+  },
+  {
     "name": "negation requires a named theorem",
     "tool": "verify_proof",
     "args": {

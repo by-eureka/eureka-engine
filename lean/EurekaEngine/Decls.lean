@@ -346,6 +346,45 @@ def foldInfos (t : InfoTree) (f : ContextInfo → Info → α → α) (acc : α)
 def allInfos (cmd : CmdInfo) : Array (ContextInfo × Info) :=
   cmd.trees.foldl (fun acc t => foldInfos t (fun ctx i acc => acc.push (ctx, i)) acc) #[]
 
+private partial def verificationCommands (t : InfoTree) (found : Array (Name × Syntax))
+    (ctx? : Option ContextInfo := none) : Array (Name × Syntax) :=
+  match t with
+  | .context inner child => verificationCommands child found (inner.mergeIntoOuter? ctx?)
+  | .hole _ => found
+  | .node info children => Id.run do
+    let mut found := found
+    match info with
+    | .ofTermInfo _ | .ofTacticInfo _ => return found
+    | .ofCommandInfo c =>
+      -- Syntax and macro definitions may elaborate to compiler support declarations.
+      if isScopingCommand c.stx then return found
+      if let some ctx := ctx? then found := found.push (ctx.currNamespace, c.stx)
+    | _ => pure ()
+    return children.foldl (fun acc child => verificationCommands child acc ctx?) found
+
+/-- Collect written declarations and named declarations emitted by command elaboration.
+Source-oriented tools use `collectDecls` because generated declarations can share a span. -/
+def collectVerificationDecls (p : Processed) : IO (Array Decl) := do
+  let written := (← collectDecls p).foldl (init := ({} : Std.HashMap Nat (Array Decl))) fun atCommand d =>
+    atCommand.insert d.cmd.index ((atCommand.getD d.cmd.index #[]).push d)
+  let mut out := #[]
+  for cmd in p.cmds do
+    if let some ds := written[cmd.index]? then
+      out := out ++ ds
+      continue
+    if cmd.newConsts.isEmpty || isScopingCommand cmd.stx then continue
+    let mut seen : Std.HashSet Name := {}
+    let commands := cmd.trees.foldl (fun acc tree => verificationCommands tree acc) #[]
+    for (scope, stx) in commands do
+      for syn in declsInCommand cmd.index stx do
+        let some n := resolveByName { cmd with currNamespace := scope } syn | continue
+        if seen.contains n then continue
+        seen := seen.insert n
+        out := out.push {
+          syn := { syn with cmd := cmd.stx }, cmd, name? := some n
+          userName := userFacingName n, env := cmd.envAfter }
+  return out
+
 /-- All tactic infos of a command. -/
 def tacticInfos (cmd : CmdInfo) : Array (ContextInfo × TacticInfo) :=
   (allInfos cmd).filterMap fun

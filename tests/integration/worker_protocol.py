@@ -309,6 +309,32 @@ class CompiledWorkerProtocol(unittest.TestCase):
         self.assertIs(preserved["okay"], True, preserved)
         self.assertEqual(preserved["failed_declarations"], [])
 
+    def test_verifier_reports_theorems_emitted_by_macros(self):
+        contract = Path(__file__).resolve().parents[1] / "contracts/proof-results.json"
+        cases = {row["name"]: row for row in json.loads(contract.read_text())}
+        expected = {
+            "omitted macro-generated theorem fails verification": "Tasks.Trial.result",
+            "unfinished macro-generated proof fails verification": "result",
+            "generated theorem verifies without the parser helper": "present",
+            "negation of a macro-generated theorem verifies": "refutable",
+        }
+        for ignore_imports in (True, False):
+            requests = [
+                {"id": name, "tool": "verify_proof", "args": dict(cases[name]["args"], ignore_imports=ignore_imports)}
+                for name in expected
+            ]
+            _, replies = self.exchange([], requests, imports="import Init")
+            self.assertEqual([reply["id"] for reply in replies], list(expected))
+            for reply in replies:
+                name = reply["id"]
+                with self.subTest(case=name, ignore_imports=ignore_imports):
+                    result = reply["result"]
+                    self.assertIs(result["okay"], cases[name]["okay"], result)
+                    self.assertEqual(result["failed_declarations"], cases[name]["failed_declarations"])
+                    self.assertEqual(result["_formal_declarations"], {
+                        "theorems": [expected[name]], "definitions": [],
+                    })
+
     def test_disproof_verdict_quantifies_answers_behind_aliases_on_the_same_worker(self):
         formal = ("def answer : Nat := sorry\nabbrev via : Nat := answer\n"
                   "theorem claim : via < via := sorry")
