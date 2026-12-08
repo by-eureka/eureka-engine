@@ -72,6 +72,25 @@ private def derivedAnswerDefs (env : Environment) (sorried : Array Name) : NameS
     return derived
   return (collect.run {}).1
 
+/-- Find an answer still referenced by a type after quantification. -/
+private def remainingAnswerDependency (env : Environment) (type : Expr)
+    (answers : Array Name) : Option Name := Id.run do
+  let mut pending := type.getUsedConstants.toList
+  let mut visited : NameSet := {}
+  while !pending.isEmpty do
+    let name :: rest := pending | break
+    pending := rest
+    if answers.contains name then return some name
+    if visited.contains name || !isLocalConstant env name then continue
+    visited := visited.insert name
+    let some info := env.find? name | continue
+    -- A referenced theorem contributes its type. Its proof does not affect the negation.
+    let dependencies := match info with
+      | .thmInfo thm => thm.type.getUsedConstantsAsSet
+      | _ => info.getUsedConstantsAsSet
+    pending := dependencies.toList ++ pending
+  return none
+
 /-- Check kernel equality in the candidate's environment. When the statement has answer holes,
 also require equality without unfolding those definitions, even through aliases or at other universes. -/
 def typesMatch (env : Environment) (opts : Options) (useDefEq : Bool) (sorried : Array Name)
@@ -137,6 +156,11 @@ def compareDecl (envC : Environment) (opts : Options) (useDefEq : Bool) (sorried
   let expectedType ← if negate && req.decl.syn.isTheorem then
     negatedType req.decl.env opts sorried req.info.type derived
   else pure req.info.type
+  if negate && req.decl.syn.isTheorem && !sorried.isEmpty then
+    if let some answer := remainingAnswerDependency req.decl.env expectedType sorried then
+      let kind := if (req.decl.env.find? answer).any (!·.levelParams.isEmpty) then
+        "universe-polymorphic answer" else "unquantified answer"
+      return #[s!"Cannot verify the negation of '{n}': its type depends on {kind} '{userFacingName answer}'"]
   if !(← typesMatch envC opts useDefEq sorried expectedType candType) then
     return #[s!"{what} '{n}' does not match expected signature: expected type {← ppIn envC opts expectedType}, got {← ppIn envC opts candType}"]
   -- Definitions must have the same value, unless the statement left them as sorry.

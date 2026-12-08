@@ -50,5 +50,45 @@
     "okay": false,
     "failed_declarations": ["answer", "aliasedAnswer", "demo"],
     "negation": {"okay": true, "failed_declarations": [], "tool_messages": {"errors": [], "warnings": [], "infos": []}}
+  },
+  {
+    "name": "disproof cannot specialize a polymorphic answer",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "def answer.{u} : Type u := sorry\ntheorem claim.{u} : Nonempty answer.{u} := sorry",
+      "content": "def answer.{u} : Type u := PEmpty.{u+1}\ntheorem claim.{u} : ¬ Nonempty answer.{u} := fun ⟨x⟩ => PEmpty.elim x",
+      "verify_negation": true
+    },
+    "okay": false,
+    "failed_declarations": ["claim"],
+    "negation": {
+      "okay": false,
+      "failed_declarations": ["claim"],
+      "tool_messages": {
+        "errors": ["Cannot verify the negation of 'claim': its type depends on universe-polymorphic answer 'answer'"],
+        "warnings": [],
+        "infos": []
+      }
+    }
+  },
+  {
+    "name": "disproof cannot specialize an answer in an inductive constructor",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "def answer : Type := sorry\ninductive Box : Type where | wrap : answer → Box\ntheorem claim : Nonempty Box := sorry",
+      "content": "def answer : Type := Empty\ninductive Box : Type where | wrap : answer → Box\ntheorem claim : ¬ Nonempty Box := fun ⟨.wrap x⟩ => Empty.elim x",
+      "verify_negation": true
+    },
+    "okay": false,
+    "failed_declarations": ["claim"],
+    "negation": {
+      "okay": false,
+      "failed_declarations": ["claim"],
+      "tool_messages": {
+        "errors": ["Cannot verify the negation of 'claim': its type depends on unquantified answer 'answer'"],
+        "warnings": [],
+        "infos": []
+      }
+    }
   }
 ]
