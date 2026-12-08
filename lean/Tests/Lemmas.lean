@@ -57,6 +57,29 @@ def liftedImplicitArguments (env : Environment) : IO Unit := do
   unless !p.hasErrors && !parent.hasSorry && parent.getUsedConstants.contains `answer.sorried do
     throw <| IO.userError s!"the reconstructed hole lost its strict implicit argument: {output}\n{(← p.leanMessages).errors}"
 
+def liftedNumeralTypes (env : Environment) : IO Unit := do
+  let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
+  let definitions := "import Init\nstructure Decimal where\n  value : Nat\n" ++
+    "instance : OfScientific Decimal where\n  ofScientific mantissa _ _ := ⟨mantissa⟩\n"
+  let cases : List (Tool × String × Name × String × String) := [
+    (have2lemma, "theorem answer : (-3 : Int) + 4 = 1 := by\n  have h : (-3 : Int) + 4 = 1 := by decide\n  exact h\n",
+      `answer.h, "(-3 : Int) + 4 = 1", "by decide"),
+    (sorry2lemma, "theorem answer : (1.5 : Decimal) = 1.5 := sorry\n",
+      `answer.sorried, "(1.5 : Decimal) = 1.5", "rfl")]
+  for (lift, source, name, statement, body) in cases do
+    let args := Json.mkObj [("content", toJson (definitions ++ source)),
+      ("include_have_body", toJson true), ("reconstruct_callsite", toJson true),
+      ("include_whole_context", toJson false), ("extract_errors", toJson false),
+      ("delab_options", Json.mkObj [("pp.numericTypes", toJson false)])]
+    let .ok row ← (lift base args none).run | throw <| IO.userError "could not lift the numeral proof"
+    let names ← IO.ofExcept (row.getObjValAs? (Array String) "lemma_names")
+    let content ← IO.ofExcept (row.getObjValAs? String "content")
+    let complete := content.replace ":= sorry" s!":= {body}"
+    let p ← process base {} (complete ++ s!"\nexample : {statement} := {name}\n")
+    let some proof := (p.state.env.find? `answer).bind constValue? | throw <| IO.userError complete
+    unless names == #[name.toString] && !p.hasErrors && !proof.hasSorry && proof.getUsedConstants.contains name do
+      throw <| IO.userError s!"the lifted statement lost a numeral type: {complete}\n{(← p.leanMessages).errors}"
+
 def typedLocalDefinitions (env : Environment) : IO Unit := do
   let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
   let sourceStart := "import Init\ntheorem answer (n : Nat) : (0 : Nat) = 0 := by\n" ++

@@ -396,6 +396,27 @@ class CompiledWorkerProtocol(unittest.TestCase):
                 self.assertIs(checked["result"]["okay"], True, checked)
                 self.assertEqual(checked["result"]["failed_declarations"], [], checked)
 
+    def test_lifted_lemmas_follow_a_command_ending_in_a_multibyte_character(self):
+        marker = "theorem marker : True ∧ True := ⟨True.intro, True.intro⟩"
+        requests = []
+        for gap in ("\n", "\n\n"):
+            for tool, body in (("have2lemma", "by\n  have h : True := trivial\n  exact h"), ("sorry2lemma", "sorry")):
+                requests.append({"id": len(requests), "tool": tool, "args": {
+                    "content": f"import Init\n{marker}{gap}theorem answer : True := {body}\n",
+                    "reconstruct_callsite": True,
+                }})
+        process = self.start(["--imports", "import Init"], requests)
+        self.assertEqual(process.returncode, 0, process.stderr)
+        self.assertNotIn("PANIC", process.stderr)
+        _, *replies = (json.loads(line) for line in process.stdout.splitlines())
+        self.assertEqual([reply["id"] for reply in replies], [req["id"] for req in requests])
+        for request, reply in zip(requests, replies):
+            name = "answer.h" if request["tool"] == "have2lemma" else "answer.sorried"
+            result = reply["result"]
+            self.assertEqual(result["lemma_names"], [name], result)
+            self.assertEqual(result["lean_messages"]["errors"], [], result)
+            self.assertIn(f"{marker}\n\ntheorem {name} : True", result["content"])
+
     def test_extracted_local_open_replays_in_a_fresh_worker(self):
         source = ("import Init\ndef Library.seed := 7\nopen Library in\n"
                   "theorem keep : True := trivial\n")

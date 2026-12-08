@@ -74,6 +74,17 @@ private def contextBinderCount : Expr → Nat
   | .letE _ _ _ body _ | .forallE _ _ body _ => contextBinderCount body + 1
   | _ => 0
 
+/-- Keep non-default literal types when writing a goal as a standalone statement. -/
+private def annotateNumeralTypes (type : Expr) : Expr :=
+  type.replace fun e =>
+    if e.isAppOfArity ``OfNat.ofNat 3 && !(e.getArg! 0).isConstOf ``Nat then
+      some <| mkMData (KVMap.empty.setBool `pp.numericTypes true) e
+    else if e.isAppOfArity ``OfScientific.ofScientific 5 && !(e.getArg! 0).isConstOf ``Float then
+      -- The scientific literal printer ignores pp.numericTypes. Show the
+      -- elaborated application, which carries the type as its first argument.
+      some <| mkMData (KVMap.empty.setBool `pp.explicit true) e
+    else none
+
 /-- Lift the goal `g` (living in `ctx`'s metavariable context) to a statement named `name`. -/
 def liftGoal (ctx : ContextInfo) (g : MVarId) (name : Name) (wholeContext : Bool) (ppOpts : Options)
     (scopeLevels : List Name := []) (proof? : Option Expr := none) (declLevels : List Name := []) :
@@ -164,7 +175,8 @@ def liftGoal (ctx : ContextInfo) (g : MVarId) (name : Name) (wholeContext : Bool
               |>.setBool `pp.proofs true |>.setBool `pp.coercions.types true
             mergeOptions defaults opts
           else opts
-        let ((stx, remaining), _) ← withOptions signatureOptions <| PrettyPrinter.delabCore ty (delab := do
+        let printedType := annotateNumeralTypes ty
+        let ((stx, remaining), _) ← withOptions signatureOptions <| PrettyPrinter.delabCore printedType (delab := do
           let id := mkIdent name
           let head : Term ← if levels.isEmpty then pure ⟨id.raw⟩ else do
             let ls ← levels.mapM fun n => `(level| $(mkIdent n):ident)
@@ -240,8 +252,10 @@ def insertBefore (src : String) (d : Decl) (texts : Array String) : Edit :=
   -- Replay command-local opens, notation and options for each generated lemma.
   let inner := (innerCommand d.cmd.stx).getPos?.getD d.cmd.startPos
   let scope := byteSlice src pos inner.idx
-  -- A blank line before the block unless the file already has one there.
-  let lead := if pos ≥ 2 && byteSlice src (pos - 2) pos == "\n\n" then "" else "\n"
+  -- Check for a blank line without decoding bytes from the preceding command.
+  let bytes := src.toUTF8
+  let hasBlankLine := pos ≥ 2 && bytes[pos - 2]? == some 10 && bytes[pos - 1]? == some 10
+  let lead := if hasBlankLine then "" else "\n"
   { start := pos, stop := pos, text := lead ++ "\n\n".intercalate (texts.toList.map (scope ++ ·)) ++ "\n\n" }
 
 private structure ProofScope where
