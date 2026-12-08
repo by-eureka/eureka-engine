@@ -263,7 +263,8 @@
       "expected": {
         "disproved_theorems": ["answer"],
         "disproof_outcomes": {"answer": "negation_proved"},
-        "negated": {"answer": "¬(1 : Int) - (2 : Int) = (0 : Int)"}
+        "negated": {"answer": "¬(1 : Int) - (2 : Int) = (0 : Int)"},
+        "results": {"answer": "Disprove: goal is false! Proof of negation by decide."}
       }
     },
     {
