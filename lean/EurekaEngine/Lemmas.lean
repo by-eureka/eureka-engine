@@ -330,13 +330,41 @@ def haveBoundName? (declNode : Syntax) : Option Name :=
     else none
   | [] => none
 
-private structure HaveLemma where
+private structure HaveProof where
   signature : String
   bodyBinders : Array String
+
+private structure HaveSite where
   pos : RawPos
   start : Nat
   stop : Nat
+  proofs : Array HaveProof
   call? : Option String
+
+private abbrev HaveBodyInfo := ContextInfo × TermInfo × List MetavarContext
+
+/-- Find each elaboration of the body, including tactic executions that only record their entry goal. -/
+private def haveBodyInfos (terms : Array HaveBodyInfo) (tactics : Array (ContextInfo × TacticInfo))
+    (begin stop : RawPos) : Array HaveBodyInfo := Id.run do
+  let termBodies := terms.filter fun (_, ti, _) => ti.stx.getPos? == some begin && ti.stx.getTailPos? == some stop
+  if !termBodies.isEmpty then return termBodies
+  let mut best : Option (Nat × Nat) := none
+  let mut tacticBodies := #[]
+  for (ctx, ti) in tactics do
+    let (some b, some e) := (ti.stx.getPos?, ti.stx.getTailPos?) | continue
+    let g :: _ := ti.goalsBefore | continue
+    if b.idx < begin.idx || stop.idx < e.idx then continue
+    let range := (b.idx, e.idx)
+    if best.any (fun (start, stop) => start < b.idx || (start == b.idx && e.idx < stop)) then continue
+    if best != some range then
+      best := some range
+      tacticBodies := #[]
+    let decl := ti.mctxBefore.getDecl g
+    -- The assignment after the tactic records which hypotheses the copied proof used.
+    tacticBodies := tacticBodies.push ({ ctx with mctx := ti.mctxAfter },
+      { elaborator := .anonymous, stx := ti.stx, lctx := decl.lctx,
+        expectedType? := some decl.type, expr := .mvar g }, [])
+  return tacticBodies
 
 def have2lemma : Tool := fun base args cancelTk? => do
   let t0 ← tryIO nowMs
@@ -355,92 +383,82 @@ def have2lemma : Tool := fun base args cancelTk? => do
   for d in chosen do
     let some body := d.syn.body? | continue
     let scopes := proofScopes src body
-    let infos := termInfosWithTacticContexts d.cmd
+    let terms := termInfosWithTacticContexts d.cmd
+    let tactics := tacticInfos d.cmd
     let declLevels := d.syn.declId?.toList.flatMap fun id =>
       (expandDeclIdCore id).2[1].getArgs.toList.filterMap fun stx =>
         if stx.isIdent then some stx.getId else none
-    let mut liftedHaves : Array HaveLemma := #[]
+    let mut liftedHaves : Array HaveSite := #[]
     for h in haveNodes body do
       let some declNode := haveDeclNode? h | continue
       let hargs := declNode.getArgs
       let some i := hargs.findIdx? (fun a => a.isAtom && a.getAtomVal == ":=") | continue
       let bodyStx := hargs[i + 1]!
-      -- The elaborated body: a term info on the body, or (for `by` blocks) the goal of its
-      -- tactic block, whose type is the have's statement.
       let (some bb, some be) := (bodyStx.getPos?, bodyStx.getTailPos?) | continue
-      let fromTerm := infos.find? fun (_, ti, _) => ti.stx.getPos? == some bb && ti.stx.getTailPos? == some be
-      let fromTactic := (tacticInfos d.cmd).foldl (init := none) fun (best : Option (ContextInfo × TacticInfo)) (ctx, ti) =>
-        match ti.stx.getPos?, ti.stx.getTailPos? with
-        | some tb, some te =>
-          if bb.idx ≤ tb.idx && te.idx ≤ be.idx && !ti.goalsBefore.isEmpty then
-            match best with
-            | some (_, b) => let oldStart := (b.stx.getPos?.getD tb).idx
-              if tb.idx < oldStart || (tb.idx == oldStart && (b.stx.getTailPos?.getD te).idx < te.idx) then some (ctx, ti) else best
-            | none => some (ctx, ti)
-          else best
-        | _, _ => best
-      let found : Option (ContextInfo × TermInfo × List MetavarContext) :=
-        match fromTerm with
-        | some r => some r
-        | none =>
-          match fromTactic with
-          | some (ctx0, tac) =>
-            match tac.goalsBefore with
-            | g :: _ =>
-              let decl := tac.mctxBefore.getDecl g
-              -- The entry goal gives the statement. Its assignment after the
-              -- tactic also records which hypotheses the copied proof used.
-              some ({ ctx0 with mctx := tac.mctxAfter },
-                { elaborator := .anonymous, stx := tac.stx, lctx := decl.lctx,
-                  expectedType? := some decl.type, expr := .mvar g }, [])
-            | [] => none
-          | none => none
-      let some (ctx, ti, tactics) := found | do
+      let bodies := haveBodyInfos terms tactics bb be
+      if bodies.isEmpty then
         tool := tool.warning s!"could not find the elaborated body of the have at line {(p.inputCtx.fileMap.toPosition (h.getPos?.getD 0)).line}"
         continue
       let bound := (haveBoundName? declNode).getD `this
-      let full := newLemmaName d bound p.state.env used
-      let written := declarationName d.cmd.currNamespace full
-      -- The goal: the have's type in its local context.
-      let lifted ← tryIO <| ctx.runMetaM ti.lctx do
-        let ty ← match ti.expectedType? with
-          | some t => pure t
-          | none => inferType ti.expr
-        let proof? ← if includeBody then some <$> instantiateAtSite ti.expr tactics else pure none
-        let g ← mkSiteGoal ty tactics
-        let ctx' := { ctx with mctx := ← getMCtx }
-        liftGoal ctx' g written la.includeWholeContext ta.common.ppOptions d.cmd.levelNames
+      let mut seen : Std.HashSet (Array (FVarId × Expr × Option Expr) × Expr) := {}
+      let mut proofs : Array HaveProof := #[]
+      let mut calls : Array String := #[]
+      let mut inaccessible : Array String := #[]
+      for (ctx, ti, contexts) in bodies do
+        let (ctx, g, key, proof?) ← tryIO <| ctx.runMetaM ti.lctx do
+          let ty ← match ti.expectedType? with
+            | some t => pure t
+            | none => inferType ti.expr
+          let proof? ← if includeBody then some <$> instantiateAtSite ti.expr contexts else pure none
+          let g ← mkSiteGoal ty contexts
+          let decl ← g.getDecl
+          let locals := decl.lctx.getFVarIds.map fun id =>
+            let localDecl := decl.lctx.get! id
+            (id, localDecl.type, localDecl.value?)
+          return ({ ctx with mctx := ← getMCtx }, g, (locals, decl.type), proof?)
+        if seen.contains key then continue
+        seen := seen.insert key
+        let full := newLemmaName d bound p.state.env used
+        let written := declarationName d.cmd.currNamespace full
+        let lifted ← tryIO <| liftGoal ctx g written la.includeWholeContext ta.common.ppOptions d.cmd.levelNames
           proof? declLevels
-      match lifted with
-      | .error e => tool := tool.warning e
-      | .ok l =>
-        used := used.insert full
-        let shortName := callName d.cmd.currNamespace full l
-        lemmaNames := lemmaNames.push full.toString
-        let mut call? := none
-        if la.reconstructCallsite then
-          if l.hasInaccessible then
-            call? := some s!"sorry /- try using {shortName} here -/"
-            tool := tool.error s!"'{shortName}': an inaccessible hypothesis is in scope; the call site was replaced by sorry"
-          else
-            call? := some (l.call shortName)
-        liftedHaves := liftedHaves.push {
-          signature := l.signature, bodyBinders := l.bodyBinders
-          pos := h.getPos?.getD bb, start := bb.idx, stop := be.idx, call? }
+        match lifted with
+        | .error e => tool := tool.warning e
+        | .ok l =>
+          used := used.insert full
+          lemmaNames := lemmaNames.push full.toString
+          proofs := proofs.push ⟨l.signature, l.bodyBinders⟩
+          if !la.reconstructCallsite then continue
+          let ref := callName d.cmd.currNamespace full l
+          if l.hasInaccessible then inaccessible := inaccessible.push ref
+          else calls := calls.push (l.call ref)
+      if proofs.isEmpty then continue
+      let mut call? := none
+      if la.reconstructCallsite && proofs.size == seen.size then
+        for ref in inaccessible do
+          calls := calls.push s!"sorry /- try using {ref} here -/"
+          tool := tool.error s!"'{ref}': an inaccessible hypothesis is in scope; the call site was replaced by sorry"
+        if calls.size == 1 then call? := calls[0]?
+        else
+          let alternatives := String.join (calls.toList.map fun c => s!" | exact {c}")
+          call? := some s!"(by first{alternatives})"
+      liftedHaves := liftedHaves.push {
+        pos := h.getPos?.getD bb, start := bb.idx, stop := be.idx, proofs, call? }
     -- A copied outer proof may contain an inner have. Emit the inner lemma
     -- first and apply its call-site edit inside the copied proof.
     let mut calls : Array Edit := #[]
     let mut texts := #[]
     let keyword := lemmaKeyword d.cmd.envBefore
     for h in liftedHaves.qsort (fun a b => a.stop < b.stop || (a.stop == b.stop && b.start < a.start)) do
-      let body := if includeBody then
+      let proof := if includeBody then
         let inner := calls.filterMap fun e => if h.start ≤ e.start && e.stop ≤ h.stop then
           some {e with start := e.start - h.start, stop := e.stop - h.start} else none
-        let proof := applyEdits (byteSlice src h.start h.stop) inner
-        if h.bodyBinders.isEmpty then proof
-        else "by\n  intro " ++ " ".intercalate h.bodyBinders.toList ++ "\n  exact (" ++ proof ++ ")"
+        applyEdits (byteSlice src h.start h.stop) inner
       else "sorry"
-      texts := texts.push (withProofScopes scopes h.pos s!"{keyword} {h.signature} := {body}")
+      for p in h.proofs do
+        let body := if !includeBody || p.bodyBinders.isEmpty then proof
+          else "by\n  intro " ++ " ".intercalate p.bodyBinders.toList ++ "\n  exact (" ++ proof ++ ")"
+        texts := texts.push (withProofScopes scopes h.pos s!"{keyword} {p.signature} := {body}")
       if let some call := h.call? then calls := calls.push {start := h.start, stop := h.stop, text := call}
     edits := edits ++ calls
     if !texts.isEmpty then edits := edits.push (insertBefore src d texts)

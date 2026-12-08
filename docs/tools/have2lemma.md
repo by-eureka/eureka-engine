@@ -221,7 +221,7 @@ cat theorem.lean | axle have2lemma - --environment lean-4.35.0 | axle check - --
 
 ## Demo
 
-There are a lot of configurable options for `have2lemma`. Let's go through them and discuss why they exist.
+When a tactic runs the same `have` in different proof contexts, Engine can lift a lemma for each context. With `reconstruct_callsite=true`, the shared call tries each lemma in order until one matches.
 
 ### Options
 
