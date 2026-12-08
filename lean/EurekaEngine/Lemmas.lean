@@ -252,12 +252,13 @@ private structure ProofScope where
   stop : RawPos
   text : String
 
-/-- Record proof-local opens and instances in the order their scopes are entered. -/
+/-- Record proof-local opens, options and instances in the order their scopes are entered. -/
 private partial def proofScopes (src : String) (stx : Syntax) (acc : Array ProofScope := #[]) :
     Array ProofScope :=
   let acc := Id.run do
     let isClassical := stx.isOfKind ``Parser.Tactic.classical
-    unless isClassical || stx.isOfKind ``Parser.Term.open || stx.isOfKind ``Parser.Tactic.open do
+    unless isClassical || stx.isOfKind ``Parser.Term.open || stx.isOfKind ``Parser.Tactic.open ||
+        stx.isOfKind ``Parser.Term.set_option || stx.isOfKind ``Parser.Tactic.set_option do
       return acc
     let some body := stx.getArgs.back? | return acc
     let (some begin, some start, some stop) := (stx.getPos?, body.getPos?, body.getTailPos?)

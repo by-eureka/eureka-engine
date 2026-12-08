@@ -1706,6 +1706,39 @@ end Other"""
                         self.assertEqual(checked["failed_declarations"], [], checked)
                         self.assert_importable(complete, consumer.format(name=name), "LocalProofScope")
 
+    def test_lifted_lemmas_keep_their_proof_local_options(self):
+        header = (
+            "import Lean\nopen Lean Elab Tactic\n"
+            "def requireUniverses (enabled : Bool) : TacticM Unit := do\n"
+            "  unless (← getOptions).getBool `pp.universes false == enabled do\n"
+            '    throwError "incorrect proof-local option"\n'
+            "theorem answer : True := by\n"
+            "  set_option pp.universes true in\n"
+            "    have linked : True := "
+        )
+        proof = "by\n      run_tac requireUniverses true\n      trivial"
+        tail = "\n    exact linked\ntheorem outside : True := by\n  run_tac requireUniverses false\n  trivial\n"
+        with core_gateway(imports="import Lean") as base:
+            original = self.run_tool(base, "check", header + proof + tail)
+            self.assertIs(original["okay"], True, original)
+            for tool, body, name, options in (
+                ("have2lemma", proof, "answer.linked", {"include_have_body": True}),
+                ("sorry2lemma", "sorry", "answer.sorried", {"extract_errors": False}),
+            ):
+                with self.subTest(tool=tool):
+                    lifted = self.run_tool(base, tool, header + body + tail,
+                                           include_whole_context=False, reconstruct_callsite=True, **options)
+                    self.assertEqual(lifted["lean_messages"]["errors"], [], lifted)
+                    self.assertEqual(lifted["tool_messages"]["errors"], [], lifted)
+                    self.assertEqual(lifted["lemma_names"], [name], lifted)
+                    complete = lifted["content"].replace(
+                        f"theorem {name} : True := sorry", f"theorem {name} : True := {proof}",
+                    )
+                    checked = self.run_tool(base, "check", complete)
+                    self.assertIs(checked["okay"], True, checked)
+                    self.assert_importable(complete, f"example : True ∧ True ∧ True := ⟨{name}, answer, outside⟩\n",
+                                           "LiftedOptions")
+
     def test_lifted_lemma_names_match_the_compiled_module(self):
         catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
         macro = catalog["tools"]["have2lemma"]["args"]["content"].split("\n\n", 1)[0]

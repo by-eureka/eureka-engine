@@ -1,6 +1,6 @@
 # have2lemma
 
-Lift local proofs introduced by `have` into standalone lemmas. In Core Lean, the extracted declaration uses the `theorem` keyword. Local data, such as `have n := 2`, stays in place and produces a tool warning. Each generated declaration inherits any `open … in` scopes and the local instance from the `classical` tactic at the original site. Lifted statements preserve the types of overloaded numerals, such as `(3 : Int)`.
+Lift local proofs introduced by `have` into standalone lemmas. In Core Lean, the extracted declaration uses the `theorem` keyword. Local data, such as `have n := 2`, stays in place and produces a tool warning. Each generated declaration inherits the `open … in` and `set_option … in` scopes and the local instance from the `classical` tactic at the original site. Lifted statements preserve the types of overloaded numerals, such as `(3 : Int)`.
 
 ## HTTP API
 

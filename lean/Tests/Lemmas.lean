@@ -431,6 +431,44 @@ def proofLocalScopes (env : Environment) : IO Unit := do
     unless actual == names && !replay.hasErrors do
       throw <| IO.userError s!"scoped lemmas did not replay: {result}\n{(← replay.leanMessages).errors}"
 
+def proofLocalOptions : IO Unit := do
+  let imports := #[{ module := `Lean }]
+  unsafe Lean.enableInitializersExecution
+  let env ← importModulesCompat imports {}
+  let base : BaseEnv := { name := "core", headerText := "import Lean", imports, env }
+  let source := "\n".intercalate [
+    "import Lean",
+    "open Lean Elab Tactic",
+    "def requireUniverses (enabled : Bool) : TacticM Unit := do",
+    "  unless (← getOptions).getBool `pp.universes false == enabled do",
+    "    throwError \"incorrect proof-local option\"",
+    "theorem answer : True := set_option pp.universes true in by",
+    "  set_option pp.universes false in",
+    "    have muted : True := by",
+    "      run_tac requireUniverses false",
+    "      trivial",
+    "  have shown : True := by",
+    "    run_tac requireUniverses true",
+    "    trivial",
+    "  exact shown",
+    "theorem outside : True := by",
+    "  run_tac requireUniverses false",
+    "  trivial",
+    ""]
+  let original ← process base {} source
+  if original.hasErrors then
+    throw <| IO.userError s!"proof-local option fixture failed: {(← original.leanMessages).errors}"
+  let args := Json.mkObj [("content", toJson source), ("include_have_body", toJson true),
+    ("include_whole_context", toJson false), ("reconstruct_callsite", toJson true)]
+  let .ok result ← (have2lemma base args none).run | throw <| IO.userError "lemma lifting failed"
+  let names ← IO.ofExcept (result.getObjValAs? (Array String) "lemma_names")
+  let output ← IO.ofExcept (result.getObjValAs? String "content")
+  let replay ← process base {} (output ++ "\nexample : True ∧ True := ⟨answer.muted, answer.shown⟩\n")
+  let some proof := (replay.state.env.find? `answer).bind constValue? | throw <| IO.userError output
+  unless names == #["answer.muted", "answer.shown"] && !replay.hasErrors && !proof.hasSorry &&
+      proof.getUsedConstants.contains `answer.shown do
+    throw <| IO.userError s!"lifted proofs lost their local options: {output}\n{(← replay.leanMessages).errors}"
+
 def liftTermSnapshots (env : Environment) : IO Unit :=
   runMetaIn env {} do
     let type ← mkFreshTypeMVar

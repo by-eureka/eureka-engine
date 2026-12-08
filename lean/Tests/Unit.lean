@@ -97,6 +97,7 @@ def main (args : List String) : IO Unit := do
   Tests.lemmaLifting env
   Tests.repeatedTermHoles env
   Tests.proofLocalScopes env
+  Tests.proofLocalOptions
   Tests.liftTermSnapshots env
   Tests.extractionTypeHashes base
   Tests.extractionSyntacticShadowing base
