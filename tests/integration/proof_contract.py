@@ -893,30 +893,34 @@ end Other"""
                                    "RepairedArguments")
 
     def test_terminal_repair_can_recover_holes_from_a_failed_definition(self):
-        source = "import Init\ndef answer : Nat := if (by sorry) then 2 else sorry\n"
+        contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        case, = (case for case in contract["additional_cases"]
+                 if case["name"] == "repair a definition with an unresolved decidability instance")
+        options = case["args"].copy()
+        source = options.pop("content")
+        first, second = options.pop("terminal_tactics")
         with core_gateway() as base:
             before = self.run_tool(base, "check", source, theorems_only=False)
             self.assertIs(before["okay"], False, before)
             self.assertTrue(any("Decidable" in error for error in before["lean_messages"]["errors"]))
-            options = {"repairs": ["apply_terminal_tactics"], "theorems_only": False}
             declined = self.run_tool(base, "repair_proofs", source, terminal_tactics=["skip"], **options)
             self.assertEqual(declined["content"], source)
             self.assertEqual(declined["lean_messages"]["errors"], before["lean_messages"]["errors"])
             self.assertEqual(declined["repair_stats"]["apply_terminal_tactics"], 0)
 
-            partial = self.run_tool(base, "repair_proofs", source, terminal_tactics=["exact True"], **options)
+            partial = self.run_tool(base, "repair_proofs", source, terminal_tactics=[first], **options)
             self.assertIs(partial["okay"], False, partial)
             self.assertEqual(partial["lean_messages"]["errors"], [])
             self.assertEqual(partial["repair_stats"]["apply_terminal_tactics"], 1)
             self.assertIn("if (by exact True) then 2 else sorry", partial["content"])
 
-            complete = self.run_tool(base, "repair_proofs", partial["content"], terminal_tactics=["exact 3"], **options)
+            complete = self.run_tool(base, "repair_proofs", partial["content"], terminal_tactics=[second], **options)
             self.assertIs(complete["okay"], True, complete)
             self.assertEqual(complete["repair_stats"]["apply_terminal_tactics"], 1)
             verdict = self.run_tool(base, "verify_proof", complete["content"],
-                                    formal_statement="import Init\ndef answer : Nat := sorry\n")
+                                    formal_statement=case["formal_statement"])
             self.assertIs(verdict["okay"], True, verdict)
-            self.assert_importable(complete["content"], "example : answer = 2 := rfl\n", "RecoveredDefinition")
+            self.assert_importable(complete["content"], case["consumer"], "RecoveredDefinition")
 
     def test_large_terminal_repair_completes_and_verifies(self):
         count = 51
@@ -2173,9 +2177,14 @@ theorem keep : True := by bad_hint
                     check_fields(result, case.get("expected", {}), name)
                     if "contains" in case:
                         self.assertIn(case["contains"], result["content"])
-                    if "consumer" in case:
+                    if "consumer" in case or "formal_statement" in case:
                         source = result["documents"][case["document"]]["content"] if "document" in case else result["content"]
-                        checked = self.run_tool(base, "check", source + "\n" + case["consumer"])
+                        if "consumer" in case:
+                            source += "\n" + case["consumer"]
+                        if "formal_statement" in case:
+                            checked = self.run_tool(base, "verify_proof", source, formal_statement=case["formal_statement"])
+                        else:
+                            checked = self.run_tool(base, "check", source)
                         self.assertIs(checked["okay"], True, checked)
                         self.assertEqual(checked["failed_declarations"], case.get("unfinished", []))
                         self.assertEqual(checked["lean_messages"]["errors"], [])

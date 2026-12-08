@@ -49,6 +49,7 @@ def main (args : List String) : IO Unit := do
   Tests.verification env
   Tests.compareDeclarations env
   Tests.verifyNumeralDiagnostics env
+  Tests.verifyRepairedDefinition env
   Tests.verifyOpaqueValues env
   Tests.verifyAbstractAnswerDefinitions env
   Tests.verifyAllowedProofs env

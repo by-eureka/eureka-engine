@@ -274,7 +274,7 @@ class PackagedEngine(unittest.TestCase):
         self.assertIs(result["okay"], True, result)
         self.assertEqual(result["repair_stats"]["apply_terminal_tactics"], 2)
         reader = result["content"] + "\nexample : answer = (2 : ℚ) / 3 := by norm_num [answer]\n"
-        checked = self.run_tool("check", content=reader, theorems_only=False, ignore_imports=False)
+        checked = self.run_tool("verify_proof", content=reader, formal_statement=header + "sorry\n", ignore_imports=False)
         self.assertIs(checked["okay"], True, checked)
         self.assertEqual(checked["failed_declarations"], [])
 
