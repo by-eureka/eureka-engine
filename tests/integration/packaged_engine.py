@@ -126,6 +126,18 @@ class PackagedEngine(unittest.TestCase):
                 if "negation" in case:
                     self.assertEqual(result["negation"], case["negation"])
 
+    def test_mathlib_full_file_check_reports_macro_generated_declarations(self):
+        contract = json.loads((ROOT / "tests/contracts/proof-results.json").read_text())
+        cases = [case for case in contract if case["name"].startswith("full-file check reports")]
+        self.assertEqual(len(cases), 2)
+        for case in cases:
+            with self.subTest(case=case["name"]):
+                source = case["args"]["content"].replace("import Init", self.imports, 1)
+                result = self.run_tool("check", content=source, ignore_imports=False)
+                self.assertIs(result["okay"], case["okay"], result)
+                self.assertEqual(result["failed_declarations"], case["failed_declarations"], result)
+                self.assertEqual(not result["lean_messages"]["errors"], case["okay"], result)
+
     def test_mathlib_disproof_selects_a_macro_generated_theorem(self):
         contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
         case = next(row for row in contract["additional_cases"]

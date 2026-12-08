@@ -2772,10 +2772,11 @@ end Other"""
                     result = self.run_tool(base, tool, source, reconstruct_callsite=True, **args)
                     self.assertEqual(result["tool_messages"]["errors"], [])
                     self.assertEqual(result["lean_messages"]["errors"], [], result["content"])
-                    self.assertEqual(result["lemma_names"], ["answer.sorried" if options is None else "answer.h"])
+                    lemma_name = "answer.sorried" if options is None else "answer.h"
+                    self.assertEqual(result["lemma_names"], [lemma_name])
                     self.assert_importable(result["content"], reader, "Lifted")
                     failed = self.run_tool(base, "check", result["content"])["failed_declarations"]
-                    self.assertEqual(failed, [] if args.get("include_have_body") else ["answer"])
+                    self.assertEqual(failed, [] if args.get("include_have_body") else [lemma_name, "answer"])
 
     def test_nested_lift_preserves_the_context_seen_by_rename_i(self):
         catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())

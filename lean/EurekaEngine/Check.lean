@@ -5,7 +5,7 @@ import Lean
 import EurekaEngine.Compat
 import EurekaEngine.Util
 import EurekaEngine.Frontend
-import EurekaEngine.Decls
+import EurekaEngine.ElaboratedDecls
 
 open Lean Elab
 
@@ -208,7 +208,7 @@ def check (base : BaseEnv) (args : Json) (cancelTk? : Option IO.CancelToken) : E
   let only? ← selection.resolve sel reported
   let provisional? := selection.scanned?.bind fun _ => selection.selected?
   let p := restrictToSelection p only? provisional?
-  let decls ← tryIO (collectDecls p)
+  let decls ← tryIO (if only?.isNone then collectElaboratedDecls p else collectDecls p)
   tryIO (trace "check: decls collected")
   let decls := match only? with
     | some only => decls.filter (only.includes ·.syn)
