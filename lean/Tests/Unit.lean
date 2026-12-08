@@ -26,6 +26,7 @@ private def runTransformTests (env : Lean.Environment) : IO Unit := do
   Tests.normalizationScopes env
   Tests.normalizationLocalSettings env
   Tests.normalizationValueFailsafe env
+  Tests.normalizationGeneratedNames env
   Tests.normalizationDiagnosticFailsafe env
   Tests.commandLocalOpens env
   Tests.namespaceOpens env

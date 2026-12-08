@@ -1183,6 +1183,17 @@
     },
     {
       "tool": "normalize",
+      "name": "keep a namespace with declarations produced by a macro",
+      "args": {
+        "content": "import Init\nmacro \"asWritten \" inner:command : command => pure inner\nnamespace Generated\nasWritten def value : Nat := 7\nasWritten theorem witness : True := trivial\nend Generated\nnamespace Independent\ndef value : Nat := 3\nend Independent\n",
+        "normalizations": ["remove_sections"]
+      },
+      "expected": {"normalize_stats": {"remove_sections": 2}},
+      "contains": "def Independent.value : Nat := 3",
+      "consumer": "example : Generated.value = 7 ∧ Independent.value = 3 := ⟨rfl, rfl⟩\nexample : True := Generated.witness"
+    },
+    {
+      "tool": "normalize",
       "name": "remove an obsolete diagnostic while preserving the normalized declaration",
       "args": {
         "content": "import Init\nopen MissingNormalizeNamespace\nnamespace Ω\ndef present := 7\nend Ω\n",
