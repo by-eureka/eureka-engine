@@ -2269,6 +2269,43 @@ end Other"""
                     self.assertIs(checked["okay"], True, checked)
                     self.assertEqual(checked["lean_messages"]["errors"], [])
 
+    def test_merge_compares_universe_parameters_by_position(self):
+        contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        case, = (row for row in contract["additional_cases"]
+                 if row["name"] == "merge declarations across renamed Lean universes")
+        with core_gateway() as base:
+            for use_def_eq in (True, False):
+                with self.subTest(use_def_eq=use_def_eq):
+                    merged = self.run_tool(base, "merge", "", **case["args"], use_def_eq=use_def_eq)
+                    source = merged["content"]
+                    self.assertEqual(merged["lean_messages"]["errors"], [], source)
+                    self.assertEqual(merged["tool_messages"]["errors"], [], source)
+                    self.assertEqual(merged["tool_messages"]["infos"], case["expected"]["tool_messages"]["infos"])
+                    self.assertEqual(source.count("def copy."), 1, source)
+                    self.assertNotIn("def copy_1", source)
+                    self.assertNotIn("sorry", source)
+                    self.assert_importable(source, case["consumer"], "MergedUniverses")
+
+    def test_merge_preserves_distinct_universe_signatures(self):
+        shared = "def holdsFor.{z} (_ : Type z) : Prop := True\n"
+        first = (shared + "def selectType.{u,v} (α : Type u) (_ : Type v) : Type u := α\n"
+                 "theorem unitProof : True := trivial\n")
+        second = (shared + "def selectType.{v,u} (α : Type u) (_ : Type v) : Type u := α\n"
+                  "theorem paramProof.{w} : holdsFor (ULift.{w} Unit) := trivial\n"
+                  "def fromSecond : Type := selectType.{1,0} Nat Type\n"
+                  "theorem usesParam : True ∧ True := ⟨paramProof.{1}, trivial⟩\n")
+        consumer = ("example : selectType.{0,1} Nat Type = Nat := rfl\n"
+                    "example : selectType_1.{1,0} Nat Type = Nat := rfl\n"
+                    "example : fromSecond = Nat := rfl\nexample : True := unitProof\n"
+                    "example : True := paramProof.{1}\n"
+                    "example : True ∧ True := usesParam\n")
+        with core_gateway() as base:
+            merged = self.run_tool(base, "merge", "", documents=[first, second])
+            self.assertEqual(merged["lean_messages"]["errors"], [], merged["content"])
+            self.assertEqual(merged["tool_messages"]["errors"], [])
+            self.assertIn("renaming `selectType` -> `selectType_1` (document 2)", merged["tool_messages"]["infos"])
+            self.assert_importable(merged["content"], consumer, "DistinctUniverses")
+
     def test_repair_keeps_comments_with_their_original_tactics(self):
         source = ("import Init\n"
                   "theorem extra : True := by\n"

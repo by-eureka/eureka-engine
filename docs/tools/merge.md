@@ -39,9 +39,7 @@ The returned `content` has one `import Mathlib` header followed by the theorems 
     Multiple Lean files to combine into a single file. Duplicate declarations are merged intelligently.
 
 ??? "`use_def_eq` · bool · default: `True` · Use definitional equality for deduplication"
-    When `true`, types are compared using equality after kernel reduction.
-
-    When `false`, types are compared at face value, which is faster but may rarely fail to merge semantically identical proofs.
+    Merge matches each declaration's universe parameters by position, so changing only the names of universe parameters preserves the signature. When `true`, merge compares types and definition values using equality after kernel reduction. When `false`, it compares the expressions structurally.
 
     Defaults to true.
 
