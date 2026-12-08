@@ -70,6 +70,10 @@ theorem question (n : Nat) : n = 2 + 1 ↔ n = answer := by grind [answer]
 
 Note that `verify_proof` does not perform any checks on the form of `answer`. This is important because it is easy to find an "answer" that trivially satisfies the theorem statement. The main challenge is in finding a "closed-form solution" to the question statement. But what counts as a "closed-form solution" is ambiguous and perhaps a philosophical question that cannot be answered in Lean, so we do not address it here. This is a common point of discussion among the community, and we recommend visiting the [Lean Zulip](https://leanprover.zulipchat.com) for more information on this point.
 
+## Structure and Class Declarations
+
+Preserve the names and order of fields in structures and classes declared in the formal statement. Named parent projections, such as `Child.toParent`, must also keep their names and types. Public projections must remain public in the candidate.
+
 ## See Also
 
 In the interest of scalability, `verify_proof` trusts the Lean environment to behave correctly. That's usually fine, but a sufficiently creative adversary can exploit this to make invalid proofs appear valid with Lean metaprogramming.

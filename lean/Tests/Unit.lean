@@ -68,6 +68,7 @@ def main (args : List String) : IO Unit := do
   Tests.verifyStatementAxioms env
   Tests.verifyQuantifiedNegations env
   Tests.verifyIndexedConstructors env
+  Tests.verifyStructureProjections env
   Tests.verifyDependentNegation env
   Tests.verifyNegationWithAnswerAliases env
   Tests.permittedMutualProofs env
