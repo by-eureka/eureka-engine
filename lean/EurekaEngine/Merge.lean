@@ -279,6 +279,13 @@ private def simpRegistration (p : Processed) (cmd : CmdInfo) (d : MergeDecl)
   let registrations := ", ".intercalate ((attrs.map (stxText p.content)).toList)
   return opens.getD "" ++ "attribute [" ++ registrations ++ "] " ++ targetText
 
+private def commentAlternate (label source : String) : String :=
+  -- Block comments read delimiters even inside quoted Lean strings.
+  if (source.splitOn "/-").length > 1 || (source.splitOn "-/").length > 1 then
+    "\n\n-- " ++ label ++ "\n" ++ "\n".intercalate ((source.splitOn "\n").map ("-- " ++ ·))
+  else
+    "\n\n/-\n-- " ++ label ++ "\n" ++ source ++ "\n-/"
+
 private def mergeUnits (doc : Nat) (p : Processed) (originals winners : Array MergeDecl)
     (mapping : Array (Name × Name)) (forwarders : Std.HashMap Name (Name × MergeUnit))
     (edits : Array Edit) (includeAlts : Bool) : Array MergeUnit := Id.run do
@@ -360,7 +367,7 @@ private def mergeUnits (doc : Nat) (p : Processed) (originals winners : Array Me
       if includeAlts || !d.clean then
         for alt in d.alts do
           let label := if d.clean then "alternative" else "unsuccessful attempt"
-          text := text ++ s!"\n\n/-\n-- {label}\n{alt}\n-/"
+          text := text ++ commentAlternate label alt
     let provided := chosen.map (·.name)
     let scopedNeeds := scopes.flatMap (·.needs)
     if opaqueDepth.isSome then

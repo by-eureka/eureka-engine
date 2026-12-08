@@ -2903,6 +2903,25 @@ end Other"""
                             self.assertNotIn("\nemit unused\n", text)
                             self.assert_importable(text, reader + "\n", "MacroScopeExtraction")
 
+    def test_merge_keeps_alternate_proofs_with_comment_delimiters_importable(self):
+        cases = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())["additional_cases"]
+        case = next(row for row in cases if row["name"] == "keep comment delimiters in an alternate proof")
+        args = case["args"]
+        with core_gateway() as base:
+            for ignore_imports in (True, False):
+                for reparse in (True, False):
+                    with self.subTest(ignore_imports=ignore_imports, reparse=reparse):
+                        ending = "\n" if reparse else "\r\n"
+                        documents = [doc.replace("\n", ending) for doc in args["documents"]]
+                        options = dict(args, documents=documents, ignore_imports=ignore_imports, reparse=reparse)
+                        merged = self.run_tool(base, case["tool"], "", **options)
+                        self.assertEqual(merged["lean_messages"]["errors"], [], merged)
+                        self.assertEqual(merged["tool_messages"]["errors"], [], merged)
+                        content = merged["content"]
+                        self.assertIn(case["contains"], content)
+                        self.assertIn("-- alternative\n-- theorem commentAnswer : True := by\n", content)
+                        self.assert_importable(content, case["consumer"] + "\n", "MergedAlternateProof")
+
     def test_scoped_merge_compiles_for_a_separate_consumer(self):
         cases = [
             ("namespaces", ["namespace A\ndef val : Nat := 1\nend A",

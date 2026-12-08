@@ -1261,7 +1261,7 @@
     "name": "include_alts_as_comments",
     "type": "checkbox",
     "description": "Preserve alternate versions as comments",
-    "details": "When deduplicating, preserves all versions of a merged declaration as comments for reference. Defaults to false.",
+    "details": "When deduplicating, preserves all versions of a merged declaration as comments for reference. Alternate text containing Lean block-comment delimiters is retained as line comments. Defaults to false.",
     "default": false
    },
    {
