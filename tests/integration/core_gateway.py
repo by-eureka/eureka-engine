@@ -21,7 +21,8 @@ MODULE_PROBE = "theorem ready : True := trivial\n"
 
 @contextmanager
 def core_gateway(*, supabase_url=None, publishable_key=None, service_key_file=None, worker_prefix=(),
-                 imports="import Init", lean_path=None, anon_rate_limit=None, reuse_worker=False):
+                 imports="import Init", lean_path=None, anon_rate_limit=None, reuse_worker=False,
+                 timeout_grace=None):
     worker = ROOT / "lean/.lake/build/bin/engine-worker"
     if not worker.is_file():
         raise RuntimeError("Build the Engine worker first: (cd lean && lake build)")
@@ -35,6 +36,8 @@ def core_gateway(*, supabase_url=None, publishable_key=None, service_key_file=No
         settings["ANON_RATE_LIMIT"] = str(anon_rate_limit)
     if reuse_worker:
         settings["RECYCLE_WORKERS"] = "never"
+    if timeout_grace is not None:
+        settings["TIMEOUT_GRACE_SECONDS"] = str(timeout_grace)
     if lean_path is not None:
         settings["LEAN_PATH"] = str(lean_path)
     if supabase_url is not None:
