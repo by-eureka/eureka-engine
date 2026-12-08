@@ -265,32 +265,6 @@ private def prepare (base : BaseEnv) (cfg : ProcessConfig) (content : String) :
 /-- Thrown when the request's cancel token fired during elaboration. -/
 def timeoutMarker := "__eureka_timeout__"
 
-/-- Render a deadline to the nearest millisecond, keeping at least one decimal place. -/
-def formatSeconds (t : Float) : String := Id.run do
-  let millis := (t * 1000).round.toUInt64.toNat
-  let whole := millis / 1000
-  let remainder := millis % 1000
-  let tenths := remainder / 100
-  let hundredths := remainder / 10 % 10
-  let thousandths := remainder % 10
-  if thousandths != 0 then return s!"{whole}.{tenths}{hundredths}{thousandths}"
-  if hundredths != 0 then return s!"{whole}.{tenths}{hundredths}"
-  return s!"{whole}.{tenths}"
-
-/-- The timeout result shared by the frontend and both worker modes. -/
-def deadlineError (seconds : Float) : Fatal :=
-  .runtime s!"lean worker timeout after {formatSeconds seconds}s" (some "LeanTimeout")
-
-/-- Run a Lean action, converting cancellation into the API's timeout error. -/
-def tryLeanIO (timeoutSeconds : Float) (action : IO α) : EngineM α := do
-  match ← action.toBaseIO with
-  | .ok result => return result
-  | .error e =>
-    if toString e == timeoutMarker then
-      throw (deadlineError timeoutSeconds)
-    else
-      internalError (toString e)
-
 def checkCancellation (cancelTk? : Option IO.CancelToken) : IO Unit := do
   if let some token := cancelTk? then
     if ← token.isSet then

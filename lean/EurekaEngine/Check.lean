@@ -74,10 +74,62 @@ def Selection.parse (args : Json) (theoremsOnlyDefault : Bool := true) : EngineM
     indices? := ← Args.intList? args "indices"
     theoremsOnly := ← Args.bool args "theorems_only" theoremsOnlyDefault }
 
+/-- Render a deadline to the nearest millisecond, keeping at least one decimal place. -/
+def formatSeconds (t : Float) : String := Id.run do
+  let millis := (t * 1000).round.toUInt64.toNat
+  let whole := millis / 1000
+  let remainder := millis % 1000
+  let tenths := remainder / 100
+  let hundredths := remainder / 10 % 10
+  let thousandths := remainder % 10
+  if thousandths != 0 then return s!"{whole}.{tenths}{hundredths}{thousandths}"
+  if hundredths != 0 then return s!"{whole}.{tenths}{hundredths}"
+  return s!"{whole}.{tenths}"
+
+/-- The timeout result shared by the frontend and both worker modes. -/
+def deadlineError (seconds : Float) : Fatal :=
+  .runtime s!"lean worker timeout after {formatSeconds seconds}s" (some "LeanTimeout")
+
+/-- Run a Lean action, converting cancellation into the API's timeout error. -/
+def tryLeanIO (timeoutSeconds : Float) (action : IO α) : EngineM α := do
+  match ← action.toBaseIO with
+  | .ok result => return result
+  | .error e =>
+    if toString e == timeoutMarker then
+      throw (deadlineError timeoutSeconds)
+    else
+      internalError (toString e)
+
 /-- Run the frontend, converting cancellation into the API's timeout error. -/
 def runProcess (base : BaseEnv) (cfg : ProcessConfig) (content : String)
     (timeoutSeconds : Float) : EngineM Processed :=
   tryLeanIO timeoutSeconds (process base cfg content)
+
+/-- Lean's instance name generator uses the stem `inst`. Extraction can also report a
+source-position name when there is no elaborated constant. -/
+private def couldBeReportedInstanceName : Name → Bool
+  | .str ns stem => stem.startsWith "inst" || (ns.isAnonymous && stem.startsWith "_decl_")
+  | _ => false
+
+def Selection.requestsReportedInstances (sel : Selection) : Bool :=
+  !sel.theoremsOnly && sel.names?.any (fun names => names.any (couldBeReportedInstanceName ·.toName))
+
+/-- Pre-scan the declarations to decide which theorem bodies to elaborate. Extraction can
+finish matching instance names after the same elaboration pass has generated them. -/
+def prepareSelection (base : BaseEnv) (cfg : ProcessConfig) (content : String) (sel : Selection)
+    (timeoutSeconds : Float) (allowReportedInstances : Bool := false) : EngineM PreparedSelection := do
+  if !sel.isActive then return { config := cfg }
+  let decls ← tryLeanIO timeoutSeconds (scanDecls base cfg content)
+  let pending := allowReportedInstances && sel.requestsReportedInstances && decls.any (·.1.isAnonymousInstance)
+  match resolveSelection sel decls (deferName := fun name => pending && couldBeReportedInstanceName name) with
+  | .error e => userError e
+  | .ok selected =>
+    let skip (_ : Name) (decl : Syntax) :=
+      decl.getPos?.any (!selected.includesStart ·)
+    return {
+      config := { cfg with skipProofs := .some skip }
+      selected? := some selected
+      scanned? := if pending then some decls else none }
 
 /-- The messages common to every response. -/
 def baseResponse (p : Processed) (toolMsgs : Msgs) (timings : Array (String × Json)) : IO (Array (String × Json)) := do

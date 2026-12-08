@@ -308,36 +308,10 @@ structure PreparedSelection where
 def SynDecl.isAnonymousInstance (decl : SynDecl) : Bool :=
   decl.kind == "instance" && decl.shortName?.isNone
 
-/-- Lean's instance name generator uses the stem `inst`. Extraction can also report a
-source-position name when there is no elaborated constant. -/
-private def couldBeReportedInstanceName : Name → Bool
-  | .str ns stem => stem.startsWith "inst" || (ns.isAnonymous && stem.startsWith "_decl_")
-  | _ => false
-
-def Selection.requestsReportedInstances (sel : Selection) : Bool :=
-  !sel.theoremsOnly && sel.names?.any (fun names => names.any (couldBeReportedInstanceName ·.toName))
-
 /-- Keep reported names keyed by source position so they cannot affect declaration indices. -/
 def reportedInstanceNames (decls : Array Decl) : Std.HashMap Nat Name :=
   decls.foldl (init := {}) fun names decl =>
     if decl.syn.isAnonymousInstance then names.insert decl.syn.startPos.idx decl.userName else names
-
-/-- Pre-scan the declarations to decide which theorem bodies to elaborate. Extraction can
-finish matching instance names after the same elaboration pass has generated them. -/
-def prepareSelection (base : BaseEnv) (cfg : ProcessConfig) (content : String) (sel : Selection)
-    (timeoutSeconds : Float) (allowReportedInstances : Bool := false) : EngineM PreparedSelection := do
-  if !sel.isActive then return { config := cfg }
-  let decls ← tryLeanIO timeoutSeconds (scanDecls base cfg content)
-  let pending := allowReportedInstances && sel.requestsReportedInstances && decls.any (·.1.isAnonymousInstance)
-  match resolveSelection sel decls (deferName := fun name => pending && couldBeReportedInstanceName name) with
-  | .error e => userError e
-  | .ok selected =>
-    let skip (_ : Name) (decl : Syntax) :=
-      decl.getPos?.any (!selected.includesStart ·)
-    return {
-      config := { cfg with skipProofs := .some skip }
-      selected? := some selected
-      scanned? := if pending then some decls else none }
 
 def PreparedSelection.resolve (prepared : PreparedSelection) (sel : Selection) (decls : Array Decl) :
     EngineM (Option ResolvedSelection) := do
