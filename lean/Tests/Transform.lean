@@ -274,6 +274,67 @@ def normalizationScopes (env : Environment) : IO Unit := do
       (← IO.ofExcept (rollback.getObjVal? "normalize_stats")) == Json.mkObj [] do
     throw <| IO.userError s!"failed normalization did not return the original source: {rollback}"
 
+def normalizationLocalSettings (env : Environment) : IO Unit := do
+  let base ← initBase env
+  let preamble := "import Init\nclass Weight where\n  value : Nat\n" ++
+    "instance (priority := low) outer : Weight := ⟨2⟩\n"
+  let other := "namespace Independent\ndef witness := 11\nend Independent\n"
+  let flattened := "def Independent.witness := 11\n"
+  let block (setting localBody ambientBody : String) :=
+    "namespace Trial.Inner\nsection Local\n" ++ setting ++ localBody ++
+      "end Local\n" ++ ambientBody ++ "end Inner\nend Trial\n"
+  let localValue := "def chosen := Weight.value\n"
+  let ambientValue := "def ambient := Weight.value\n"
+  let weightReader := "example : Trial.Inner.chosen = 7 ∧ Trial.Inner.ambient = 2 := ⟨rfl, rfl⟩\n"
+  for (definitions, kept, reader) in [
+      ("notation (priority := low) \"LEVEL\" => (2 : Nat)\n",
+        block "local notation (priority := high) \"LEVEL\" => (7 : Nat)\n"
+          "def chosen := LEVEL\n" "def ambient := LEVEL\n", weightReader),
+      ("", block "local instance inner : Weight := ⟨7⟩\n" localValue ambientValue, weightReader),
+      ("def preferred : Weight := ⟨7⟩\n",
+        block "attribute [local instance] preferred\n" localValue ambientValue, weightReader),
+      ("", block "@[local instance] def preferred : Weight := ⟨7⟩\n"
+          localValue ambientValue, weightReader),
+      ("", block "instance : Weight := ⟨7⟩\n" localValue ambientValue,
+        "example : Trial.Inner.chosen = 7 ∧ Trial.Inner.ambient = 7 := ⟨rfl, rfl⟩\n"),
+      ("", block "set_option autoImplicit false\n" "def chosen := 7\n"
+          "def ambient (a : α) := a\n", "example : Trial.Inner.ambient true = true := rfl\n")] do
+    let source := preamble ++ definitions ++ kept ++ other
+    let expected := preamble ++ definitions ++ kept ++ flattened
+    for passes in [#["remove_sections"], #["remove_sections", "remove_opens"]] do
+      let result ← transform base normalize source [("normalizations", toJson passes)]
+      let text ← output result
+      unless text == expected && (← IO.ofExcept (result.getObjVal? "normalize_stats")) ==
+          Json.mkObj [("remove_sections", toJson 2)] &&
+          !(← process base {} (text ++ reader)).hasErrors do
+        throw <| IO.userError s!"an independent block or a local setting changed incorrectly: {result}"
+
+def normalizationValueFailsafe (env : Environment) : IO Unit := do
+  let base ← initBase env
+  let header := "import Init\nclass Weight where\n  value : Nat\n" ++
+    "instance (priority := low) outer : Weight := ⟨2⟩\n" ++
+    "namespace Bonus\nscoped instance inner : Weight := ⟨7⟩\nend Bonus\n" ++
+    "open scoped Bonus\n"
+  let passes := #["expand_decl_names", "expand_scoped_notations", "remove_sections", "remove_opens"]
+  for (decl, name, witness) in [
+      ("def chosen := Weight.value", "chosen", "example : chosen = 2 := rfl\n"),
+      ("theorem statement : Weight.value = Weight.value := rfl", "statement",
+        "example : (2 : Nat) = 2 := statement\n")] do
+    let source := header ++ decl
+    let run (failsafe : Bool) := transform base normalize source
+      [("normalizations", toJson passes), ("failsafe", toJson failsafe)]
+    let guarded ← run true
+    let messages ← IO.ofExcept (guarded.getObjValAs? Msgs "tool_messages")
+    unless (← output guarded) == source && (← IO.ofExcept (guarded.getObjVal? "normalize_stats")) ==
+        Json.mkObj [] && messages.warnings.any (fun msg => msg.startsWith "normalization changed" &&
+          (msg.splitOn s!"'{name}'").length > 1) do
+      throw <| IO.userError s!"failsafe missed the changed declaration: {guarded}"
+    let unchecked ← run false
+    let edited ← output unchecked
+    unless (← IO.ofExcept (unchecked.getObjVal? "normalize_stats")) ==
+        Json.mkObj [("remove_opens", toJson 1)] && !(← process base {} (edited ++ witness)).hasErrors do
+      throw <| IO.userError s!"the explicit no-failsafe request did not remove the open: {unchecked}"
+
 def commandLocalOpens (env : Environment) : IO Unit := do
   let base ← initBase env
   let header := "import Init\n"

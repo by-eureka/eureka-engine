@@ -30,6 +30,8 @@ def main (args : List String) : IO Unit := do
   Tests.rewrittenNumeralTypes env
   Tests.normalization env
   Tests.normalizationScopes env
+  Tests.normalizationLocalSettings env
+  Tests.normalizationValueFailsafe env
   Tests.commandLocalOpens env
   Tests.namespaceOpens env
   Tests.declarationRenames env

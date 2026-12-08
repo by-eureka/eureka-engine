@@ -10,7 +10,7 @@ import EurekaEngine.Compat
 import EurekaEngine.Util
 import EurekaEngine.Frontend
 import EurekaEngine.Decls
-import EurekaEngine.Check
+import EurekaEngine.Verify
 
 open Lean Elab Meta
 
@@ -637,10 +637,33 @@ private structure NormalizeScope where
   isNamespace : Bool
 deriving Inhabited
 
-/-- A standalone open depends on its enclosing namespaces and expires with its
-own scope. Keep that source block intact and flatten independent siblings.
+private partial def dropOpenPrefixes (stx : Syntax) : Syntax :=
+  if stx.isOfKind ``Parser.Command.in && stx[0].isOfKind ``Parser.Command.open then
+    dropOpenPrefixes stx[2]
+  else stx
+
+private def hasLocalAttributeKind (stx : Syntax) : Bool :=
+  (stx.find? fun node => node.isOfKind ``Parser.Term.attrKind && !node[0].isNone).isSome
+
+private def needsNormalizationScope (cmd : CmdInfo) (removeOpens : Bool) : Bool :=
+  let body := innerCommand cmd.stx
+  let kind := body.getKind
+  if kind == ``Parser.Command.open then
+    !removeOpens || !(dropOpenPrefixes cmd.stx).isOfKind ``Parser.Command.open
+  else if kind == ``Parser.Command.namespace || kind == ``Parser.Command.section ||
+      kind == ``Parser.Command.end || kind.toString.endsWith "noncomputableSection" then
+    false
+  else if isScopingCommand body then true
+  else
+    (declsInCommand cmd.index body).any fun decl =>
+      hasLocalAttributeKind decl.decl[0] ||
+        (decl.kind == "instance" && (hasLocalAttributeKind decl.core[0] ||
+          (!cmd.currNamespace.isAnonymous && decl.isAnonymousInstance)))
+
+/-- Commands such as opens, local attributes and options can depend on enclosing
+namespaces or expire with their scope. Keep those blocks and flatten independent siblings.
 Lean may open or close several frames with one dotted delimiter. -/
-private def blocksWithOpens (p : Processed) : Std.HashSet Nat := Id.run do
+private def normalizationScopes (p : Processed) (removeOpens : Bool) : Std.HashSet Nat := Id.run do
   let mut scopes : Array NormalizeScope := #[]
   let mut protectedStarts : Std.HashSet Nat := {}
   let mut ends : Std.HashMap Nat Nat := {}
@@ -649,8 +672,8 @@ private def blocksWithOpens (p : Processed) : Std.HashSet Nat := Id.run do
     let after := cmd.scopeDepthAfter
     if after > depth then
       scopes := scopes.push ⟨cmd.index, depth, after, cmd.stx.isOfKind ``Parser.Command.namespace⟩
-    if cmd.stx.isOfKind ``Parser.Command.open then
-      if let some owner := scopes.back? then
+    if let some owner := scopes.back? then
+      if needsNormalizationScope cmd removeOpens then
         let block := (scopes.find? (·.isNamespace)).getD owner
         protectedStarts := protectedStarts.insert block.start
     if after < depth then
@@ -686,7 +709,7 @@ def normalizePass (p : Processed) (decls : Array Decl) (pass : String) (ppOpts :
   let mut count := 0
   match pass with
   | "remove_sections" =>
-    let keep := if removeOpens then {} else blocksWithOpens p
+    let keep := normalizationScopes p removeOpens
     let mut sawNoncomputable := false
     for cmd in p.cmds do
       if keep.contains cmd.index then continue
@@ -719,9 +742,7 @@ def normalizePass (p : Processed) (decls : Array Decl) (pass : String) (ppOpts :
           edits := edits.push { start := b, stop := e, text := "" }
           count := count + 1
       else if cmd.stx.isOfKind ``Parser.Command.in then
-        let mut inner := cmd.stx
-        while inner.isOfKind ``Parser.Command.in && inner[0].isOfKind ``Parser.Command.open do
-          inner := inner[2]
+        let mut inner := dropOpenPrefixes cmd.stx
         if inner.isOfKind ``Parser.Command.open then
           -- The entire command is a chain of local opens with no declaration.
           if let some (b, e) := commandSpan src cmd.stx then
@@ -814,6 +835,19 @@ def normalizations : Array String := #[
   "expand_decl_names", "expand_scoped_notations", "remove_sections", "remove_opens",
   "remove_duplicates", "split_open_in_commands", "normalize_module_comments", "normalize_doc_comments"]
 
+private def firstNormalizationChange (before after : Processed)
+    (cancelTk? : Option IO.CancelToken) : IO (Option String) := do
+  let mut byName : Std.HashMap Name Required := {}
+  for cand in ← requiredDecls after (← collectDecls after) do
+    byName := byName.insert cand.decl.userName cand
+  let original ← collectDecls before
+  let usable := original.filter fun d => !d.cmd.messages.any (·.severity == .error)
+  for req in ← requiredDecls before usable do
+    checkCancellation cancelTk?
+    let errors ← compareDecl after.state.env after.opts true #[] req byName[req.decl.userName]? false
+    if let some error := errors[0]? then return some error
+  return none
+
 def normalize : Tool := fun base args cancelTk? => do
   let t0 ← tryIO nowMs
   let content ← Args.str args "content"
@@ -841,9 +875,16 @@ def normalize : Tool := fun base args cancelTk? => do
     stats := stats.bump pass count
     let next := applyEdits current.content edits
     current ← runProcess base cfg next common.timeoutSeconds
-  let rollback := failsafe && (current.allMessages.filter (·.severity == .error)).size > originalErrors
-  if rollback then
+  let introducedErrors := failsafe && (current.allMessages.filter (·.severity == .error)).size > originalErrors
+  let change? ← if failsafe && !introducedErrors && current.content != p0.content then
+    tryLeanIO common.timeoutSeconds (firstNormalizationChange p0 current cancelTk?)
+  else pure none
+  if introducedErrors then
     tool := tool.warning "normalization introduced errors; the original content is returned (failsafe=true)"
+  if let some change := change? then
+    tool := tool.warning s!"normalization changed a declaration (failsafe=true). Returning the original content. {change}"
+  let rollback := introducedErrors || change?.isSome
+  if rollback then
     stats := {}
   let result := if rollback then p0 else current
   let lean ← tryIO result.leanMessages

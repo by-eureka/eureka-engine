@@ -254,6 +254,20 @@
   },
   "additional_cases": [
     {
+      "tool": "normalize",
+      "name": "flatten an independent namespace beside local Lean settings",
+      "args": {
+        "content": "import Init\nnotation (priority := low) \"LOCALLEVEL\" => (2 : Nat)\nclass Gauge where\n  level : Nat\ninstance (priority := low) outer : Gauge := ⟨2⟩\nnamespace Scoped\nsection Local\nlocal notation (priority := high) \"LOCALLEVEL\" => (7 : Nat)\nlocal instance inner : Gauge := ⟨9⟩\ndef chosen := LOCALLEVEL + Gauge.level\nend Local\ndef ambient := LOCALLEVEL + Gauge.level\nend Scoped\nnamespace Independent\ndef witness := 11\nend Independent\n"
+      },
+      "expected": {
+        "normalize_stats": {
+          "remove_sections": 2
+        }
+      },
+      "contains": "def Independent.witness := 11",
+      "consumer": "example : Scoped.chosen = 16 ∧ Scoped.ambient = 4 ∧ Independent.witness = 11 := ⟨rfl, rfl, rfl⟩"
+    },
+    {
       "tool": "simplify_theorems",
       "name": "keep comments while applying simp hints",
       "args": {

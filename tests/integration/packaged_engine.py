@@ -147,6 +147,25 @@ class PackagedEngine(unittest.TestCase):
         verdict = self.run_tool("verify_proof", content=witness, formal_statement=source, ignore_imports=False)
         self.assertIs(verdict["okay"], True, verdict)
 
+    def test_mathlib_normalization_keeps_local_notation_out_of_ambient_values(self):
+        source = (
+            f"{self.imports}\nnotation (priority := low) \"SHIFTVAL\" => (2 : ℤ)\n"
+            "namespace Choice\nsection Local\n"
+            "local notation (priority := high) \"SHIFTVAL\" => (7 : ℤ)\ndef selected := SHIFTVAL\n"
+            "theorem shift (x : ℤ) : (x + selected)^2 = x^2 + 2*x*selected + selected^2 := by ring\n"
+            "end Local\ndef ambient := SHIFTVAL\nend Choice\n"
+            "namespace Independent\ndef value := (11 : ℤ)\nend Independent\n"
+        )
+        result = self.run_tool("normalize", content=source, ignore_imports=False)
+        self.assertEqual(result["lean_messages"]["errors"], [], result)
+        self.assertEqual(result["normalize_stats"], {"remove_sections": 2})
+        self.assertIn("def Independent.value", result["content"])
+        consumer = ("example : Choice.selected = 7 ∧ Choice.ambient = 2 ∧ Independent.value = 11 := ⟨rfl, rfl, rfl⟩\n"
+                    "example (x : ℤ) : (x + 7)^2 = x^2 + 2*x*7 + 7^2 := Choice.shift x\n")
+        verified = self.run_tool("verify_proof", content=result["content"] + consumer,
+                                 formal_statement=source, ignore_imports=False)
+        self.assertIs(verified["okay"], True, verified)
+
     def test_generated_instance_name_round_trips_in_mathlib(self):
         source = (self.imports + "\nnamespace Packaged\n"
                   "instance : Inhabited (Option ℤ) := ⟨some 11⟩\nend Packaged\n")

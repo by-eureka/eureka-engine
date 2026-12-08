@@ -1358,6 +1358,45 @@ end Other"""
                             self.assertEqual(again["normalize_stats"], {})
                             self.assertEqual(again["content"], returned)
 
+    def test_normalization_preserves_scoped_values_for_an_importing_module(self):
+        cases = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())["additional_cases"]
+        case, = (case for case in cases if case["name"] == "flatten an independent namespace beside local Lean settings")
+        source = case["args"]["content"]
+        reader = case["consumer"] + "\n"
+        unsafe = (
+            "import Init\nclass Gauge where\n  level : Nat\n"
+            "instance (priority := low) outer : Gauge := ⟨2⟩\n"
+            "namespace Bonus\nscoped instance inner : Gauge := ⟨7⟩\nend Bonus\n"
+            "open scoped Bonus\ndef chosen := Gauge.level\n"
+        )
+        passes = ["expand_decl_names", "expand_scoped_notations", "remove_sections", "remove_opens"]
+        with core_gateway() as base:
+            self.assert_importable(source, reader, "Before")
+            for eol in ("\n", "\r\n"):
+                with self.subTest(eol=repr(eol)):
+                    result = self.run_tool(base, "normalize", source.replace("\n", eol))
+                    self.assertEqual(result["lean_messages"]["errors"], [], result)
+                    self.assertEqual(result["normalize_stats"], {"remove_sections": 2})
+                    text = result["content"]
+                    self.assertEqual(text.count(eol), text.count("\n"))
+                    self.assertIn("section Local", text)
+                    self.assertIn("def Independent.witness := 11", text)
+                    self.assert_importable(text, reader, "After")
+                    repeated = self.run_tool(base, "normalize", text)
+                    self.assertEqual(repeated["content"], text)
+                    self.assertEqual(repeated["normalize_stats"], {})
+
+            self.assert_importable(unsafe, "example : chosen = 7 := rfl", "ScopedBefore")
+            result = self.run_tool(base, "normalize", unsafe, normalizations=passes)
+            self.assertEqual(result["lean_messages"]["errors"], [], result)
+            self.assertEqual(result["content"], unsafe)
+            self.assertEqual(result["normalize_stats"], {})
+            self.assertRegex("\n".join(result["tool_messages"]["warnings"]), r"normalization changed.*'chosen'")
+            unchecked = self.run_tool(base, "normalize", unsafe, normalizations=passes, failsafe=False)
+            self.assertEqual(unchecked["lean_messages"]["errors"], [], unchecked)
+            self.assertEqual(unchecked["normalize_stats"], {"remove_opens": 1})
+            self.assert_importable(unchecked["content"], "example : chosen = 2 := rfl", "ScopedUnchecked")
+
     def test_erasing_local_proofs_preserves_types_for_an_importing_module(self):
         contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
         case = contract["tools"]["have2sorry"]
