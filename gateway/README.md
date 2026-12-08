@@ -67,19 +67,23 @@ arguments (without `timeout_seconds`); a hit is served with `info.cached_respons
 
 ## Comparator verification (extension)
 
-`verify_proof` accepts `use_comparator: true`. After the worker's elaborator-level check passes,
-the gateway judges the proof again with Lean FRO's [Comparator](https://github.com/leanprover/comparator)
-on the host (`gateway/comparator.py`): a fresh copy of the harness's problem template gets the
-statement as `Challenge.lean` and the candidate as `Solution.lean`, the prebuilt packages are
-linked in, and `lake env comparator config.json` runs as a transient systemd user unit (landrun
-sandboxes inside), as the harness does. The worker lists the statement's theorems and sorried
-definitions in a private `_formal_declarations` field, which the gateway removes. The verdict is
-returned as `comparator: {okay, verdict, report}`; a rejection or failure also sets `okay: false`
-and adds a `tool_messages` error, and `timings.comparator_ms` records the cost (tens of seconds).
-Comparator is only run for the environment whose toolchain matches the host's Comparator build
-(`COMPARATOR_ENVIRONMENT`, default `lean-4.33.0`); elsewhere the field says `unavailable`.
-Settings: `COMPARATOR_ROOT` (default `~/eureka`), `COMPARATOR_PACKAGES`, `COMPARATOR_TEMPLATE`,
-`COMPARATOR_TIMEOUT`.
+`verify_proof` accepts `use_comparator: true` to check the proof independently on the gateway
+host. The gateway copies the harness template, writes the statement and candidate into separate
+modules, and runs Comparator in a transient systemd user unit. Templates pinned to a Lean
+release from 4.35 onwards use `lake comparator --config config.json` with bubblewrap and a
+read-only mount of the prebuilt packages. Older templates use the standalone Comparator and
+lean4export with landrun. [Standalone Comparator](https://github.com/leanprover/comparator)
+
+The worker reports the statement's theorems and definition holes privately to the gateway.
+The API returns `comparator: {okay, verdict, report}` and `timings.comparator_ms` when Comparator
+runs. A rejection or execution failure sets `okay: false` and adds a tool error. Requests in
+other Engine environments return an `unavailable` Comparator verdict.
+
+`COMPARATOR_ROOT` defaults to `~/eureka`, and `COMPARATOR_TEMPLATE` and `COMPARATOR_PACKAGES`
+default to `examples/simple` and `pool-packages-tapis` under that root. Use
+`COMPARATOR_ENVIRONMENT` to set the matching Engine environment. It defaults to the template's
+Lean release for the bundled Comparator and `lean-4.33.0` for the standalone one.
+`COMPARATOR_TIMEOUT` controls the maximum runtime in seconds.
 
 ## Worker protocol
 

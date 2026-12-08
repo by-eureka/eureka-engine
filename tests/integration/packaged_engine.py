@@ -58,6 +58,27 @@ class PackagedEngine(unittest.TestCase):
                 self.assertIs(result.get("okay"), okay, result)
                 self.assertEqual(result["failed_declarations"], failed)
 
+    @unittest.skipUnless(os.environ.get("COMPARATOR_TEMPLATE") and os.environ.get("COMPARATOR_PACKAGES"),
+                         "the host Comparator template and packages are not configured")
+    def test_mathlib_proof_verdicts_from_bundled_comparator(self):
+        settings = {
+            "WORKER_BACKEND": "docker",
+            "COMPARATOR_TEMPLATE": os.environ["COMPARATOR_TEMPLATE"],
+            "COMPARATOR_PACKAGES": os.environ["COMPARATOR_PACKAGES"],
+            "COMPARATOR_TIMEOUT": "180",
+            **{key: os.environ[key] for key in ("XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS") if key in os.environ},
+        }
+        statement = self.imports + "\ntheorem checkedByComparator : True := "
+        with gateway_process(self.environment, settings) as base:
+            for proof, verdict in (("trivial", "accepted"), ("sorry", "rejected")):
+                with self.subTest(verdict=verdict):
+                    result = self.run_tool("verify_proof", base=base, formal_statement=statement + "sorry\n",
+                                           content=statement + proof + "\n", use_comparator=True)
+                    self.assertNotIn("_formal_declarations", result)
+                    self.assertEqual(result["comparator"]["verdict"], verdict, result["comparator"]["report"])
+                    self.assertIs(result["comparator"]["okay"], verdict == "accepted")
+                    self.assertIs(result["okay"], verdict == "accepted")
+
         source = (self.imports + "\ntheorem shift_zero (f : α → ℤ) (x : α) : "
                   "f x + 0 = f x := by ring")
         for overrides, okay in [({}, False), ({"autoImplicit": True}, True)]:

@@ -60,3 +60,45 @@ jobs:
         env:
           EUREKA_ENGINE_IMAGE: local/engine:proof-test
         run: python3 -m unittest -v tests.integration.packaged_engine
+      - name: Check out the harness template
+        if: matrix.runner == 'ubuntu-24.04'
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: by-eureka/eureka
+          ref: dd533f6177699344038708f9e28ec9eaf019417b
+          path: .ci/controller
+          persist-credentials: false
+      - name: Check out the CI bubblewrap helper
+        if: matrix.runner == 'ubuntu-24.04'
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: by-eureka/eureka-vscode
+          ref: d7033016b7eb1f34907e54e39ebb83396910f60e
+          path: .ci/extension
+          persist-credentials: false
+      - name: Check proof verdicts with the harness's bundled Comparator
+        if: matrix.runner == 'ubuntu-24.04'
+        env:
+          EUREKA_ENGINE_IMAGE: local/engine:proof-test
+          HARNESS_IMAGE: debganguly/lean-beam@sha256:6ee47f108562f2d919ba669ad6eb24ad065c5a3d05a1b164a5832798be7d65a8
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y bubblewrap
+          bash .ci/extension/scripts/ci-bubblewrap.sh
+          systemd-run --user --wait --pipe --quiet true
+
+          export COMPARATOR_TEMPLATE="$GITHUB_WORKSPACE/.ci/controller/examples/simple"
+          export COMPARATOR_PACKAGES="$RUNNER_TEMP/comparator-packages"
+          sdk="$RUNNER_TEMP/comparator-sdk"
+          docker pull "$HARNESS_IMAGE"
+          expected=$(jq -er '.packages[] | select(.name == "mathlib") | .rev' "$COMPARATOR_TEMPLATE/lake-manifest.json")
+          actual=$(docker image inspect --format '{{index .Config.Labels "dev.lean.mathlib.revision"}}' "$HARNESS_IMAGE")
+          test "$actual" = "$expected"
+          harness=$(docker create "$HARNESS_IMAGE")
+          engine=$(docker create "$EUREKA_ENGINE_IMAGE")
+          trap 'docker rm "$harness" "$engine" >/dev/null' EXIT
+          mkdir "$COMPARATOR_PACKAGES" "$sdk"
+          docker cp "$harness:/opt/beam-project/.lake/packages/." "$COMPARATOR_PACKAGES/"
+          docker cp "$engine:/opt/lean/." "$sdk/"
+          export PATH="$sdk/bin:$PATH"
+          python3 -m unittest -v tests.integration.packaged_engine.PackagedEngine.test_mathlib_proof_verdicts_from_bundled_comparator
