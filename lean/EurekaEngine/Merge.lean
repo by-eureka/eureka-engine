@@ -96,9 +96,10 @@ def mergeDecls (doc : Nat) (p : Processed) : IO (Array MergeDecl) := do
   return out
 
 /-- Source edits to declaration names, references and quotation captures in the original environment. -/
-private def renameEdits (p : Processed) (mapping : Array (Name × Name)) : IO (Array Edit) := do
-  if mapping.isEmpty then return #[]
-  constantRenameEdits p (← collectDecls p) mapping
+private def renameEdits (p : Processed) (mapping : Array (Name × Name))
+    (added : Std.HashSet Name := {}) : IO (Array Edit) := do
+  if mapping.isEmpty && added.isEmpty then return #[]
+  constantRenameEdits p (← collectDecls p) mapping added
 
 /-- Apply a renaming map to a document (constant references and declaration names). -/
 def renameDocument (p : Processed) (mapping : Array (Name × Name)) : IO String := do
@@ -519,6 +520,7 @@ def merge : Tool := fun base args cancelTk? => do
         | none =>
           seen := seen.push d
     docMaps := docMaps.push mapping
+  let finalNames := seen.foldl (init := ({} : Std.HashSet Name)) fun names decl => names.insert decl.name
   -- Read proof quality and dependencies from the originals. Aliases may give two
   -- declarations the same name before their alternatives have been combined.
   let mut merged : Array MergeDecl := #[]
@@ -526,11 +528,16 @@ def merge : Tool := fun base args cancelTk? => do
   let mut docEdits : Array (Array Edit) := #[]
   for i in [:processed.size] do
     let some p := processed[i]? | continue
+    let sourceDecls := originals[i]?.getD #[]
     let mapping := docMaps[i]?.getD #[]
     let mapped := fun n => (renamedConst mapping n).getD n
-    let edits ← tryIO (renameEdits p mapping)
+    let sourceNames := sourceDecls.foldl (init := ({} : Std.HashSet Name)) fun names decl =>
+      names.insert decl.name
+    let added := finalNames.fold (init := ({} : Std.HashSet Name)) fun added name =>
+      if sourceNames.contains name || p.state.env.contains name then added else added.insert name
+    let edits ← tryIO (renameEdits p mapping added)
     docEdits := docEdits.push edits
-    for d in originals[i]?.getD #[] do
+    for d in sourceDecls do
       if repeatedBlocks.contains (i, d.pos) then continue
       let name := mapped d.name
       let deps := d.deps.map mapped

@@ -509,6 +509,8 @@ private structure ConstantRef where
   locals : Option LocalContext
   recursive? : Option RecursiveRef := none
   aliasFields? : Option (List String) := none
+  /-- The full source identifier when Lean gave its base a shorter span. -/
+  enclosingIdent? : Option Name := none
 
 /-- How much of a written identifier names the constant before any field projections. -/
 private def constantStem (written target : Name) : Nat := Id.run do
@@ -544,25 +546,30 @@ private def collectConstantRefs (p : Processed) (decls : Array Decl)
   let mut seen : Std.HashSet (Nat × Nat) := {}
   for cmd in p.cmds do
     let selectors := namespaceSelectors cmd.stx
+    let mut identifiers : Std.HashMap Nat (RawPos × Name) := {}
     for (ctx, ti) in termInfos cmd do
       let .ident _ raw id _ := ti.stx | continue
       if ti.isBinder then continue
+      let (some b, some e) := (ti.stx.getPos?, ti.stx.getTailPos?) | continue
+      let written := id.eraseMacroScopes
+      let matchesSource := raw.toString == sliceStr p.content b e
+      let enclosing := identifiers[b.idx]?.filter (fun (stop, _) => e < stop)
+      if sourceOnly && matchesSource && enclosing.isNone then
+        identifiers := identifiers.insert b.idx (e, written)
       let some c := constantAt? ti | continue
       if c == ``sorryAx then continue
-      let (some b, some e) := (ti.stx.getPos?, ti.stx.getTailPos?) | continue
       if seen.contains (b.idx, e.idx) then continue
       let inSelector := selectors.any fun (start, stop) => start.idx ≤ b.idx && e.idx ≤ stop.idx
       if forExpansion && inSelector then continue
       -- A macro expansion may report a reference at the span of the macro call.
-      if (forExpansion || sourceOnly) && raw.toString != sliceStr p.content b e then continue
-      let written := id.eraseMacroScopes
+      if (forExpansion || sourceOnly) && !matchesSource then continue
       -- For old.fst the reference to old owns the edit. The projection
       -- elaborator can attach another constant to the same span.
       let w := written.replacePrefix `_root_ .anonymous
       let stem := constantStem w (userFacingName c)
       let needsResolution := if forExpansion then stem == 0 else stem < w.getNumParts
       let aliasFields? :=
-        if !inSelector && needsResolution && (forExpansion || raw.toString == sliceStr p.content b e) then
+        if !inSelector && needsResolution && (forExpansion || matchesSource) then
           -- A local `open … renaming …` keeps its chosen spelling when the source selector changes.
           let explicitAlias := !forExpansion && ctx.openDecls.any fun
             | .explicit alias target => alias.isPrefixOf w && target == c
@@ -577,7 +584,8 @@ private def collectConstantRefs (p : Processed) (decls : Array Decl)
       out := out.push {
         start := b, stop := e, written, target := c, currNamespace := ctx.currNamespace
         openDecls := ctx.openDecls, env := ctx.env, locals := if inSelector then none else some ti.lctx
-        recursive? := ti.expr.getAppFn.fvarId?.map fun id => ⟨ctx, id, cmd.stx⟩, aliasFields? }
+        recursive? := ti.expr.getAppFn.fvarId?.map fun id => ⟨ctx, id, cmd.stx⟩, aliasFields?
+        enclosingIdent? := enclosing.map Prod.snd }
   for d in decls do
     let some n := d.name? | continue
     let some declId := d.syn.declId? | continue
@@ -586,7 +594,7 @@ private def collectConstantRefs (p : Processed) (decls : Array Decl)
     if seen.contains (b.idx, e.idx) then continue
     seen := seen.insert (b.idx, e.idx)
     out := out.push ⟨b, e, id.getId.eraseMacroScopes, userFacingName n, d.cmd.currNamespace,
-      d.cmd.openDecls, d.cmd.envBefore, none, none, none⟩
+      d.cmd.openDecls, d.cmd.envBefore, none, none, none, none⟩
   return out
 
 /-- Locations, written names and resolved targets of constant references and declaration identifiers. -/
@@ -629,10 +637,29 @@ private partial def quotedIdents (stx : Syntax) (found : Array Syntax := #[]) : 
   else if stx.isAnyAntiquot || stx.isOfKind hygieneInfoKind then found
   else stx.getArgs.foldl (fun found child => quotedIdents child found) found
 
+/-- Can any name introduced by another document resolve here? Check prefixes
+of the written name because a reference can end in field projections. -/
+private def mayResolveAddedName (added : Std.HashSet Name) (written currNamespace : Name)
+    (openDecls : List OpenDecl) : Bool := Id.run do
+  if added.isEmpty then return false
+  let mut name := written
+  while !name.isAnonymous do
+    if added.contains name then return true
+    let mut scope := currNamespace
+    while !scope.isAnonymous do
+      if added.contains (scope ++ name) then return true
+      scope := scope.getPrefix
+    if openDecls.any (fun
+      | .simple ns excluded => !excluded.contains name && added.contains (ns ++ name)
+      | .explicit alias target =>
+        alias.isPrefixOf name && added.contains (name.replacePrefix alias target)) then return true
+    name := name.getPrefix
+  return false
+
 /-- Update a quotation's captured declarations without changing the identifier's hygiene.
 An identifier with the same spelling may be a binder or field in the generated term.
 Splice an ident quotation with the updated capture list to preserve that local lookup. -/
-private def quotationRenameEdits (p : Processed) (mapping : Array (Name × Name)) :
+private def quotationRenameEdits (p : Processed) (mapping : Array (Name × Name)) (added : Std.HashSet Name) :
     Array Edit := Id.run do
   let mut edits := #[]
   let mut seen : Std.HashSet (Nat × Nat) := {}
@@ -670,7 +697,8 @@ private def quotationRenameEdits (p : Processed) (mapping : Array (Name × Name)
           let original := userFacingName old
           (renamedConst mapping original).filter (· != original)
         let protect := !targets.isEmpty && !(Name.isPrefixOf `_root_ w) &&
-          mapping.any fun (old, dest) => old != dest && constantStem w dest > 0
+          (mayResolveAddedName added w ctx.currNamespace ctx.openDecls ||
+            mapping.any fun (old, dest) => old != dest && constantStem w dest > 0)
         unless renamed.any Option.isSome || protect do continue
         let spelling := raw.toString
         let slot := slots[spelling]?.getD (stem ++ toString slots.size)
@@ -747,17 +775,20 @@ private def recursiveBinding (r : RecursiveRef) (lctx : LocalContext)
     return (name, signature.pretty)
 
 /-- Rename resolved declarations and protect existing uses that a new name could shadow. -/
-def constantRenameEdits (p : Processed) (decls : Array Decl) (mapping : Array (Name × Name)) :
-    IO (Array Edit) := do
-  if mapping.isEmpty then return #[]
-  let mut edits := quotationRenameEdits p mapping
+def constantRenameEdits (p : Processed) (decls : Array Decl) (mapping : Array (Name × Name))
+    (added : Std.HashSet Name := {}) : IO (Array Edit) := do
+  if mapping.isEmpty && added.isEmpty then return #[]
+  let mut edits := quotationRenameEdits p mapping added
   for r in collectConstantRefs p decls (sourceOnly := true) do
     let c := userFacingName r.target
     let w := r.written.replacePrefix `_root_ .anonymous
     let dest := (renamedConst mapping c).getD c
     let rooted := w != r.written
+    let whole := (r.enclosingIdent?.getD w).replacePrefix `_root_ .anonymous
+    let shadowedByAddedName := r.recursive?.isNone && mayResolveAddedName added whole r.currNamespace r.openDecls
     let protect := dest == c && r.locals.isSome && !rooted &&
-      mapping.any fun (old, new) => old != new && new != c && constantStem w new > 0
+      (shadowedByAddedName ||
+        mapping.any fun (old, new) => old != new && new != c && constantStem w new > 0)
     unless dest != c || protect do continue
     let tokens := Parser.getTokenTable r.env
     let short := rewrittenName w c dest false
@@ -772,6 +803,12 @@ def constantRenameEdits (p : Processed) (decls : Array Decl) (mapping : Array (N
       if r.recursive?.isSome then name else `_root_ ++ name
     else short
     let mut text := nameInSource spelling tokens
+    if protect && shadowedByAddedName then
+      let fields := (r.aliasFields?.map (·.map Name.mkSimple)).getD (w.components.drop (constantStem w c))
+      if r.enclosingIdent?.isSome || !fields.isEmpty then
+        let root := nameInSource (`_root_ ++ dest) tokens
+        let suffix := String.join (fields.map fun field => "." ++ nameInSource field tokens)
+        text := s!"({root}){suffix}"
     if let (some recRef, some lctx) := (r.recursive?, r.locals) then
       if dest.isAtomic && (lctx.findFromUserName? dest).any (!·.isImplementationDetail) then
         let (name, signature) ← recursiveBinding recRef lctx mapping
