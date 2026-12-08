@@ -50,6 +50,20 @@ def mergeComparisons (env : Environment) : IO Unit := do
       ("foreign value", some zero, some (mkConst `Unavailable), true, false), ("open value", some zero, some (.bvar 0), true, false)] do
     unless sameValue defeq {entry with value? := lhs} {entry with value? := rhs} == expected do throw <| IO.userError label
 
+  let sortAt (name : Name) := Expr.sort (.param name)
+  let poly := { entry with levelParams := [`u, `v], type := sortAt `v, value? := some (sortAt `u) }
+  let renamed := { poly with levelParams := [`a, `b], type := sortAt `b, value? := some (sortAt `a) }
+  let reordered := { poly with levelParams := [`v, `u] }
+  let extra := { poly with levelParams := [`u, `v, `w] }
+  for useDefEq in [false, true] do
+    unless sameType useDefEq poly renamed && sameValue useDefEq poly renamed do
+      throw <| IO.userError "the names of bound universes changed the comparison"
+    for other in [reordered, extra] do
+      if sameType useDefEq poly other || sameValue useDefEq poly other then
+        throw <| IO.userError "the comparison ignored a change to the universe signature"
+    if sameValue useDefEq { poly with value? := none } { extra with value? := none } then
+      throw <| IO.userError "declarations without values have different universe counts"
+
 def mergeDecisions (env : Environment) : IO Unit := do
   let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{module := `Init}], env }
   let named := "import Init\nnamespace Ω\ndef x := 7\ndef y := x\ndef keep (x : Nat) := x\nend Ω\n"

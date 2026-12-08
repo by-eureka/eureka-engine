@@ -272,6 +272,21 @@ class PackagedEngine(unittest.TestCase):
         self.assertEqual(verdict["lean_messages"]["errors"], [], verdict)
         self.assertIs(verdict["negation"]["okay"], True, verdict)
 
+    def test_mathlib_merge_uses_a_proof_with_a_renamed_universe(self):
+        signature = ("{{α : Type {level}}} [CommRing α] (x : α) : "
+                     "(x + 1)^2 = x^2 + 2 * x + 1")
+        first = f"{self.imports}\ntheorem expansion.{{u}} {signature.format(level='u')} := sorry\n"
+        second = f"{self.imports}\ntheorem proved.{{v}} {signature.format(level='v')} := by ring\n"
+        result = self.run_tool("merge", documents=[first, second], ignore_imports=False)
+        self.assertEqual(result["lean_messages"]["errors"], [], result)
+        self.assertEqual(result["tool_messages"]["errors"], [], result)
+        self.assertIn("merging `proved` into `expansion` (document 2)", result["tool_messages"]["infos"])
+        self.assertNotIn("sorry", result["content"])
+        consumer = f"\nuniverse w\nexample {signature.format(level='w')} := expansion.{{w}} x\n"
+        checked = self.run_tool("check", content=result["content"] + consumer, ignore_imports=False)
+        self.assertIs(checked["okay"], True, checked)
+        self.assertEqual(checked["failed_declarations"], [], checked)
+
     def test_lifted_mathlib_proof_keeps_its_local_tactic_option(self):
         equation = "(n + 1)^2 = n^2 + 2*n + 1"
         statement = f"∀ n : ℤ, {equation}"

@@ -24,6 +24,7 @@ structure MergeDecl where
   isTheorem : Bool
   type : Expr
   value? : Option Expr
+  levelParams : List Name := []
   env : Environment
   /-- Source text of the whole command. -/
   text : String
@@ -38,28 +39,24 @@ structure MergeDecl where
   /-- A mutual block is emitted as one command, including all its members. -/
   mutualBlock : Bool := false
 
+/-- Compare expressions after aligning the declaration's universe binders by position. -/
+private def sameExpr (useDefEq : Bool) (a b : MergeDecl) (lhs rhs : Expr) : Bool :=
+  if a.levelParams.length != b.levelParams.length then false
+  else
+    let rhs := if a.levelParams == b.levelParams then rhs
+      else rhs.instantiateLevelParams b.levelParams (a.levelParams.map Level.param)
+    lhs == rhs || (useDefEq && rhs.getUsedConstants.all (a.env.contains ·) &&
+      !lhs.hasLooseBVars && !rhs.hasLooseBVars && kernelIsDefEq a.env {} lhs rhs)
+
 /-- Are the two statements the same? Compared in `envA` when every constant exists there. -/
 def sameType (useDefEq : Bool) (a b : MergeDecl) : Bool :=
-  if a.type == b.type then true
-  else if !useDefEq then false
-  else
-    let consts := b.type.getUsedConstants
-    if consts.all (a.env.contains ·) && !a.type.hasLooseBVars && !b.type.hasLooseBVars then
-      kernelIsDefEq a.env {} a.type b.type
-    else false
+  sameExpr useDefEq a b a.type b.type
 
 /-- Same value too (definitions are implementation-specific). -/
 def sameValue (useDefEq : Bool) (a b : MergeDecl) : Bool :=
   match a.value?, b.value? with
-  | some va, some vb =>
-    if va == vb then true
-    else if !useDefEq then false
-    else
-      let consts := vb.getUsedConstants
-      if consts.all (a.env.contains ·) && !va.hasLooseBVars && !vb.hasLooseBVars then
-        kernelIsDefEq a.env {} va vb
-      else false
-  | none, none => true
+  | some va, some vb => sameExpr useDefEq a b va vb
+  | none, none => a.levelParams.length == b.levelParams.length
   | _, _ => false
 
 /-- Compare the meanings that names will have in the merged document. -/
@@ -88,7 +85,7 @@ def mergeDecls (doc : Nat) (p : Processed) : IO (Array MergeDecl) := do
     let deps := (locals ci.type ++ ((constValue? ci).map locals).getD #[]).map userFacingName
     out := out.push {
       doc, name := d.userName, kind := d.syn.kind, isTheorem := d.syn.isTheorem
-      type := ci.type, value? := constValue? ci, env := d.env
+      type := ci.type, value? := constValue? ci, levelParams := ci.levelParams, env := d.env
       text := stxText p.content d.cmd.stx, clean, deps, pos := d.cmd.startPos.idx
       mutualBlock := (innerCommand d.cmd.stx).isOfKind ``Parser.Command.mutual }
   return out

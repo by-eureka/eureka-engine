@@ -254,6 +254,23 @@
   },
   "additional_cases": [
     {
+      "tool": "merge",
+      "name": "merge declarations across renamed Lean universes",
+      "args": {
+        "documents": [
+          "import Init\ndef copy.{u} {α : Type u} (x : α) : α := x\ntheorem identity.{u} {α : Type u} (x : α) : copy x = x := sorry",
+          "import Init\ndef copy.{v} {α : Type v} (x : α) : α := x\ntheorem complete.{v} {α : Type v} (x : α) : copy x = x := rfl\ntheorem usesComplete.{v} {α : Type v} (x : α) : copy x = x ∧ True := ⟨complete.{v} x, trivial⟩"
+        ]
+      },
+      "contains": "theorem identity.",
+      "expected": {
+        "tool_messages": {
+          "infos": ["merging `complete` into `identity` (document 2)"]
+        }
+      },
+      "consumer": "universe w\nexample {α : Type w} (x : α) : copy x = x := identity.{w} x\nexample {α : Type w} (x : α) : copy x = x ∧ True := usesComplete.{w} x"
+    },
+    {
       "tool": "normalize",
       "name": "flatten an independent namespace beside local Lean settings",
       "args": {
