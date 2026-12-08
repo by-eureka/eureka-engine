@@ -175,7 +175,7 @@ The surrounding `section` and `end` are gone from `content`. The theorem `foo` r
     ```
 
 ??? "`expand_scoped_notations`"
-    Expands scoped notations (those brought in by `open`) into their underlying applications. This runs Lean's delaborator with notations disabled, so the expanded form uses function application. Combined with `expand_decl_names`, constant names in the output are fully qualified.
+    Expands scoped notations (those brought in by `open`) into their underlying applications. This runs Lean's delaborator with notations disabled, so the expanded form uses function application and keeps the types of overloaded numerals. Combined with `expand_decl_names`, constant names in the output are fully qualified.
 
     Note: inside an expanded notation, all nested notations are stripped — including globals like +. This expander can be over-aggressive for notations whose body contains other, non-scoped notations.
 

@@ -75,6 +75,31 @@ def eraseLocalProofs (env : Environment) : IO Unit := do
     unless actual == header ++ expected ++ "\n" do
       throw <| IO.userError s!"unexpected local proof replacement:\n{actual}"
 
+def rewrittenNumeralTypes (env : Environment) : IO Unit := do
+  let base ← initBase env
+  let statement := "(1 : Int) - 2 ≠ 0"
+  let proof := s!"(show {statement} from by decide)"
+  let checkSignature := s!"\nexample : {statement} := answer\n"
+  let source := s!"import Init\ndef answer := {proof}\n"
+  let erased ← output (← transform base theorem2sorry source [("theorems_only", toJson false)])
+  unless (erased.splitOn ":= sorry").length == 2 && !(← process base {} (erased ++ checkSignature)).hasErrors do
+    throw <| IO.userError s!"erasing the body changed the inferred result type: {erased}"
+
+  let source := s!"import Init\ntheorem answer : {statement} := by\n  have h := {proof}\n  exact h\n"
+  let erased ← output (← transform base have2sorry source)
+  unless (erased.splitOn ":= sorry").length == 2 && !(← process base {} (erased ++ checkSignature)).hasErrors do
+    throw <| IO.userError s!"erasing the local proof changed its inferred type: {erased}"
+
+  let source := "import Init\nnamespace Literals\nscoped notation \"✦\" => ((1 : Int) - 2)\n" ++
+    "end Literals\nopen scoped Literals\ndef answer := ✦\n"
+  let result ← transform base normalize source
+    [("normalizations", toJson #["expand_scoped_notations", "expand_decl_names", "remove_opens"])]
+  let normalized ← output result
+  let stats ← IO.ofExcept (result.getObjVal? "normalize_stats")
+  unless (← IO.ofExcept (stats.getObjValAs? Nat "expand_scoped_notations")) == 1 &&
+      !(← process base {} (normalized ++ "example : answer = (-1 : Int) := rfl\n")).hasErrors do
+    throw <| IO.userError s!"expanding scoped notation changed the inferred value: {result}"
+
 def normalization (env : Environment) : IO Unit := do
   let base ← initBase env
   let source := "import Init\nnamespace A\ndef seven := 7\nend A\nopen A\ndef read := seven\n"

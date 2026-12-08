@@ -254,6 +254,37 @@
   },
   "additional_cases": [
     {
+      "tool": "theorem2sorry",
+      "name": "erase an inferred result with integer numerals",
+      "args": {
+        "content": "import Init\ndef answer := (show (1 : Int) - 2 ≠ 0 from by decide)\n",
+        "theorems_only": false
+      },
+      "contains": "def answer : (1 : Int) - (2 : Int) ≠ (0 : Int) := sorry",
+      "unfinished": ["answer"],
+      "consumer": "example : (1 : Int) - 2 ≠ 0 := answer"
+    },
+    {
+      "tool": "have2sorry",
+      "name": "erase an inferred local proof with integer numerals",
+      "args": {
+        "content": "import Init\ntheorem answer : (1 : Int) - 2 ≠ 0 := by\n  have h := (show (1 : Int) - 2 ≠ 0 from by decide)\n  have ready : True := trivial\n  exact (fun (_ : True) => h) ready\n"
+      },
+      "contains": "have h : (1 : Int) - (2 : Int) ≠ (0 : Int) := sorry",
+      "unfinished": ["answer"],
+      "consumer": "example : (1 : Int) - 2 ≠ 0 := answer"
+    },
+    {
+      "tool": "normalize",
+      "name": "expand scoped notation with integer numerals",
+      "args": {
+        "content": "import Init\nnamespace Literals\nscoped notation \"✦\" => ((1 : Int) - 2)\nend Literals\nopen scoped Literals\ndef answer := ✦\n",
+        "normalizations": ["expand_scoped_notations", "expand_decl_names", "remove_opens"]
+      },
+      "expected": {"normalize_stats": {"expand_scoped_notations": 1, "remove_opens": 1}},
+      "consumer": "example : answer = (-1 : Int) := rfl"
+    },
+    {
       "tool": "disprove",
       "name": "negated goal with integer numerals",
       "args": {

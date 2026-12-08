@@ -102,7 +102,7 @@ private def inferredResult? (cmd : CmdInfo) (edit : Edit) (opts : Options) : IO 
     return ← ctx.runMetaM ti.lctx do
       let ty ← instantiateMVars ti.expr
       if ty.hasExprMVar || ty.hasSorry then return none
-      return some (← withOptions (fun o => mergeOptions o opts) (ppExpr ty)).pretty
+      return some (← withOptions (fun o => mergeOptions o opts) (ppExpr (annotateNumeralTypes ty))).pretty
   return none
 
 def theorem2sorry : Tool := fun base args cancelTk? => do
@@ -188,7 +188,7 @@ def haveSorryEdit (src : String) (cmd : CmdInfo) (haveStx : Syntax) (ppOpts : Op
       let ty ← ctx.runMetaM ti.lctx do
         let ty ← inferType ti.expr
         let ty ← instantiateMVars ty
-        return (← withOptions (fun o => mergeOptions o ppOpts) (ppExpr ty)).pretty
+        return (← withOptions (fun o => mergeOptions o ppOpts) (ppExpr (annotateNumeralTypes ty))).pretty
       return (some { start := assignStart.idx, stop := declEnd.idx, text := s!": {ty} := sorry" }, none)
     | none =>
       let pos := (FileMap.ofString src).toPosition (haveStx.getPos?.getD 0)
@@ -662,8 +662,9 @@ def normalizePass (p : Processed) (decls : Array Decl) (pass : String) (ppOpts :
         let (some b, some e) := (node.getPos?, node.getTailPos?) | continue
         let some (ctx, ti) := infos.find? (fun (_, ti) => ti.stx.getPos? == some b && ti.stx.getTailPos? == some e) | continue
         let text ← ctx.runMetaM ti.lctx do
+          let expr ← instantiateMVars ti.expr
           let opts := (mergeOptions ctx.options ppOpts).setBool `pp.notation false |>.setBool `pp.fullNames true
-          return (← withOptions (fun _ => opts) (ppExpr ti.expr)).pretty
+          return (← withOptions (fun _ => opts) (ppExpr (annotateNumeralTypes expr))).pretty
         -- Already parenthesized in the source? Then no extra parentheses.
         let mut i := b.idx
         while i > 0 && byteAt? src (i - 1) == some 32 do i := i - 1

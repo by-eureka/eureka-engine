@@ -1,6 +1,6 @@
 # theorem2sorry
 
-Strip proofs from theorems, replacing them with `sorry`.
+Strip proofs from theorems, replacing them with `sorry`. When erasing a declaration with an inferred result type, write out the type with any overloaded numeral types it needs.
 
 ## HTTP API
 
