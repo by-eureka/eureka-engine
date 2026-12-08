@@ -221,6 +221,14 @@ def mergeScopes (env : Environment) : IO Unit := do
   unless !checked.hasErrors do
     throw <| IO.userError s!"another document changed how an open name resolves: {merged}\n{(← checked.leanMessages).errors}"
 
+  let declared := "namespace Values.seed\ndef fst : Nat := 100\nend Values.seed\n"
+  let projected := "namespace Values\ndef seed : Nat × Nat := (7, 8)\nend Values\n" ++
+    "open Values in\ndef readField : Nat := seed.fst\n"
+  let merged ← mergeSource #[declared, projected]
+  let checked ← process base {} (merged ++ "\nexample : readField = 7 := rfl\n")
+  unless !checked.hasErrors do
+    throw <| IO.userError s!"a new declaration took precedence over a field projection: {merged}\n{(← checked.leanMessages).errors}"
+
 def mergeSimpRegistrations (env : Environment) : IO Unit := do
   let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{module := `Init}], env }
   let swap := "theorem swap_for_merge (a b : Nat) : a + b = b + a := Nat.add_comm a b\n"

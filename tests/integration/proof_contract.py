@@ -2790,6 +2790,21 @@ end Other"""
         self.assertEqual(result["lean_messages"]["errors"], [], result["content"])
         self.assert_importable(result["content"], case["consumer"], "MergedOpenNames")
 
+    def test_merge_protects_projections_from_new_qualified_declarations(self):
+        first = "import Init\nnamespace Values.seed\ndef fst : Nat := 100\nend Values.seed\n"
+        second = ("import Init\nnamespace Values\ndef seed : Nat × Nat := (7, 8)\nend Values\n"
+                  "open Values in\ndef projected : Nat := seed.fst\n"
+                  "open Values in\nmacro \"capturedField\" : term => `(seed.fst)\n")
+        consumer = "example : projected = 7 := rfl\nexample : capturedField = 7 := rfl"
+        self.assert_importable(second, consumer, "OriginalProjections")
+        with core_gateway() as base:
+            for documents in ([first, second], [second, first]):
+                with self.subTest(documents=documents):
+                    result = self.run_tool(base, "merge", "", documents=documents)
+                    self.assertEqual(result["tool_messages"]["errors"], [], result)
+                    self.assertEqual(result["lean_messages"]["errors"], [], result["content"])
+                    self.assert_importable(result["content"], consumer, "MergedProjections")
+
     def test_merge_compares_universe_parameters_by_position(self):
         contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
         case, = (row for row in contract["additional_cases"]
