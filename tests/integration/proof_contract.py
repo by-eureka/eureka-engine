@@ -1551,6 +1551,20 @@ end Other"""
                     self.assertIn(kept, result["content"])
                     self.assert_importable(result["content"], reader, "Lifted")
 
+    def test_lifted_hole_forwards_a_strict_implicit_binder(self):
+        source = "import Init\ntheorem answer ⦃n : Nat⦄ : True := by\n  exact (sorry : True)\n"
+        with core_gateway() as base:
+            lifted = self.run_tool(base, "sorry2lemma", source, include_whole_context=True,
+                                   reconstruct_callsite=True)
+            self.assertEqual(lifted["lemma_names"], ["answer.sorried"])
+            self.assertEqual(lifted["lean_messages"]["errors"], [], lifted["content"])
+            self.assertIn("@answer.sorried n", lifted["content"])
+            complete = lifted["content"].replace(":= sorry", ":= True.intro")
+            self.assert_importable(complete, "example : True := @answer 7\n", "ImplicitHole")
+            verdict = self.run_tool(base, "verify_proof", complete, formal_statement=source)
+            self.assertIs(verdict["okay"], True, verdict)
+            self.assertEqual(verdict["failed_declarations"], [])
+
     def test_lifted_lemmas_keep_their_proof_scope(self):
         catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
         macro = catalog["tools"]["have2lemma"]["args"]["content"].split("\n\n", 1)[0]

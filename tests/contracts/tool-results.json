@@ -254,6 +254,21 @@
   },
   "additional_cases": [
     {
+      "tool": "have2lemma",
+      "name": "lift a proof that uses implicit arguments outside its statement",
+      "args": {
+        "content": "import Init\ntheorem answer {α : Type} [inh : Inhabited α] : ∀ k : Nat, k = k := by\n  have h : ∀ k : Nat, k = k := by\n    let keep := @Inhabited.default α inh\n    intro k\n    rfl\n  exact h\n",
+        "include_have_body": true,
+        "include_whole_context": false,
+        "reconstruct_callsite": true
+      },
+      "expected": {
+        "lemma_names": ["answer.h"]
+      },
+      "contains": "have h : ∀ k : Nat, k = k := @answer.h α inh",
+      "consumer": "example : 7 = 7 := @answer.h Nat inferInstance 7"
+    },
+    {
       "tool": "repair_proofs",
       "name": "repair two selected examples across a multiline edit",
       "args": {
