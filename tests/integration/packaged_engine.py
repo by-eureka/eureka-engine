@@ -625,6 +625,22 @@ class PackagedEngine(unittest.TestCase):
         self.assertIs(verdict["okay"], True, verdict)
         self.assertEqual(verdict["failed_declarations"], [])
 
+    def test_mathlib_lifts_a_focused_branch_with_its_local_context(self):
+        identity = "((x + 1)^2 = x^2 + 2*x + 1)"
+        statement = f"{self.imports}\ntheorem answer : True ∧ (∀ x : ℤ, {identity} → {identity}) := "
+        source = statement + "by\n  constructor\n  · exact (sorry : True)\n  · intro x h\n    skip\n"
+        lifted = self.run_tool("sorry2lemma", content=source, ignore_imports=False, extract_sorries=False,
+                               include_whole_context=True)
+        self.assertEqual(lifted["lemma_names"], ["answer.unsolved"])
+        self.assertIn("exact (sorry : True)", lifted["content"])
+        complete = (lifted["content"].replace(":= sorry", ":= by assumption")
+                    .replace("exact (sorry : True)", "exact True.intro")
+                    .replace("    skip", "    exact answer.unsolved x h"))
+        verdict = self.run_tool("verify_proof", formal_statement=statement + "sorry", content=complete,
+                                ignore_imports=False)
+        self.assertIs(verdict["okay"], True, verdict)
+        self.assertEqual(verdict["failed_declarations"], [])
+
     def test_erased_mathlib_have_preserves_the_inferred_ascription(self):
         identity = "(x + 1)^2 = x^2 + 2*x + 1"
         source = (f"{self.imports}\ntheorem answer (x : ℤ) : {identity} := by\n"

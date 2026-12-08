@@ -477,6 +477,20 @@ structure Site where
   /-- Whether the site is a term-level `sorry` (call site is a term, not a tactic). -/
   isTerm : Bool
 
+/-- Read the saved goals and contexts from an unsolved-goals diagnostic. -/
+private partial def reportedGoals (data : MessageData) (fallback : ContextInfo)
+    (goals : Array (ContextInfo × MVarId) := #[]) :
+    Array (ContextInfo × MVarId) :=
+  match data with
+  | .ofGoal goal => goals.push (fallback, goal)
+  | .withContext ctx body =>
+    reportedGoals body {fallback with env := ctx.env, mctx := ctx.mctx, options := ctx.opts} goals
+  | .withNamingContext ctx body =>
+    reportedGoals body {fallback with currNamespace := ctx.currNamespace, openDecls := ctx.openDecls} goals
+  | .nest _ body | .group body | .tagged _ body | .ofWidget _ body => reportedGoals body fallback goals
+  | .compose first second => reportedGoals second fallback (reportedGoals first fallback goals)
+  | _ => goals
+
 /-- The sorries and unsolved goals inside a declaration's body. -/
 def collectSites (cmd : CmdInfo) (body : Syntax) (extractSorries extractErrors : Bool) : IO (Array Site) := do
   let (some bb, some be) := (body.getPos?, body.getTailPos?) | return #[]
@@ -526,14 +540,38 @@ def collectSites (cmd : CmdInfo) (body : Syntax) (extractSorries extractErrors :
         sites := sites.push { pos := b, endPos := e, goals := #[goal], kind := "sorried", isTerm := true }
   if extractErrors then
     -- Tactic blocks that end with goals open.
-    for (ctx, ti) in tacticInfos cmd do
+    let tactics := tacticInfos cmd
+    let mut recorded : Std.HashSet MVarId := {}
+    for (ctx, ti) in tactics do
       if !(ti.stx.isOfKind ``Parser.Term.byTactic) then continue
       let (some b, some e) := (ti.stx.getPos?, ti.stx.getTailPos?) | continue
       if !inBody b || ti.goalsAfter.isEmpty then continue
       let ctx := { ctx with mctx := ti.mctxAfter }
+      let goals := ti.goalsAfter.toArray.filter (!recorded.contains ·)
+      if goals.isEmpty then continue
+      recorded := goals.foldl (·.insert ·) recorded
       sites := sites.push {
-        pos := b, endPos := e, goals := ti.goalsAfter.toArray.map (fun g => (ctx, g))
+        pos := b, endPos := e, goals := goals.map (fun g => (ctx, g))
         kind := "unsolved", isTerm := false }
+    -- Focused branches may report goals and admit them before the enclosing
+    -- `by` snapshot is saved. The diagnostic still carries the open goals.
+    if let some (context, _) := tactics[0]? then
+      -- Diagnostic snapshots can contain identifiers newer than the tactic's generator.
+      let context := {context with ngen := {namePrefix := `_eureka_reported_goal}}
+      let position := context.fileMap.ofPosition
+      for message in cmd.messages do
+        if message.severity != .error || !message.data.hasTag (· == `Tactic.unsolvedGoals) then continue
+        let b := position message.pos
+        if !inBody b then continue
+        let mut goals := #[]
+        for (ctx, goal) in reportedGoals message.data context do
+          if recorded.contains goal || (ctx.mctx.findDecl? goal).isNone then continue
+          recorded := recorded.insert goal
+          goals := goals.push (ctx, goal)
+        unless goals.isEmpty do
+          sites := sites.push {
+            pos := b, endPos := (message.endPos.map position).getD b, goals
+            kind := "unsolved", isTerm := false }
     -- Terms that failed to elaborate (Lean inserted a synthetic sorry with the expected type).
     for (ctx, ti, tactics) in infos do
       if !ti.expr.isSyntheticSorry then continue
