@@ -303,6 +303,37 @@ def verifyIndexedConstructors (env : Environment) : IO Unit := do
         tool.errors.size == 1 && tool.errors[0]!.startsWith "Definition 'Packet.wrap' does not match expected signature: expected type") do
       throw <| IO.userError s!"missing constructor comparison for {candidate}: {result}"
 
+def verifyStructureProjections (env : Environment) : IO Unit := do
+  let point := "structure Point where\n  x : Nat\n  y : Nat"
+  let hidden := point.replace "x : Nat" "private x : Nat"
+  let counter := "class Counter where\n  count : Nat"
+  let hierarchy := "structure Base where\n  width : Nat\n" ++
+    "structure Owner (α : Type) where\n  width : Nat\n  color : Bool\n" ++
+    "structure Panel extends toBase : Base, toOwner : Owner Nat where\n  height : Nat"
+  for (formal, candidate, name, detail) in [
+      (point, point, "Point", ""),
+      (point, point.replace "x : Nat" "u : Nat", "Point", "expected fields [x, y], got [u, y]"),
+      (point, "structure Point where\n  y : Nat\n  x : Nat", "Point", "expected fields [x, y], got [y, x]"),
+      (point, hidden, "Point", "public projection 'Point.x' is private in the candidate"),
+      (hidden, hidden, "Point", ""),
+      (hidden, point, "Point", ""),
+      (counter, counter.replace "count" "value", "Counter", "expected fields [count], got [value]"),
+      (hierarchy, hierarchy, "Panel", ""),
+      (hierarchy, hierarchy.replace "toOwner" "toParent", "Panel",
+        "expected parent projections [Panel.toBase, Panel.toOwner], got [Panel.toBase, Panel.toParent]"),
+      (hierarchy, hierarchy.replace "Owner Nat" "Owner Bool", "Panel",
+        "parent projection 'Panel.toOwner' has a different type"),
+      (hierarchy, hierarchy.replace "Owner Nat" "Owner (Id Nat)", "Panel", "")] do
+    let result ← verifySources env formal candidate
+    expectVerdict result detail.isEmpty (if detail.isEmpty then #[] else #[name])
+    let lean ← IO.ofExcept (result.getObjValAs? Msgs "lean_messages")
+    let tool ← IO.ofExcept (result.getObjValAs? Msgs "tool_messages")
+    let expected := if detail.isEmpty then #[] else #[s!"Definition '{name}' does not match expected signature: {detail}"]
+    unless lean.errors.isEmpty && tool.errors == expected do
+      throw <| IO.userError s!"unexpected structure comparison result for {candidate}: {result}"
+  let alias ← verifySources env point (point.replace "x : Nat" "x : Id Nat")
+  expectVerdict alias true #[]
+
 def verifyDependentNegation (env : Environment) : IO Unit := do
   let formal := "def Answer : Type := sorry\ndef witness : Answer := sorry\n" ++
     "theorem claim : witness ≠ witness := sorry"
@@ -327,6 +358,46 @@ def verifyNegationWithAnswerAliases (env : Environment) : IO Unit := do
     let lean ← IO.ofExcept (result.getObjValAs? Msgs "lean_messages")
     unless lean.errors.isEmpty do throw <| IO.userError s!"the disproof did not elaborate: {lean.errors}"
     expectVerdict (← IO.ofExcept (result.getObjVal? "negation")) accepted (if accepted then #[] else #["claim"])
+
+def verifyNegationWithUnquantifiedAnswers (env : Environment) : IO Unit := do
+  let options := [("verify_negation", toJson true)]
+  let answer := "def answer.{u} : Type u := "
+  let theoremHead := "theorem claim.{u} : "
+  let expectUnsupported (formal candidate kind : String) : IO Unit := do
+    let result ← verifySources env formal candidate options
+    let lean ← IO.ofExcept (result.getObjValAs? Msgs "lean_messages")
+    unless lean.errors.isEmpty do throw <| IO.userError s!"the disproof did not elaborate: {lean.errors}"
+    let negation ← IO.ofExcept (result.getObjVal? "negation")
+    expectVerdict negation false #["claim"]
+    let tool ← IO.ofExcept (negation.getObjValAs? Msgs "tool_messages")
+    unless tool.errors == #[s!"Cannot verify the negation of 'claim': its type depends on {kind} answer 'answer'"] do
+      throw <| IO.userError s!"unexpected answer diagnostic: {tool.errors}"
+  let fixtures := [
+    ("", "answer.{u}", "PUnit.unit", "fun ⟨x⟩ => PEmpty.elim x"),
+    ("abbrev chosen.{u} := answer.{u}\n", "chosen.{u}", "PUnit.unit", "fun ⟨x⟩ => PEmpty.elim x"),
+    ("inductive Box.{u} : Type u where | wrap : answer.{u} → Box\n",
+      "Box.{u}", "Box.wrap PUnit.unit", "fun ⟨.wrap x⟩ => PEmpty.elim x")]
+  for (support, type, witness, refute) in fixtures do
+    let claim := theoremHead ++ s!"Nonempty {type} := "
+    let formal := answer ++ "sorry\n" ++ support ++ claim ++ "sorry"
+    let positive := answer ++ "PUnit.{u+1}\n" ++ support ++ claim ++ s!"⟨{witness}⟩"
+    expectVerdict (← verifySources env formal positive options) true #[]
+    let negative := answer ++ "PEmpty.{u+1}\n" ++ support ++ theoremHead ++
+      s!"¬ Nonempty {type} := {refute}"
+    expectUnsupported formal negative "universe-polymorphic"
+  let dependent := answer ++ "sorry\nopaque witness : answer.{0} := sorry\n" ++
+    "theorem claim : witness = witness := sorry"
+  expectUnsupported dependent (answer ++ "PEmpty.{u+1}\n" ++
+    "theorem claim : ∀ w : answer.{0}, ¬ (w = w) := fun x => PEmpty.elim x") "universe-polymorphic"
+  let box := "\ninductive Box : Type where | wrap : answer → Box\n"
+  let formal := "def answer : Type := sorry" ++ box ++ "theorem claim : Nonempty Box := sorry"
+  let positive := "def answer : Type := Unit" ++ box ++ "theorem claim : Nonempty Box := ⟨Box.wrap Unit.unit⟩"
+  expectVerdict (← verifySources env formal positive options) true #[]
+  expectUnsupported formal ("def answer : Type := Empty" ++ box ++
+    "theorem claim : ¬ Nonempty Box := fun ⟨.wrap x⟩ => Empty.elim x") "unquantified"
+  let formal := answer ++ "sorry\ntheorem claim : False := sorry"
+  let result ← verifySources env formal "theorem claim : ¬ False := id" options
+  expectVerdict (← IO.ofExcept (result.getObjVal? "negation")) true #[]
 
 def permittedMutualProofs (env : Environment) : IO Unit := do
   let formal := "namespace Tasks\nmutual\n  theorem pending : (1 : Nat) = 1 := sorry\n" ++

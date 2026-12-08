@@ -175,10 +175,10 @@ The first `rfl` closes the goal. Engine removes the remaining tactics and return
     ```
 
 ??? "`enable_autoImplicit`"
-    When a command fails because it relies on auto-implicit binders but `autoImplicit` is disabled in the current scope, this repair prepends `set_option autoImplicit true in` to the command so it elaborates. Note that `autoImplicit` is already on by default, so this only affects code that explicitly turns it off.
+    When a command fails because it relies on auto-implicit binders but `autoImplicit` is disabled in the current scope, this repair sets the innermost command-local `autoImplicit` option to `true` or adds `set_option autoImplicit true in` if the command has no such wrapper. Note that `autoImplicit` is already on by default, so this only affects code that explicitly turns it off.
 
 ??? "`relax_defeq_transparency`"
-    Lean 4.29's `backward.isDefEq.respectTransparency` (default `true`) keeps `isDefEq` from unfolding reducible/instance definitions when unifying implicit arguments, breaking proofs that relied on it. Mathlib turns it off per-theorem. Similarly, this repair prepends `set_option backward.isDefEq.respectTransparency false in` when the fix gets the proof further (all errors resolved, or the first error appears later in the source). On environments without the option, the repair is a no-op.
+    Lean 4.29's `backward.isDefEq.respectTransparency` (default `true`) keeps `isDefEq` from unfolding reducible/instance definitions when unifying implicit arguments, breaking proofs that relied on it. Mathlib turns it off per-theorem. This repair updates the innermost command-local setting or adds `set_option backward.isDefEq.respectTransparency false in` when the fix gets the proof further (all errors resolved, or the first error appears later in the source). On environments without the option, the repair is a no-op.
 
     **Before:**
     ```lean

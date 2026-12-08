@@ -4,7 +4,18 @@
   { "name": "incomplete declaration", "tool": "check", "args": {"content": "theorem demo : 1 + 1 = 2 := by sorry"}, "okay": true, "failed_declarations": ["demo"] },
   { "name": "type error", "tool": "check", "args": {"content": "theorem demo : 1 + 1 = 3 := by decide"}, "okay": false },
   { "name": "declaration collides with an import", "tool": "check", "args": {"content": "import Init\ntheorem Nat.add_comm : False := by decide"}, "okay": false, "failed_declarations": ["Nat.add_comm"] },
+  {
+    "name": "selected mutual proof keeps its error after a custom command",
+    "tool": "check",
+    "args": {
+      "content": "import Init\nmacro \"asOne\" first:command _second:command : command => pure first\nasOne #check Nat #check Int\nmutual\n  theorem unselected : True := by exact Nat.zero\n  theorem bad : False := by exact True.intro\nend\n",
+      "names": ["bad"]
+    },
+    "okay": false,
+    "failed_declarations": ["bad"]
+  },
   { "name": "verified against original", "tool": "verify_proof", "args": {"formal_statement": "theorem demo : 1 + 1 = 2 := sorry", "content": "theorem demo : 1 + 1 = 2 := by decide"}, "okay": true },
+  { "name": "renamed structure field fails verification", "tool": "verify_proof", "args": {"formal_statement": "structure Point where\n  x : Nat", "content": "structure Point where\n  y : Nat"}, "okay": false, "failed_declarations": ["Point"], "tool_errors": ["Definition 'Point' does not match expected signature: expected fields [x], got [y]"] },
   { "name": "optional Comparator unavailable", "tool": "verify_proof", "args": {"formal_statement": "theorem demo : 1 + 1 = 2 := sorry", "content": "theorem demo : 1 + 1 = 2 := by decide", "use_comparator": true}, "okay": true, "comparator_verdict": "unavailable" },
   { "name": "placeholder fails verification", "tool": "verify_proof", "args": {"formal_statement": "theorem demo : 1 + 1 = 2 := sorry", "content": "theorem demo : 1 + 1 = 2 := sorry"}, "okay": false },
   { "name": "changed statement fails verification", "tool": "verify_proof", "args": {"formal_statement": "theorem demo : 1 + 1 = 2 := sorry", "content": "theorem demo : True := by trivial"}, "okay": false },
@@ -50,5 +61,45 @@
     "okay": false,
     "failed_declarations": ["answer", "aliasedAnswer", "demo"],
     "negation": {"okay": true, "failed_declarations": [], "tool_messages": {"errors": [], "warnings": [], "infos": []}}
+  },
+  {
+    "name": "disproof cannot specialize a polymorphic answer",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "def answer.{u} : Type u := sorry\ntheorem claim.{u} : Nonempty answer.{u} := sorry",
+      "content": "def answer.{u} : Type u := PEmpty.{u+1}\ntheorem claim.{u} : ¬ Nonempty answer.{u} := fun ⟨x⟩ => PEmpty.elim x",
+      "verify_negation": true
+    },
+    "okay": false,
+    "failed_declarations": ["claim"],
+    "negation": {
+      "okay": false,
+      "failed_declarations": ["claim"],
+      "tool_messages": {
+        "errors": ["Cannot verify the negation of 'claim': its type depends on universe-polymorphic answer 'answer'"],
+        "warnings": [],
+        "infos": []
+      }
+    }
+  },
+  {
+    "name": "disproof cannot specialize an answer in an inductive constructor",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "def answer : Type := sorry\ninductive Box : Type where | wrap : answer → Box\ntheorem claim : Nonempty Box := sorry",
+      "content": "def answer : Type := Empty\ninductive Box : Type where | wrap : answer → Box\ntheorem claim : ¬ Nonempty Box := fun ⟨.wrap x⟩ => Empty.elim x",
+      "verify_negation": true
+    },
+    "okay": false,
+    "failed_declarations": ["claim"],
+    "negation": {
+      "okay": false,
+      "failed_declarations": ["claim"],
+      "tool_messages": {
+        "errors": ["Cannot verify the negation of 'claim': its type depends on unquantified answer 'answer'"],
+        "warnings": [],
+        "infos": []
+      }
+    }
   }
 ]

@@ -59,6 +59,10 @@ structure CmdInfo where
   /-- Number of namespace and section frames still open after this command. -/
   scopeDepthAfter : Nat := 0
   openedScopeHeaders : Array String := #[]
+  /-- The scope stack after this command, innermost first and including the base scope. -/
+  scopeHeadersAfter : List String := [""]
+  /-- Whether elaboration made a persistent change to the command scope stack. -/
+  scopeChanged : Bool := false
   messages : Array Message
   trees : Array InfoTree
   wallMs : Nat
@@ -89,6 +93,8 @@ structure Processed where
   cmds : Array CmdInfo
   /-- The command state after the last command. -/
   state : Command.State
+  /-- Environment with the file's local and scoped extensions closed, when requested. -/
+  readerEnv? : Option Environment := none
   /-- Options the commands were elaborated with. -/
   opts : Options
   elabMs : Nat
@@ -119,6 +125,8 @@ structure ProcessConfig where
   headerText? : Option String := none
   /-- Also elaborate each `example` as a named `def` so its type and value can be inspected. -/
   elaborateExamples : Bool := false
+  /-- Retain an environment for printing terms that can be read after importing this file. -/
+  captureReaderEnv : Bool := false
 
 /-- The options Mathlib conventionally uses (`mathlib_options=true`). -/
 def mathlibPreset (opts : Options) : Options :=
@@ -308,6 +316,15 @@ private partial def hasLocalVariables (cmd : Syntax) : Bool :=
   cmd.isOfKind ``Parser.Command.in &&
     (cmd[0].isOfKind ``Parser.Command.variable || hasLocalVariables cmd[2])
 
+private def sameSourceScope (before after : Command.Scope) : Bool :=
+  before.header == after.header && before.currNamespace == after.currNamespace &&
+  before.openDecls == after.openDecls && before.levelNames == after.levelNames &&
+  before.varUIds == after.varUIds && before.includedVars == after.includedVars &&
+  before.omittedVars == after.omittedVars && before.opts == after.opts &&
+  before.isNoncomputable == after.isNoncomputable &&
+  before.varDecls.isEqv after.varDecls (fun a b => a.raw == b.raw) &&
+  before.attrs.isEqv after.attrs (fun a b => a.raw == b.raw)
+
 /-- Process `content` on top of `base`. Throws an `IO.userError timeoutMarker` on cancellation. -/
 def process (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO Processed := do
   checkCancellation cfg.cancelTk?
@@ -316,7 +333,10 @@ def process (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO Proce
   trace "process: prepared"
   let opts := buildOptions cfg
   let t0 ← IO.monoMsNow
-  let mut st := Command.mkState env0 {} opts
+  let readerExtensions ← if cfg.captureReaderEnv then scopedEnvExtensionsRef.get else pure #[]
+  -- Global extension entries reach the saved scope as well as the active one.
+  let commandEnv := readerExtensions.foldl (fun env ext => ext.pushScope env) env0
+  let mut st := Command.mkState commandEnv {} opts
   trace "process: state made"
   let mut ps := ps0
   let mut cmds : Array CmdInfo := #[]
@@ -324,8 +344,9 @@ def process (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO Proce
   let mut done := false
   while !done do
     checkCancellation cfg.cancelTk?
-    let scopeDepthBefore := st.scopes.length
-    let scope := st.scopes.head!
+    let scopesBefore := st.scopes
+    let scopeDepthBefore := scopesBefore.length
+    let scope := scopesBefore.head!
     let pmctx : Parser.ParserModuleContext :=
       { env := st.env, options := scope.opts, currNamespace := scope.currNamespace, openDecls := scope.openDecls }
     let cmdPos := ps.pos
@@ -399,6 +420,8 @@ def process (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO Proce
       hasSectionVars := !scope.varDecls.isEmpty || hasLocalVariables cmd
       scopeDepthAfter := st.scopes.length - 1
       openedScopeHeaders := ((st.scopes.take (st.scopes.length - scopeDepthBefore)).reverse.map (·.header)).toArray
+      scopeHeadersAfter := st.scopes.map (·.header)
+      scopeChanged := !scopesBefore.isEqv st.scopes sameSourceScope
       messages, trees, wallMs := w1 - w0, heartbeats := hb1 - hb0
       envBefore, envAfter := st.env, newConsts, skipped := skipped?.isSome, aborted?, exampleEnv? }
     idx := idx + 1
@@ -411,9 +434,15 @@ def process (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO Proce
       lintMsgs := lintMsgs.push (if s.endsWith "\n" then s else s ++ "\n")
   checkCancellation cfg.cancelTk?
   trace "process: done"
+  let readerEnv? := if cfg.captureReaderEnv then Id.run do
+    let mut env := st.env
+    for _ in [:st.scopes.length] do
+      env := readerExtensions.foldl (fun env ext => ext.popScope env) env
+    return some env
+  else none
   return {
     content, inputCtx := ictx, header, headerMessages := headerMsgs, bodyPos := ps0.pos
-    importEnv := env0, cmds, state := st, opts, elabMs := t1 - t0
+    importEnv := env0, cmds, state := st, readerEnv?, opts, elabMs := t1 - t0
     envLinterMessages := lintMsgs, headerSubstituted := substituted }
 
 /-- All Lean messages of a processed file, in order. -/

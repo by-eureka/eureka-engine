@@ -45,7 +45,7 @@ The surrounding `section` and `end` are gone from `content`. The theorem `foo` r
     Options: remove_sections, remove_opens, expand_decl_names, expand_scoped_notations, remove_duplicates, split_open_in_commands, normalize_module_comments, normalize_doc_comments. Default: remove_sections, remove_duplicates, split_open_in_commands.
 
 ??? "`failsafe` · bool · default: `True` · Return original if normalization fails"
-    When true, return the original source if normalization introduces a new Lean error or changes a declaration that originally elaborated. Existing diagnostics may move with their source or disappear. The checks compare declaration names, types and definition values. Defaults to true.
+    When true, return the original source if normalization introduces a new Lean error or changes a declaration that originally elaborated. Existing diagnostics may move with their source or disappear. The checks compare declaration names, types and definition values, including declarations emitted by custom commands. Defaults to true.
 
 ??? "`delab_options` · dict · Pretty-printer option overrides"
     A dictionary of Lean pretty-printer options (JSON format), applied on top of the options this tool pretty-prints with. Only `pp.*` options are accepted.
@@ -115,7 +115,7 @@ The surrounding `section` and `end` are gone from `content`. The theorem `foo` r
 ## Available Normalizations
 
 ??? "`remove_sections`"
-    Flattens independent `section` and `namespace` blocks and qualifies their declaration names. Keeps the original scope of local notation, attributes, instances, variables and options. A standalone `open` keeps its enclosing namespace or section. Request `remove_opens` as well to flatten blocks that rely only on opens the tool can remove. If a `noncomputable section` is removed, `noncomputable section` is re-inserted at the top of the file.
+    Flattens independent `section` and `namespace` blocks and qualifies their declaration names. Keeps the original scope of local notation, attributes, instances, variables and options. A block that contains a declaration emitted by a custom command also keeps its scope. A standalone `open` keeps its enclosing namespace or section. Request `remove_opens` as well to flatten blocks that rely only on opens the tool can remove. If a `noncomputable section` is removed, `noncomputable section` is re-inserted at the top of the file.
 
     **Before:**
     ```lean

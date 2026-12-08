@@ -384,6 +384,22 @@ class PackagedEngine(unittest.TestCase):
         self.assertEqual(verdict["lean_messages"]["errors"], [], verdict)
         self.assertIs(verdict["negation"]["okay"], True, verdict)
 
+    def test_mathlib_disproof_prints_the_scoped_instance_in_its_negated_goal(self):
+        cases = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())["additional_cases"]
+        case = next(row for row in cases if row["name"] == "print a disproof goal with its scoped instance")
+        args = dict(case["args"], ignore_imports=False)
+        args["content"] = args["content"].replace("import Init", self.imports, 1)
+        result = self.run_tool(case["tool"], **args)
+        self.assertEqual(result["lean_messages"]["errors"], [], result)
+        prefix, _, _ = args["content"].partition("theorem ordinary ")
+        formal = prefix + "open scoped Scores\ntheorem wrong : Rating.amount = 0 := sorry\n"
+        candidate = (prefix + f"theorem wrong : {result['negated']['wrong']} := by decide\n"
+                     f"example : {result['negated']['wrongNotation']} := by decide\n")
+        verdict = self.run_tool("verify_proof", formal_statement=formal, content=candidate,
+                                ignore_imports=False, verify_negation=True)
+        self.assertEqual(verdict["lean_messages"]["errors"], [], verdict)
+        self.assertIs(verdict["negation"]["okay"], True, verdict)
+
     def test_mathlib_disproof_runs_a_tactic_sequence(self):
         header = f"{self.imports}\ninductive Domain where\n  | known\n  | other\n"
         source = header + "theorem claim (_ : Domain) : (2 : ℤ) = 3 := sorry\n"
@@ -416,6 +432,18 @@ class PackagedEngine(unittest.TestCase):
                                         ignore_imports=False)
                 self.assertIs(checked["okay"], True, checked)
                 self.assertEqual(checked["failed_declarations"], [])
+
+    def test_mathlib_merge_keeps_alternate_proof_text_inside_comments(self):
+        cases = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())["additional_cases"]
+        case = next(row for row in cases if row["name"] == "keep comment delimiters in an alternate proof")
+        documents = [doc.replace("import Init", self.imports, 1) for doc in case["args"]["documents"]]
+        merged = self.run_tool(case["tool"], **dict(case["args"], documents=documents, ignore_imports=False))
+        self.assertEqual(merged["lean_messages"]["errors"], [], merged)
+        self.assertIn(case["contains"], merged["content"])
+        checked = self.run_tool("check", content=merged["content"] + "\n" + case["consumer"],
+                                ignore_imports=False)
+        self.assertIs(checked["okay"], True, checked)
+        self.assertEqual(checked["failed_declarations"], [])
 
     def test_mathlib_merge_uses_a_proof_with_a_renamed_universe(self):
         signature = ("{{α : Type {level}}} [CommRing α] (x : α) : "
@@ -534,6 +562,25 @@ class PackagedEngine(unittest.TestCase):
                                 ignore_imports=False)
         self.assertIs(verdict["okay"], True, verdict)
         self.assertEqual(verdict["failed_declarations"], [])
+
+    def test_mathlib_extraction_preserves_a_namespace_opened_by_a_macro(self):
+        contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        cases = {row["name"]: row for row in contract["additional_cases"]}
+        for name, unrelated in [
+            ("extract a declaration in a namespace opened by a macro", "def spare"),
+            ("extract a theorem after a compound namespace switch", "\nemitBoth unusedOne unusedTwo\n"),
+        ]:
+            with self.subTest(case=name):
+                case = cases[name]
+                args = dict(case["args"], ignore_imports=False)
+                args["content"] = args["content"].replace("import Init", self.imports, 1)
+                extracted = self.run_tool(case["tool"], **args)
+                self.assertEqual(extracted["lean_messages"]["errors"], [], extracted)
+                content = extracted["documents"][case["document"]]["content"]
+                self.assertNotIn(unrelated, content)
+                checked = self.run_tool("check", content=content + "\n" + case["consumer"], ignore_imports=False)
+                self.assertIs(checked["okay"], True, checked)
+                self.assertEqual(checked["failed_declarations"], [])
 
     def test_mathlib_extraction_respects_local_shadowing(self):
         identity = "(coefficient + add_comm)^2 = coefficient^2 + 2*coefficient*add_comm + add_comm^2"
@@ -672,6 +719,25 @@ class PackagedEngine(unittest.TestCase):
                                 formal_statement=source.replace("sorry", "(by ring)"), ignore_imports=False)
         self.assertIs(verdict["okay"], True, verdict)
         self.assertEqual(verdict["failed_declarations"], [])
+
+    def test_lifted_mathlib_holes_share_a_repair_with_universe_arguments(self):
+        catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        case = next(row for row in catalog["additional_cases"]
+                    if row["name"] == "reuse a lifted hole with a universe in a retained let")
+        args = case["args"].copy()
+        source = self.imports + "\n" + args.pop("content").split("\n", 1)[1]
+        lifted = self.run_tool(case["tool"], content=source, ignore_imports=False, **args)
+        self.assertEqual(lifted["lean_messages"]["errors"], [], lifted)
+        self.assertEqual(lifted["lemma_names"], case["expected"]["lemma_names"])
+        repaired = self.run_tool("repair_proofs", content=lifted["content"], ignore_imports=False,
+                                 names=lifted["lemma_names"], repairs=["apply_terminal_tactics"],
+                                 terminal_tactics=["exact True.intro"])
+        self.assertIs(repaired["okay"], True, repaired)
+        self.assertEqual(repaired["repair_stats"]["apply_terminal_tactics"], 1)
+        content = repaired["content"] + "\n" + case["consumer"]
+        verdict = self.run_tool("verify_proof", content=content, formal_statement=source, ignore_imports=False)
+        self.assertIs(verdict["okay"], True, verdict)
+        self.assertEqual(verdict["failed_declarations"], [], verdict)
 
     def test_repeated_mathlib_term_hole_lifts_both_goals(self):
         source = (f"{self.imports}\ntheorem answer (x : ℤ) : (x + 1)^2 = x^2 + 2*x + 1 ∧ (x + 4) - 4 = x := by\n"

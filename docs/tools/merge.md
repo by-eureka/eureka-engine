@@ -44,7 +44,7 @@ The returned `content` has one `import Mathlib` header followed by the theorems 
     Defaults to true.
 
 ??? "`include_alts_as_comments` · bool · default: `False` · Preserve alternate versions as comments"
-    When deduplicating, preserves all versions of a merged declaration as comments for reference. Defaults to false.
+    When deduplicating, preserves all versions of a merged declaration as comments for reference. Alternate text containing Lean block-comment delimiters is retained as line comments. Defaults to false.
 
 ??? "`reparse` · bool · default: `True` · Re-elaborate the transformed output"
     If `true` (default), the transformed content is re-elaborated. If `false`, re-elaboration is skipped. The resulting `lean_messages` is then returned empty.

@@ -139,6 +139,74 @@ def extractionLocalOpens (base : BaseEnv) : IO Unit := do
           !env.contains `unused do
         throw <| IO.userError s!"the extracted source for {name} lost its scope: {content}"
 
+private def compoundMacroScopes (base : BaseEnv) : IO Unit := do
+  let setup := "import Init\nopen Lean\nmacro \"leave \" n:ident : command => `(command| end $n)\n" ++
+    "macro \"enter \" n:ident : command => `(command| namespace $n)\n" ++
+    "macro \"activateNumbers\" : command => do\n  let a ← `(command| open Bool)\n" ++
+    "  let b ← `(command| open Nat)\n  return ⟨mkNullNode #[a, b]⟩\n" ++
+    "macro \"emitTwo \" first:ident second:ident : command => do\n" ++
+    "  let a ← `(command| def $first : Nat := 1)\n  let b ← `(command| def $second : Nat := 2)\n" ++
+    "  return ⟨mkNullNode #[a, b]⟩\n"
+  let body := "namespace Outer\nemitTwo unusedA unusedB\ntheorem before : True := trivial\n" ++
+    "switchNS Outer => Next\nactivateNumbers\ntheorem carried : succ 0 = 1 := rfl\nend Next\n"
+  for (first, second) in [("end", "namespace"), ("leave", "enter")] do
+    let macroText := "macro \"switchNS \" old:ident \" => \" new:ident : command => do\n" ++
+      s!"  let close ← `(command| {first} $old)\n" ++
+      s!"  let opening ← `(command| {second} $new)\n  return ⟨mkNullNode #[close, opening]⟩\n"
+    let source := setup ++ macroText ++ body
+    for tool in [extractDecls, extractTheorems] do
+      let result ← extractResult base tool source
+      let docs ← IO.ofExcept (result.getObjVal? "documents")
+      let doc ← IO.ofExcept (docs.getObjVal? "Next.carried")
+      let content ← IO.ofExcept (doc.getObjValAs? String "content")
+      let replay ← process base {} (content ++ "\nexample : Nat.succ 0 = 1 := Next.carried\n")
+      unless !replay.hasErrors && replay.state.env.contains `Next.carried &&
+          !replay.state.env.contains `Outer.unusedA && !replay.state.env.contains `Outer.unusedB do
+        throw <| IO.userError s!"incorrect replay of a compound command macro: {content}"
+
+def extractionMacroScopes (base : BaseEnv) : IO Unit := do
+  compoundMacroScopes base
+  let scopedVariables := "import Init\nopen Lean\nmacro \"setupVar \" localName:ident : command => do\n" ++
+    "  let binder ← `(command| variable ($localName : Nat))\n" ++
+    "  let option ← `(command| set_option autoImplicit false)\n  return ⟨mkNullNode #[binder, option]⟩\n" ++
+    "section\nsetupVar k\ntheorem keepsBinder : k = k := rfl\nend\n"
+  let keywordScope := "import Init\nnamespace «if».Nested\ntheorem answer : True := trivial\nend «if».Nested\n"
+  for tool in [extractDecls, extractTheorems] do
+    for (input, name, consumer) in [
+        (scopedVariables, "keepsBinder", "example (k : Nat) : k = k := keepsBinder k"),
+        (keywordScope, "if.Nested.answer", "example : True := «if».Nested.answer")] do
+      let result ← extractResult base tool input
+      let docs ← IO.ofExcept (result.getObjVal? "documents")
+      let doc ← IO.ofExcept (docs.getObjVal? name)
+      let content ← IO.ofExcept (doc.getObjValAs? String "content")
+      let replay ← process base {} (content ++ "\n" ++ consumer ++ "\n")
+      if replay.hasErrors then
+        throw <| IO.userError s!"could not use the extracted {name}: {content}\n{(← replay.leanMessages).errors}"
+  let source := "import Init\nmacro \"enter \" name:ident : command => `(namespace $name)\n" ++
+    "macro \"leave \" name:ident : command => `(end $name)\n" ++
+    "macro \"activateNat\" : command => `(open Nat)\n" ++
+    "macro \"activateNumbers\" : command => `(activateNat)\n" ++
+    "macro \"emit \" n:ident : command => `(def $n := 19)\n" ++
+    "enter Trial.Inner\nopen Nat in def spare := succ 1\nemit unused\ntheorem inside : True := trivial\n" ++
+    "leave Trial.Inner\ntheorem outside : True := trivial\n" ++
+    "activateNumbers\ntheorem withOpen : succ 0 = 1 := rfl\n"
+  for tool in [extractDecls, extractTheorems] do
+    let result ← extractResult base tool source
+    let docs ← IO.ofExcept (result.getObjVal? "documents")
+    for (name, reader, keepClose, keepOpen) in [
+        ("Trial.Inner.inside", "example : True := Trial.Inner.inside", false, false),
+        ("outside", "example : True := _root_.outside", true, false),
+        ("withOpen", "example : Nat.succ 0 = 1 := _root_.withOpen", true, true)] do
+      let doc ← IO.ofExcept (docs.getObjVal? name)
+      let content ← IO.ofExcept (doc.getObjValAs? String "content")
+      let replay ← process base {} (content ++ "\n" ++ reader)
+      unless !replay.hasErrors && replay.state.env.contains name.toName &&
+          !replay.state.env.contains `Trial.Inner.spare &&
+          !replay.state.env.contains `Trial.Inner.unused &&
+          (content.splitOn "\nleave Trial.Inner\n").length == (if keepClose then 2 else 1) &&
+          (content.splitOn "\nactivateNumbers\n").length == (if keepOpen then 2 else 1) do
+        throw <| IO.userError s!"the extracted source for {name} lost its macro scope: {content}"
+
 /-- Test the public hashes without relying on a compiler-specific hash value. -/
 def extractionTypeHashes (base : BaseEnv) : IO Unit := do
   let signature := "axiom sample.{u,v} (α : Type u) (β : Type v) (x : α) : x = x"
@@ -188,9 +256,17 @@ def extractAnonymousInstance (base : BaseEnv) : IO Unit := do
   let source := "import Init\nnamespace Samples\n" ++
     "instance : Inhabited (Option Nat) := ⟨some 11⟩\nend Samples\n" ++
     "theorem chosen : True := trivial\ntheorem skipped : True := by exact Nat.zero\n"
+  let cancelled ← IO.CancelToken.new
+  cancelled.set
+  let args := Json.mkObj [("content", toJson source), ("names", toJson #["chosen"]),
+    ("timeout_seconds", toJson (0.125 : Float))]
+  for tool in [extractDecls, extractTheorems] do
+    let .error (.runtime "lean worker timeout after 0.125s" (some "LeanTimeout")) ←
+        (tool base args (some cancelled)).run
+      | throw <| IO.userError "cancelled extraction selection did not return the requested deadline"
   let instanceName := "Samples.instInhabitedOptionNat"
   let sel : Selection := { names? := some #[instanceName], indices? := some #[1], theoremsOnly := false }
-  let .ok plan ← (prepareSelection base {} source sel (allowReportedInstances := true)).run
+  let .ok plan ← (prepareSelection base {} source sel 120 (allowReportedInstances := true)).run
     | throw <| IO.userError "a generated instance name could not be deferred"
   let processed ← process base plan.config source
   let decls ← collectDecls processed

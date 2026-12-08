@@ -172,6 +172,18 @@ def checkDiagnostics (base : BaseEnv) : IO Unit := do
       tool.infos.any (fun info => (info.splitOn "⊢ True").length > 1) do
     throw <| IO.userError s!"the selected mutual member lost its proof error: {repr tool}, {repr lean}"
 
+  let headerSource := "import Init\nmacro \"asOne\" first:command _second:command : command => pure first\n" ++
+    "asOne #check Nat #check Int\n"
+  let standalone := headerSource ++ "theorem bad : False := by exact True.intro\n"
+  let mutualBlock := headerSource ++ "mutual\n  theorem unselected : True := by exact Nat.zero\n" ++
+    "  theorem bad : False := by exact True.intro\nend\n"
+  for (input, location) in [(standalone, "-:4:26"), (mutualBlock, "-:6:28")] do
+    for selector in [[("names", toJson #["bad"])], [("indices", toJson (#[-1] : Array Int))]] do
+      let (okay, failed, tool, lean) ← run input selector
+      unless !okay && failed == #["bad"] && lean.errors.size == 1 &&
+          tool.infos == #[location ++ ": info: unsolved goals at error:\n⊢ False"] do
+        throw <| IO.userError s!"custom command displaced the selected diagnostic: {failed}, {repr tool}, {repr lean}"
+
   let sourceWithImport := "import MissingForProofCheck\ntheorem independent : True := trivial"
   let (okay, failed, tool, lean) ← run sourceWithImport
   unless okay && failed.isEmpty && lean.errors.isEmpty && tool.infos == #[
@@ -183,6 +195,23 @@ def checkDiagnostics (base : BaseEnv) : IO Unit := do
   let .error (.runtime "lean worker timeout after 0.125s" (some "LeanTimeout")) ←
     (runProcess base { cancelTk? := some tk } src 0.125).run
     | throw <| IO.userError "pre-cancelled elaboration did not return the requested deadline"
+  let selection := [("names", toJson #["selected"])]
+  for options in [[], selection] do
+    let args := Json.mkObj ([("content", toJson src), ("timeout_seconds", toJson (0.125 : Float))] ++ options)
+    let .error (.runtime "lean worker timeout after 0.125s" (some "LeanTimeout")) ←
+        (check base args (some tk)).run
+      | throw <| IO.userError s!"pre-cancelled check did not return the requested deadline for {args}"
+  let (okay, failed, tool, lean) ← run src selection
+  unless okay && failed.isEmpty && tool.isEmpty && lean.isEmpty do
+    throw <| IO.userError "cancellation affected the next check"
+  for (field, value, expected) in [
+      ("names", toJson #["missing"], "No declaration named 'missing' found"),
+      ("indices", toJson #[3], "Index 3 out of range: the file has 3 selectable declarations")] do
+    let args := Json.mkObj [("content", toJson src), (field, value)]
+    let .error (.user message) ← (check base args none).run
+      | throw <| IO.userError s!"check accepted an invalid selector: {args}"
+    unless message == expected do
+      throw <| IO.userError s!"unexpected selection diagnostic: {message}"
 
 def importOrder (base : BaseEnv) : IO Unit := do
   let first : Import := { module := `Init.Data.Nat.Basic }

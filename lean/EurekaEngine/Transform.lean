@@ -1064,8 +1064,10 @@ private def needsNormalizationScope (cmd : CmdInfo) : Bool :=
     false
   else if isScopingCommand body || hasQuotation body then true
   else
-    (declsInCommand cmd.index body).any fun decl =>
-      hasLocalAttributeKind decl.decl[0] ||
+    let decls := declsInCommand cmd.index body
+    -- A generated declaration may have no source identifier to qualify.
+    (!cmd.newConsts.isEmpty && decls.all (·.kind == "unknown")) ||
+      decls.any fun decl => hasLocalAttributeKind decl.decl[0] ||
         (decl.kind == "instance" && (hasLocalAttributeKind decl.core[0] ||
           (!cmd.currNamespace.isAnonymous && decl.isAnonymousInstance)))
 
@@ -1256,12 +1258,38 @@ def normalizations : Array String := #[
   "expand_decl_names", "expand_scoped_notations", "remove_opens", "remove_sections",
   "remove_duplicates", "split_open_in_commands", "normalize_module_comments", "normalize_doc_comments"]
 
+/-- Include named constants emitted by commands with no source declaration. The failsafe
+compares them with the same kernel checks used for written declarations. -/
+private def normalizationDeclarations (p : Processed) : IO (Array Decl) := do
+  let source ← collectDecls p
+  let sourceCommands := source.foldl (fun (seen : Std.HashSet Nat) d =>
+    if d.name?.isSome then seen.insert d.cmd.index else seen) {}
+  let mut declarations := source
+  for cmd in p.cmds do
+    if sourceCommands.contains cmd.index then continue
+    for name in cmd.newConsts do
+      let userName := userFacingName name
+      if userName.isInternalDetail then continue
+      let kind := match cmd.envAfter.find? name with
+        | some (.thmInfo _) => "theorem"
+        | some (.defnInfo _) => "def"
+        | some (.opaqueInfo _) => "opaque"
+        | some (.axiomInfo _) => "axiom"
+        | some (.inductInfo _) => "inductive"
+        | _ => ""
+      if kind.isEmpty then continue
+      let syn : SynDecl := { (default : SynDecl) with
+        cmdIndex := cmd.index, cmd := cmd.stx, decl := cmd.stx, core := cmd.stx
+        kind, isTheorem := kind == "theorem" }
+      declarations := declarations.push { syn, cmd, name? := some name, userName, env := cmd.envAfter }
+  return declarations
+
 private def firstNormalizationChange (before after : Processed)
     (cancelTk? : Option IO.CancelToken) : IO (Option String) := do
   let mut byName : Std.HashMap Name Required := {}
-  for cand in ← requiredDecls after (← collectDecls after) do
+  for cand in ← requiredDecls after (← normalizationDeclarations after) do
     byName := byName.insert cand.decl.userName cand
-  let original ← collectDecls before
+  let original ← normalizationDeclarations before
   let usable := original.filter fun d => !d.cmd.messages.any (·.severity == .error)
   for req in ← requiredDecls before usable do
     checkCancellation cancelTk?

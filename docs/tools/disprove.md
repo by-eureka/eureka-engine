@@ -159,7 +159,7 @@ This tool is partially powered by [Plausible](https://github.com/leanprover-comm
     `negation_proved` means a terminal tactic proved the negation. `counterexample` means Plausible reported a witness. `inconclusive` means neither method produced a result, including when Plausible could not generate samples and no tactic proved the negation.
 
 ??? "`negated` · dict · Map from theorem name to negated goal"
-    Each theorem maps to the negated goal type that was attempted. Overloaded numerals retain their types so the goal can be used in a Lean proof.
+    Each theorem maps to the negated goal type that was attempted. The printed goal uses notation available to a reader importing the source. Overloaded numerals retain their types, and instance arguments are shown when Lean cannot infer the same instance.
 
 ??? "`disproved_theorems` · list · List of theorem names with a proof or a counterexample report"
     This list includes names with `negation_proved` and `counterexample` outcomes. Use `disproof_outcomes` when you need to distinguish them.

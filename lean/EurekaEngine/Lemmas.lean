@@ -28,8 +28,10 @@ structure Lifted where
   callArgs : Array String
   /-- Use `@` to pass the retained implicit arguments explicitly. -/
   explicitCall : Bool := false
-  /-- Universe arguments that the lifted proof uses without constraining its type. -/
+  /-- Explicit universe arguments for the reconstructed call, in declaration order. -/
   levelArgs : List String := []
+  /-- Universes used only to elaborate the copied proof, scoped to the new declaration. -/
+  tacticLevels : List String := []
   /-- The reconstructed call needs access to a shadowed or anonymous local name. -/
   exposeNames : Bool := false
   /-- Local binders that the printer left after the signature's colon. -/
@@ -74,10 +76,21 @@ private def contextBinderCount : Expr → Nat
   | .letE _ _ _ body _ | .forallE _ _ body _ => contextBinderCount body + 1
   | _ => 0
 
-/-- Lift the goal `g` (living in `ctx`'s metavariable context) to a statement named `name`. -/
+/-- Compare a signature's syntax across printing and parsing. Parentheses and
+identifier metadata can change during printing, but a notation's kind must survive. -/
+private partial def sameSignatureSyntax (written parsed : Syntax) : Bool :=
+  if written.isOfKind ``Parser.Term.paren then sameSignatureSyntax written[1] parsed
+  else if parsed.isOfKind ``Parser.Term.paren then sameSignatureSyntax written parsed[1]
+  else match written, parsed with
+    | .ident _ _ a _, .ident _ _ b _ => a.eraseMacroScopes == b.eraseMacroScopes
+    | .node _ a xs, .node _ b ys => a == b && xs.isEqv ys sameSignatureSyntax
+    | _, _ => written == parsed
+
+/-- Lift the goal `g` (living in `ctx`'s metavariable context) to a statement named `name`.
+For a copied `have`, `sourceLevels` supplies the universes used during elaboration. -/
 def liftGoal (ctx : ContextInfo) (g : MVarId) (name : Name) (wholeContext : Bool) (ppOpts : Options)
     (scopeLevels : List Name := []) (proof? : Option Expr := none) (declLevels : List Name := [])
-    (sourceLocals : Array FVarId := #[]) :
+    (sourceLocals : Array FVarId := #[]) (sourceLevels : Array Name := #[]) :
     IO (Except String Lifted) := do
   let ctx := { ctx with options := mergeOptions ctx.options ppOpts }
   let tokens := Parser.getTokenTable ctx.env
@@ -146,11 +159,18 @@ def liftGoal (ctx : ContextInfo) (g : MVarId) (name : Name) (wholeContext : Bool
           !typeLevels.contains u && (scopeLevels.contains u || declLevels.contains u)
         let allLevels := typeLevels ++ proofOnly
         let levels := allLevels.filter (!scopeLevels.contains ·)
-        let ordered ← if proofOnly.isEmpty then pure [] else
+        -- Unlike a level of the finished proof, a tactic-only level need not be
+        -- a parameter of the new lemma. Make it available just during elaboration.
+        let tacticLevels := sourceLevels.filter fun u =>
+          declLevels.contains u && !scopeLevels.contains u && !allLevels.contains u
+        -- A level can occur in a retained let without being constrained by any
+        -- argument at the call site. Pass the original level when it is in scope.
+        let callLevels := allLevels.filter fun u => scopeLevels.contains u || declLevels.contains u
+        let ordered ← if callLevels.isEmpty then pure [] else
           match sortDeclLevelParams scopeLevels (levels.toList.reverse ++ scopeLevels) allLevels with
           | .ok ordered => pure ordered
           | .error e => throwError e
-        let levelArgs := ordered.map fun u => if proofOnly.contains u then renderName u else "_"
+        let levelArgs := ordered.map fun u => if callLevels.contains u then renderName u else "_"
         -- An implicit parameter can occur only in the copied proof, so the
         -- goal does not necessarily give Lean enough information to infer it.
         let arguments := reverted.filter fun id => !(lctx.get! id).isLet
@@ -170,21 +190,34 @@ def liftGoal (ctx : ContextInfo) (g : MVarId) (name : Name) (wholeContext : Bool
             mergeOptions defaults opts
           else opts
         let printedType := annotateNumeralTypes ty
-        let ((stx, remaining), _) ← withOptions signatureOptions <| PrettyPrinter.delabCore printedType (delab := do
-          let id := mkIdent name
-          let head : Term ← if levels.isEmpty then pure ⟨id.raw⟩ else do
-            let ls ← levels.mapM fun n => `(level| $(mkIdent n):ident)
-            `($id.{$ls,*})
-          delabLiftedBinders fun groups type => do
-            if hasShadow && !groups.isEmpty then
-              -- Introduce these binders inside the copied proof, where tactics
-              -- such as rename_i must see the original shadowing.
-              let ty ← `(∀ $groups*, $type)
-              let stx ← `(PrettyPrinter.Delaborator.declSigWithId| $head:term : $ty)
-              return (stx, reverted.size)
-            let stx ← `(PrettyPrinter.Delaborator.declSigWithId| $head:term $groups* : $type)
-            return (stx, contextBinderCount (← PrettyPrinter.Delaborator.SubExpr.getExpr)))
-        let sig := (← PrettyPrinter.ppTerm ⟨stx⟩).pretty
+        let renderSignature (withNotation : Bool) := withOptions (fun opts =>
+            let opts := signatureOptions opts
+            if withNotation then opts else opts.setBool `pp.notation false) do
+          let ((stx, remaining), _) ← PrettyPrinter.delabCore printedType (delab := do
+            let id := mkIdent name
+            let head : Term ← if levels.isEmpty then pure ⟨id.raw⟩ else do
+              let ls ← levels.mapM fun n => `(level| $(mkIdent n):ident)
+              `($id.{$ls,*})
+            delabLiftedBinders fun groups type => do
+              if hasShadow && !groups.isEmpty then
+                -- Introduce these binders inside the copied proof, where tactics
+                -- such as rename_i must see the original shadowing.
+                let ty ← `(∀ $groups*, $type)
+                let stx ← `(PrettyPrinter.Delaborator.declSigWithId| $head:term : $ty)
+                return (stx, reverted.size)
+              let stx ← `(PrettyPrinter.Delaborator.declSigWithId| $head:term $groups* : $type)
+              return (stx, contextBinderCount (← PrettyPrinter.Delaborator.SubExpr.getExpr)))
+          return ((← PrettyPrinter.ppTerm ⟨stx⟩).pretty, remaining, stx.raw[1])
+        let (sig, remaining, written) ← renderSignature true
+        -- Local notation can change after the binder using it was elaborated.
+        -- Verify the printed signature still parses with the same notation.
+        let parsed := (Parser.runParserCategory ctx.env `command s!"theorem {sig} := sorry").toOption
+          |>.bind fun cmd => ((declsInCommand 0 cmd)[0]?).bind (·.sig?)
+        let (sig, remaining) ←
+          if parsed.any (sameSignatureSyntax written) then pure (sig, remaining)
+          else do
+            let (sig, remaining, _) ← renderSignature false
+            pure (sig, remaining)
         let bodyBinders := (reverted.extract (reverted.size - remaining) reverted.size).map fun id =>
           let d := original.get! id
           if d.userName.hasMacroScopes then renderName (lctx.get! id).userName
@@ -195,6 +228,7 @@ def liftGoal (ctx : ContextInfo) (g : MVarId) (name : Name) (wholeContext : Bool
           else renderName d.userName
         return .ok {
           signature := sig, type := ty, callArgs, explicitCall, levelArgs
+          tacticLevels := tacticLevels.toList.map renderName
           exposeNames, bodyBinders, hasInaccessible, shadowsRoot }
     catch e =>
       return .error (← e.toMessageData.toString)
@@ -204,6 +238,11 @@ def declWrittenName (d : Decl) : String :=
   match d.syn.declId? with
   | some id => id[0].getId.eraseMacroScopes.toString
   | none => d.userName.toString
+
+private def declaredUniverses (d : Decl) : List Name :=
+  d.syn.declId?.toList.flatMap fun id =>
+    (expandDeclIdCore id).2[1].getArgs.toList.filterMap fun stx =>
+      if stx.isIdent then some stx.getId else none
 
 private def freshName (base : Name) (taken : Name → Bool) : Name := Id.run do
   let mut n := base
@@ -246,7 +285,10 @@ def insertBefore (src : String) (d : Decl) (texts : Array String) : Edit :=
   let pos := d.cmd.startPos.idx
   -- Replay command-local opens, notation and options for each generated lemma.
   let inner := (innerCommand d.cmd.stx).getPos?.getD d.cmd.startPos
-  let scope := byteSlice src pos inner.idx
+  -- The lift writes its own binders. Lean's wildcard omission prevents
+  -- ambient section variables and instances from adding another set.
+  let omission := if d.cmd.hasSectionVars then "omit [_] in\n" else ""
+  let scope := byteSlice src pos inner.idx ++ omission
   -- Check for a blank line without decoding bytes from the preceding command.
   let bytes := src.toUTF8
   let hasBlankLine := pos ≥ 2 && bytes[pos - 2]? == some 10 && bytes[pos - 1]? == some 10
@@ -320,6 +362,7 @@ def haveBoundName? (declNode : Syntax) : Option Name :=
 private structure HaveProof where
   signature : String
   bodyBinders : Array String
+  tacticLevels : List String
 
 private structure HaveSite where
   pos : RawPos
@@ -330,16 +373,22 @@ private structure HaveSite where
 
 private abbrev HaveBodyInfo := ContextInfo × TermInfo × List MetavarContext
 
-/-- Include references such as `clear h` that disappear from the kernel proof. -/
-private def haveSourceLocals (terms : Array HaveBodyInfo) (begin stop : RawPos) : Array FVarId :=
-  let refs := terms.foldl (init := ({} : CollectFVars.State)) fun collected (_, ti, _) =>
-    if ti.isBinder then collected else
-      match ti.stx.getPos?, ti.stx.getTailPos? with
-      | some b, some e => if begin.idx ≤ b.idx && e.idx ≤ stop.idx then
-          collectFVars collected ti.expr
-        else collected
-      | _, _ => collected
-  refs.fvarIds
+/-- Collect local arguments and universe names used while elaborating the copied proof. -/
+private def haveSourceRefs (terms : Array HaveBodyInfo) (begin stop : RawPos)
+    (keepLocals keepLevels : Bool) : Array FVarId × Array Name := Id.run do
+  let mut locals : CollectFVars.State := {}
+  let mut levels : CollectLevelParams.State := {}
+  for (ctx, ti, _) in terms do
+    if ti.isBinder then continue
+    let (some b, some e) := (ti.stx.getPos?, ti.stx.getTailPos?) | continue
+    if b.idx < begin.idx || stop.idx < e.idx then continue
+    if keepLocals then locals := collectFVars locals ti.expr
+    if keepLevels then levels := collectLevelParams levels ti.expr
+    if ti.expr.hasMVar then
+      let expr := (instantiateMVarsCore ctx.mctx ti.expr).1
+      if keepLocals then locals := collectFVars locals expr
+      if keepLevels then levels := collectLevelParams levels expr
+  return (locals.fvarIds, levels.params)
 
 /-- Find each elaboration of the body, including tactic executions that only record their entry goal. -/
 private def haveBodyInfos (terms : Array HaveBodyInfo) (tactics : Array (ContextInfo × TacticInfo))
@@ -383,9 +432,7 @@ def have2lemma : Tool := fun base args cancelTk? => do
     let scopes := proofScopes src body
     let terms := termInfosWithTacticContexts d.cmd
     let tactics := tacticInfos d.cmd
-    let declLevels := d.syn.declId?.toList.flatMap fun id =>
-      (expandDeclIdCore id).2[1].getArgs.toList.filterMap fun stx =>
-        if stx.isIdent then some stx.getId else none
+    let declLevels := declaredUniverses d
     let mut liftedHaves : Array HaveSite := #[]
     for h in haveNodes body do
       let some declNode := haveDeclNode? h | continue
@@ -397,8 +444,11 @@ def have2lemma : Tool := fun base args cancelTk? => do
       if bodies.isEmpty then
         tool := tool.warning s!"could not find the elaborated body of the have at line {(p.inputCtx.fileMap.toPosition (h.getPos?.getD 0)).line}"
         continue
-      let sourceLocals := if includeBody && !la.includeWholeContext then haveSourceLocals terms bb be
-        else #[]
+      let keepLocals := !la.includeWholeContext
+      let keepLevels := !declLevels.isEmpty || !d.cmd.levelNames.isEmpty
+      let (sourceLocals, sourceLevels) := if includeBody && (keepLocals || keepLevels) then
+          haveSourceRefs terms bb be keepLocals keepLevels
+        else (#[], #[])
       let bound := (haveBoundName? declNode).getD `this
       let mut seen : Std.HashSet (Array (FVarId × Expr × Option Expr) × Expr) := {}
       let mut proofs : Array HaveProof := #[]
@@ -421,13 +471,13 @@ def have2lemma : Tool := fun base args cancelTk? => do
         let full := newLemmaName d bound p.state.env used
         let written := declarationName d.cmd.currNamespace full
         let lifted ← tryIO <| liftGoal ctx g written la.includeWholeContext ta.common.ppOptions d.cmd.levelNames
-          proof? declLevels sourceLocals
+          proof? declLevels sourceLocals sourceLevels
         match lifted with
         | .error e => tool := tool.warning e
         | .ok l =>
           used := used.insert full
           lemmaNames := lemmaNames.push full.toString
-          proofs := proofs.push ⟨l.signature, l.bodyBinders⟩
+          proofs := proofs.push ⟨l.signature, l.bodyBinders, l.tacticLevels⟩
           if !la.reconstructCallsite then continue
           let ref := callName ctx.env d.cmd.currNamespace full l
           if l.hasInaccessible then inaccessible := inaccessible.push ref
@@ -458,7 +508,10 @@ def have2lemma : Tool := fun base args cancelTk? => do
       for p in h.proofs do
         let body := if !includeBody || p.bodyBinders.isEmpty then proof
           else "by\n  intro " ++ " ".intercalate p.bodyBinders.toList ++ "\n  exact (" ++ proof ++ ")"
-        texts := texts.push (withProofScopes scopes h.pos s!"{keyword} {p.signature} := {body}")
+        let declaration := s!"{keyword} {p.signature} := {body}"
+        let declaration := if p.tacticLevels.isEmpty then declaration else
+          "universe " ++ " ".intercalate p.tacticLevels ++ " in\n" ++ declaration
+        texts := texts.push (withProofScopes scopes h.pos declaration)
       if let some call := h.call? then calls := calls.push {start := h.start, stop := h.stop, text := call}
     edits := edits ++ calls
     if !texts.isEmpty then edits := edits.push (insertBefore src d texts)
@@ -608,15 +661,17 @@ def sorry2lemma : Tool := fun base args cancelTk? => do
     let sites ← tryIO (collectSites d.cmd body extractSorries extractErrors)
     let mut texts : Array String := #[]
     let keyword := lemmaKeyword d.cmd.envBefore
-    -- Lemmas already made for this parent, for deduplication: (short name, type).
-    let mut made : Array (Name × Expr) := #[]
+    let declLevels := declaredUniverses d
+    -- Keep the emitted type and universe arguments for reuse.
+    let mut made : Array (Name × Expr × List String) := #[]
     let parentType? := d.name?.bind fun n => (d.env.find? n).map (·.type)
     for site in sites do
       let mut calls : Array String := #[]
       for (ctx, g) in site.goals do
         let full := newLemmaName d (Name.mkSimple site.kind) p.state.env used
         let written := declarationName d.cmd.currNamespace full
-        let lifted ← tryIO <| liftGoal ctx g written la.includeWholeContext ta.common.ppOptions d.cmd.levelNames
+        let lifted ← tryIO <| liftGoal ctx g written la.includeWholeContext ta.common.ppOptions
+          d.cmd.levelNames (declLevels := declLevels)
         match lifted with
         | .error e => tool := tool.warning e
         | .ok l =>
@@ -625,27 +680,27 @@ def sorry2lemma : Tool := fun base args cancelTk? => do
             if !mergeDuplicates then return none
             if d.syn.isTheorem then
               if let some pt := parentType? then
-                if ← isDefEq pt l.type then return some Name.anonymous
-            for (n, t) in made do
-              if ← isDefEq t l.type then return some n
+                if ← isDefEq pt l.type then return some (Name.anonymous, [])
+            for (n, t, levelArgs) in made do
+              if ← isDefEq t l.type then return some (n, levelArgs)
             return none
-          let called ← match dup? with
-            | some .anonymous => continue
-            | some n => pure n
+          let (called, levelArgs) ← match dup? with
+            | some (.anonymous, _) => continue
+            | some reused => pure reused
             | none => do
               used := used.insert full
-              made := made.push (full, l.type)
+              made := made.push (full, l.type, l.levelArgs)
               texts := texts.push (withProofScopes scopes site.pos s!"{keyword} {l.signature} := sorry")
               lemmaNames := lemmaNames.push full.toString
-              pure full
+              pure (full, l.levelArgs)
           if !la.reconstructCallsite || site.kind != "sorried" then continue
           let ref := callName ctx.env d.cmd.currNamespace called l
           if l.hasInaccessible then
             tool := tool.error s!"'{ref}': an inaccessible hypothesis is in scope; the call site cannot be reconstructed"
             calls := calls.push s!"sorry /- try using {ref} here -/"
           else
-            -- Definitionally equal statements can differ in binder visibility.
-            let application := { l with explicitCall := l.explicitCall || dup?.isSome }
+            -- Definitionally equal statements can differ in binder visibility and universe parameters.
+            let application := { l with levelArgs, explicitCall := l.explicitCall || dup?.isSome }
             calls := calls.push (application.call ref)
       -- A source site can close both data and proof goals. Replace it only
       -- when the reconstructed calls cover every goal at that site.

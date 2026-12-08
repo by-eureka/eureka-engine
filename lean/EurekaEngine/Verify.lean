@@ -4,8 +4,8 @@ Eureka Engine: `verify_proof`.
 Elaborates the formal statement and the candidate separately on the same imports,
 then checks that every declaration of the statement is provided by the candidate
 with the same kind and type (and value, for definitions that are not sorried),
-that the candidate's declarations are complete (no sorry, no disallowed axioms,
-no unsafe code), and optionally whether the candidate proves the negation.
+that structure projections match, and that the candidate's declarations are complete
+(no sorry, disallowed axioms, or unsafe code). Optionally checks if the candidate proves the negation.
 -/
 import Lean
 import EurekaEngine.Compat
@@ -72,6 +72,25 @@ private def derivedAnswerDefs (env : Environment) (sorried : Array Name) : NameS
     return derived
   return (collect.run {}).1
 
+/-- Find an answer still referenced by a type after quantification. -/
+private def remainingAnswerDependency (env : Environment) (type : Expr)
+    (answers : Array Name) : Option Name := Id.run do
+  let mut pending := type.getUsedConstants.toList
+  let mut visited : NameSet := {}
+  while !pending.isEmpty do
+    let name :: rest := pending | break
+    pending := rest
+    if answers.contains name then return some name
+    if visited.contains name || !isLocalConstant env name then continue
+    visited := visited.insert name
+    let some info := env.find? name | continue
+    -- A referenced theorem contributes its type. Its proof does not affect the negation.
+    let dependencies := match info with
+      | .thmInfo thm => thm.type.getUsedConstantsAsSet
+      | _ => info.getUsedConstantsAsSet
+    pending := dependencies.toList ++ pending
+  return none
+
 /-- Check kernel equality in the candidate's environment. When the statement has answer holes,
 also require equality without unfolding those definitions, even through aliases or at other universes. -/
 def typesMatch (env : Environment) (opts : Options) (useDefEq : Bool) (sorried : Array Name)
@@ -87,11 +106,6 @@ def typesMatch (env : Environment) (opts : Options) (useDefEq : Bool) (sorried :
         isDefEq expected got).toBaseIO
   -- If the restricted comparison cannot establish equality, the signature has not been verified.
   return result.toOption.getD false
-
-/-- Pretty-print an expression in an environment at the root scope. -/
-def ppIn (env : Environment) (opts : Options) (e : Expr) : IO String := do
-  runMetaIn env opts do
-    return (← ppExpr (annotateNumeralTypes e)).pretty
 
 /-- The negation of a theorem statement for `verify_negation`: expand derived definitions
 and quantify the answers used by the theorem or its answer binders in declaration order. -/
@@ -118,6 +132,35 @@ def negatedType (env : Environment) (opts : Options) (sorried : Array Name) (typ
     withLCtx lctx (← getLocalInstances) do
       mkForallFVars fvars body (usedOnly := true)
 
+/-- Preserve projection names, field order, and visibility. Compare parent projection types even
+when overlapping parents contribute no constructor field. -/
+private def structureProjectionMismatch (env : Environment) (opts : Options) (useDefEq : Bool)
+    (sorried : Array Name) (req cand : Required) : IO (Option String) := do
+  let some expected := getStructureInfo? req.decl.env req.name | return none
+  let some actual := getStructureInfo? cand.decl.env cand.name
+    | return some "candidate structure metadata is missing"
+  if expected.fieldNames != actual.fieldNames then
+    return some s!"expected fields {expected.fieldNames.toList}, got {actual.fieldNames.toList}"
+  let expectedParents := expected.parentInfo.map (userFacingName ·.projFn)
+  let actualParents := actual.parentInfo.map (userFacingName ·.projFn)
+  if expectedParents != actualParents then
+    return some s!"expected parent projections {expectedParents.toList}, got {actualParents.toList}"
+  -- Both field arrays are sorted by field name, and both parent arrays are in source order.
+  let projections (info : StructureInfo) :=
+    info.fieldInfo.map (·.projFn) ++ info.parentInfo.map (·.projFn)
+  for (original, candidate) in (projections expected).zip (projections actual) do
+    if !isPrivateName original && isPrivateName candidate then
+      return some s!"public projection '{original}' is private in the candidate"
+  for (original, candidate) in expected.parentInfo.zip actual.parentInfo do
+    let name := userFacingName original.projFn
+    let (some expected, some actual) := (req.decl.env.find? original.projFn, cand.decl.env.find? candidate.projFn)
+      | return some s!"missing parent projection '{name}'"
+    let levels := expected.levelParams.map Level.param
+    if expected.levelParams.length != actual.levelParams.length ||
+        !(← typesMatch env opts useDefEq sorried expected.type (actual.instantiateTypeLevelParams levels)) then
+      return some s!"parent projection '{name}' has a different type"
+  return none
+
 /-- Compare one required declaration against the candidate. Returns tool errors. -/
 def compareDecl (envC : Environment) (opts : Options) (useDefEq : Bool) (sorried : Array Name)
     (req : Required) (cand? : Option Required) (negate : Bool) (derived : NameSet := {}) : IO (Array String) := do
@@ -137,6 +180,11 @@ def compareDecl (envC : Environment) (opts : Options) (useDefEq : Bool) (sorried
   let expectedType ← if negate && req.decl.syn.isTheorem then
     negatedType req.decl.env opts sorried req.info.type derived
   else pure req.info.type
+  if negate && req.decl.syn.isTheorem && !sorried.isEmpty then
+    if let some answer := remainingAnswerDependency req.decl.env expectedType sorried then
+      let kind := if (req.decl.env.find? answer).any (!·.levelParams.isEmpty) then
+        "universe-polymorphic answer" else "unquantified answer"
+      return #[s!"Cannot verify the negation of '{n}': its type depends on {kind} '{userFacingName answer}'"]
   if !(← typesMatch envC opts useDefEq sorried expectedType candType) then
     return #[s!"{what} '{n}' does not match expected signature: expected type {← ppIn envC opts expectedType}, got {← ppIn envC opts candType}"]
   -- Definitions must have the same value, unless the statement left them as sorry.
@@ -156,6 +204,8 @@ def compareDecl (envC : Environment) (opts : Options) (useDefEq : Bool) (sorried
         if !(← typesMatch envC opts useDefEq sorried rc.type (cc.instantiateTypeLevelParams levels)) then
           return #[s!"Definition '{c}' does not match expected signature: expected type {← ppIn envC opts rc.type}, got {← ppIn envC opts cc.type}"]
       | _, _ => return #[s!"Missing required declaration '{c}'"]
+    if let some detail ← structureProjectionMismatch envC opts useDefEq sorried req cand then
+      return #[s!"Definition '{n}' does not match expected signature: {detail}"]
   | .axiomInfo _, .axiomInfo _ => pure ()
   | .defnInfo _, _ | _, .defnInfo _ =>
     return #[s!"Kind mismatch for '{n}': candidate has {kindWord cand.decl} but expected {kindWord req.decl}"]

@@ -232,9 +232,10 @@ Lean expands a dotted namespace or section into one frame per name component. -/
 private def pushMergeScopes (scopes : Array MergeScope) (doc : Nat) (cmd : CmdInfo) (text : String) : Array MergeScope := Id.run do
   let mut out := scopes
   let headers := cmd.openedScopeHeaders
+  let tokens := Parser.getTokenTable cmd.envAfter
   for i in [:headers.size] do
     let h := headers[i]!
-    let label := (Name.mkSimple h).toString
+    let label := nameInSource (Name.mkSimple h) tokens
     let opening := if headers.size == 1 then text else
       -- The name is the final token of a section or namespace command.
       let start := (cmd.stx.getArgs.reverse.findSome? fun arg =>
@@ -278,6 +279,13 @@ private def simpRegistration (p : Processed) (cmd : CmdInfo) (d : MergeDecl)
   let targetText := nameInSource (`_root_ ++ target) (Parser.getTokenTable cmd.envAfter)
   let registrations := ", ".intercalate ((attrs.map (stxText p.content)).toList)
   return opens.getD "" ++ "attribute [" ++ registrations ++ "] " ++ targetText
+
+private def commentAlternate (label source : String) : String :=
+  -- Block comments read delimiters even inside quoted Lean strings.
+  if (source.splitOn "/-").length > 1 || (source.splitOn "-/").length > 1 then
+    "\n\n-- " ++ label ++ "\n" ++ "\n".intercalate ((source.splitOn "\n").map ("-- " ++ ·))
+  else
+    "\n\n/-\n-- " ++ label ++ "\n" ++ source ++ "\n-/"
 
 private def mergeUnits (doc : Nat) (p : Processed) (originals winners : Array MergeDecl)
     (mapping : Array (Name × Name)) (forwarders : Std.HashMap Name (Name × MergeUnit))
@@ -360,7 +368,7 @@ private def mergeUnits (doc : Nat) (p : Processed) (originals winners : Array Me
       if includeAlts || !d.clean then
         for alt in d.alts do
           let label := if d.clean then "alternative" else "unsuccessful attempt"
-          text := text ++ s!"\n\n/-\n-- {label}\n{alt}\n-/"
+          text := text ++ commentAlternate label alt
     let provided := chosen.map (·.name)
     let scopedNeeds := scopes.flatMap (·.needs)
     if opaqueDepth.isSome then

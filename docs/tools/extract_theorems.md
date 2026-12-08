@@ -186,7 +186,7 @@ Each document in the `documents` dictionary contains:
     The raw source code of this declaration.
 
 ??? "`content` · str · Standalone content including declaration and dependencies"
-    Save this source as a Lean file and compile it in the same environment. It includes the declaration, its local dependencies and their scope. Earlier attributes and notation can also bring supporting declarations into the file.
+    Save this source as a Lean file and compile it in the same environment. It includes the declaration, its local dependencies and their scope. This includes namespace and open changes made by command macros. Earlier attributes and notation can also bring supporting declarations into the file.
 
     **Empty** when the request specifies `names` or `indices`. In that mode only the selected declarations are returned and the unselected ones are *not* elaborated (a large speedup), so their transitive dependencies can no longer be computed. A `tool_messages` warning is emitted; all other fields (`type`, dependency lists, `is_sorry`, etc.) are still populated. Call the tool without `names`/`indices` to get the self-contained `content`.
 

@@ -28,8 +28,84 @@ def disproofModuleImports (env : Environment) : IO Unit := do
       (← IO.ofExcept (result.getObjVal? "negated")) == Json.mkObj [] do
     throw <| IO.userError s!"disproof returned results for a module with no theorems: {result}"
 
+def disproofPrintedInstances (env : Environment) : IO Unit := do
+  let base : BaseEnv :=
+    { name := "core", headerText := "import Init", imports := #[{module := `Init}], env }
+  let setup := "import Init\nclass Rating where\n  amount : Nat\n" ++
+    "instance (priority := low) ambient : Rating := ⟨0⟩\n" ++
+    "namespace Scores\nscoped instance (priority := high) boosted : Rating := ⟨1⟩\nend Scores\n"
+  for opening in ["open scoped Scores in\n", "open scoped Scores\n",
+      "attribute [local instance 9999] Scores.boosted\n"] do
+    let wrong := opening ++ "theorem wrong : Rating.amount = 0 := sorry\n"
+    let source := setup ++ "theorem ordinary : Rating.amount = 0 := rfl\n" ++ wrong
+    let args := Json.mkObj [("content", toJson source), ("terminal_tactics", toJson #["decide"])]
+    let .ok result ← (disprove base args none).run
+      | throw <| IO.userError "could not disprove the scoped claim"
+    let outcomes ← IO.ofExcept (result.getObjVal? "disproof_outcomes")
+    let goals ← IO.ofExcept (result.getObjVal? "negated")
+    let goal ← IO.ofExcept (goals.getObjValAs? String "wrong")
+    let ordinary ← IO.ofExcept (goals.getObjValAs? String "ordinary")
+    let candidate := setup ++ s!"theorem wrong : {goal} := by decide\n"
+    let verify (content : String) := do
+      let args := Json.mkObj [("content", toJson content), ("formal_statement", toJson (setup ++ wrong)),
+        ("verify_negation", toJson true)]
+      let .ok result ← (verifyProof base args none).run
+        | throw <| IO.userError "could not verify the negated goal"
+      IO.ofExcept (result.getObjVal? "negation")
+    let acceptance ← verify candidate
+    let rejection ← verify (setup ++ s!"theorem wrong : {ordinary} := sorry\n")
+    let reports ← IO.ofExcept (rejection.getObjValAs? Msgs "tool_messages")
+    unless outcomes == Json.mkObj [("wrong", toJson "negation_proved"),
+        ("ordinary", toJson "inconclusive")] &&
+        (← IO.ofExcept (acceptance.getObjValAs? Bool "okay")) && ordinary == "¬Rating.amount = 0" &&
+        reports.errors.any (fun message => (message.splitOn "Scores.boosted").length > 1) do
+      throw <| IO.userError s!"printed disproof lost its scoped instance: {result}\n{acceptance}\n{rejection}"
+  let source := setup ++ "open scoped Scores\ntheorem wrong : Rating.amount = 0 := sorry\n"
+  for (options, expected) in [
+      (Json.mkObj [("pp.analyze", toJson false)], "¬Rating.amount = 0"),
+      (Json.mkObj [("pp.analyze.checkInstances", toJson false)], "¬Rating.amount = 0"),
+      (Json.mkObj [("pp.analyze", toJson true), ("pp.analyze.checkInstances", toJson true)],
+        "¬Rating.amount (self := Scores.boosted) = 0")] do
+    let args := Json.mkObj [("content", toJson source), ("delab_options", options),
+      ("terminal_tactics", toJson #["decide"])]
+    let .ok result ← (disprove base args none).run
+      | throw <| IO.userError "could not disprove the scoped claim with explicit printer options"
+    let goals ← IO.ofExcept (result.getObjVal? "negated")
+    let outcomes ← IO.ofExcept (result.getObjVal? "disproof_outcomes")
+    unless goals == Json.mkObj [("wrong", toJson expected)] &&
+        outcomes == Json.mkObj [("wrong", toJson "negation_proved")] do
+      throw <| IO.userError s!"unexpected disproof with printer options {options.compress}: {result}"
+  let scopedSyntax := "namespace Scores\nscoped notation \"RESULT\" => true\nend Scores\nopen scoped Scores\n"
+  for notationSetup in [scopedSyntax, "local notation \"RESULT\" => true\n"] do
+    let source := "import Init\n" ++ notationSetup ++ "theorem wrong : RESULT = false := sorry\n"
+    let args := Json.mkObj [("content", toJson source), ("terminal_tactics", toJson #["decide"])]
+    let .ok result ← (disprove base args none).run
+      | throw <| IO.userError "could not disprove the claim with local notation"
+    let goals ← IO.ofExcept (result.getObjVal? "negated")
+    let goal ← IO.ofExcept (goals.getObjValAs? String "wrong")
+    let proof ← process base {} s!"import Init\nexample : {goal} := by decide\n"
+    unless !proof.hasErrors && goal == "¬true = false" do
+      throw <| IO.userError s!"printed disproof depends on local notation: {result}"
+
+private def disproofWithoutTheorems (base : BaseEnv) : IO Unit := do
+  for (source, hasErrors) in [
+      ("import Init\ndef n : Nat := 1", false),
+      ("import Init\ndef n : Nat := true", true)] do
+    let args := Json.mkObj [("content", toJson source)]
+    let .ok result ← (disprove base args none).run
+      | throw <| IO.userError "could not check a source file without theorems"
+    let messages ← IO.ofExcept (result.getObjValAs? Msgs "lean_messages")
+    unless (!messages.errors.isEmpty) == hasErrors do
+      throw <| IO.userError s!"unexpected compiler diagnostics: {result}"
+    for field in ["negated", "disproof_outcomes", "results"] do
+      unless (← IO.ofExcept (result.getObjVal? field)) == Json.mkObj [] do
+        throw <| IO.userError s!"unexpected disproof data for {field}: {result}"
+    unless (← IO.ofExcept (result.getObjValAs? (Array String) "disproved_theorems")).isEmpty do
+      throw <| IO.userError s!"reported a disproof for a file without theorems: {result}"
+
 def disproofAttempts (env : Environment) : IO Unit := do
   let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{module := `Init}], env }
+  disproofWithoutTheorems base
   let source := "import Init\ntheorem unfinished : False := sorry\n" ++
     "theorem inherited : False := unfinished\ntheorem honest : True := trivial\n" ++
     "axiom assumed : True\ntheorem conditional : True := assumed"
@@ -164,6 +240,16 @@ def disproofCancellation (env : Environment) : IO Unit := do
     | throw <| IO.userError "an interrupted tactic returned an ordinary proof result"
   let .proved ← runTacticOn p (mkConst ``True) "exact ready"
     | throw <| IO.userError "cancellation leaked into the next scratch tactic"
+  let args := Json.mkObj [("content", toJson "import Init\ntheorem candidate : False := sorry"),
+    ("terminal_tactics", toJson #["decide"]), ("timeout_seconds", toJson (0.125 : Float))]
+  let .error (.runtime "lean worker timeout after 0.125s" (some "LeanTimeout")) ←
+    (disprove base args (some token)).run
+    | throw <| IO.userError "a cancelled disproof request did not return the timeout"
+  let .ok retry ← (disprove base args none).run
+    | throw <| IO.userError "could not retry the cancelled disproof"
+  let disproved ← IO.ofExcept (retry.getObjValAs? (Array String) "disproved_theorems")
+  unless disproved == #["candidate"] do
+    throw <| IO.userError s!"cancellation affected the next disproof: {retry}"
 
 def disproofUniverses (env : Environment) : IO Unit := do
   let base : BaseEnv :=

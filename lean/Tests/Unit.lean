@@ -12,17 +12,7 @@ import Tests.Selection
 import Tests.Source
 import Tests.Worker
 
-def main (args : List String) : IO Unit := do
-  if args.head? == some "--strict-request" then return ← Tests.strictPeer args
-  Tests.arguments
-  Tests.checkOptions
-  Tests.deadlines
-  Tests.warmDeadlines
-  Tests.selection
-  Tests.sourceEdits
-  Lean.initSearchPath (← Lean.findSysroot)
-  unsafe Lean.enableInitializersExecution
-  let env ← EurekaEngine.importModulesCompat #[{ module := `Init }] {}
+private def runTransformTests (env : Lean.Environment) : IO Unit := do
   Tests.sourceTransforms env
   Tests.eraseDeclarationSignatures env
   Tests.eraseSectionParameters env
@@ -36,12 +26,13 @@ def main (args : List String) : IO Unit := do
   Tests.normalizationScopes env
   Tests.normalizationLocalSettings env
   Tests.normalizationValueFailsafe env
+  Tests.normalizationGeneratedNames env
   Tests.normalizationDiagnosticFailsafe env
   Tests.commandLocalOpens env
   Tests.namespaceOpens env
   Tests.declarationRenames env
-  let (header, _, _) ← Lean.Parser.parseHeader (Lean.Parser.mkInputContext "import Init\n" "-")
-  let base : EurekaEngine.BaseEnv := { env, name := "core", headerText := "import Init", imports := Lean.Elab.headerToImports header }
+
+private def runFrontendAndWorkerTests (base : EurekaEngine.BaseEnv) : IO Unit := do
   Tests.frontendDeadlines base
   Tests.checkDiagnostics base
   Tests.declarationAttribution base
@@ -53,8 +44,10 @@ def main (args : List String) : IO Unit := do
   Tests.strictReaderLifetimes
   Tests.workerStartup
   Tests.workerPipeFailures base
-  Tests.toolDispatch env
+  Tests.toolDispatch base.env
   Tests.publishedInputErrors base
+
+private def runVerificationTests (env : Lean.Environment) : IO Unit := do
   Tests.verification env
   Tests.compareDeclarations env
   Tests.verifyNumeralDiagnostics env
@@ -68,9 +61,13 @@ def main (args : List String) : IO Unit := do
   Tests.verifyStatementAxioms env
   Tests.verifyQuantifiedNegations env
   Tests.verifyIndexedConstructors env
+  Tests.verifyStructureProjections env
   Tests.verifyDependentNegation env
   Tests.verifyNegationWithAnswerAliases env
+  Tests.verifyNegationWithUnquantifiedAnswers env
   Tests.permittedMutualProofs env
+
+private def runRepairTests (env : Lean.Environment) : IO Unit := do
   Tests.repairEdits env
   Tests.simpArgumentEdits env
   Tests.simplifyTacticCandidates env
@@ -91,22 +88,31 @@ def main (args : List String) : IO Unit := do
   Tests.simplifySelectedProofs env
   Tests.simplifyLinterHintTrivia env
   Tests.scopedProofRepairs env
+
+private def runMergeTests (env : Lean.Environment) : IO Unit := do
   Tests.mergeHeaders
   Tests.mergeComparisons env
   Tests.mergeChallengeSignatures env
+  Tests.mergeAlternateComments env
   Tests.mergeDecisions env
   Tests.mergeScopes env
   Tests.mergeSimpRegistrations env
   Tests.mergeSimpPatterns env
+
+private def runLemmaTests (env : Lean.Environment) : IO Unit := do
   Tests.coreLemmaLifting env
   Tests.liftedImplicitArguments env
+  Tests.liftedSectionVariables env
   Tests.quotedLiftedNames env
   Tests.reconstructedLemmaCalls env
   Tests.mergedLemmaBinderStyles env
   Tests.liftedNumeralTypes env
   Tests.typedLocalDefinitions env
   Tests.copiedTacticLocals env
+  Tests.inferredTacticLocals env
   Tests.proofOnlyUniverses env
+  Tests.tacticOnlyUniverses env
+  Tests.liftedHoleUniverses env
   Tests.recursiveLemmaBodies env
   Tests.focusedUnsolvedGoals env
   Tests.repeatedHaveBodies env
@@ -116,20 +122,26 @@ def main (args : List String) : IO Unit := do
   Tests.proofLocalScopes env
   Tests.proofLocalOptions
   Tests.liftTermSnapshots env
+
+private def runExtractionTests (base : EurekaEngine.BaseEnv) : IO Unit := do
   Tests.extractionTypeHashes base
   Tests.extractionSyntacticShadowing base
   Tests.reportedInstanceSelection base
   Tests.extractionLocalOpens base
+  Tests.extractionMacroScopes base
   Tests.extractionInferredTacticDependencies base
   Tests.proofStatesAtLineEnds base
   Tests.proofStateOutputLimit base
   Tests.extractionNumeralTypes base
   Tests.extractAnonymousExamples base
   Tests.extractAnonymousInstance base
-  Tests.extraction env
-  Tests.extractionWithoutProofs env
-  Tests.extractMutualWithoutProofs env
+  Tests.extraction base.env
+  Tests.extractionWithoutProofs base.env
+  Tests.extractMutualWithoutProofs base.env
+
+private def runDisproofTests (env : Lean.Environment) : IO Unit := do
   Tests.disproofModuleImports env
+  Tests.disproofPrintedInstances env
   Tests.disproofAttempts env
   Tests.disproofTacticDiagnostics env
   Tests.disproofTacticScripts env
@@ -138,3 +150,25 @@ def main (args : List String) : IO Unit := do
   Tests.disproofNumeralTypes env
   Tests.disproofDeclarationScope env
   Tests.disproofProofOnlyUniverses env
+
+def main (args : List String) : IO Unit := do
+  if args.head? == some "--strict-request" then return ← Tests.strictPeer args
+  Tests.arguments
+  Tests.checkOptions
+  Tests.deadlines
+  Tests.warmDeadlines
+  Tests.selection
+  Tests.sourceEdits
+  Lean.initSearchPath (← Lean.findSysroot)
+  unsafe Lean.enableInitializersExecution
+  let env ← EurekaEngine.importModulesCompat #[{ module := `Init }] {}
+  runTransformTests env
+  let (header, _, _) ← Lean.Parser.parseHeader (Lean.Parser.mkInputContext "import Init\n" "-")
+  let base : EurekaEngine.BaseEnv := { env, name := "core", headerText := "import Init", imports := Lean.Elab.headerToImports header }
+  runFrontendAndWorkerTests base
+  runVerificationTests env
+  runRepairTests env
+  runMergeTests env
+  runLemmaTests env
+  runExtractionTests base
+  runDisproofTests env

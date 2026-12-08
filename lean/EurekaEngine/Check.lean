@@ -68,6 +68,25 @@ def annotateNumeralTypes (type : Expr) : Expr :=
       some <| mkMData (KVMap.empty.setBool `pp.explicit true) e
     else none
 
+/-- Pretty-print an expression in an environment at the root scope. -/
+def ppIn (env : Environment) (opts : Options) (e : Expr) : IO String :=
+  runMetaIn env opts do
+    let e := annotateNumeralTypes e
+    if opts.contains `pp.analyze || opts.contains `pp.analyze.checkInstances then
+      return (← Meta.ppExpr e).pretty
+    -- Use the analyzed rendering only if checking synthesis makes a hidden
+    -- instance argument explicit. Keep the ordinary notation in other goals.
+    let analyze (check : Bool) := withOptions (·.setBool `pp.analyze.checkInstances check) <|
+      PrettyPrinter.Delaborator.topDownAnalyze e
+    let unchecked ← analyze false
+    let hidden := Std.HashSet.ofList <| unchecked.toList.filterMap fun (pos, options) =>
+      if options.getBool `pp.analysis.skip false then some pos.asNat else none
+    let checked ← analyze true
+    if checked.toList.any (fun (pos, options) =>
+        hidden.contains pos.asNat && options.getBool `pp.analysis.namedArg false) then
+      return (← PrettyPrinter.ppExprWithInfos e checked).fmt.pretty
+    return (← Meta.ppExpr e).pretty
+
 def Selection.parse (args : Json) (theoremsOnlyDefault : Bool := true) : EngineM Selection := do
   return {
     names? := ← Args.strList? args "names"
@@ -105,6 +124,32 @@ def runProcess (base : BaseEnv) (cfg : ProcessConfig) (content : String)
     (timeoutSeconds : Float) : EngineM Processed :=
   tryLeanIO timeoutSeconds (process base cfg content)
 
+/-- Lean's instance name generator uses the stem `inst`. Extraction can also report a
+source-position name when there is no elaborated constant. -/
+private def couldBeReportedInstanceName : Name → Bool
+  | .str ns stem => stem.startsWith "inst" || (ns.isAnonymous && stem.startsWith "_decl_")
+  | _ => false
+
+def Selection.requestsReportedInstances (sel : Selection) : Bool :=
+  !sel.theoremsOnly && sel.names?.any (fun names => names.any (couldBeReportedInstanceName ·.toName))
+
+/-- Pre-scan the declarations to decide which theorem bodies to elaborate. Extraction can
+finish matching instance names after the same elaboration pass has generated them. -/
+def prepareSelection (base : BaseEnv) (cfg : ProcessConfig) (content : String) (sel : Selection)
+    (timeoutSeconds : Float) (allowReportedInstances : Bool := false) : EngineM PreparedSelection := do
+  if !sel.isActive then return { config := cfg }
+  let decls ← tryLeanIO timeoutSeconds (scanDecls base cfg content)
+  let pending := allowReportedInstances && sel.requestsReportedInstances && decls.any (·.1.isAnonymousInstance)
+  match resolveSelection sel decls (deferName := fun name => pending && couldBeReportedInstanceName name) with
+  | .error e => userError e
+  | .ok selected =>
+    let skip (_ : Name) (decl : Syntax) :=
+      decl.getPos?.any (!selected.includesStart ·)
+    return {
+      config := { cfg with skipProofs := .some skip }
+      selected? := some selected
+      scanned? := if pending then some decls else none }
+
 /-- The messages common to every response. -/
 def baseResponse (p : Processed) (toolMsgs : Msgs) (timings : Array (String × Json)) : IO (Array (String × Json)) := do
   let lean ← p.leanMessages
@@ -123,10 +168,12 @@ def restrictToSelection (p : Processed) (only? : Option ResolvedSelection)
   | some only =>
     let fm := p.inputCtx.fileMap
     { p with cmds := p.cmds.map fun c =>
-        if c.skipped && !only.commands.contains c.index then { c with messages := #[] }
-        else if !c.skipped && !provisional?.any (·.commands.contains c.index) then c
+        -- Custom syntax can change command boundaries after the parse-only scan.
+        let decls := declsInCommand c.index c.stx
+        if c.skipped && !decls.any (only.includes ·) then { c with messages := #[] }
+        else if !c.skipped && !provisional?.any (fun selected => decls.any (selected.includes ·)) then c
         else
-          let unselected := (declsInCommand c.index c.stx).filter (!only.includes ·)
+          let unselected := decls.filter (!only.includes ·)
           let provisionalProofs := unselected.filter fun d => d.isTheorem && provisional?.any (·.includes d)
           { c with messages := c.messages.filter fun m =>
               let pos := fm.ofPosition m.pos
@@ -150,7 +197,7 @@ def check (base : BaseEnv) (args : Json) (cancelTk? : Option IO.CancelToken) : E
   let sel ← Selection.parse args
   let cfg := common.toConfig cancelTk?
   tryIO (trace "check: args parsed")
-  let selection ← prepareSelection base cfg content sel (allowReportedInstances := true)
+  let selection ← prepareSelection base cfg content sel common.timeoutSeconds (allowReportedInstances := true)
   tryIO (trace "check: selection applied")
   let p ← runProcess base selection.config content common.timeoutSeconds
   tryIO (trace "check: processed")
@@ -173,7 +220,9 @@ def check (base : BaseEnv) (args : Json) (cancelTk? : Option IO.CancelToken) : E
   let visible : RawPos → Bool := match only? with
     | none => fun _ => true
     | some _ => fun pos => decls.any (·.syn.containsPos pos)
-  for i in ← tryIO (goalInfos p (only?.map (·.commands)) visible) do
+  let onlyCmds := only?.map fun _ =>
+    decls.foldl (fun (cmds : Std.HashSet Nat) d => cmds.insert d.cmd.index) {}
+  for i in ← tryIO (goalInfos p onlyCmds visible) do
     tool := tool.info i
   let failed := reports.filter (·.failed) |>.map (toString ·.decl.userName)
   let failed := if usesOpenPrivate p then reports.map (toString ·.decl.userName) else failed

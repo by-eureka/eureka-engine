@@ -118,6 +118,29 @@ def mergeChallengeSignatures (env : Environment) : IO Unit := do
     unless isProtected initial.state.env target == isProtected merged.state.env target do
       throw <| IO.userError s!"merge changed the challenge visibility: {content}"
 
+def mergeAlternateComments (env : Environment) : IO Unit := do
+  let base : BaseEnv :=
+    { name := "core", headerText := "import Init", imports := #[{module := `Init}], env }
+  for (delimiter, complete) in [("-/", true), ("/-", true), ("-/", false), ("/-", false)] do
+    let proof := if complete then "trivial" else "exact sorry"
+    let winner := if complete then "True.intro" else "sorry"
+    let alternate := s!"theorem answer : True := by\n  let marker := \"{delimiter}\"\n\n  {proof}"
+    let documents := #[s!"theorem answer : True := {winner}", alternate ++ "\ndef after := 7"]
+    let args := Json.mkObj [("documents", toJson documents),
+      ("include_alts_as_comments", toJson complete)]
+    let .ok result ← (merge base args none).run
+      | throw <| IO.userError "could not merge the alternate proof"
+    let content ← IO.ofExcept (result.getObjValAs? String "content")
+    let messages ← IO.ofExcept (result.getObjValAs? Msgs "lean_messages")
+    let replay ← process base {} (content ++ "\nexample : True := answer\nexample : after = 7 := rfl")
+    let label := if complete then "alternative" else "unsuccessful attempt"
+    let expected := "-- " ++ label ++ "\n" ++ "\n".intercalate ((alternate.splitOn "\n").map ("-- " ++ ·))
+    let some (.thmInfo answer) := replay.state.env.find? `answer
+      | throw <| IO.userError "the merged proof disappeared"
+    unless messages.errors.isEmpty && !replay.hasErrors && answer.value.hasSorry == !complete &&
+        (content.splitOn expected).length == 2 do
+      throw <| IO.userError s!"alternate is not safely commented: {content}\n{messages.errors}"
+
 def mergeDecisions (env : Environment) : IO Unit := do
   let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{module := `Init}], env }
   let named := "import Init\nnamespace Ω\ndef x := 7\ndef y := x\ndef keep (x : Nat) := x\nend Ω\n"
@@ -192,6 +215,13 @@ def mergeScopes (env : Environment) : IO Unit := do
   let ds ← mergeDecls 0 p
   unless ds.map (·.name) == #[`X.Y.inc, `X.Y.correct, `X.Y.useIt] && ds.all (·.clean) do
     throw <| IO.userError s!"expected clean declarations in dependency order: {source}"
+  let keywordScopes ← mergeSource #[
+    "namespace «if».Nested\ndef val : Nat := 1\nend «if».Nested",
+    "namespace «if».Nested\ndef val : Nat := 2\ntheorem result : val = 2 := rfl\nend «if».Nested"]
+  let reader := "\nexample : «if».Nested.val = 1 := rfl\nexample : «if».Nested.val_1 = 2 := «if».Nested.result\n"
+  let checked ← process base {} (keywordScopes ++ reader)
+  if checked.hasErrors then
+    throw <| IO.userError s!"could not use the merged keyword namespace: {keywordScopes}\n{(← checked.leanMessages).errors}"
   let block := "mutual\n theorem yes : True := trivial\n theorem also : True := trivial\nend"
   let once ← mergeSource #[block, block]
   unless (once.splitOn "mutual").length == 2 do throw <| IO.userError s!"repeated a mutual block: {once}"

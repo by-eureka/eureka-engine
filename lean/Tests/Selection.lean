@@ -11,11 +11,9 @@ private def entry (index start : Nat) (name : Name) (theoremKind : Bool := true)
 private def choices := #[entry 1 11 `A.same, entry 3 31 `A.helper false, entry 4 41 `B.same,
   entry 6 61 `same, entry 7 71 `A.«lemma.part»]
 
-private def selected (sel : Selection) (expected : Array (Nat × Nat)) : IO Unit := do
+private def selected (sel : Selection) (expected : Array Nat) : IO Unit := do
   let actual ← IO.ofExcept (resolveSelection sel choices)
-  unless actual.declarationStarts.toList.eraseDups.length == expected.size &&
-      expected.all (fun (_, start) => actual.declarationStarts.contains start) &&
-      actual.commands.toList.mergeSort == ((expected.map (·.1)).toList.eraseDups).mergeSort do
+  unless actual.declarationStarts.toList.eraseDups.toArray == expected do
     throw <| IO.userError s!"selection returned {actual.declarationStarts.toList}"
 
 private def rejected (sel : Selection) (message : String) : IO Unit := do
@@ -24,10 +22,10 @@ private def rejected (sel : Selection) (message : String) : IO Unit := do
   | .ok result => throw <| IO.userError s!"unexpected selection: {result.declarationStarts.toList}"
 
 def selection : IO Unit := do
-  selected { names? := some #["same", "«lemma.part»"] } #[(6, 61), (7, 71)]
+  selected { names? := some #["same", "«lemma.part»"] } #[61, 71]
   selected { names? := some #["A.same"], indices? := some #[-1, 0, -4] }
-    #[(1, 11), (7, 71)]
-  selected { indices? := some #[1, -2], theoremsOnly := false } #[(3, 31), (6, 61)]
+    #[11, 71]
+  selected { indices? := some #[1, -2], theoremsOnly := false } #[31, 61]
   selected { names? := some #[], indices? := some #[] } #[]
   rejected { names? := some #["helper"] } "No declaration named 'helper' found"
   for i in [-5, 4] do
@@ -54,7 +52,7 @@ def selection : IO Unit := do
   let aliases := (({} : Std.HashMap Nat Name).insert 11 `instValue).insert 41 `Scoped.instValue
   let named : Selection := { names? := some #["instValue"], theoremsOnly := false }
   let exact ← IO.ofExcept (resolveSelection named instances aliases)
-  unless exact.declarationStarts == #[11] && exact.commands.contains 1 do
+  unless exact.declarationStarts == #[11] do
     throw <| IO.userError "an exact generated name lost to a suffix match"
   let across ← IO.ofExcept (resolveSelection
     { named with names? := some #["_instance_2_0", "Scoped.instValue"], indices? := some #[-1] }
@@ -109,10 +107,15 @@ def reportedInstanceSelection (base : BaseEnv) : IO Unit := do
   let .error (.user error) ← (check base ambiguous none).run | throw <| IO.userError "an ambiguous name was accepted"
   unless error == s!"Ambiguous name '{short}': matches {left.userName}, {rightDecl.userName}" do
     throw <| IO.userError error
-  let collision := header ++ s!"namespace Other\ntheorem {short} : True := by exact Nat.zero\nend Other\n" ++ leftBody
-  let exactName := Json.mkObj [("content", toJson collision), ("theorems_only", toJson false), ("names", toJson #[short])]
-  let .ok exactResult ← (check base exactName none).run | throw <| IO.userError "exact instance name was rejected"
-  unless (← IO.ofExcept (exactResult.getObjValAs? Bool "okay")) do
-    throw <| IO.userError s!"an unselected suffix proof blocked the exact instance: {exactResult}"
+  let custom := "macro \"asOne\" first:command _second:command : command => pure first\n" ++
+    "asOne #check Nat #check Int\n"
+  for commands in ["", custom] do
+    let collision := header ++ commands ++
+      s!"namespace Other\ntheorem {short} : True := by exact Nat.zero\nend Other\n" ++ leftBody
+    let exactName := Json.mkObj [("content", toJson collision), ("theorems_only", toJson false), ("names", toJson #[short])]
+    let .ok exactResult ← (check base exactName none).run | throw <| IO.userError "exact instance name was rejected"
+    let failed ← IO.ofExcept (exactResult.getObjValAs? (Array String) "failed_declarations")
+    unless (← IO.ofExcept (exactResult.getObjValAs? Bool "okay")) && failed.isEmpty do
+      throw <| IO.userError s!"an unselected suffix proof blocked the exact instance: {exactResult}"
 
 end Tests

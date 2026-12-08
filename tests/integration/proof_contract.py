@@ -446,14 +446,19 @@ class ProviderContract(unittest.TestCase):
             self.assertEqual(selected["lean_messages"]["errors"], [])
             self.assertFalse(selected["documents"]["witness"]["is_sorry"])
 
-            collision = (f"import Init\nnamespace Helpers\ntheorem {short} : True := by exact Nat.zero\n"
-                         f"end Helpers\n{definition}")
-            exact = self.run_tool(base, "extract_decls", collision, names=[short], ignore_imports=False)
-            self.assertEqual(set(exact.get("documents", {})), {short}, exact)
-            self.assertEqual(exact["lean_messages"]["errors"], [], exact)
-            qualified = self.run_tool(base, "extract_decls", collision, names=[f"Helpers.{short}"])
-            self.assertEqual(set(qualified.get("documents", {})), {f"Helpers.{short}"}, qualified)
-            self.assertTrue(qualified["lean_messages"]["errors"], qualified)
+            custom = ('macro "asOne" first:command _second:command : command => pure first\n'
+                      "asOne #check Nat #check Int\n")
+            for commands in ("", custom):
+                with self.subTest(custom_command=bool(commands)):
+                    collision = (f"import Init\n{commands}namespace Helpers\n"
+                                 f"theorem {short} : True := by exact Nat.zero\n"
+                                 f"end Helpers\n{definition}")
+                    exact = self.run_tool(base, "extract_decls", collision, names=[short], ignore_imports=False)
+                    self.assertEqual(set(exact.get("documents", {})), {short}, exact)
+                    self.assertEqual(exact["lean_messages"]["errors"], [], exact)
+                    qualified = self.run_tool(base, "extract_decls", collision, names=[f"Helpers.{short}"])
+                    self.assertEqual(set(qualified.get("documents", {})), {f"Helpers.{short}"}, qualified)
+                    self.assertTrue(qualified["lean_messages"]["errors"], qualified)
 
     def test_share_reported_instance_selectors_across_tools(self):
         header = "import Init\nclass Weight where\n  value : Nat\n"
@@ -901,6 +906,25 @@ end Other"""
             checked = self.run_tool(base, "check", repaired["content"] + consumer)
             self.assertIs(checked["okay"], True, checked)
             self.assertEqual(checked["lean_messages"]["errors"], [])
+
+    def test_repair_replaces_only_the_active_command_local_option(self):
+        cases = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())["additional_cases"]
+        case, = (row for row in cases if row["name"] == "repair an implicit binder under a command-local option")
+        args = case["args"]
+        with core_gateway() as base:
+            repaired = self.run_tool(base, case["tool"], args["content"], names=args["names"],
+                                     repairs=args["repairs"])
+            self.assertIs(repaired["okay"], True, repaired)
+            self.assertEqual(repaired["repair_stats"]["enable_autoImplicit"], 1)
+            expected = args["content"].replace("/- keep α -/ false", "/- keep α -/ true")
+            self.assertEqual(repaired["content"], expected)
+            verdict = self.run_tool(base, "verify_proof", repaired["content"] + case["consumer"],
+                                    formal_statement=case["formal_statement"])
+            self.assertIs(verdict["okay"], True, verdict)
+            repeated = self.run_tool(base, case["tool"], repaired["content"], names=args["names"],
+                                     repairs=args["repairs"])
+            self.assertEqual(repeated["content"], expected)
+            self.assertEqual(repeated["repair_stats"]["enable_autoImplicit"], 0)
 
     def test_indexed_proof_edits_respect_duplicate_declaration_positions(self):
         header = "import Init\n"
@@ -1365,6 +1389,28 @@ end Other"""
             self.assertIs(checked["okay"], False, checked)
             self.assertTrue(checked["lean_messages"]["errors"])
 
+    def test_selected_diagnostics_survive_custom_command_boundaries(self):
+        cases = json.loads((ROOT / "tests/contracts/proof-results.json").read_text())
+        case = next(row for row in cases if row["name"] == "selected mutual proof keeps its error after a custom command")
+        source = case["args"]["content"]
+        with core_gateway() as base:
+            for selection in ({"names": case["args"]["names"]}, {"indices": [-1]}):
+                with self.subTest(selection=selection):
+                    checked = self.run_tool(base, "check", source, **selection)
+                    self.assertIs(checked["okay"], False, checked)
+                    self.assertEqual(checked["failed_declarations"], case["failed_declarations"])
+                    errors = checked["lean_messages"]["errors"]
+                    self.assertEqual(len(errors), 1, checked)
+                    self.assertIn("True.intro", errors[0])
+                    self.assertEqual(checked["tool_messages"]["infos"], [
+                        "-:6:28: info: unsolved goals at error:\n⊢ False",
+                    ])
+                    for tool in ("extract_decls", "extract_theorems"):
+                        extracted = self.run_tool(base, tool, source, **selection)
+                        self.assertEqual(list(extracted["documents"]), ["bad"])
+                        self.assertEqual(extracted["lean_messages"]["errors"], errors, extracted)
+                        self.assertEqual(extracted["documents"]["bad"]["declaration_messages"]["errors"], errors)
+
     def test_reported_expression_types_preserve_overloaded_numerals(self):
         formal = "import Init\ntheorem answer : (1 : Int) - 2 = 0 := sorry\n"
         proved = "import Init\ntheorem answer : (1 : Int) - 2 ≠ 0 := by decide\n"
@@ -1418,6 +1464,38 @@ end Other"""
                     self.assertIs(verdict["negation"]["okay"], True, verdict)
                     self.assert_importable(candidate, "example : ¬ (∀ n : Nat, n ≠ n) := conjecture\n",
                                            "ScriptDisproof")
+
+    def test_printed_disproof_goal_preserves_the_scoped_instance_for_an_importer(self):
+        cases = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())["additional_cases"]
+        case = next(row for row in cases if row["name"] == "print a disproof goal with its scoped instance")
+        options = case["args"].copy()
+        source = options.pop("content")
+        prefix, _, _ = source.partition("theorem ordinary ")
+        formal = prefix + "open scoped Scores\ntheorem wrong : Rating.amount = 0 := sorry\n"
+        with core_gateway() as base:
+            for ignore_imports in (True, False):
+                with self.subTest(ignore_imports=ignore_imports):
+                    result = self.run_tool(base, case["tool"], source, **options, ignore_imports=ignore_imports)
+                    self.assertEqual(result["lean_messages"]["errors"], [], result)
+                    for field, expected in case["expected"].items():
+                        self.assertEqual(result[field], expected, field)
+                    goal = result["negated"]["wrong"]
+                    notation_goal = result["negated"]["wrongNotation"]
+                    importer = f"example : {goal} := by decide\nexample : {notation_goal} := by decide\n"
+                    self.assert_importable(source, importer, "ScopedInstanceSource")
+                    candidate = prefix + f"theorem wrong : {goal} := by decide\n"
+                    reader = "example : ¬ (@Rating.amount Scores.boosted = 0) := wrong\n"
+                    self.assert_importable(candidate, reader, "ScopedInstanceDisproof")
+                    verified = self.run_tool(base, "verify_proof", candidate, formal_statement=formal,
+                                             verify_negation=True, ignore_imports=ignore_imports)
+                    self.assertEqual(verified["lean_messages"]["errors"], [], verified)
+                    self.assertIs(verified["negation"]["okay"], True, verified)
+                    ambient = prefix + f"theorem wrong : {result['negated']['ordinary']} := sorry\n"
+                    rejected = self.run_tool(base, "verify_proof", ambient, formal_statement=formal,
+                                             verify_negation=True, ignore_imports=ignore_imports)["negation"]
+                    self.assertIs(rejected["okay"], False, rejected)
+                    self.assertTrue(any("expected type" in message and "Scores.boosted" in message
+                                        for message in rejected["tool_messages"]["errors"]), rejected)
 
     def test_disproof_preserves_universe_parameters(self):
         source = ("import Init\nnamespace Universes\n"
@@ -1691,6 +1769,46 @@ end Other"""
             self.assertEqual(unchecked["lean_messages"]["errors"], [], unchecked)
             self.assertEqual(unchecked["normalize_stats"], {"remove_opens": 1})
             self.assert_importable(unchecked["content"], "example : chosen = 2 := rfl", "ScopedUnchecked")
+
+    def test_normalization_preserves_declarations_emitted_by_macros(self):
+        cases = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())["additional_cases"]
+        case, = (row for row in cases if row["name"] == "keep a namespace with declarations produced by a macro")
+        source = case["args"]["content"]
+        reader = case["consumer"] + "\n"
+        scoped = (
+            "import Init\nclass Rating where\n  score : Nat\n"
+            "instance (priority := low) : Rating := ⟨2⟩\n"
+            "namespace Bonus\nscoped instance (priority := high) : Rating := ⟨7⟩\nend Bonus\n"
+            'macro "defineScore " name:ident : command => `(def $name : Nat := Rating.score)\n'
+            "open scoped Bonus\ndefineScore chosen\n"
+        )
+        with core_gateway() as base:
+            self.assert_importable(source, reader, "GeneratedBefore")
+            self.assert_importable(scoped, "example : chosen = 7 := rfl\n", "ScopedMacroBefore")
+            for ending in ("\n", "\r\n"):
+                with self.subTest(ending=repr(ending)):
+                    result = self.run_tool(base, "normalize", source.replace("\n", ending),
+                                           normalizations=case["args"]["normalizations"])
+                    self.assertEqual(result["lean_messages"]["errors"], [], result)
+                    self.assertEqual(result["tool_messages"]["warnings"], [], result)
+                    self.assertEqual(result["normalize_stats"], case["expected"]["normalize_stats"])
+                    content = result["content"]
+                    self.assertIn("namespace Generated", content)
+                    self.assertIn(case["contains"], content)
+                    self.assertEqual(content.count(ending), content.count("\n"))
+                    self.assert_importable(content, reader, "GeneratedAfter")
+
+                    original = scoped.replace("\n", ending)
+                    guarded = self.run_tool(base, "normalize", original, normalizations=["remove_opens"])
+                    self.assertEqual(guarded["content"], original, guarded)
+                    self.assertEqual(guarded["normalize_stats"], {})
+                    self.assertTrue(any("normalization changed" in msg and "Definition 'chosen'" in msg
+                                        for msg in guarded["tool_messages"]["warnings"]), guarded)
+                    unchecked = self.run_tool(base, "normalize", original, normalizations=["remove_opens"],
+                                              failsafe=False)
+                    self.assertEqual(unchecked["normalize_stats"], {"remove_opens": 1})
+                    self.assert_importable(unchecked["content"], "example : chosen = 2 := rfl\n",
+                                           "ScopedMacroUnchecked")
 
     def test_normalization_preserves_macro_opens_while_removing_independent_scopes(self):
         cases = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())["additional_cases"]
@@ -2082,6 +2200,79 @@ end Other"""
             self.assert_importable(repaired["content"],
                                    "example (n : Nat) : n = n ∧ True := CoreProof.answer n", "CoreRepair")
 
+    def test_lifted_section_bindings_replay_in_a_separate_module(self):
+        catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        cases = {case["name"]: case for case in catalog["additional_cases"]}
+        with core_gateway() as base:
+            for name, higher_priority in (
+                ("lift a proof with an included section variable", False),
+                ("lift a signature after local notation becomes ambiguous", False),
+                ("lift a signature after local notation becomes ambiguous", True),
+            ):
+                with self.subTest(case=name, higher_priority=higher_priority):
+                    case = cases[name]
+                    options = case["args"].copy()
+                    source = options.pop("content")
+                    if higher_priority:
+                        source = source.replace('local notation "counter" => Unit',
+                                                'local notation (priority := high) "counter" => Unit')
+                    lifted = self.run_tool(base, case["tool"], source, **options)
+                    self.assertEqual(lifted["lemma_names"], case["expected"]["lemma_names"])
+                    self.assertEqual(lifted["lean_messages"]["errors"], [], lifted)
+                    self.assertEqual(lifted["tool_messages"]["errors"], [], lifted)
+                    self.assertIn(case["contains"], lifted["content"])
+                    self.assertIs(self.run_tool(base, "verify_proof", lifted["content"],
+                                               formal_statement=source)["okay"], True)
+                    self.assert_importable(lifted["content"], case["consumer"], "IncludedLift")
+
+            hole = ("import Init\nclass Counter where\n  count : Nat\nsection\n"
+                    "variable [Counter] in\ntheorem answer : Counter.count = Counter.count := by\n"
+                    "  have h : Counter.count = Counter.count := sorry\n  exact h\nend\n")
+            lifted = self.run_tool(base, "sorry2lemma", hole, include_whole_context=False,
+                                   reconstruct_callsite=True, extract_errors=False)
+            self.assertEqual(lifted["lemma_names"], ["answer.sorried"])
+            self.assertEqual(lifted["lean_messages"]["errors"], [], lifted)
+            self.assertEqual(lifted["tool_messages"]["errors"], [], lifted)
+            repaired = self.run_tool(base, "repair_proofs", lifted["content"], names=lifted["lemma_names"],
+                                     repairs=["apply_terminal_tactics"], terminal_tactics=["rfl"])
+            self.assertEqual(repaired["repair_stats"]["apply_terminal_tactics"], 1)
+            self.assertIs(self.run_tool(base, "verify_proof", repaired["content"],
+                                       formal_statement=hole)["okay"], True)
+            equality = "@Counter.count ⟨4⟩ = @Counter.count ⟨4⟩"
+            self.assert_importable(repaired["content"],
+                                   f"example : {equality} := @answer.sorried ⟨4⟩\n"
+                                   f"example : {equality} := @answer ⟨4⟩", "InstanceLift")
+
+    def test_lifted_proof_survives_normalization_and_merge(self):
+        source = ("import Init\nsection\nvariable (n : Nat)\ninclude n\n"
+                  "theorem answer : n = n ∧ True := by\n"
+                  "  have h : n = n := rfl\n  exact ⟨h, trivial⟩\nend\n"
+                  "section Cleanup\ndef normalizedValue : Nat := 7\nend Cleanup\n")
+        with core_gateway() as base:
+            lifted = self.run_tool(base, "have2lemma", source, include_have_body=True,
+                                   include_whole_context=False, reconstruct_callsite=True)
+            self.assertEqual(lifted["lemma_names"], ["answer.h"], lifted)
+            self.assertEqual(lifted["lean_messages"]["errors"], [], lifted)
+            self.assertEqual(lifted["tool_messages"]["errors"], [], lifted)
+            normalized = self.run_tool(base, "normalize", lifted["content"],
+                                       normalizations=["remove_sections", "expand_decl_names"])
+            self.assertNotIn("section Cleanup", normalized["content"])
+            self.assertIn("include n", normalized["content"])
+            self.assertEqual(normalized["lean_messages"]["errors"], [], normalized)
+            self.assertEqual(normalized["tool_messages"]["errors"], [], normalized)
+            merged = self.run_tool(base, "merge", "", ignore_imports=False, documents=[
+                normalized["content"], "import Init\ndef independentFlag : Bool := true\n",
+            ])
+            self.assertEqual(merged["lean_messages"]["errors"], [], merged)
+            self.assertEqual(merged["tool_messages"]["errors"], [], merged)
+            verified = self.run_tool(base, "verify_proof", merged["content"], formal_statement=source)
+            self.assertIs(verified["okay"], True, verified)
+            self.assert_importable(merged["content"],
+                                   "example : 4 = 4 := answer.h 4\n"
+                                   "example : 4 = 4 ∧ True := answer 4\n"
+                                   "example : normalizedValue = 7 := rfl\n"
+                                   "example : independentFlag = true := rfl\n", "ComposedLift")
+
     def test_lifted_quoted_names_compile_in_a_separate_module(self):
         catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
         by_name = {case["name"]: case for case in catalog["additional_cases"]}
@@ -2102,6 +2293,61 @@ end Other"""
                     self.assertIs(checked["okay"], True, checked)
                     self.assertEqual(checked["failed_declarations"], [])
                     self.assert_importable(source, case["consumer"], "QuotedProof")
+
+    def test_lifted_tactic_keeps_its_inferred_local_instance(self):
+        catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        case = next(row for row in catalog["additional_cases"]
+                    if row["name"] == "lift a tactic that needs an inferred local instance")
+        options = case["args"].copy()
+        with core_gateway() as base:
+            result = self.run_tool(base, case["tool"], options.pop("content"), **options)
+            self.assertEqual(result["lean_messages"]["errors"], [], result)
+            self.assertEqual(result["lemma_names"], case["expected"]["lemma_names"])
+            self.assert_importable(result["content"], case["consumer"], "InferredHave")
+
+    def test_lifted_tactic_keeps_declared_universes_in_both_context_modes(self):
+        setup = "import Init\ntheorem answer.{u} : Nonempty (Type u) := by\n  let T := Type u\n"
+        cases = [("guard_expr Type u = Type u", False, False), ("guard_expr Type u = Type u", True, True),
+                 ("clear T", False, True)]
+        with core_gateway() as base:
+            for tactic, whole, keeps_let in cases:
+                with self.subTest(tactic=tactic, whole=whole):
+                    content = (setup + f"  have h : True := by\n    {tactic}\n    exact True.intro\n"
+                               "  cases h\n  exact ⟨PUnit.{u+1}⟩\n")
+                    self.assert_importable(content, "example : Nonempty Type := answer.{0}", "OriginalTacticUniverse")
+                    result = self.run_tool(base, "have2lemma", content, include_have_body=True,
+                                           include_whole_context=whole, reconstruct_callsite=True)
+                    self.assertEqual(result["lean_messages"]["errors"], [], result)
+                    self.assertEqual(result["lemma_names"], ["answer.h"])
+                    name = "answer.h.{1}" if keeps_let else "answer.h"
+                    self.assert_importable(result["content"],
+                                           f"example : True := {name}\nexample : Nonempty Type := answer.{{0}}",
+                                           "LiftedTacticUniverse")
+
+    def test_lifted_holes_use_the_emitted_lemma_universes(self):
+        catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        case = next(row for row in catalog["additional_cases"]
+                    if row["name"] == "reuse a lifted hole with a universe in a retained let")
+        options = case["args"].copy()
+        source = options.pop("content")
+        options.pop("merge_duplicates")
+        branch_with_let = "    · let T := Type u\n      exact sorry\n"
+        branch_without_let = "    · exact sorry\n"
+        swapped = source.replace(branch_with_let + branch_without_let, branch_without_let + branch_with_let)
+        self.assertNotEqual(source, swapped)
+        with core_gateway() as base:
+            for first_polymorphic, content in ((True, source), (False, swapped)):
+                for merge in (False, True):
+                    with self.subTest(first_polymorphic=first_polymorphic, merge=merge):
+                        result = self.run_tool(base, case["tool"], content, merge_duplicates=merge, **options)
+                        self.assertEqual(result["lean_messages"]["errors"], [], result)
+                        expected = ["answer.sorried"] if merge else ["answer.sorried", "answer.sorried_1"]
+                        self.assertEqual(result["lemma_names"], expected)
+                        if first_polymorphic and merge:
+                            self.assertIn(case["contains"], result["content"])
+                        filled = result["content"].replace(":= sorry", ":= by exact True.intro")
+                        consumer = case["consumer"] if first_polymorphic else case["consumer"].replace(".{1}", "")
+                        self.assert_importable(filled, consumer, "LiftedHoleUniverses")
 
     def test_lifted_lemma_preserves_typed_local_definitions(self):
         prefix = ("import Init\nnamespace TypedLocal\ntheorem answer (n : Nat) : (0 : Nat) = 0 := by\n"
@@ -2687,11 +2933,84 @@ end Other"""
                         self.assert_importable(body, f"example : True := {name}\n"
                                                "example : Library.Nested.entry = 8 := rfl\n", "ProofLocalOpen")
 
+    def test_extraction_replays_scope_commands_produced_by_macros(self):
+        cases = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())["additional_cases"]
+        case, = (row for row in cases if row["name"] == "extract a declaration in a namespace opened by a macro")
+        source = case["args"]["content"]
+        readers = {
+            case["document"]: case["consumer"],
+            "outside": "example : True := _root_.outside",
+            "withOpen": "example : Nat.succ 0 = 1 := _root_.withOpen",
+        }
+        with core_gateway() as base:
+            for tool in ("extract_decls", "extract_theorems"):
+                for ending in ("\n", "\r\n"):
+                    result = self.run_tool(base, tool, source.replace("\n", ending))
+                    self.assertEqual(result["lean_messages"]["errors"], [], result)
+                    for name, reader in readers.items():
+                        with self.subTest(tool=tool, ending=repr(ending), name=name):
+                            text = result["documents"][name]["content"]
+                            self.assertNotIn("def spare", text)
+                            self.assertNotIn("\nemit unused\n", text)
+                            self.assert_importable(text, reader + "\n", "MacroScopeExtraction")
+
+    def test_merge_keeps_alternate_proofs_with_comment_delimiters_importable(self):
+        cases = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())["additional_cases"]
+        case = next(row for row in cases if row["name"] == "keep comment delimiters in an alternate proof")
+        args = case["args"]
+        with core_gateway() as base:
+            for ignore_imports in (True, False):
+                for reparse in (True, False):
+                    with self.subTest(ignore_imports=ignore_imports, reparse=reparse):
+                        ending = "\n" if reparse else "\r\n"
+                        documents = [doc.replace("\n", ending) for doc in args["documents"]]
+                        options = dict(args, documents=documents, ignore_imports=ignore_imports, reparse=reparse)
+                        merged = self.run_tool(base, case["tool"], "", **options)
+                        self.assertEqual(merged["lean_messages"]["errors"], [], merged)
+                        self.assertEqual(merged["tool_messages"]["errors"], [], merged)
+                        content = merged["content"]
+                        self.assertIn(case["contains"], content)
+                        self.assertIn("-- alternative\n-- theorem commentAnswer : True := by\n", content)
+                        self.assert_importable(content, case["consumer"] + "\n", "MergedAlternateProof")
+
+    def test_extraction_replays_a_compound_namespace_switch(self):
+        cases = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())["additional_cases"]
+        case = next(row for row in cases if row["name"] == "extract a theorem after a compound namespace switch")
+        with core_gateway() as base:
+            for tool in ("extract_decls", "extract_theorems"):
+                with self.subTest(tool=tool):
+                    result = self.run_tool(base, tool, case["args"]["content"])
+                    self.assertEqual(result["lean_messages"]["errors"], [], result)
+                    content = result["documents"][case["document"]]["content"]
+                    self.assertIn("\nswitchNS Outer => Next\n", content)
+                    self.assertIn("\nactivateNumbers\n", content)
+                    self.assertNotIn("\nemitBoth unusedOne unusedTwo\n", content)
+                    self.assert_importable(content, case["consumer"] + "\n", "CompoundScopeExtraction")
+
+    def test_extraction_replays_section_variables_and_escapes_scope_names(self):
+        cases = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())["additional_cases"]
+        names = (
+            "extract a theorem with a variable introduced by a compound macro",
+            "extract a theorem in a namespace named with a quoted keyword",
+        )
+        with core_gateway() as base:
+            for name in names:
+                case = next(row for row in cases if row["name"] == name)
+                for tool in ("extract_decls", "extract_theorems"):
+                    with self.subTest(tool=tool, case=name):
+                        result = self.run_tool(base, tool, case["args"]["content"])
+                        self.assertEqual(result["lean_messages"]["errors"], [], result)
+                        content = result["documents"][case["document"]]["content"]
+                        self.assert_importable(content, case["consumer"] + "\n", "ExtractionScope")
+
     def test_scoped_merge_compiles_for_a_separate_consumer(self):
+        cases = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())["additional_cases"]
+        quoted = next(row for row in cases if row["name"] == "merge declarations in a namespace named with a quoted keyword")
         cases = [
             ("namespaces", ["namespace A\ndef val : Nat := 1\nend A",
                             "namespace A\ndef val : Nat := 2\ntheorem result : val = 2 := rfl\nend A"],
              "example : A.val = 1 := rfl\nexample : A.val_1 = 2 := A.result"),
+            (quoted["name"], quoted["args"]["documents"], quoted["consumer"]),
             ("fresh global shares a local binder",
              ["namespace Demo\ndef point : Nat × Nat := (1, 2)\nend Demo",
               "namespace Demo\ndef point : Nat × Nat := (7, 8)\n"

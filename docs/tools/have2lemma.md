@@ -1,6 +1,6 @@
 # have2lemma
 
-Lift local proofs introduced by `have` into standalone lemmas. In Core Lean, the extracted declaration uses the `theorem` keyword. Local data, such as `have n := 2`, stays in place and produces a tool warning. Each generated declaration inherits the `open … in` and `set_option … in` scopes and the local instance from the `classical` tactic at the original site. Lifted statements preserve the types of overloaded numerals, such as `(3 : Int)`. A minimized context retains resolved local references in copied tactics, including `clear` and `guard_hyp`.
+Lift local proofs introduced by `have` into standalone lemmas. In Core Lean, the extracted declaration uses the `theorem` keyword. Local data, such as `have n := 2`, stays in place and produces a tool warning. Each generated declaration inherits the `open … in` and `set_option … in` scopes and the local instance from the `classical` tactic at the original site. Generated lemmas declare their own section variables and instances, and reconstructed calls match those binders. When notation parses differently at the generated declaration, Engine prints the underlying type. Lifted statements preserve the types of overloaded numerals, such as `(3 : Int)`. A minimized context retains resolved local references in copied tactics, including `clear` and `guard_hyp`.
 
 ## HTTP API
 
@@ -65,7 +65,7 @@ This tool is partially powered by [`extract_goal`](https://leanprover-community.
     If `true` (default), only `theorem`/`lemma` declarations are processed. Set to `false` to process all declaration kinds (`def`/`instance`/`abbrev`/`opaque`/etc). When `false`, `names` and `indices` select over all declarations rather than just theorems.
 
 ??? "`include_have_body` · bool · default: `False` · Include proof bodies in extracted lemmas"
-    If `true`, extracted lemmas include the original proof and the user-declared universes it needs. If `false`, they use `sorry` as placeholder. Defaults to false.
+    If `true`, extracted lemmas include the original proof and the user-declared universes it needs. When context is minimized, this keeps local instances needed to elaborate copied tactics. Universes used only to elaborate tactics stay in scope for the lifted proof. If `false`, they use `sorry` as placeholder. Defaults to false.
 
     A proof that calls a declaration from its own recursive block stays in place. The tool reports a warning and still lifts independent proofs.
 
