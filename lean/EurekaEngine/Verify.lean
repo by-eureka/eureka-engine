@@ -195,7 +195,7 @@ def verifyAgainst (pc : Processed) (formal : Array Required) (candidate : Array 
     formal.foldl (fun names req =>
       if req.sorriedDef && !req.info.levelParams.isEmpty then names.insert req.name else names) {}
     else {}
-  let answers := if polymorphic.isEmpty then {} else NameSet.ofList sorried.toList
+  let answers : NameSet := if polymorphic.isEmpty then {} else sorried.foldl (·.insert ·) {}
   let mut tool : Msgs := {}
   let mut failed : Array Name := #[]
   for req in formal do
