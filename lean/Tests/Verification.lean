@@ -303,6 +303,37 @@ def verifyIndexedConstructors (env : Environment) : IO Unit := do
         tool.errors.size == 1 && tool.errors[0]!.startsWith "Definition 'Packet.wrap' does not match expected signature: expected type") do
       throw <| IO.userError s!"missing constructor comparison for {candidate}: {result}"
 
+def verifyStructureProjections (env : Environment) : IO Unit := do
+  let point := "structure Point where\n  x : Nat\n  y : Nat"
+  let hidden := point.replace "x : Nat" "private x : Nat"
+  let counter := "class Counter where\n  count : Nat"
+  let hierarchy := "structure Base where\n  width : Nat\n" ++
+    "structure Owner (α : Type) where\n  width : Nat\n  color : Bool\n" ++
+    "structure Panel extends toBase : Base, toOwner : Owner Nat where\n  height : Nat"
+  for (formal, candidate, name, detail) in [
+      (point, point, "Point", ""),
+      (point, point.replace "x : Nat" "u : Nat", "Point", "expected fields [x, y], got [u, y]"),
+      (point, "structure Point where\n  y : Nat\n  x : Nat", "Point", "expected fields [x, y], got [y, x]"),
+      (point, hidden, "Point", "public projection 'Point.x' is private in the candidate"),
+      (hidden, hidden, "Point", ""),
+      (hidden, point, "Point", ""),
+      (counter, counter.replace "count" "value", "Counter", "expected fields [count], got [value]"),
+      (hierarchy, hierarchy, "Panel", ""),
+      (hierarchy, hierarchy.replace "toOwner" "toParent", "Panel",
+        "expected parent projections [Panel.toBase, Panel.toOwner], got [Panel.toBase, Panel.toParent]"),
+      (hierarchy, hierarchy.replace "Owner Nat" "Owner Bool", "Panel",
+        "parent projection 'Panel.toOwner' has a different type"),
+      (hierarchy, hierarchy.replace "Owner Nat" "Owner (Id Nat)", "Panel", "")] do
+    let result ← verifySources env formal candidate
+    expectVerdict result detail.isEmpty (if detail.isEmpty then #[] else #[name])
+    let lean ← IO.ofExcept (result.getObjValAs? Msgs "lean_messages")
+    let tool ← IO.ofExcept (result.getObjValAs? Msgs "tool_messages")
+    let expected := if detail.isEmpty then #[] else #[s!"Definition '{name}' does not match expected signature: {detail}"]
+    unless lean.errors.isEmpty && tool.errors == expected do
+      throw <| IO.userError s!"unexpected structure comparison result for {candidate}: {result}"
+  let alias ← verifySources env point (point.replace "x : Nat" "x : Id Nat")
+  expectVerdict alias true #[]
+
 def verifyDependentNegation (env : Environment) : IO Unit := do
   let formal := "def Answer : Type := sorry\ndef witness : Answer := sorry\n" ++
     "theorem claim : witness ≠ witness := sorry"

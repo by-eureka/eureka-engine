@@ -15,6 +15,7 @@
     "failed_declarations": ["bad"]
   },
   { "name": "verified against original", "tool": "verify_proof", "args": {"formal_statement": "theorem demo : 1 + 1 = 2 := sorry", "content": "theorem demo : 1 + 1 = 2 := by decide"}, "okay": true },
+  { "name": "renamed structure field fails verification", "tool": "verify_proof", "args": {"formal_statement": "structure Point where\n  x : Nat", "content": "structure Point where\n  y : Nat"}, "okay": false, "failed_declarations": ["Point"], "tool_errors": ["Definition 'Point' does not match expected signature: expected fields [x], got [y]"] },
   { "name": "optional Comparator unavailable", "tool": "verify_proof", "args": {"formal_statement": "theorem demo : 1 + 1 = 2 := sorry", "content": "theorem demo : 1 + 1 = 2 := by decide", "use_comparator": true}, "okay": true, "comparator_verdict": "unavailable" },
   { "name": "placeholder fails verification", "tool": "verify_proof", "args": {"formal_statement": "theorem demo : 1 + 1 = 2 := sorry", "content": "theorem demo : 1 + 1 = 2 := sorry"}, "okay": false },
   { "name": "changed statement fails verification", "tool": "verify_proof", "args": {"formal_statement": "theorem demo : 1 + 1 = 2 := sorry", "content": "theorem demo : True := by trivial"}, "okay": false },
