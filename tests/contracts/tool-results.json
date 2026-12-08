@@ -1196,6 +1196,18 @@
     },
     {
       "tool": "rename",
+      "name": "move a declaration referenced by an export into another namespace",
+      "args": {
+        "content": "import Init\nnamespace Values\ndef old : Nat := 7\ndef retained : Nat := 8\nend Values\nnamespace Publication\nexport Values (old retained) -- keep this export comment\nend Publication\n",
+        "declarations": {
+          "Values.old": "Destination.renamed"
+        }
+      },
+      "contains": "export _root_.Destination (renamed)",
+      "consumer": "example : Publication.renamed = 7 := rfl\nexample : Publication.retained = 8 := rfl"
+    },
+    {
+      "tool": "rename",
       "name": "rename a declaration under local Lean notation",
       "args": {
         "content": "import Init\nnamespace Fixture\nsection\nlocal notation \"widget\" => (42 : Nat)\ndef old := 7\ndef read := old\nend\nsection\nlocal notation \"_root_.Fixture.widget\" => (99 : Nat)\ndef rooted := _root_.Fixture.old\nend\nend Fixture\n",
