@@ -858,7 +858,8 @@ private def quotationOpenCommands (p : Processed) : Std.HashSet Nat := Id.run do
   let mut keep : Std.HashSet Nat := {}
   for cmd in p.cmds do
     let depth := cmd.scopeDepthAfter
-    while let some (_, openedAtDepth) := active.back? do
+    while !active.isEmpty do
+      let (_, openedAtDepth) := active.back!
       if openedAtDepth ≤ depth then break
       active := active.pop
     if cmd.stx.isOfKind ``Parser.Command.open then
