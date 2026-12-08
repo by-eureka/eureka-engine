@@ -172,6 +172,18 @@ def checkDiagnostics (base : BaseEnv) : IO Unit := do
       tool.infos.any (fun info => (info.splitOn "⊢ True").length > 1) do
     throw <| IO.userError s!"the selected mutual member lost its proof error: {repr tool}, {repr lean}"
 
+  let headerSource := "import Init\nmacro \"asOne\" first:command _second:command : command => pure first\n" ++
+    "asOne #check Nat #check Int\n"
+  let standalone := headerSource ++ "theorem bad : False := by exact True.intro\n"
+  let mutualBlock := headerSource ++ "mutual\n  theorem unselected : True := by exact Nat.zero\n" ++
+    "  theorem bad : False := by exact True.intro\nend\n"
+  for (input, location) in [(standalone, "-:4:26"), (mutualBlock, "-:6:28")] do
+    for selector in [[("names", toJson #["bad"])], [("indices", toJson (#[-1] : Array Int))]] do
+      let (okay, failed, tool, lean) ← run input selector
+      unless !okay && failed == #["bad"] && lean.errors.size == 1 &&
+          tool.infos == #[location ++ ": info: unsolved goals at error:\n⊢ False"] do
+        throw <| IO.userError s!"custom command displaced the selected diagnostic: {failed}, {repr tool}, {repr lean}"
+
   let sourceWithImport := "import MissingForProofCheck\ntheorem independent : True := trivial"
   let (okay, failed, tool, lean) ← run sourceWithImport
   unless okay && failed.isEmpty && lean.errors.isEmpty && tool.infos == #[

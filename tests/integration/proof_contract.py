@@ -1365,6 +1365,28 @@ end Other"""
             self.assertIs(checked["okay"], False, checked)
             self.assertTrue(checked["lean_messages"]["errors"])
 
+    def test_selected_diagnostics_survive_custom_command_boundaries(self):
+        cases = json.loads((ROOT / "tests/contracts/proof-results.json").read_text())
+        case = next(row for row in cases if row["name"] == "selected mutual proof keeps its error after a custom command")
+        source = case["args"]["content"]
+        with core_gateway() as base:
+            for selection in ({"names": case["args"]["names"]}, {"indices": [-1]}):
+                with self.subTest(selection=selection):
+                    checked = self.run_tool(base, "check", source, **selection)
+                    self.assertIs(checked["okay"], False, checked)
+                    self.assertEqual(checked["failed_declarations"], case["failed_declarations"])
+                    errors = checked["lean_messages"]["errors"]
+                    self.assertEqual(len(errors), 1, checked)
+                    self.assertIn("True.intro", errors[0])
+                    self.assertEqual(checked["tool_messages"]["infos"], [
+                        "-:6:28: info: unsolved goals at error:\n⊢ False",
+                    ])
+                    for tool in ("extract_decls", "extract_theorems"):
+                        extracted = self.run_tool(base, tool, source, **selection)
+                        self.assertEqual(list(extracted["documents"]), ["bad"])
+                        self.assertEqual(extracted["lean_messages"]["errors"], errors, extracted)
+                        self.assertEqual(extracted["documents"]["bad"]["declaration_messages"]["errors"], errors)
+
     def test_reported_expression_types_preserve_overloaded_numerals(self):
         formal = "import Init\ntheorem answer : (1 : Int) - 2 = 0 := sorry\n"
         proved = "import Init\ntheorem answer : (1 : Int) - 2 ≠ 0 := by decide\n"

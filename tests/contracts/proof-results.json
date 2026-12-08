@@ -4,6 +4,16 @@
   { "name": "incomplete declaration", "tool": "check", "args": {"content": "theorem demo : 1 + 1 = 2 := by sorry"}, "okay": true, "failed_declarations": ["demo"] },
   { "name": "type error", "tool": "check", "args": {"content": "theorem demo : 1 + 1 = 3 := by decide"}, "okay": false },
   { "name": "declaration collides with an import", "tool": "check", "args": {"content": "import Init\ntheorem Nat.add_comm : False := by decide"}, "okay": false, "failed_declarations": ["Nat.add_comm"] },
+  {
+    "name": "selected mutual proof keeps its error after a custom command",
+    "tool": "check",
+    "args": {
+      "content": "import Init\nmacro \"asOne\" first:command _second:command : command => pure first\nasOne #check Nat #check Int\nmutual\n  theorem unselected : True := by exact Nat.zero\n  theorem bad : False := by exact True.intro\nend\n",
+      "names": ["bad"]
+    },
+    "okay": false,
+    "failed_declarations": ["bad"]
+  },
   { "name": "verified against original", "tool": "verify_proof", "args": {"formal_statement": "theorem demo : 1 + 1 = 2 := sorry", "content": "theorem demo : 1 + 1 = 2 := by decide"}, "okay": true },
   { "name": "optional Comparator unavailable", "tool": "verify_proof", "args": {"formal_statement": "theorem demo : 1 + 1 = 2 := sorry", "content": "theorem demo : 1 + 1 = 2 := by decide", "use_comparator": true}, "okay": true, "comparator_verdict": "unavailable" },
   { "name": "placeholder fails verification", "tool": "verify_proof", "args": {"formal_statement": "theorem demo : 1 + 1 = 2 := sorry", "content": "theorem demo : 1 + 1 = 2 := sorry"}, "okay": false },

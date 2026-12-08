@@ -123,10 +123,12 @@ def restrictToSelection (p : Processed) (only? : Option ResolvedSelection)
   | some only =>
     let fm := p.inputCtx.fileMap
     { p with cmds := p.cmds.map fun c =>
-        if c.skipped && !only.commands.contains c.index then { c with messages := #[] }
-        else if !c.skipped && !provisional?.any (·.commands.contains c.index) then c
+        -- Custom syntax can change command boundaries after the parse-only scan.
+        let decls := declsInCommand c.index c.stx
+        if c.skipped && !decls.any (only.includes ·) then { c with messages := #[] }
+        else if !c.skipped && !provisional?.any (fun selected => decls.any (selected.includes ·)) then c
         else
-          let unselected := (declsInCommand c.index c.stx).filter (!only.includes ·)
+          let unselected := decls.filter (!only.includes ·)
           let provisionalProofs := unselected.filter fun d => d.isTheorem && provisional?.any (·.includes d)
           { c with messages := c.messages.filter fun m =>
               let pos := fm.ofPosition m.pos
@@ -173,7 +175,9 @@ def check (base : BaseEnv) (args : Json) (cancelTk? : Option IO.CancelToken) : E
   let visible : RawPos → Bool := match only? with
     | none => fun _ => true
     | some _ => fun pos => decls.any (·.syn.containsPos pos)
-  for i in ← tryIO (goalInfos p (only?.map (·.commands)) visible) do
+  let onlyCmds := only?.map fun _ =>
+    decls.foldl (fun (cmds : Std.HashSet Nat) d => cmds.insert d.cmd.index) {}
+  for i in ← tryIO (goalInfos p onlyCmds visible) do
     tool := tool.info i
   let failed := reports.filter (·.failed) |>.map (toString ·.decl.userName)
   let failed := if usesOpenPrivate p then reports.map (toString ·.decl.userName) else failed

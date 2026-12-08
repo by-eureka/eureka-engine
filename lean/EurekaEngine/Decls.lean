@@ -245,7 +245,6 @@ structure Selection where
 def Selection.isActive (s : Selection) : Bool := s.names?.isSome || s.indices?.isSome
 
 structure ResolvedSelection where
-  commands : Std.HashSet Nat
   /-- Sorted byte offsets of declaration starts in the processed source. -/
   declarationStarts : Array Nat
 
@@ -288,9 +287,8 @@ def resolveSelection (sel : Selection) (decls : Array (SynDecl × Name))
       if j < 0 || j ≥ pool.size then
         throw s!"Index {i} out of range: the file has {pool.size} selectable declarations"
       chosen := chosen.push pool[j.toNat]!
-  let cmds := chosen.foldl (fun (s : Std.HashSet Nat) (d, _) => s.insert d.cmdIndex) {}
   let starts := (chosen.map (·.1.startPos.idx)).qsort
-  return { commands := cmds, declarationStarts := starts }
+  return { declarationStarts := starts }
 
 /-- Parse-only pass listing declarations with their syntactic names. -/
 def scanDecls (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO (Array (SynDecl × Name)) := do
