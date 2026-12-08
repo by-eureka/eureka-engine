@@ -140,6 +140,7 @@ private def runExtractionTests (base : EurekaEngine.BaseEnv) : IO Unit := do
 
 private def runDisproofTests (env : Lean.Environment) : IO Unit := do
   Tests.disproofModuleImports env
+  Tests.disproofPrintedInstances env
   Tests.disproofAttempts env
   Tests.disproofTacticDiagnostics env
   Tests.disproofTacticScripts env

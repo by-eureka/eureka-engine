@@ -384,6 +384,22 @@ class PackagedEngine(unittest.TestCase):
         self.assertEqual(verdict["lean_messages"]["errors"], [], verdict)
         self.assertIs(verdict["negation"]["okay"], True, verdict)
 
+    def test_mathlib_disproof_prints_the_scoped_instance_in_its_negated_goal(self):
+        cases = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())["additional_cases"]
+        case = next(row for row in cases if row["name"] == "print a disproof goal with its scoped instance")
+        args = dict(case["args"], ignore_imports=False)
+        args["content"] = args["content"].replace("import Init", self.imports, 1)
+        result = self.run_tool(case["tool"], **args)
+        self.assertEqual(result["lean_messages"]["errors"], [], result)
+        prefix, _, _ = args["content"].partition("theorem ordinary ")
+        formal = prefix + "open scoped Scores\ntheorem wrong : Rating.amount = 0 := sorry\n"
+        candidate = (prefix + f"theorem wrong : {result['negated']['wrong']} := by decide\n"
+                     f"example : {result['negated']['wrongNotation']} := by decide\n")
+        verdict = self.run_tool("verify_proof", formal_statement=formal, content=candidate,
+                                ignore_imports=False, verify_negation=True)
+        self.assertEqual(verdict["lean_messages"]["errors"], [], verdict)
+        self.assertIs(verdict["negation"]["okay"], True, verdict)
+
     def test_mathlib_disproof_runs_a_tactic_sequence(self):
         header = f"{self.imports}\ninductive Domain where\n  | known\n  | other\n"
         source = header + "theorem claim (_ : Domain) : (2 : ℤ) = 3 := sorry\n"

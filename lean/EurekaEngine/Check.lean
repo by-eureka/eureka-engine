@@ -68,6 +68,25 @@ def annotateNumeralTypes (type : Expr) : Expr :=
       some <| mkMData (KVMap.empty.setBool `pp.explicit true) e
     else none
 
+/-- Pretty-print an expression in an environment at the root scope. -/
+def ppIn (env : Environment) (opts : Options) (e : Expr) : IO String :=
+  runMetaIn env opts do
+    let e := annotateNumeralTypes e
+    if opts.contains `pp.analyze || opts.contains `pp.analyze.checkInstances then
+      return (← Meta.ppExpr e).pretty
+    -- Use the analyzed rendering only if checking synthesis makes a hidden
+    -- instance argument explicit. Keep the ordinary notation in other goals.
+    let analyze (check : Bool) := withOptions (·.setBool `pp.analyze.checkInstances check) <|
+      PrettyPrinter.Delaborator.topDownAnalyze e
+    let unchecked ← analyze false
+    let hidden := Std.HashSet.ofList <| unchecked.toList.filterMap fun (pos, options) =>
+      if options.getBool `pp.analysis.skip false then some pos.asNat else none
+    let checked ← analyze true
+    if checked.toList.any (fun (pos, options) =>
+        hidden.contains pos.asNat && options.getBool `pp.analysis.namedArg false) then
+      return (← PrettyPrinter.ppExprWithInfos e checked).fmt.pretty
+    return (← Meta.ppExpr e).pretty
+
 def Selection.parse (args : Json) (theoremsOnlyDefault : Bool := true) : EngineM Selection := do
   return {
     names? := ← Args.strList? args "names"

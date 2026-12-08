@@ -89,6 +89,8 @@ structure Processed where
   cmds : Array CmdInfo
   /-- The command state after the last command. -/
   state : Command.State
+  /-- Environment with the file's local and scoped extensions closed, when requested. -/
+  readerEnv? : Option Environment := none
   /-- Options the commands were elaborated with. -/
   opts : Options
   elabMs : Nat
@@ -119,6 +121,8 @@ structure ProcessConfig where
   headerText? : Option String := none
   /-- Also elaborate each `example` as a named `def` so its type and value can be inspected. -/
   elaborateExamples : Bool := false
+  /-- Retain an environment for printing terms that can be read after importing this file. -/
+  captureReaderEnv : Bool := false
 
 /-- The options Mathlib conventionally uses (`mathlib_options=true`). -/
 def mathlibPreset (opts : Options) : Options :=
@@ -316,7 +320,10 @@ def process (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO Proce
   trace "process: prepared"
   let opts := buildOptions cfg
   let t0 ← IO.monoMsNow
-  let mut st := Command.mkState env0 {} opts
+  let readerExtensions ← if cfg.captureReaderEnv then scopedEnvExtensionsRef.get else pure #[]
+  -- Global extension entries reach the saved scope as well as the active one.
+  let commandEnv := readerExtensions.foldl (fun env ext => ext.pushScope env) env0
+  let mut st := Command.mkState commandEnv {} opts
   trace "process: state made"
   let mut ps := ps0
   let mut cmds : Array CmdInfo := #[]
@@ -411,9 +418,15 @@ def process (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO Proce
       lintMsgs := lintMsgs.push (if s.endsWith "\n" then s else s ++ "\n")
   checkCancellation cfg.cancelTk?
   trace "process: done"
+  let readerEnv? := if cfg.captureReaderEnv then Id.run do
+    let mut env := st.env
+    for _ in [:st.scopes.length] do
+      env := readerExtensions.foldl (fun env ext => ext.popScope env) env
+    return some env
+  else none
   return {
     content, inputCtx := ictx, header, headerMessages := headerMsgs, bodyPos := ps0.pos
-    importEnv := env0, cmds, state := st, opts, elabMs := t1 - t0
+    importEnv := env0, cmds, state := st, readerEnv?, opts, elabMs := t1 - t0
     envLinterMessages := lintMsgs, headerSubstituted := substituted }
 
 /-- All Lean messages of a processed file, in order. -/
