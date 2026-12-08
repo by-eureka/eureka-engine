@@ -253,6 +253,24 @@ def extractMutualWithoutProofs (env : Environment) : IO Unit := do
   unless lean.errors.isEmpty && statement == "True" && deps == #["seed"] do
     throw <| IO.userError s!"mutual extraction changed the statements or elaborated a body: {result}"
 
+def extractionInferredTacticDependencies (base : BaseEnv) : IO Unit := do
+  let source := "import Init\ninductive Flavor where | vanilla\n" ++
+    "def usualFlavor := Flavor.vanilla\ninstance localFlavor : Inhabited Flavor := ⟨usualFlavor⟩\n" ++
+    "def unrelated := 42\ntheorem keep : True := by\n" ++
+    "  guard_expr (default : Flavor) = Flavor.vanilla\n  trivial\n"
+  let result ← extractResult base extractTheorems source
+  let messages ← IO.ofExcept (result.getObjValAs? Msgs "lean_messages")
+  let document ← IO.ofExcept ((← IO.ofExcept (result.getObjVal? "documents")).getObjVal? "keep")
+  let typeDeps ← IO.ofExcept (document.getObjValAs? (Array String) "local_type_dependencies")
+  let valueDeps ← IO.ofExcept (document.getObjValAs? (Array String) "local_value_dependencies")
+  let content ← IO.ofExcept (document.getObjValAs? String "content")
+  let compiled ← process base {} content
+  unless messages.errors.isEmpty && typeDeps.isEmpty && valueDeps.isEmpty &&
+      compiled.state.env.contains `localFlavor && compiled.state.env.contains `usualFlavor &&
+      compiled.state.env.contains `keep && !compiled.state.env.contains `unrelated &&
+      !compiled.cmds.any (fun cmd => cmd.messages.any (·.severity == .error)) do
+    throw <| IO.userError s!"extraction lost an inferred tactic dependency: {document}"
+
 def proofStatesAtLineEnds (base : BaseEnv) : IO Unit := do
   let goal := "n : Nat\n⊢ n = n"
   let pair := "n : Nat\n⊢ n = n ∧ True"
