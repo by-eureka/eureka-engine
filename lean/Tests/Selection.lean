@@ -1,4 +1,4 @@
-import EurekaEngine.Check
+import EurekaEngine.Repair
 
 open Lean EurekaEngine
 
@@ -64,4 +64,55 @@ def selection : IO Unit := do
   match resolveSelection named instances (aliases.insert 11 `Root.instValue) with
   | .error "Ambiguous name 'instValue': matches Root.instValue, Scoped.instValue, Other.instValue" => pure ()
   | _ => throw <| IO.userError "ambiguous generated names must identify all matching declarations"
+def reportedInstanceSelection (base : BaseEnv) : IO Unit := do
+  let header := "import Init\nclass Weight where\n  value : Nat\n"
+  let leftBody := "instance : Weight := by\n  have spare : True := trivial\n  exact ⟨7⟩\n"
+  let right := "namespace Right\n" ++ leftBody.replace "⟨7⟩" "⟨9⟩" ++ "end Right\n"
+  let withLeft (body : String) := header ++ "namespace Left\n" ++ body ++ "end Left\n" ++ right
+  let source := withLeft leftBody
+  let original ← process base {} source
+  let instances := (← collectDecls original).filter (·.syn.isAnonymousInstance)
+  let #[left, rightDecl] := instances | throw <| IO.userError source
+  let options := [("theorems_only", toJson false), ("names", toJson #[left.userName.toString])]
+  let run (tool : Tool) (text : String) (opts : List (String × Json) := []) := do
+    let args := Json.mkObj (("content", toJson text) :: options ++ opts)
+    match ← (tool base args none).run with
+    | .ok result => pure result
+    | .error e => throw <| IO.userError e.toJson.compress
+  let consumer := s!"example : Weight := {left.userName}\nexample : Weight := {rightDecl.userName}\n"
+  for (tool, body, opts) in [
+      (theorem2sorry, "instance : Weight := sorry\n", []),
+      (have2sorry, leftBody.replace "True := trivial" "True := sorry", []),
+      (simplifyTheorems, "instance : Weight := by\n  exact ⟨7⟩\n",
+        [("simplifications", toJson #["remove_unused_haves"])])] do
+    let result ← run tool source opts
+    let actual ← IO.ofExcept (result.getObjValAs? String "content")
+    let messages ← IO.ofExcept (result.getObjValAs? Msgs "lean_messages")
+    unless actual == withLeft body && messages.errors.isEmpty && !(← process base {} (actual ++ consumer)).hasErrors do
+      throw <| IO.userError s!"incorrect transform for the reported instance name: {result}"
+
+  let broken := withLeft "instance : Weight := by sorry\n"
+  let checked ← run check (broken ++ "theorem ignored : True := by exact Nat.zero\n")
+  let failed ← IO.ofExcept (checked.getObjValAs? (Array String) "failed_declarations")
+  unless (← IO.ofExcept (checked.getObjValAs? Bool "okay")) && failed == #[left.userName.toString] do
+    throw <| IO.userError s!"check skipped the wrong declarations: {checked}"
+  let repaired ← run repairProofs broken [("repairs", toJson #["apply_terminal_tactics"]),
+    ("terminal_tactics", toJson #["exact ⟨7⟩"])]
+  let content ← IO.ofExcept (repaired.getObjValAs? String "content")
+  let witness := s!"example : @Weight.value {left.userName} = 7 ∧ @Weight.value {rightDecl.userName} = 9 := ⟨rfl, rfl⟩\n"
+  unless (← IO.ofExcept (repaired.getObjValAs? Bool "okay")) && content.endsWith right &&
+      !(← process base {} (content ++ witness)).hasErrors do
+    throw <| IO.userError s!"repair changed the wrong instance: {repaired}"
+
+  let short := left.userName.getString!
+  let ambiguous := Json.mkObj [("content", toJson source), ("theorems_only", toJson false), ("names", toJson #[short])]
+  let .error (.user error) ← (check base ambiguous none).run | throw <| IO.userError "an ambiguous name was accepted"
+  unless error == s!"Ambiguous name '{short}': matches {left.userName}, {rightDecl.userName}" do
+    throw <| IO.userError error
+  let collision := header ++ s!"namespace Other\ntheorem {short} : True := by exact Nat.zero\nend Other\n" ++ leftBody
+  let exactName := Json.mkObj [("content", toJson collision), ("theorems_only", toJson false), ("names", toJson #[short])]
+  let .ok exactResult ← (check base exactName none).run | throw <| IO.userError "exact instance name was rejected"
+  unless (← IO.ofExcept (exactResult.getObjValAs? Bool "okay")) do
+    throw <| IO.userError s!"an unselected suffix proof blocked the exact instance: {exactResult}"
+
 end Tests

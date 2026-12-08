@@ -86,6 +86,31 @@ class PackagedEngine(unittest.TestCase):
         self.assertEqual(verified["failed_declarations"], [])
         self.assertEqual(verified["content"], source)
 
+    def test_repair_selects_a_reported_mathlib_instance_name(self):
+        statement = "(x + 1)^2 = x^2 + 2*x + 1"
+        source = (f"{self.imports}\nnamespace PackagedSelection\n"
+                  f"class Certificate (x : ℤ) where\n  proof : {statement}\n"
+                  "namespace Left\ninstance (x : ℤ) : Certificate x := by\n  constructor\n  sorry\nend Left\n"
+                  "namespace Right\ninstance (x : ℤ) : Certificate x := ⟨by ring⟩\nend Right\nend PackagedSelection\n")
+        extracted = self.run_tool("extract_decls", content=source, ignore_imports=False)
+        instances = [(name, row["line_pos"]) for name, row in extracted["documents"].items()
+                     if row["kind"] == "instance"]
+        left, right = [name for name, _ in sorted(instances, key=lambda item: item[1])]
+        selected = self.run_tool("check", content=source, names=[left], theorems_only=False, ignore_imports=False)
+        self.assertIs(selected["okay"], True, selected)
+        self.assertEqual(selected["failed_declarations"], [left])
+        repaired = self.run_tool("repair_proofs", content=source, names=[left], theorems_only=False,
+                                 ignore_imports=False, repairs=["apply_terminal_tactics"], terminal_tactics=["ring"])
+        self.assertIs(repaired["okay"], True, repaired)
+        self.assertEqual(repaired["repair_stats"]["apply_terminal_tactics"], 1)
+        self.assertIn("instance (x : ℤ) : Certificate x := ⟨by ring⟩", repaired["content"])
+        consumer = (f"\nexample (x : ℤ) : {statement} := ({left} x).proof\n"
+                    f"example (x : ℤ) : {statement} := ({right} x).proof\n")
+        checked = self.run_tool("verify_proof", content=repaired["content"] + consumer,
+                                formal_statement=source, ignore_imports=False)
+        self.assertIs(checked["okay"], True, checked)
+        self.assertEqual(checked["failed_declarations"], [])
+
     def test_configured_module_from_the_candidate_image(self):
         settings = {"WORKER_BACKEND": "docker",
                     "WORKER_DOCKER_ARGS": shlex.join(["--env", f"ENGINE_IMPORTS={MODULE_HEADER}"])}

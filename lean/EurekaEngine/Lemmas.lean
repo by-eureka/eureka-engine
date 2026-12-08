@@ -354,7 +354,7 @@ def have2lemma : Tool := fun base args cancelTk? => do
   let cfg := ta.common.toConfig cancelTk?
   let p ← runProcess base cfg ta.content ta.common.timeoutSeconds
   let decls ← tryIO (collectDecls p)
-  let chosen ← selectedDecls base cfg ta.content ta.sel p decls
+  let chosen ← selectedDecls p ta.sel decls
   let src := p.content
   let mut edits : Array Edit := #[]
   let mut tool : Msgs := {}
@@ -538,7 +538,7 @@ def sorry2lemma : Tool := fun base args cancelTk? => do
   let cfg := ta.common.toConfig cancelTk?
   let p ← runProcess base cfg ta.content ta.common.timeoutSeconds
   let decls ← tryIO (collectDecls p)
-  let chosen ← selectedDecls base cfg ta.content ta.sel p decls
+  let chosen ← selectedDecls p ta.sel decls
   let src := p.content
   let mut edits : Array Edit := #[]
   let mut tool : Msgs := {}

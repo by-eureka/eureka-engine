@@ -436,6 +436,57 @@ class ProviderContract(unittest.TestCase):
             self.assertEqual(set(qualified.get("documents", {})), {f"Helpers.{short}"}, qualified)
             self.assertTrue(qualified["lean_messages"]["errors"], qualified)
 
+    def test_share_reported_instance_selectors_across_tools(self):
+        header = "import Init\nclass Weight where\n  value : Nat\n"
+        left_body = "instance : Weight := by\n  have spare : True := trivial\n  exact ⟨7⟩\n"
+        right = "namespace Right\n" + left_body.replace("⟨7⟩", "⟨9⟩") + "end Right\n"
+
+        def with_left(body):
+            return header + "namespace Left\n" + body + "end Left\n" + right
+
+        source = with_left(left_body)
+        with core_gateway() as base:
+            extracted = self.run_tool(base, "extract_decls", source)
+            instances = [(name, row["line_pos"]) for name, row in extracted["documents"].items()
+                         if row["kind"] == "instance"]
+            left, other = [name for name, _ in sorted(instances, key=lambda item: item[1])]
+            opts = {"names": [left], "theorems_only": False}
+            selectors = (opts, {**opts, "names": ["_instance_5_0"]}, {**opts, "names": [], "indices": [1]})
+            reader = f"example : Weight := {left}\nexample : @Weight.value {other} = 9 := rfl"
+            for tool, body, extra in [
+                ("theorem2sorry", "instance : Weight := sorry\n", {}),
+                ("have2sorry", left_body.replace("True := trivial", "True := sorry"), {}),
+                ("simplify_theorems", "instance : Weight := by\n  exact ⟨7⟩\n", {
+                    "simplifications": ["remove_unused_haves"],
+                }),
+            ]:
+                for selector in selectors:
+                    with self.subTest(tool=tool, selector=selector):
+                        result = self.run_tool(base, tool, source, **selector, **extra)
+                        self.assertEqual(result["lean_messages"]["errors"], [], result)
+                        self.assertEqual(result["content"], with_left(body))
+                        self.assert_importable(result["content"], reader, "SelectedInstance")
+
+            broken = with_left("instance : Weight := by sorry\n")
+            unrelated = "\ntheorem ignored : True := by exact Nat.zero\n"
+            checked = self.run_tool(base, "check", broken + unrelated, **opts)
+            self.assertIs(checked["okay"], True, checked)
+            self.assertEqual(checked["failed_declarations"], [left])
+            repaired = self.run_tool(base, "repair_proofs", broken, **opts,
+                                     repairs=["apply_terminal_tactics"], terminal_tactics=["exact ⟨7⟩"])
+            self.assertIs(repaired["okay"], True, repaired)
+            self.assertEqual(repaired["repair_stats"]["apply_terminal_tactics"], 1)
+            self.assertTrue(repaired["content"].endswith(right))
+            self.assert_importable(repaired["content"], f"example : @Weight.value {left} = 7 := rfl", "RepairedInstance")
+
+            short = left.rsplit(".", 1)[-1]
+            for tool in ("check", "theorem2sorry", "have2sorry", "repair_proofs", "simplify_theorems"):
+                with self.subTest(tool=tool):
+                    ambiguous = self.run_tool(base, tool, source, names=[short], theorems_only=False)
+                    self.assertEqual(ambiguous["user_error"], f"Ambiguous name '{short}': matches {left}, {other}")
+                    excluded = self.run_tool(base, tool, source, names=[left])
+                    self.assertEqual(excluded["user_error"], f"No declaration named '{left}' found")
+
     def test_replay_anonymous_examples_and_select_them_by_returned_position(self):
         source = ("import Init\r\nnamespace Demo\r\ndef αseed : Nat := 2\r\n"
                   "example : Nat := αseed\r\nset_option pp.universes true in\r\n"

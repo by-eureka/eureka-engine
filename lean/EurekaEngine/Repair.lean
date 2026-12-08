@@ -483,7 +483,7 @@ def repairProofs : Tool := fun base args cancelTk? => do
   let cfg := common.toConfig cancelTk?
   let p ← runProcess base cfg content common.timeoutSeconds
   let decls ← tryIO (collectDecls p)
-  let chosen ← selectedDecls base cfg content sel p decls
+  let chosen ← selectedDecls p sel decls
   let s0 := ({ content := p.content, p, decls } : RepairState).select chosen
   let s ← tryLeanIO common.timeoutSeconds (runRepairs base cfg s0 passes terminal)
   let lean ← tryIO s.p.leanMessages
@@ -629,7 +629,7 @@ def simplifyTheorems : Tool := fun base args cancelTk? => do
   let cfg := common.toConfig cancelTk?
   let p ← runProcess base cfg content common.timeoutSeconds
   let decls ← tryIO (collectDecls p)
-  let chosen ← selectedDecls base cfg content sel p decls
+  let chosen ← selectedDecls p sel decls
   let mut s := ({ content := p.content, p, decls, stats := simplifications.map (·, 0) } : RepairState).select chosen
   let mut iterations := 0
   while iterations < 10 do
