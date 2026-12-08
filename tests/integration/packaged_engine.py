@@ -93,7 +93,9 @@ class PackagedEngine(unittest.TestCase):
                   "namespace Left\ninstance (x : ℤ) : Certificate x := by\n  constructor\n  sorry\nend Left\n"
                   "namespace Right\ninstance (x : ℤ) : Certificate x := ⟨by ring⟩\nend Right\nend PackagedSelection\n")
         extracted = self.run_tool("extract_decls", content=source, ignore_imports=False)
-        left, right = [name for name, row in extracted["documents"].items() if row["kind"] == "instance"]
+        instances = [(name, row["line_pos"]) for name, row in extracted["documents"].items()
+                     if row["kind"] == "instance"]
+        left, right = [name for name, _ in sorted(instances, key=lambda item: item[1])]
         selected = self.run_tool("check", content=source, names=[left], theorems_only=False, ignore_imports=False)
         self.assertIs(selected["okay"], True, selected)
         self.assertEqual(selected["failed_declarations"], [left])

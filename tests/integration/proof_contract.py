@@ -447,7 +447,9 @@ class ProviderContract(unittest.TestCase):
         source = with_left(left_body)
         with core_gateway() as base:
             extracted = self.run_tool(base, "extract_decls", source)
-            left, other = [name for name, row in extracted["documents"].items() if row["kind"] == "instance"]
+            instances = [(name, row["line_pos"]) for name, row in extracted["documents"].items()
+                         if row["kind"] == "instance"]
+            left, other = [name for name, _ in sorted(instances, key=lambda item: item[1])]
             opts = {"names": [left], "theorems_only": False}
             selectors = (opts, {**opts, "names": ["_instance_5_0"]}, {**opts, "names": [], "indices": [1]})
             reader = f"example : Weight := {left}\nexample : @Weight.value {other} = 9 := rfl"
