@@ -1087,6 +1087,21 @@ end Other"""
             self.assert_importable(source, f"universe u v\nexample : {negated} := by {tactic}\n",
                                    "DisproofUniverses")
 
+    def test_disproof_preserves_universes_used_only_in_a_tactic(self):
+        source = ("import Init\nsection\nuniverse v\n"
+                  "theorem answer.{u} : False := by\n  let T := Type u\n  sorry\n"
+                  "theorem onlySection : False := sorry\nend\n"
+                  "theorem outside : False := sorry\n")
+        tactic = "exact (by let T := Type (max u v); exact id)"
+        with core_gateway() as base:
+            result = self.run_tool(base, "disprove", source, terminal_tactics=[tactic])
+            self.assertEqual(result["lean_messages"]["errors"], [], result)
+            self.assertEqual(result["disproof_outcomes"], {
+                "answer": "negation_proved", "onlySection": "inconclusive", "outside": "inconclusive",
+            })
+            self.assertEqual(result["disproved_theorems"], ["answer"])
+            self.assertEqual(result["negated"]["answer"], "¬False")
+
     def test_disproof_preserves_command_local_open_without_leaking_to_the_next_theorem(self):
         source = ("import Init\nnamespace Refutations\n"
                   "theorem impossible : ¬ (0 < 0) := Nat.lt_irrefl 0\nend Refutations\n"

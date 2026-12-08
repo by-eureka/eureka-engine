@@ -100,3 +100,4 @@ def main (args : List String) : IO Unit := do
   Tests.disproofUniverses env
   Tests.disproofNumeralTypes env
   Tests.disproofDeclarationScope env
+  Tests.disproofProofOnlyUniverses env

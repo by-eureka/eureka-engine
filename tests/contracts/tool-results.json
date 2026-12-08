@@ -447,6 +447,23 @@
     },
     {
       "tool": "disprove",
+      "name": "disproof with proof-only and section universes",
+      "args": {
+        "content": "import Init\nsection\nuniverse v\ntheorem answer.{u} : False := by\n  let T := Type u\n  sorry\nend\ntheorem outside : False := sorry\n",
+        "terminal_tactics": ["exact (by let T := Type (max u v); exact id)"]
+      },
+      "expected": {
+        "disproved_theorems": ["answer"],
+        "disproof_outcomes": {"answer": "negation_proved", "outside": "inconclusive"},
+        "negated": {"answer": "¬False", "outside": "¬False"},
+        "results": {
+          "answer": "Disprove: goal is false! Proof of negation by exact (by let T := Type (max u v); exact id).",
+          "outside": "Disprove: failed to prove negation."
+        }
+      }
+    },
+    {
+      "tool": "disprove",
       "name": "kernel-checked disproof fallback",
       "args": {
         "content": "import Lean\nopen Lean Elab Tactic\nelab \"illTypedAssignment\" : tactic => do\n  let goal ← getMainGoal\n  goal.assign (mkConst ``True.intro)\n  replaceMainGoal []\ntheorem certain : True := trivial\ntheorem impossible : (0 : Nat) < 0 := sorry\n",

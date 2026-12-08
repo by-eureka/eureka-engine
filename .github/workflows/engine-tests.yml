@@ -135,7 +135,7 @@ jobs:
             $lemmas.lines.percent >= 50.1 and $lemmas.branches.percent >= 44 and
             $extract.lines.percent >= 66 and $extract.branches.percent >= 58.5 and
             $merge.lines.percent >= 59 and $merge.branches.percent >= 55 and
-            $disprove.lines.percent >= 49 and $disprove.branches.percent >= 44.5 and
+            $disprove.lines.percent >= 51.25 and $disprove.branches.percent >= 47.25 and
             $frontend.lines.percent >= 50 and $frontend.branches.percent >= 42 and
             $decls.lines.percent >= 62 and $decls.branches.percent >= 56 and
             $compat.lines.percent >= 55 and $compat.branches.percent >= 66 and

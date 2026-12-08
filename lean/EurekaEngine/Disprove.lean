@@ -57,7 +57,7 @@ private partial def declarationContext? (stx : Syntax) (name : Name) (tree : Inf
 /-- Run tactic `tac` on a fresh goal in the final environment or a recorded declaration context. -/
 def runTacticOn (p : Processed) (type : Expr) (tac : String)
     (cancelTk? : Option IO.CancelToken := none) (context? : Option ContextInfo := none)
-    : IO TacticOutcome := do
+    (scopeLevels : List Name := []) : IO TacticOutcome := do
   checkCancellation cancelTk?
   let env := (context?.map (·.env)).getD p.state.env
   let stx ← match Parser.runParserCategory env `tactic tac with
@@ -65,7 +65,7 @@ def runTacticOn (p : Processed) (type : Expr) (tac : String)
     | .error e => return .failed s!"could not parse tactic '{tac}': {e}"
   try
     p.runCmd (cancelTk? := cancelTk?) (context? := context?) <| Command.liftTermElabM do
-      let levelNames := (collectLevelParams {} type).params.toList
+      let levelNames := (scopeLevels ++ (collectLevelParams {} type).params.toList).eraseDups
       Term.withLevelNames levelNames <| Term.withoutErrToSorry do
         let goal ← mkFreshExprMVar type
         let remaining ← Tactic.run goal.mvarId! (Tactic.evalTactic stx)
@@ -104,8 +104,8 @@ def runTacticOn (p : Processed) (type : Expr) (tac : String)
 /-- Run `plausible` on the statement; returns the counterexample report if one was found. -/
 def plausibleCounterexample (p : Processed) (type : Expr)
     (cancelTk? : Option IO.CancelToken := none) (context? : Option ContextInfo := none)
-    : IO (Option String) := do
-  match ← runTacticOn p type "plausible" cancelTk? context? with
+    (scopeLevels : List Name := []) : IO (Option String) := do
+  match ← runTacticOn p type "plausible" cancelTk? context? scopeLevels with
   | .proved => return none
   | .failed msg =>
     let report := trim msg
@@ -134,22 +134,23 @@ def disprove : Tool := fun base args cancelTk? => do
     if !d.syn.isTheorem then continue
     let some n := d.name? | continue
     let some ci := d.env.find? n | continue
-    -- Keep the named universes shared by the statement, its negation, and the tactic scope.
     let negType := mkNot ci.type
     let negStr ← tryIO <| runMetaIn p.state.env (mergeOptions p.opts common.ppOptions) do
       return (← ppExpr (annotateNumeralTypes negType)).pretty
     negated := negated.push (toString d.userName, Json.str negStr)
     let scope? := d.cmd.trees.findSome? (declarationContext? d.syn.decl n ·)
     let contexts := none :: scope?.toList.map some
+    -- The tactic can use universes from the theorem or section even when the goal cannot.
+    let scopeLevels := ci.levelParams ++ d.cmd.levelNames
     let mut outcome := DisproofOutcome.inconclusive
     -- A counterexample search first, then the terminal tactics on the negation.
     if let some report ← tryLeanIO common.timeoutSeconds (contexts.findSomeM? fun context =>
-        plausibleCounterexample p ci.type cancelTk? context) then
+        plausibleCounterexample p ci.type cancelTk? context scopeLevels) then
       outcome := .counterexample report
     else
       for tac in tactics do
         let proved ← tryLeanIO common.timeoutSeconds (contexts.anyM fun context => do
-          match ← runTacticOn p negType tac cancelTk? context with
+          match ← runTacticOn p negType tac cancelTk? context scopeLevels with
           | .proved => return true
           | .failed _ => return false)
         if proved then
