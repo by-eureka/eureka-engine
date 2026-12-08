@@ -297,6 +297,18 @@
     },
     {
       "tool": "merge",
+      "name": "merge conflicting declarations without changing macro captures",
+      "args": {
+        "documents": [
+          "import Init\ndef seed : Nat := 5\nmacro \"firstSeed\" : term => `(seed)\n",
+          "import Init\ndef seed : Nat := 7\nmacro \"secondSeed\" : term => `(seed)\ndef immediate : Nat := secondSeed\n"
+        ]
+      },
+      "contains": "def immediate : Nat := secondSeed",
+      "consumer": "example : firstSeed = 5 := rfl\nexample : secondSeed = 7 := rfl\nexample : immediate = 7 := rfl"
+    },
+    {
+      "tool": "merge",
       "name": "merge duplicate proofs while preserving a simp registration",
       "args": {
         "documents": [

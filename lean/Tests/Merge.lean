@@ -163,6 +163,16 @@ def mergeDecisions (env : Environment) : IO Unit := do
   for part in ["def val_1 : Nat := 7", "def val_2 : Nat := 2", "def twice_1 := val_2 + val_2", "set_option pp.universes true"] do
     unless (source.splitOn part).length > 1 do throw <| IO.userError s!"missing {part} in {source}"
 
+  let left := "def seed : Nat := 5\nmacro \"firstSeed\" : term => `(seed)\n"
+  let right := "def seed : Nat := 7\nmacro \"secondSeed\" : term => `(seed)\n"
+  let args := Json.mkObj [("documents", toJson #[left, right])]
+  let .ok result ← (merge base args none).run | throw <| IO.userError "could not merge macro captures"
+  let source ← IO.ofExcept (result.getObjValAs? String "content")
+  let reader := "\nexample : firstSeed = 5 := rfl\nexample : secondSeed = 7 := rfl\n"
+  let checked ← process base {} (source ++ reader)
+  unless !checked.hasErrors do
+    throw <| IO.userError s!"merge changed a macro capture: {source}\n{(← checked.leanMessages).errors}"
+
 /-- The selected proof can move between source frames, while its local names,
 the order of compile-time checks, and the exported declarations remain observable. -/
 def mergeScopes (env : Environment) : IO Unit := do
