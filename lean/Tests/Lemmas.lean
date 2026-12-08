@@ -82,6 +82,24 @@ def reconstructedLemmaCalls (env : Environment) : IO Unit := do
     unless !p.hasErrors && !parent.hasSorry && parent.getUsedConstants.contains liftedName do
       throw <| IO.userError s!"the enclosing proof did not use the solved obligation: {complete}\n{(← p.leanMessages).errors}"
 
+def mergedLemmaBinderStyles (env : Environment) : IO Unit := do
+  let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
+  let header := "import Init\ntheorem answer : (∀ {a : Nat}, a = a) ∧ (∀ a : Nat, a = a) := by\n  constructor\n"
+  let consumer := "\nexample : (7 : Nat) = 7 := @answer.sorried 7\nexample : (7 : Nat) = 7 := answer.2 7\n"
+  for firstHole in ["  · intro x\n    sorry\n", "  · sorry\n"] do
+    let source := header ++ firstHole ++ "  · intro x\n    sorry\n"
+    let args := Json.mkObj [("content", toJson source), ("reconstruct_callsite", toJson true),
+      ("merge_duplicates", toJson true), ("include_whole_context", toJson false), ("extract_errors", toJson false)]
+    let .ok result ← (sorry2lemma base args none).run | throw <| IO.userError "could not merge the lifted goals"
+    let output ← IO.ofExcept (result.getObjValAs? String "content")
+    let names ← IO.ofExcept (result.getObjValAs? (Array String) "lemma_names")
+    let complete := output.replace ":= sorry" ":= by\n  try intro\n  rfl"
+    let p ← process base {} (complete ++ consumer)
+    let some proof := (p.state.env.find? `answer).bind constValue? | throw <| IO.userError complete
+    unless names == #["answer.sorried"] && !p.hasErrors && !proof.hasSorry &&
+        proof.getUsedConstants.contains `answer.sorried do
+      throw <| IO.userError s!"merging changed a lifted argument's binder style: {complete}\n{(← p.leanMessages).errors}"
+
 def liftedNumeralTypes (env : Environment) : IO Unit := do
   let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
   let definitions := "import Init\nstructure Decimal where\n  value : Nat\n" ++

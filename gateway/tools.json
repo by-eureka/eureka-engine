@@ -2212,7 +2212,7 @@
     "name": "lemma_names",
     "type": "list",
     "description": "Names of newly created lemmas",
-    "details": "The qualified names of the generated obligations. For a placeholder in `Demo.answer`, the first available name is `Demo.answer.sorried`, then `Demo.answer.sorried_1`. With `merge_duplicates=true`, reused lemmas appear once."
+    "details": "The qualified names of the generated obligations. For a placeholder in `Demo.answer`, the first available name is `Demo.answer.sorried`, then `Demo.answer.sorried_1`. With `merge_duplicates=true`, reused lemmas appear once. Reconstructed calls explicitly supply retained arguments to reused lemmas, including when equivalent goals use different binder styles."
    },
    {
     "name": "timings",

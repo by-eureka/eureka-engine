@@ -595,7 +595,9 @@ def sorry2lemma : Tool := fun base args cancelTk? => do
             tool := tool.error s!"'{ref}': an inaccessible hypothesis is in scope; the call site cannot be reconstructed"
             calls := calls.push s!"sorry /- try using {ref} here -/"
           else
-            calls := calls.push (l.call ref)
+            -- Definitionally equal statements can differ in binder visibility.
+            let application := { l with explicitCall := l.explicitCall || dup?.isSome }
+            calls := calls.push (application.call ref)
       -- A source site can close both data and proof goals. Replace it only
       -- when the reconstructed calls cover every goal at that site.
       if !calls.isEmpty && calls.size == site.goals.size then

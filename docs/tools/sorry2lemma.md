@@ -154,7 +154,7 @@ This tool is partially powered by [`extract_goal`](https://leanprover-community.
     The code with `sorry` and error positions lifted to top-level lemmas with their goals as types. Goals whose statements depend on a local `where` declaration or a member of the same `mutual` block stay in place and produce a warning.
 
 ??? "`lemma_names` · list · Names of newly created lemmas"
-    The qualified names of the generated obligations. For a placeholder in `Demo.answer`, the first available name is `Demo.answer.sorried`, then `Demo.answer.sorried_1`. With `merge_duplicates=true`, reused lemmas appear once.
+    The qualified names of the generated obligations. For a placeholder in `Demo.answer`, the first available name is `Demo.answer.sorried`, then `Demo.answer.sorried_1`. With `merge_duplicates=true`, reused lemmas appear once. Reconstructed calls explicitly supply retained arguments to reused lemmas, including when equivalent goals use different binder styles.
 
 ??? "`timings` · dict · Execution timing breakdown"
     Timing information in milliseconds for various stages of processing.
