@@ -68,6 +68,13 @@ def annotateNumeralTypes (type : Expr) : Expr :=
       some <| mkMData (KVMap.empty.setBool `pp.explicit true) e
     else none
 
+/-- Pretty-print an expression in an environment at the root scope. -/
+def ppIn (env : Environment) (opts : Options) (e : Expr) : IO String := do
+  -- Include instance arguments that the reader cannot synthesize in this scope.
+  let defaults := ({} : Options).setBool `pp.analyze true |>.setBool `pp.analyze.checkInstances true
+  runMetaIn env (mergeOptions defaults opts) do
+    return (← Meta.ppExpr (annotateNumeralTypes e)).pretty
+
 def Selection.parse (args : Json) (theoremsOnlyDefault : Bool := true) : EngineM Selection := do
   return {
     names? := ← Args.strList? args "names"

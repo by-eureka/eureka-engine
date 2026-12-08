@@ -88,11 +88,6 @@ def typesMatch (env : Environment) (opts : Options) (useDefEq : Bool) (sorried :
   -- If the restricted comparison cannot establish equality, the signature has not been verified.
   return result.toOption.getD false
 
-/-- Pretty-print an expression in an environment at the root scope. -/
-def ppIn (env : Environment) (opts : Options) (e : Expr) : IO String := do
-  runMetaIn env opts do
-    return (← ppExpr (annotateNumeralTypes e)).pretty
-
 /-- The negation of a theorem statement for `verify_negation`: expand derived definitions
 and quantify the answers used by the theorem or its answer binders in declaration order. -/
 def negatedType (env : Environment) (opts : Options) (sorried : Array Name) (type : Expr)

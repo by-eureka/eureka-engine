@@ -137,6 +137,7 @@ def disprove : Tool := fun base args cancelTk? => do
   let tactics := (← Args.strList? args "terminal_tactics").getD #["grind"]
   let cfg := common.toConfig cancelTk?
   let p ← runProcess base cfg content common.timeoutSeconds
+  let ppOpts := mergeOptions p.opts common.ppOptions
   let decls ← tryIO (collectDecls p)
   let chosen ← selectedDecls p sel decls
   let auditedImports? ← if chosen.isEmpty then pure none else
@@ -153,8 +154,7 @@ def disprove : Tool := fun base args cancelTk? => do
     let some n := d.name? | continue
     let some ci := d.env.find? n | continue
     let negType := mkNot ci.type
-    let negStr ← tryIO <| runMetaIn p.state.env (mergeOptions p.opts common.ppOptions) do
-      return (← ppExpr (annotateNumeralTypes negType)).pretty
+    let negStr ← tryIO <| ppIn p.state.env ppOpts negType
     negated := negated.push (toString d.userName, Json.str negStr)
     let scope? := d.cmd.trees.findSome? (declarationContext? d.syn.decl n ·)
     let contexts := none :: scope?.toList.map some

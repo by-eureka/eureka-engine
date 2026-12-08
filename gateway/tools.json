@@ -2393,7 +2393,7 @@
     "name": "negated",
     "type": "dict",
     "description": "Map from theorem name to negated goal",
-    "details": "Each theorem maps to the negated goal type that was attempted. Overloaded numerals retain their types so the goal can be used in a Lean proof."
+    "details": "Each theorem maps to the negated goal type that was attempted. Overloaded numerals retain their types, and instance arguments are shown when Lean cannot infer the same instance at the root scope."
    },
    {
     "name": "disproved_theorems",

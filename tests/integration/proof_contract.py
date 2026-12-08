@@ -1419,6 +1419,34 @@ end Other"""
                     self.assert_importable(candidate, "example : ¬ (∀ n : Nat, n ≠ n) := conjecture\n",
                                            "ScriptDisproof")
 
+    def test_printed_disproof_goal_preserves_the_scoped_instance_for_an_importer(self):
+        cases = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())["additional_cases"]
+        case = next(row for row in cases if row["name"] == "print a disproof goal with its scoped instance")
+        options = case["args"].copy()
+        source = options.pop("content")
+        prefix, formal_start, _ = source.partition("open scoped Scores in\n")
+        formal = prefix + formal_start + "theorem wrong : Rating.amount = 0 := sorry\n"
+        with core_gateway() as base:
+            for ignore_imports in (True, False):
+                with self.subTest(ignore_imports=ignore_imports):
+                    result = self.run_tool(base, case["tool"], source, **options, ignore_imports=ignore_imports)
+                    self.assertEqual(result["lean_messages"]["errors"], [], result)
+                    for field, expected in case["expected"].items():
+                        self.assertEqual(result[field], expected, field)
+                    candidate = prefix + f"theorem wrong : {result['negated']['wrong']} := by decide\n"
+                    reader = "example : ¬ (@Rating.amount Scores.boosted = 0) := wrong\n"
+                    self.assert_importable(candidate, reader, "ScopedInstanceDisproof")
+                    verified = self.run_tool(base, "verify_proof", candidate, formal_statement=formal,
+                                             verify_negation=True, ignore_imports=ignore_imports)
+                    self.assertEqual(verified["lean_messages"]["errors"], [], verified)
+                    self.assertIs(verified["negation"]["okay"], True, verified)
+                    ambient = prefix + f"theorem wrong : {result['negated']['ordinary']} := sorry\n"
+                    rejected = self.run_tool(base, "verify_proof", ambient, formal_statement=formal,
+                                             verify_negation=True, ignore_imports=ignore_imports)["negation"]
+                    self.assertIs(rejected["okay"], False, rejected)
+                    self.assertTrue(any("expected type" in message and "Scores.boosted" in message
+                                        for message in rejected["tool_messages"]["errors"]), rejected)
+
     def test_disproof_preserves_universe_parameters(self):
         source = ("import Init\nnamespace Universes\n"
                   "theorem independent.{u, v} : ∀ (α : Type u) (β : Type v), α → β → False := sorry\n"

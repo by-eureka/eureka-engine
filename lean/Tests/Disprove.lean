@@ -28,6 +28,36 @@ def disproofModuleImports (env : Environment) : IO Unit := do
       (← IO.ofExcept (result.getObjVal? "negated")) == Json.mkObj [] do
     throw <| IO.userError s!"disproof returned results for a module with no theorems: {result}"
 
+def disproofPrintedInstances (env : Environment) : IO Unit := do
+  let base : BaseEnv :=
+    { name := "core", headerText := "import Init", imports := #[{module := `Init}], env }
+  let setup := "import Init\nclass Rating where\n  amount : Nat\n" ++
+    "instance (priority := low) ambient : Rating := ⟨0⟩\n" ++
+    "namespace Scores\nscoped instance (priority := high) boosted : Rating := ⟨1⟩\nend Scores\n"
+  let formal := setup ++ "open scoped Scores in\ntheorem wrong : Rating.amount = 0 := sorry\n"
+  let source := formal ++ "theorem ordinary : Rating.amount = 0 := rfl\n"
+  let args := Json.mkObj [("content", toJson source), ("terminal_tactics", toJson #["decide"])]
+  let .ok result ← (disprove base args none).run | throw <| IO.userError "could not disprove the scoped claim"
+  let outcomes ← IO.ofExcept (result.getObjVal? "disproof_outcomes")
+  let goals ← IO.ofExcept (result.getObjVal? "negated")
+  let goal ← IO.ofExcept (goals.getObjValAs? String "wrong")
+  let ordinary ← IO.ofExcept (goals.getObjValAs? String "ordinary")
+  let candidate := setup ++ s!"theorem wrong : {goal} := by decide\n"
+  let verify (content : String) := do
+    let args := Json.mkObj [("content", toJson content), ("formal_statement", toJson formal),
+      ("verify_negation", toJson true)]
+    let .ok result ← (verifyProof base args none).run
+      | throw <| IO.userError "could not verify the negated goal"
+    IO.ofExcept (result.getObjVal? "negation")
+  let acceptance ← verify candidate
+  let rejection ← verify (setup ++ s!"theorem wrong : {ordinary} := sorry\n")
+  let reports ← IO.ofExcept (rejection.getObjValAs? Msgs "tool_messages")
+  unless outcomes == Json.mkObj [("wrong", toJson "negation_proved"),
+      ("ordinary", toJson "inconclusive")] &&
+      (← IO.ofExcept (acceptance.getObjValAs? Bool "okay")) && ordinary == "¬Rating.amount = 0" &&
+      reports.errors.any (fun message => (message.splitOn "Scores.boosted").length > 1) do
+    throw <| IO.userError s!"printed disproof lost its scoped instance: {result}\n{acceptance}\n{rejection}"
+
 def disproofAttempts (env : Environment) : IO Unit := do
   let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{module := `Init}], env }
   let source := "import Init\ntheorem unfinished : False := sorry\n" ++

@@ -130,6 +130,7 @@ def main (args : List String) : IO Unit := do
   Tests.extractionWithoutProofs env
   Tests.extractMutualWithoutProofs env
   Tests.disproofModuleImports env
+  Tests.disproofPrintedInstances env
   Tests.disproofAttempts env
   Tests.disproofTacticDiagnostics env
   Tests.disproofTacticScripts env
