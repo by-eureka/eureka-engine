@@ -12,7 +12,7 @@ from tests.integration.core_gateway import ENVIRONMENT, ROOT, core_gateway
 
 # Record worker starts and inject a failure when the case requests one.
 WORKER_PROBE = """
-import json, os, sys
+import json, os, sys, time
 from pathlib import Path
 state, mode, binary, *args = sys.argv[1:]
 with (Path(state) / "starts").open("a") as f:
@@ -32,6 +32,11 @@ if mode == "invalid-import-header":
     os.execv(binary, [binary, *args])
 elif mode == "before-ready":
     print("[]", flush=True)
+elif mode == "before-reading":
+    print(json.dumps({"event": "ready", "environment": args[-1]}), flush=True)
+    time.sleep(2)
+    req = json.loads(sys.stdin.readline())
+    print(json.dumps({"id": req["id"], "result": {"okay": True}}), flush=True)
 else:
     print(json.dumps({"event": "ready", "environment": args[-1]}), flush=True)
     line = sys.stdin.readline()
@@ -40,6 +45,31 @@ else:
 
 
 class WorkerRecovery(unittest.TestCase):
+
+    def test_request_transfer_deadline_replaces_a_worker_that_stops_reading(self):
+        with TemporaryDirectory() as directory:
+            starts = Path(directory) / "starts"
+            command = (sys.executable, "-c", WORKER_PROBE, directory, "before-reading")
+            with core_gateway(worker_prefix=command, timeout_grace=0) as url:
+                def check(content, seconds):
+                    payload = {"content": content, "environment": ENVIRONMENT, "timeout_seconds": seconds}
+                    request = Request(url + "/api/v1/check", data=json.dumps(payload).encode(),
+                                      headers={"Content-Type": "application/json"})
+                    with urlopen(request, timeout=10) as response:
+                        return json.load(response)
+
+                large = "import Init\n/- " + " " * (2 * 1024 * 1024) + " -/\n"
+                expired = check(large, 0.25)
+                self.assertEqual(expired.get("error_type"), "LeanTimeout", expired)
+                self.assertEqual(expired["error"], "lean worker timeout after 0.25s")
+                self.assertEqual(len(starts.read_text().splitlines()), 1)
+
+                source = "import Init\ntheorem recovered : True := trivial\n"
+                following = check(source, 5)
+                self.assertIs(following.get("okay"), True, following)
+                self.assertEqual(following["content"], source)
+                first, replacement = starts.read_text().splitlines()
+                self.assertNotEqual(first, replacement)
 
     def test_a_late_final_command_times_out_without_recycling_the_warm_worker(self):
         with TemporaryDirectory() as directory:

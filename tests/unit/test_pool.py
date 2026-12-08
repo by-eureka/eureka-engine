@@ -156,8 +156,8 @@ class PoolTest(unittest.TestCase):
                                                        "avg_wait_time_ms": 2000, "total_queued": 2})
 
     def test_process_failure_retries_and_timeout_or_memory_limit_stops_early(self):
-        for mode, calls, error in [("crash", 2, "All executors failed"), ("timeout", 1, "LeanTimeout"),
-                                   ("oom", 1, "LeanResourceExceeded")]:
+        for mode, calls, error in [("crash", 2, "All executors failed"), ("io", 2, "All executors failed"),
+                                   ("timeout", 1, "LeanTimeout"), ("oom", 1, "LeanResourceExceeded")]:
             with self.subTest(mode=mode):
                 workers = [Mock(spec=Worker) for _ in range(calls)]
                 for worker in workers:
@@ -166,6 +166,8 @@ class PoolTest(unittest.TestCase):
                     worker.oom_killed.return_value = mode == "oom"
                     if mode == "timeout":
                         worker.request.side_effect = TimeoutError
+                    elif mode == "io":
+                        worker.request.side_effect = OSError("request pipe unavailable")
                 with patch.object(self.pool, "acquire", side_effect=workers), patch.object(self.pool, "release") as release:
                     outcome = self.manager.run(self.env, "check", {}, 3)
                 self.assertIn(error, outcome.result.get("error_type", outcome.result["error"]))

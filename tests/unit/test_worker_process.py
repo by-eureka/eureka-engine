@@ -1,4 +1,5 @@
 """Worker wire protocol and process cleanup, with in-memory pipes and no Docker daemon."""
+from contextlib import contextmanager
 import io
 import json
 import os
@@ -26,6 +27,13 @@ class WorkerProcess(unittest.TestCase):
         process.wait.return_value = 0
         return process
 
+    @contextmanager
+    def request_pipe(self, process):
+        read_fd, write_fd = os.pipe()
+        with os.fdopen(read_fd, "rb", buffering=0) as reader, os.fdopen(write_fd, "wb", buffering=0) as writer:
+            process.stdin = writer
+            yield reader
+
     def test_ready_then_request_with_unicode_and_eof(self):
         event = {"event": "ready", "environment": self.env.name, "import_ms": 8}
         response = b'{"id":"one","result":{"okay":true}}'
@@ -37,11 +45,15 @@ class WorkerProcess(unittest.TestCase):
         self.assertEqual(launch.call_args.args[0], ["test-worker", "--env", self.env.name, "--label", "two words"])
         self.assertEqual(launch.call_args.kwargs["env"]["EUREKA_ENVIRONMENT"], self.env.name)
         args = {"content": "theorem α : True := trivial"}
-        self.assertEqual(self.worker.request("one", "check", args, 3), response)
-        sent = process.stdin.getvalue()
+        with self.request_pipe(process) as reader:
+            self.assertEqual(self.worker.request("one", "check", args, 3), response)
+            self.assertIsNone(self.worker.request("after-eof", "check", {}, 3))
+            process.stdin.close()
+            sent = reader.read()
         self.assertTrue(sent.endswith(b"\n"))
-        self.assertEqual(json.loads(sent), {"id": "one", "tool": "check", "args": args})
-        self.assertIsNone(self.worker.request("after-eof", "check", {}, 3))
+        first, second = map(json.loads, sent.splitlines())
+        self.assertEqual(first, {"id": "one", "tool": "check", "args": args})
+        self.assertEqual(second, {"id": "after-eof", "tool": "check", "args": {}})
 
     def test_unexpected_ready_environment_is_logged_and_remains_visible(self):
         process = self.pipes(b'{"event":"ready","environment":"a-different-version"}\n')
@@ -77,11 +89,51 @@ class WorkerProcess(unittest.TestCase):
     def test_no_reply_and_closed_input_have_different_outcomes(self):
         process = self.pipes(b"")
         self.worker.proc = process
-        with self.assertRaises(TimeoutError):
-            self.worker.request("one", "check", {}, 0)
-        process.stdin = Mock()
-        process.stdin.write.side_effect = BrokenPipeError
-        self.assertIsNone(self.worker.request("two", "check", {}, 0))
+        with self.request_pipe(process) as reader:
+            with patch.object(self.worker.lines, "get", side_effect=queue.Empty), self.assertRaises(TimeoutError):
+                self.worker.request("one", "check", {}, 3)
+            reader.close()
+            self.assertIsNone(self.worker.request("two", "check", {}, 3))
+            self.worker.kill()
+            self.assertIsNone(self.worker.request("after-kill", "check", {}, 3))
+
+    def test_send_and_response_share_one_deadline(self):
+        process = self.pipes(b"")
+        self.worker.proc = process
+        self.worker.lines.put(b"ready reply")
+        with self.request_pipe(process):
+            with self.assertRaises(TimeoutError):
+                self.worker.request("expired", "check", {}, 0)
+            with patch("gateway.pool.time") as clock, self.assertRaises(TimeoutError):
+                clock.monotonic.side_effect = [10, 10, 13]
+                self.worker.request("used-budget", "check", {}, 3)
+        self.assertEqual(self.worker.lines.get_nowait(), b"ready reply")
+
+    def test_pipe_that_stops_reading_expires_during_request_transfer(self):
+        process = self.pipes(b"")
+        self.worker.proc = process
+        with self.request_pipe(process), self.assertRaises(TimeoutError):
+            self.worker.request("stalled", "check", {"content": " " * (4 * 1024 * 1024)}, 0.25)
+
+    def test_write_retries_and_preserves_partial_progress(self):
+        process = self.pipes(b"")
+        self.worker.proc = process
+        self.worker.lines.put(b"response")
+        write = os.write
+        attempts = 0
+
+        def interrupted_write(fd, pending):
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise BlockingIOError
+            return write(fd, pending[:7] if attempts == 2 else pending)
+
+        with self.request_pipe(process) as reader, patch("gateway.pool.os.write", side_effect=interrupted_write):
+            self.assertEqual(self.worker.request("resume", "check", {}, 3), b"response")
+            process.stdin.close()
+            self.assertEqual(json.loads(reader.read()), {"id": "resume", "tool": "check", "args": {}})
+        self.assertEqual(attempts, 3)
 
     def test_docker_invocation_uses_configured_name_image_and_resource_bounds(self):
         self.settings.backend = "docker"

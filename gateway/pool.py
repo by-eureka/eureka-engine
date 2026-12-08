@@ -19,6 +19,7 @@ import json
 import logging
 import os
 import queue
+import selectors
 import shlex
 import subprocess
 import threading
@@ -63,6 +64,7 @@ class Worker:
         self.proc: subprocess.Popen | None = None
         self.lines: queue.Queue[bytes | None] = queue.Queue()  # stdout lines; None once stdout closes
         self.ready: dict = {}
+        self._stdin_lock = threading.Lock()
         self.killed = False
 
     def command(self) -> list[str]:
@@ -107,23 +109,46 @@ class Worker:
     def request(self, request_id: str, tool: str, args: dict, timeout: float) -> bytes | None:
         """Send one request and return the raw response line; None if the worker died first.
 
-        Raises TimeoutError once `timeout` seconds pass without a response."""
-        line = json.dumps({"id": request_id, "tool": tool, "args": args}, ensure_ascii=False).encode()
+        Raises TimeoutError when the transfer and response exceed `timeout` seconds."""
+        deadline = time.monotonic() + timeout
+        line = json.dumps({"id": request_id, "tool": tool, "args": args}, ensure_ascii=False)
+        pending = memoryview((line + "\n").encode())
+        with self._stdin_lock:
+            if self.killed:
+                return None
+            # Keep ownership of this fd if kill() closes the original stream.
+            stdin = os.dup(self.proc.stdin.fileno())
         try:
-            self.proc.stdin.write(line + b"\n")
-            self.proc.stdin.flush()
-        except (BrokenPipeError, OSError):
-            return None
+            os.set_blocking(stdin, False)
+            with selectors.DefaultSelector() as writer:
+                writer.register(stdin, selectors.EVENT_WRITE)
+                while pending:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0 or not writer.select(remaining):
+                        raise TimeoutError
+                    try:
+                        sent = os.write(stdin, pending)
+                    except BlockingIOError:
+                        continue
+                    except BrokenPipeError:
+                        return None
+                    pending = pending[sent:]
+        finally:
+            os.close(stdin)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError
         try:
-            return self.lines.get(timeout=timeout)
+            return self.lines.get(timeout=remaining)
         except queue.Empty:
             raise TimeoutError
 
     def kill(self) -> None:
         """Stop the worker for good. Safe to call more than once and from any thread."""
-        if self.killed or self.proc is None:
-            return
-        self.killed = True
+        with self._stdin_lock:
+            if self.killed or self.proc is None:
+                return
+            self.killed = True
         if self.settings.backend == "docker" and self.proc.poll() is None:
             # `docker run` is only the client; the container must be killed by name.
             subprocess.run(["docker", "kill", self.name], capture_output=True, timeout=60)
@@ -359,10 +384,16 @@ class Pool:
                 line = worker.request(request_id, tool, args, timeout + self.settings.timeout_grace)
             except TimeoutError:
                 exec_ms += int((time.monotonic() - started) * 1000)
-                log.warning("%s: no response within %.0fs, killing", worker.name, timeout + self.settings.timeout_grace)
+                log.warning("%s: request did not finish within %.0fs, killing", worker.name,
+                            timeout + self.settings.timeout_grace)
                 pool.release(worker, reusable=False)
                 return Outcome({"error": f"lean worker timeout after {timeout:g}s",
                                 "error_type": "LeanTimeout"}, queue_ms, exec_ms)
+            except OSError as error:
+                exec_ms += int((time.monotonic() - started) * 1000)
+                log.warning("%s: worker I/O failed (attempt %d): %s", worker.name, attempts, error)
+                pool.release(worker, reusable=False)
+                continue
             exec_ms += int((time.monotonic() - started) * 1000)
             if line is None:
                 code = worker.wait_exit()

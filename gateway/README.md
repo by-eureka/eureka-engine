@@ -111,7 +111,7 @@ What the gateway does when things go wrong:
 
 | Event | Response | Worker |
 |---|---|---|
-| no response within `timeout_seconds` + grace | `{"error": "lean worker timeout after Ns", "error_type": "LeanTimeout"}` | `docker kill` |
+| request transfer and response exceed `timeout_seconds` + grace | `{"error": "lean worker timeout after Ns", "error_type": "LeanTimeout"}` | `docker kill` |
 | exit 137 or `.State.OOMKilled` | `{"error": "signal: killed (memory limit exceeded)", "error_type": "LeanResourceExceeded"}` | gone; not retried |
 | any other exit, or a line that is not `{"id": <ours>, "result": {...}}` | retried on a fresh worker, then `{"error": "All executors failed after N attempt(s)"}` | killed, never reused |
 | no worker ready within `QUEUE_TIMEOUT` (600 s) | `{"error": "No executor became available for <env> within Ns"}` | |
