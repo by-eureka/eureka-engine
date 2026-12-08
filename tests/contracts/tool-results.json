@@ -701,6 +701,20 @@
       "consumer": "example : 4 = 4 ∧ 5 = 5 ∧ 6 = 6 := ⟨answer.h 4, answer 5, outside 6⟩"
     },
     {
+      "tool": "have2lemma",
+      "name": "lift a copied tactic that reads an otherwise unused local",
+      "args": {
+        "content": "import Init\ntheorem answer (n : Nat) (unused : Bool) : True := by\n  have h : True := by\n    guard_hyp n : Nat\n    clear n\n    exact True.intro\n  exact h\n",
+        "include_have_body": true,
+        "include_whole_context": false,
+        "reconstruct_callsite": true
+      },
+      "expected": {
+        "lemma_names": ["answer.h"]
+      },
+      "consumer": "example : Nat → True := @answer.h\nexample : True := answer 5 true"
+    },
+    {
       "tool": "extract_theorems",
       "name": "extraction with a command-local open",
       "args": {

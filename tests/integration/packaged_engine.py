@@ -451,6 +451,18 @@ class PackagedEngine(unittest.TestCase):
         self.assertIs(verdict["okay"], True, verdict)
         self.assertEqual(verdict["failed_declarations"], [])
 
+    def test_lifted_mathlib_tactics_keep_locals_in_a_minimized_context(self):
+        source = (f"{self.imports}\ntheorem answer (n : ℤ) (unused : Bool) : (5 : ℤ) = 5 := by\n"
+                  "  have h : (5 : ℤ) = 5 := by\n    guard_hyp n : ℤ\n    clear n\n    norm_num\n"
+                  "  exact h\n")
+        lifted = self.run_tool("have2lemma", content=source, include_have_body=True, include_whole_context=False,
+                               reconstruct_callsite=True, ignore_imports=False)
+        self.assertEqual(lifted["lemma_names"], ["answer.h"])
+        self.assertEqual(lifted["lean_messages"]["errors"], [], lifted)
+        candidate = lifted["content"] + "\nexample : ℤ → (5 : ℤ) = 5 := @answer.h\n"
+        verdict = self.run_tool("verify_proof", content=candidate, formal_statement=source, ignore_imports=False)
+        self.assertIs(verdict["okay"], True, verdict)
+
     def test_lifted_mathlib_proof_passes_a_proof_only_implicit_argument(self):
         identity = "∀ x : ℤ, (x + 1)^2 = x^2 + 2*x + 1"
         source = (f"{self.imports}\ntheorem squareShift {{n : Nat}} : {identity} := by\n"
