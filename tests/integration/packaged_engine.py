@@ -307,6 +307,21 @@ class PackagedEngine(unittest.TestCase):
         checked = self.run_tool("check", content=lifted["content"] + consumer)
         self.assertIs(checked["okay"], True, checked)
 
+    def test_mathlib_lifting_quotes_a_keyword_binder(self):
+        equation = "(«match» + 1)^2 = «match»^2 + 2 * «match» + 1"
+        source = (f"{self.imports}\ntheorem expanded («match» : ℤ) : {equation} := by\n"
+                  f"  have h : {equation} := by ring\n  exact h\n")
+        lifted = self.run_tool("have2lemma", content=source, ignore_imports=False,
+                               include_have_body=True, reconstruct_callsite=True)
+        self.assertEqual(lifted["lemma_names"], ["expanded.h"])
+        self.assertEqual(lifted["lean_messages"]["errors"], [], lifted)
+        self.assertIn("expanded.h «match»", lifted["content"])
+        consumer = "\nexample (x : ℤ) : (x + 1)^2 = x^2 + 2 * x + 1 := expanded x\n"
+        checked = self.run_tool("verify_proof", formal_statement=source,
+                                content=lifted["content"] + consumer, ignore_imports=False)
+        self.assertIs(checked["okay"], True, checked)
+        self.assertEqual(checked["failed_declarations"], [], checked)
+
     def test_lifted_mathlib_proof_retains_its_local_universe(self):
         identity = "(x + 1)^2 = x^2 + 2*x + 1"
         source = (f"{self.imports}\nset_option Elab.async false\nnamespace Packaged\n"

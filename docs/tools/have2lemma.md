@@ -73,7 +73,7 @@ This tool is partially powered by [`extract_goal`](https://leanprover-community.
     If `true`, lemmas include all context variables. If `false`, attempts to minimize the context. Defaults to true.
 
 ??? "`reconstruct_callsite` · bool · default: `False` · Replace have statement with lemma call"
-    If `true`, the original `have` is replaced with a call to the extracted lemma. The call passes retained local arguments, including implicit parameters used only in the copied proof. Defaults to false.
+    If `true`, the original `have` is replaced with a call to the extracted lemma. The call passes retained local arguments, including implicit parameters used only in the copied proof. Names that coincide with keywords or local notation are quoted. Defaults to false.
 
 ??? "`verbosity` · number · default: `0` · Pretty-printer verbosity level (0-2)"
     Preset buckets of pretty-printer options, addressing the ambiguity problem described under `delab_options`:

@@ -1670,6 +1670,27 @@ end Other"""
             self.assert_importable(repaired["content"],
                                    "example (n : Nat) : n = n ∧ True := CoreProof.answer n", "CoreRepair")
 
+    def test_lifted_quoted_names_compile_in_a_separate_module(self):
+        catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        by_name = {case["name"]: case for case in catalog["additional_cases"]}
+        names = ("lift a proof whose quoted binder shadows notation", "reconstruct a hole under quoted Lean names")
+        with core_gateway() as base:
+            for name in names:
+                with self.subTest(case=name):
+                    case = by_name[name]
+                    options = case["args"].copy()
+                    result = self.run_tool(base, case["tool"], options.pop("content"), **options)
+                    self.assertEqual(result["lean_messages"]["errors"], [], result)
+                    self.assertEqual(result["lemma_names"], case["expected"]["lemma_names"])
+                    source = result["content"]
+                    self.assertIn(case["contains"], source)
+                    if case.get("unfinished"):
+                        source = source.replace(":= sorry", ":= rfl")
+                    checked = self.run_tool(base, "check", source)
+                    self.assertIs(checked["okay"], True, checked)
+                    self.assertEqual(checked["failed_declarations"], [])
+                    self.assert_importable(source, case["consumer"], "QuotedProof")
+
     def test_lifted_lemma_preserves_typed_local_definitions(self):
         prefix = ("import Init\nnamespace TypedLocal\ntheorem answer (n : Nat) : (0 : Nat) = 0 := by\n"
                   "  let e : Fin (n + 1) := ⟨0, Nat.zero_lt_succ _⟩\n  have h : e.val = 0 := ")
