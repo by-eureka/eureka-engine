@@ -257,6 +257,25 @@ class PackagedEngine(unittest.TestCase):
         self.assertEqual(verdict["lean_messages"]["errors"], [], verdict)
         self.assertIs(verdict["negation"]["okay"], True, verdict)
 
+    def test_lifted_mathlib_proof_keeps_its_local_tactic_option(self):
+        equation = "(n + 1)^2 = n^2 + 2*n + 1"
+        statement = f"∀ n : ℤ, {equation}"
+        source = (
+            f"{self.imports}\ntheorem answer : {statement} :=\n"
+            "  set_option tactic.hygienic false in by\n"
+            f"    have h : {statement} := by\n"
+            f"      intro\n      show {equation}\n      ring\n"
+            "    exact h\n"
+        )
+        lifted = self.run_tool("have2lemma", content=source, include_have_body=True,
+                               include_whole_context=False, reconstruct_callsite=True)
+        self.assertEqual(lifted["lean_messages"]["errors"], [], lifted)
+        self.assertEqual(lifted["tool_messages"]["errors"], [], lifted)
+        self.assertEqual(lifted["lemma_names"], ["answer.h"], lifted)
+        consumer = f"\nexample (n : ℤ) : {equation} := answer.h n\n"
+        checked = self.run_tool("check", content=lifted["content"] + consumer)
+        self.assertIs(checked["okay"], True, checked)
+
     def test_lifted_mathlib_proof_retains_its_local_universe(self):
         identity = "(x + 1)^2 = x^2 + 2*x + 1"
         source = (f"{self.imports}\nset_option Elab.async false\nnamespace Packaged\n"
