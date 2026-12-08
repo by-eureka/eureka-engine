@@ -82,25 +82,32 @@ def splitConsts (env : Environment) (e : Expr) : Array Name × Array Name := Id.
 first, then name resolution in the declaration's scope. -/
 def syntacticDeps (d : Decl) : Array Name × Array Name := Id.run do
   let env := d.cmd.envAfter
-  -- Position → constant, from term infos whose syntax is an identifier.
-  let mut byPos : Std.HashMap Nat Name := {}
+  -- An empty entry records a local occurrence. An absent entry allows name lookup.
+  let mut byPos : Std.HashMap Nat (Array Name) := {}
   for (_, ti) in termInfos d.cmd do
-    if ti.stx.isIdent then
-      if let .const c _ := ti.expr.getAppFn then
-        if let some p := ti.stx.getPos? then
-          byPos := byPos.insert p.idx c
+    unless ti.stx.isIdent do continue
+    let some p := ti.stx.getPos? | continue
+    let known := byPos[p.idx]?
+    let ref := ti.expr.getAppFn
+    if ti.isBinder || ref.isFVar then
+      if known.isNone then
+        byPos := byPos.insert p.idx #[]
+    else if let .const c _ := ref then
+      -- One tactic identifier can resolve in several goals.
+      byPos := byPos.insert p.idx (pushNew (known.getD #[]) c)
   let mut loc := #[]
   let mut ext := #[]
   let idents := identsOf d.syn.core
   for (p, id) in idents do
-    let c? : Option Name :=
+    let constants : Array Name :=
       match byPos.get? p.idx with
-      | some c => some c
+      | some resolved => resolved
       | none =>
-        match resolveGlobalNameCompat env d.cmd.currNamespace d.cmd.openDecls id |>.filter (·.2.isEmpty) with
-        | [(c, _)] => some c
-        | _ => none
-    if let some c := c? then
+        let candidates := resolveGlobalNameCompat env d.cmd.currNamespace d.cmd.openDecls id
+        match candidates.filter (·.2.isEmpty) with
+        | [(c, _)] => #[c]
+        | _ => #[]
+    for c in constants do
       if isLocalConstant env c then loc := pushNew loc c
       else if isImportedConstant env c then ext := pushNew ext c
   return (loc, ext)

@@ -254,6 +254,26 @@
   },
   "additional_cases": [
     {
+      "tool": "extract_decls",
+      "name": "extract dependencies through a shadowed name",
+      "args": {
+        "content": "import Init\ndef count : Nat := 17\ntheorem localCount (count : Nat) : count = count := rfl\ntheorem globalCount (count : Nat) : count + _root_.count = count + 17 := rfl\n"
+      },
+      "expected": {
+        "documents": {
+          "localCount": {
+            "local_syntactic_dependencies": [],
+            "external_syntactic_dependencies": ["Nat", "rfl"]
+          },
+          "globalCount": {
+            "local_syntactic_dependencies": ["count"]
+          }
+        }
+      },
+      "document": "localCount",
+      "consumer": "example : (3 : Nat) = 3 := localCount 3"
+    },
+    {
       "tool": "theorem2sorry",
       "name": "erase an inferred result with integer numerals",
       "args": {

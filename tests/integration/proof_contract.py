@@ -1926,6 +1926,43 @@ end Other"""
                     result = self.run_tool(base, tool, keep, **options)
                     self.assertEqual(result["documents"]["keep"]["content"], "")
 
+    def test_extraction_dependencies_respect_local_shadowing(self):
+        source = (
+            "def count : Nat := 17\n"
+            "theorem wrap (count : Nat) (id : Nat) : count = count ∧ id = id := ⟨rfl, rfl⟩\n"
+            "theorem mixed (count : Nat) : count + _root_.count = count + 17 := rfl\n"
+            "theorem erased : True := by\n"
+            "  guard_expr count = count\n"
+            "  trivial\n"
+            "def Left.member : Nat := 7\n"
+            "def Right.member : Bool := true\n"
+            "open Left Right in\n"
+            "theorem overloaded : (∃ n : Nat, n = n) ∧ (∃ b : Bool, b = b) := by\n"
+            "  constructor\n"
+            "  all_goals exact ⟨member, rfl⟩\n"
+        )
+        with core_gateway() as base:
+            for tool, options in (("extract_decls", {}), ("extract_decls", {"dependencies_only": True}),
+                                  ("extract_theorems", {})):
+                with self.subTest(tool=tool, options=options):
+                    result = self.run_tool(base, tool, source, **options)
+                    self.assertEqual(result["lean_messages"]["errors"], [], result)
+                    docs = result["documents"]
+                    self.assertEqual(docs["wrap"]["local_syntactic_dependencies"], [])
+                    self.assertNotIn("id", docs["wrap"]["external_syntactic_dependencies"])
+                    self.assertIn("Nat", docs["wrap"]["external_syntactic_dependencies"])
+                    self.assertEqual(docs["mixed"]["local_syntactic_dependencies"], ["count"])
+                    self.assertEqual(docs["erased"]["local_syntactic_dependencies"], ["count"])
+                    self.assertEqual(docs["erased"]["local_value_dependencies"], [])
+                    self.assertCountEqual(docs["overloaded"]["local_syntactic_dependencies"],
+                                          ["Left.member", "Right.member"])
+                    if not options:
+                        self.assertNotIn("def count", docs["wrap"]["content"])
+                        self.assert_importable(docs["wrap"]["content"],
+                                               "example : 2 = 2 ∧ 3 = 3 := wrap 2 3", "Shadowed")
+                        self.assert_importable(docs["erased"]["content"],
+                                               "example : True := erased", "UsesGlobal")
+
     def test_extraction_preserves_namespaces_referenced_only_by_local_opens(self):
         library = ("def Library.seed := 7\ndef Library.Nested.entry := 8\n"
                    "def Library.Library.unrelated := 9\ndef unused := 10\n")
