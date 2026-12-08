@@ -559,6 +559,21 @@
         }
       },
       "consumer": "example : Trial.Inner.chosen = 7 ∧ Trial.afterInner = 2 ∧ Disposable.ambient = 2 := ⟨rfl,rfl,rfl⟩\nexample : SCORE = 2 := rfl"
+    },
+    {
+      "tool": "sorry2lemma",
+      "name": "lift two goals from one repeated term hole",
+      "args": {
+        "content": "import Init\ntheorem answer : True ∧ (1 : Nat) = 1 := by\n  constructor <;> exact (sorry)\n",
+        "include_whole_context": false,
+        "reconstruct_callsite": true,
+        "extract_errors": false
+      },
+      "expected": {
+        "lemma_names": ["answer.sorried", "answer.sorried_1"]
+      },
+      "consumer": "example : True := answer.sorried\nexample : (1 : Nat) = 1 := answer.sorried_1",
+      "unfinished": ["answer.sorried", "answer.sorried_1", "answer"]
     }
   ]
 }
