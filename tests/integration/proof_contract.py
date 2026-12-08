@@ -1466,6 +1466,33 @@ end Other"""
                     self.assertEqual(result["content"].count(eol), result["content"].count("\n"))
                     self.assert_importable(result["content"], reader, "Normalized")
 
+    def test_expanded_names_preserve_notation_scopes_and_open_aliases(self):
+        catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        case, = (row for row in catalog["additional_cases"]
+                 if row["name"] == "expand names without capturing local Lean syntax")
+        source = case["args"]["content"]
+        reader = case["consumer"]
+        self.assert_importable(source, reader, "OriginalNames")
+        with core_gateway() as base:
+            for passes in (["expand_decl_names"], case["args"]["normalizations"]):
+                for ending in ("\n", "\r\n"):
+                    with self.subTest(passes=passes, ending=repr(ending)):
+                        result = self.run_tool(base, "normalize", source.replace("\n", ending),
+                                               normalizations=passes)
+                        self.assertEqual(result["lean_messages"]["errors"], [], result)
+                        self.assertEqual(result["tool_messages"]["warnings"], [], result)
+                        removes_opens = "remove_opens" in passes
+                        expected = {"expand_decl_names": 2}
+                        if removes_opens:
+                            expected["remove_opens"] = 2
+                        self.assertEqual(result["normalize_stats"], expected)
+                        rendered = result["content"]
+                        self.assertIn(case["contains"], rendered)
+                        self.assertIn("_root_.Values.gift.snd", rendered)
+                        self.assertEqual("open Values (gift)" in rendered, not removes_opens)
+                        self.assertEqual(rendered.count(ending), rendered.count("\n"))
+                        self.assert_importable(rendered, reader, "ExpandedNames")
+
     def test_normalization_keeps_scoped_instances_local_across_repeated_requests(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)

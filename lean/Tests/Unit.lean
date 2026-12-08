@@ -29,6 +29,7 @@ def main (args : List String) : IO Unit := do
   Tests.eraseHaveSelection env
   Tests.rewrittenNumeralTypes env
   Tests.normalization env
+  Tests.normalizationNameScopes env
   Tests.normalizationScopes env
   Tests.normalizationLocalSettings env
   Tests.normalizationValueFailsafe env

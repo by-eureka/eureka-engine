@@ -156,7 +156,7 @@ The surrounding `section` and `end` are gone from `content`. The theorem `foo` r
     ```
 
 ??? "`expand_decl_names`"
-    Fully qualifies declaration names by prepending all enclosing namespaces. Useful for making declarations unambiguous without relying on namespace context.
+    Fully qualifies term references, including aliases and projected fields. Names are quoted for the local parser scope and use `_root_` when a binder or nearer namespace would capture the qualification. Member names in `open` and `export` lists stay relative to their namespace.
 
     **Before:**
     ```lean

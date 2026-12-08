@@ -326,10 +326,12 @@ private structure ConstantRef where
   written : Name
   target : Name
   currNamespace : Name
+  openDecls : List OpenDecl
   env : Environment
   /-- Only ordinary term references resolve against local hypotheses. -/
   locals : Option LocalContext
   recursive? : Option RecursiveRef := none
+  aliasFields? : Option (List String) := none
 
 /-- How much of a written identifier names the constant before any field projections. -/
 private def constantStem (written target : Name) : Nat := Id.run do
@@ -359,25 +361,36 @@ private partial def namespaceSelectors (s : Syntax) (acc : Array (RawPos × RawP
     | _, _ => acc
   else s.getArgs.foldl (fun xs child => namespaceSelectors child xs) acc
 
-private def collectConstantRefs (p : Processed) (decls : Array Decl) : Array ConstantRef := Id.run do
+private def collectConstantRefs (p : Processed) (decls : Array Decl)
+    (forExpansion := false) : Array ConstantRef := Id.run do
   let mut out := #[]
   let mut seen : Std.HashSet (Nat × Nat) := {}
   for cmd in p.cmds do
     let selectors := namespaceSelectors cmd.stx
     for (ctx, ti) in termInfos cmd do
-      unless ti.stx.isIdent && !ti.isBinder do continue
+      let .ident _ raw id _ := ti.stx | continue
+      if ti.isBinder then continue
       let some c := constantAt? ti | continue
       if c == ``sorryAx then continue
       let (some b, some e) := (ti.stx.getPos?, ti.stx.getTailPos?) | continue
-      let written := ti.stx.getId.eraseMacroScopes
+      if seen.contains (b.idx, e.idx) then continue
+      let inSelector := selectors.any fun (start, stop) => start.idx ≤ b.idx && e.idx ≤ stop.idx
+      if forExpansion && (inSelector || raw.toString != sliceStr p.content b e) then continue
+      let written := id.eraseMacroScopes
       -- For old.fst the reference to old owns the edit. The projection
       -- elaborator can attach another constant to the same span.
       let w := written.replacePrefix `_root_ .anonymous
-      if constantStem w (userFacingName c) == 0 || seen.contains (b.idx, e.idx) then continue
+      let stem := constantStem w (userFacingName c)
+      let aliasFields? := if forExpansion && stem == 0 then
+        (resolveGlobalNameCompat ctx.env ctx.currNamespace ctx.openDecls written).findSome?
+          fun (target, fields) => if target == c then some fields else none
+      else none
+      if stem == 0 && aliasFields?.isNone then continue
       seen := seen.insert (b.idx, e.idx)
-      let inSelector := selectors.any fun (start, stop) => start.idx ≤ b.idx && e.idx ≤ stop.idx
-      out := out.push ⟨b, e, written, c, ctx.currNamespace, ctx.env, if inSelector then none else some ti.lctx,
-        ti.expr.getAppFn.fvarId?.map fun id => ⟨ctx, id, cmd.stx⟩⟩
+      out := out.push {
+        start := b, stop := e, written, target := c, currNamespace := ctx.currNamespace
+        openDecls := ctx.openDecls, env := ctx.env, locals := if inSelector then none else some ti.lctx
+        recursive? := ti.expr.getAppFn.fvarId?.map fun id => ⟨ctx, id, cmd.stx⟩, aliasFields? }
   for d in decls do
     let some n := d.name? | continue
     let some declId := d.syn.declId? | continue
@@ -386,7 +399,7 @@ private def collectConstantRefs (p : Processed) (decls : Array Decl) : Array Con
     if seen.contains (b.idx, e.idx) then continue
     seen := seen.insert (b.idx, e.idx)
     out := out.push ⟨b, e, id.getId.eraseMacroScopes, userFacingName n, d.cmd.currNamespace,
-      d.cmd.envBefore, none, none⟩
+      d.cmd.openDecls, d.cmd.envBefore, none, none, none⟩
   return out
 
 /-- Locations, written names and resolved targets of constant references and declaration identifiers. -/
@@ -762,13 +775,23 @@ def normalizePass (p : Processed) (decls : Array Decl) (pass : String) (ppOpts :
             if let some pos := head.getPos? then
               warnings := warnings.push s!"an `open` behind another `in` command was left unchanged (line {(p.inputCtx.fileMap.toPosition pos).line})"
   | "expand_decl_names" =>
-    for (b, e, written, c) in constantReferences p #[] do
-      let full := userFacingName c
-      if c.isInternal || full.toString.startsWith "_" then continue
-      let text := expandedIdent written full
-      if text != written.toString && sliceStr src b e == written.toString then
-        edits := edits.push { start := b.idx, stop := e.idx, text }
-        count := count + 1
+    for r in collectConstantRefs p #[] (forExpansion := true) do
+      let full := userFacingName r.target
+      if r.target.isInternal || full.toString.startsWith "_" || (`_root_).isPrefixOf r.written then
+        continue
+      let expanded := match r.aliasFields? with
+        | some fields => fields.foldl Name.str full
+        | none => rewrittenName r.written full full true
+      if expanded == r.written then continue
+      let localRoot := r.locals.any fun lctx =>
+        (lctx.findFromUserName? full.getRoot).any (!·.isImplementationDetail)
+      let resolves := resolveGlobalNameCompat r.env r.currNamespace r.openDecls full
+      let spelling := if r.recursive?.isNone && (localRoot || resolves != [(r.target, [])]) then
+        `_root_ ++ expanded
+      else expanded
+      let text := nameInSource spelling (Parser.getTokenTable r.env)
+      edits := edits.push { start := r.start.idx, stop := r.stop.idx, text }
+      count := count + 1
   | "expand_scoped_notations" =>
     let kinds := scopedSyntaxKinds p.state.env
     for cmd in p.cmds do

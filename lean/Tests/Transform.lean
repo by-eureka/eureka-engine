@@ -216,6 +216,35 @@ def normalization (env : Environment) : IO Unit := do
   let badTarget := Json.mkObj [("content", toJson source), ("target", toJson "def")]
   let .error (.user _) ← (theorem2lemma base badTarget none).run | throw <| IO.userError "invalid target accepted"
 
+def normalizationNameScopes (env : Environment) : IO Unit := do
+  let base ← initBase env
+  let source := "import Init\nnamespace Values\ndef gift : Nat × Nat := (7, 9)\n" ++
+    "def «match» := 5\nend Values\nsection\nopen Values (gift «match»)\n" ++
+    "local notation \"Values.gift\" => (42, 44)\ndef direct := gift\n" ++
+    "def keyword := «match»\nend\nnamespace Outer.Values\n" ++
+    "def gift : Nat × Nat := (99, 100)\nend Outer.Values\nnamespace Outer\n" ++
+    "open _root_.Values renaming gift → reward\ndef paired := reward\n" ++
+    "def projected (Values : Nat) := reward.snd\nend Outer\nnamespace Selector\n" ++
+    "export Values (gift)\ndef exported := gift\nend Selector\n"
+  let reader := "example : direct.1 = 7 ∧ keyword = 5 := ⟨rfl, rfl⟩\n" ++
+    "example : Outer.paired.1 = 7 ∧ Outer.projected 0 = 9 := ⟨rfl, rfl⟩\n" ++
+    "example : Selector.exported.2 = 9 := rfl\n"
+  for removeOpens in [false, true] do
+    let passes := if removeOpens then
+        #["expand_decl_names", "expand_scoped_notations", "remove_opens"]
+      else #["expand_decl_names"]
+    let result ← transform base normalize source [("normalizations", toJson passes)]
+    let rendered ← output result
+    let stats ← IO.ofExcept (result.getObjVal? "normalize_stats")
+    let expanded := (stats.getObjValAs? Nat "expand_decl_names").toOption.getD 0
+    let checked ← process base {} (rendered ++ reader)
+    unless expanded == 5 && !checked.hasErrors &&
+        (rendered.splitOn "def direct := Values.«gift»").length == 2 &&
+        (rendered.splitOn "def projected (Values : Nat) := _root_.Values.gift.snd").length == 2 &&
+        (rendered.splitOn "export Values (gift)").length == 2 &&
+        ((rendered.splitOn "open Values (gift «match»)").length == 2) == !removeOpens do
+      throw <| IO.userError s!"normalizing scoped names changed the proof: {result}\n{(← checked.leanMessages).errors}"
+
 def normalizationScopes (env : Environment) : IO Unit := do
   let base ← initBase env
   let run (source : String) (passes : Array String) :=
