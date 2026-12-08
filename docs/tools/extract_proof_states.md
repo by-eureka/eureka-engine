@@ -1,6 +1,6 @@
 # extract_proof_states
 
-Extract the tactic proof state at the end of each line of the given Lean code, as shown in a Lean editor's goal panel. Lines with no tactic proof state are omitted.
+Extract the tactic proof state at the end of each line of the given Lean code, as shown in a Lean editor's goal panel. A line can report several goals when a tactic runs on multiple branches. Trailing whitespace and comments can carry the last tactic's state. Lines with no tactic proof state are omitted.
 
 ## HTTP API
 

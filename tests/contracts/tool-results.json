@@ -633,6 +633,38 @@
       ]
     },
     {
+      "tool": "extract_proof_states",
+      "name": "show all goal states through the final tactic comment",
+      "args": {
+        "content": "import Init\ntheorem answer (n : Nat) : n = n ∧ True := by\n  constructor\n  all_goals\n    skip\n    first | rfl | trivial -- both goals close\ndef next := 7\n"
+      },
+      "expected": {
+        "truncated": false,
+        "proof_states": [
+          {
+            "line": 2,
+            "proof_state": "n : Nat\n⊢ n = n ∧ True"
+          },
+          {
+            "line": 3,
+            "proof_state": "case left\nn : Nat\n⊢ n = n\ncase right\nn : Nat\n⊢ True"
+          },
+          {
+            "line": 4,
+            "proof_state": "case left\nn : Nat\n⊢ n = n\ncase right\nn : Nat\n⊢ True"
+          },
+          {
+            "line": 5,
+            "proof_state": "case left\nn : Nat\n⊢ n = n\ncase right\nn : Nat\n⊢ True"
+          },
+          {
+            "line": 6,
+            "proof_state": "no goals"
+          }
+        ]
+      }
+    },
+    {
       "tool": "sorry2lemma",
       "name": "reconstruct a lifted proof used as a function argument",
       "args": {

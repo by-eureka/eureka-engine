@@ -48,7 +48,7 @@ def extraction (env : Environment) : IO Unit := do
     let d ← IO.ofExcept (docs.getObjVal? "A.pair")
     unless (← IO.ofExcept (d.getObjValAs? String "content")).isEmpty do
       throw <| IO.userError s!"unexpected source for {(Json.mkObj options).compress}"
-  for (src, expected) in [("", #[0]), ("α\n", #[2]), ("a\r\nβ", #[2, 5])] do
+  for (src, expected) in [("", #[0]), ("α\n", #[2]), ("a\r\nβ", #[1, 5])] do
     unless lineEnds src == expected do throw <| IO.userError s!"incorrect UTF-8 line ends for {src}"
   let states ← extractResult base extractProofStates source
   let rows ← IO.ofExcept (states.getObjValAs? (Array Json) "proof_states")
@@ -217,5 +217,52 @@ def extractMutualWithoutProofs (env : Environment) : IO Unit := do
   let deps ← IO.ofExcept (finished.getObjValAs? (Array String) "local_type_dependencies")
   unless lean.errors.isEmpty && statement == "True" && deps == #["seed"] do
     throw <| IO.userError s!"mutual extraction changed the statements or elaborated a body: {result}"
+
+def proofStatesAtLineEnds (base : BaseEnv) : IO Unit := do
+  let goal := "n : Nat\n⊢ n = n"
+  let pair := "n : Nat\n⊢ n = n ∧ True"
+  let branches := "case left\nn : Nat\n⊢ n = n\ncase right\nn : Nat\n⊢ True"
+  let cases := [
+    ("", []),
+    ("theorem one (n : Nat) : n = n := by\n  rfl   ",
+      [(2, goal), (3, "no goals")]),
+    ("theorem one (n : Nat) : n = n := by\n  rfl /- α\n  end comment -/\n" ++
+      "def value := 3\ntheorem two : True := by\n  trivial -- done",
+      [(2, goal), (3, "no goals"), (4, "no goals"), (6, "⊢ True"), (7, "no goals")]),
+    ("theorem one (n : Nat) : n = n ∧ True := by\n  constructor\n  all_goals\n    skip\n" ++
+      "    first | rfl | trivial -- done\ndef value := 3",
+      [(2, pair), (3, branches), (4, branches), (5, branches), (6, "no goals")])]
+  for (body, expected) in cases do
+    for ending in ["\n", "\r\n"] do
+      let source := ("import Init\n" ++ body).replace "\n" ending
+      let result ← extractResult base extractProofStates source
+      let messages ← IO.ofExcept (result.getObjValAs? Msgs "lean_messages")
+      let states ← IO.ofExcept (result.getObjValAs? (Array Json) "proof_states")
+      let actual ← states.toList.mapM fun state => do
+        let line ← IO.ofExcept (state.getObjValAs? Nat "line")
+        let text ← IO.ofExcept (state.getObjValAs? String "proof_state")
+        pure (line, text)
+      let truncated ← IO.ofExcept (result.getObjValAs? Bool "truncated")
+      unless messages.errors.isEmpty && !truncated && actual == expected do
+        throw <| IO.userError s!"wrong proof states at line ends: {result}"
+
+def proofStateOutputLimit (base : BaseEnv) : IO Unit := do
+  let literal := String.join (List.replicate 2000 "xxxxxxxxxx")
+  let skips := String.join (List.replicate 280 "  skip\n")
+  let source := s!"import Init\ntheorem bounded : \"{literal}\" = \"{literal}\" := by\n{skips}  rfl\n"
+  let result ← extractResult base extractProofStates source
+  let messages ← IO.ofExcept (result.getObjValAs? Msgs "lean_messages")
+  let tool ← IO.ofExcept (result.getObjValAs? Msgs "tool_messages")
+  let truncated ← IO.ofExcept (result.getObjValAs? Bool "truncated")
+  let rows ← IO.ofExcept (result.getObjValAs? (Array Json) "proof_states")
+  let states ← rows.mapM fun row => IO.ofExcept (row.getObjValAs? String "proof_state")
+  let some first := states[0]? | throw <| IO.userError "proof states were lost before the cap"
+  let total := states.foldl (fun size state => size + state.length) 0
+  let firstOmitted := rows.size + 2
+  let warning := s!"proof_states truncated at line {firstOmitted}: the 10,000,000-character cap was reached"
+  unless messages.errors.isEmpty && truncated && total ≤ 10000000 &&
+      total + first.length > 10000000 && tool.warnings == #[warning] &&
+      states.all (· == first) do
+    throw <| IO.userError s!"incorrect proof state truncation after {rows.size} states and {total} characters"
 
 end Tests
