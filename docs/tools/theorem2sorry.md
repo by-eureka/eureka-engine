@@ -1,6 +1,6 @@
 # theorem2sorry
 
-Strip proofs from theorems, replacing them with `sorry`. Write out parameter and result types inferred from the erased body, preserving the types of overloaded numerals. Attached `where` helpers keep their bodies and receive any inferred signature annotations they need.
+Strip proofs from theorems, replacing them with `sorry`. Write out parameter and result types inferred from the erased body, preserving the types of overloaded numerals. For definitions, the replacement also retains section parameters used by the erased body. Attached `where` helpers keep their bodies and receive any inferred signature annotations they need.
 
 ## HTTP API
 

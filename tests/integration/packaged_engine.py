@@ -121,6 +121,22 @@ class PackagedEngine(unittest.TestCase):
         self.assertIs(checked["okay"], True, checked)
         self.assertEqual(checked["failed_declarations"], ["Erasure.square"])
 
+    def test_packaged_erasure_keeps_section_parameters_alongside_where_helpers(self):
+        source = (f"{self.imports}\nnamespace SectionErasure\nsection\n"
+                  "variable (x : ℤ)\ndef square : ℤ := helper x\n"
+                  "where helper (y : ℤ) : ℤ := (y + 1)^2\nend\nend SectionErasure\n")
+        erased = self.run_tool("theorem2sorry", content=source, ignore_imports=False, theorems_only=False,
+                               names=["SectionErasure.square"])
+        self.assertEqual(erased["lean_messages"]["errors"], [], erased)
+        self.assertEqual(erased["tool_messages"]["warnings"], [], erased)
+        self.assertNotIn(":= helper x", erased["content"])
+        proof = ("\nexample : ℤ → ℤ := SectionErasure.square\n"
+                 "example (y : ℤ) : SectionErasure.square.helper y = y^2 + 2*y + 1 := by\n"
+                 "  unfold SectionErasure.square.helper\n  ring\n")
+        checked = self.run_tool("check", content=erased["content"] + proof, ignore_imports=False)
+        self.assertIs(checked["okay"], True, checked)
+        self.assertEqual(checked["failed_declarations"], ["SectionErasure.square"])
+
     def test_repair_selects_a_reported_mathlib_instance_name(self):
         statement = "(x + 1)^2 = x^2 + 2*x + 1"
         source = (f"{self.imports}\nnamespace PackagedSelection\n"

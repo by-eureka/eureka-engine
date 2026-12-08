@@ -311,18 +311,101 @@ private def erasedBinderEdits (src : String) (terms : Array HaveTermInfo) (opts 
         | .error reason => return .error reason
   return .ok edits
 
+private def mayCaptureSectionVars (d : Decl) : Bool :=
+  d.cmd.hasSectionVars && !d.syn.isTheorem && d.syn.kind != "example"
+
+/-- Distinguish shadowed section variables by tracking their elaborated identities. -/
+private def sectionLocalCandidates (lctx : LocalContext) (locals : Array FVarId) (signature : CollectFVars.State)
+    (aux : FVarId) (terms : Array HaveTermInfo) (type : Expr) (numParams : Nat) : MetaM (Option (Array FVarId)) := do
+  let nameOf := fun id => (lctx.get! id).userName
+  let mut repeated : Std.HashSet Name := {}
+  let mut seen : Std.HashSet Name := {}
+  for id in locals do
+    let name := nameOf id
+    if seen.contains name then repeated := repeated.insert name
+    seen := seen.insert name
+  if repeated.isEmpty || numParams == 0 then return some locals
+  let observed := terms.foldl (init := signature) fun acc (_, term, _) =>
+    if term.isBinder || !term.lctx.auxDeclToFullName.contains aux then acc else
+      ((collectFVars {} term.expr).fvarIds.filter locals.contains).foldl (·.add ·) acc
+  let observed ← observed.addDependencies
+  let usable := locals.filter fun id =>
+    !repeated.contains (nameOf id) || observed.fvarSet.contains id
+  let mut remaining := type
+  let mut expected : Std.HashMap Name Nat := {}
+  for _ in [:numParams] do
+    let .forallE name _ body _ := remaining.consumeMData | return none
+    expected := expected.insert name (expected.getD name 0 + 1)
+    remaining := body
+  for name in repeated.toList do
+    if let some count := expected[name]? then
+      unless (usable.filter (fun id => nameOf id == name)).size == count do return none
+  return some usable
+
+/-- The auxiliary recursive binding has the signature before Lean adds section parameters.
+Recover the generalized prefix from the original constant and its body context. -/
+private def sectionErasurePlaceholder (d : Decl) (terms : Array HaveTermInfo) (edit : Edit) :
+    IO (Except String String) := do
+  let unavailable := "its section parameters could not be recovered"
+  let some name := d.name? | return .error unavailable
+  let some constant := d.env.find? name | return .error unavailable
+  for (ctx, ti, contexts) in terms do
+    let (some b, some e) := (ti.stx.getPos?, ti.stx.getTailPos?) | continue
+    unless edit.start ≤ b.idx && e.idx ≤ edit.stop && !isHaveHole ti.stx do continue
+    let entry := ti.lctx.auxDeclToFullName.toList.find? fun (_, n) => n == name
+    let some (aux, _) := entry | continue
+    let result ← (ctx.runMetaM ti.lctx do
+      let localType ← instantiateAtSite (ti.lctx.get! aux).type contexts
+      if localType.hasExprMVar then return none
+      let count := constant.type.getNumHeadForalls - localType.getNumHeadForalls
+      let locals := ti.lctx.getFVarIds.takeWhile fun id => !ti.lctx.auxDeclToFullName.contains id
+      let fromSignature ← (collectFVars {} localType).addDependencies
+      let some locals ← sectionLocalCandidates ti.lctx locals fromSignature aux terms constant.type count
+        | return none
+      let mut generalized := constant.type
+      let mut matched := 0
+      let mut retain := #[]
+      for id in locals do
+        if matched == count then break
+        let .forallE binder ty body mode := generalized.consumeMData | return none
+        let decl := ti.lctx.get! id
+        unless decl.userName == binder && decl.binderInfo == mode do continue
+        unless ← isDefEq decl.type ty do continue
+        generalized := body.instantiate1 (.fvar id)
+        matched := matched + 1
+        unless fromSignature.fvarSet.contains id do
+          retain := retain.push id
+      unless matched == count && (← isDefEq generalized localType) do return none
+      if retain.isEmpty then return some "sorry"
+      let tokens := Parser.getTokenTable ctx.env
+      let direct := (retain.mapM ti.lctx.getRoundtrippingUserName?).filter
+        (·.all (!·.hasMacroScopes))
+      let (names, expose) ← if let some names := direct then pure (names, false) else
+        withExposedNames do
+          let lctx ← getLCtx
+          pure (retain.map (fun id => (lctx.get! id).userName), true)
+      -- Lean still generalizes section variables mentioned by the placeholder.
+      let refs := names.foldl (fun text n => text ++ "let _ := " ++ nameInSource n tokens ++ "; ") ""
+      return some (if expose then "(by expose_names; " ++ refs ++ "exact sorry)" else
+        "(" ++ refs ++ "sorry)")).toBaseIO
+    if let .ok (some placeholder) := result then return .ok placeholder
+  return .error unavailable
+
 private def inferredErasureEdits (src : String) (d : Decl) (cmd : CmdInfo) (edit : Edit)
     (opts : Options) : IO (Except String (Array Edit)) := do
   let some body := d.syn.body? | return .ok #[edit]
   let terms := termInfosWithTacticContexts cmd
   let infer (stx : Syntax) :=
     renderHaveTerm ((haveTermInfosAt terms stx).filter fun (_, ti, _) => isHaveHole ti.stx) opts
+  let placeholder ← if mayCaptureSectionVars d then sectionErasurePlaceholder d terms edit
+    else pure (.ok "sorry")
+  let .ok placeholder := placeholder | return placeholder.map fun _ => #[]
   let mut edits : Array Edit := #[]
-  let mut bodyEdit := edit
+  let mut bodyEdit := { edit with text := ":= " ++ placeholder }
   if omittedResult d then
     let some ty ← inferredErasureResult terms body opts
       | return .error "its inferred result type could not be recovered"
-    bodyEdit := { edit with text := ": " ++ ty ++ " := sorry" }
+    bodyEdit := { edit with text := ": " ++ ty ++ " := " ++ placeholder }
     if let some sig := d.syn.sig? then
       match ← erasedBinderEdits src terms opts sig[0] with
       | .ok annotated => edits := edits ++ annotated
@@ -349,9 +432,12 @@ def theorem2sorry : Tool := fun base args cancelTk? => do
   let t0 ← tryIO nowMs
   let ta ← TransformArgs.parse args
   let cfg := ta.common.toConfig cancelTk?
-  let (p, decls, elaborated) ← parseForTransform base cfg ta
+  let (p, decls, elaborated) ← if ta.sel.theoremsOnly then parseForTransform base cfg ta else do
+    let typed ← runProcess base cfg ta.content ta.common.timeoutSeconds
+    pure (typed, ← tryIO (collectDecls typed), true)
   let chosen ← selectedDecls p ta.sel decls
-  let needsTypes (d : Decl) := omittedResult d || (d.syn.body?.bind attachedWhere?).isSome
+  let needsTypes (d : Decl) :=
+    omittedResult d || (d.syn.body?.bind attachedWhere?).isSome || mayCaptureSectionVars d
   -- The usual theorem-only path can erase proofs without elaborating them.
   let cmds ← if elaborated then pure p.cmds else if chosen.any needsTypes then do
     let typed ← runProcess base cfg ta.content ta.common.timeoutSeconds

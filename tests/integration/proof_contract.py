@@ -1627,6 +1627,23 @@ end Other"""
                     self.assertEqual(result["content"].count(ending), result["content"].count("\n"))
                     self.assert_importable(result["content"], reader, "ErasedHelpers")
 
+    def test_erased_section_parameters_compile_for_an_independent_consumer(self):
+        catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        case, = (row for row in catalog["additional_cases"]
+                 if row["name"] == "erase a definition while retaining dependent section parameters")
+        options = case["args"].copy()
+        source = options.pop("content")
+        self.assert_importable(source, case["consumer"], "OriginalSection")
+        with core_gateway() as base:
+            for reparse in (True, False):
+                with self.subTest(reparse=reparse):
+                    result = self.run_tool(base, case["tool"], source, reparse=reparse, **options)
+                    self.assertEqual(result["lean_messages"]["errors"], [], result)
+                    self.assertEqual(result["tool_messages"]["warnings"], [], result)
+                    self.assert_importable(result["content"], case["consumer"], "ErasedSection")
+                    self.assertIn(case["contains"], result["content"])
+                    self.assertNotIn(":= index.val", result["content"])
+
     def test_rewritten_numeral_types_compile_for_an_independent_consumer(self):
         contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
         cases = {case["name"]: case for case in contract["additional_cases"]}
