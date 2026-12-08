@@ -61,6 +61,8 @@ structure CmdInfo where
   openedScopeHeaders : Array String := #[]
   /-- The scope stack after this command, innermost first and including the base scope. -/
   scopeHeadersAfter : List String := [""]
+  /-- Whether elaboration made a persistent change to the command scope stack. -/
+  scopeChanged : Bool := false
   messages : Array Message
   trees : Array InfoTree
   wallMs : Nat
@@ -314,6 +316,15 @@ private partial def hasLocalVariables (cmd : Syntax) : Bool :=
   cmd.isOfKind ``Parser.Command.in &&
     (cmd[0].isOfKind ``Parser.Command.variable || hasLocalVariables cmd[2])
 
+private def sameSourceScope (before after : Command.Scope) : Bool :=
+  before.header == after.header && before.currNamespace == after.currNamespace &&
+  before.openDecls == after.openDecls && before.levelNames == after.levelNames &&
+  before.varUIds == after.varUIds && before.includedVars == after.includedVars &&
+  before.omittedVars == after.omittedVars && before.opts == after.opts &&
+  before.isNoncomputable == after.isNoncomputable &&
+  before.varDecls.isEqv after.varDecls (fun a b => a.raw == b.raw) &&
+  before.attrs.isEqv after.attrs (fun a b => a.raw == b.raw)
+
 /-- Process `content` on top of `base`. Throws an `IO.userError timeoutMarker` on cancellation. -/
 def process (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO Processed := do
   checkCancellation cfg.cancelTk?
@@ -333,8 +344,9 @@ def process (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO Proce
   let mut done := false
   while !done do
     checkCancellation cfg.cancelTk?
-    let scopeDepthBefore := st.scopes.length
-    let scope := st.scopes.head!
+    let scopesBefore := st.scopes
+    let scopeDepthBefore := scopesBefore.length
+    let scope := scopesBefore.head!
     let pmctx : Parser.ParserModuleContext :=
       { env := st.env, options := scope.opts, currNamespace := scope.currNamespace, openDecls := scope.openDecls }
     let cmdPos := ps.pos
@@ -409,6 +421,7 @@ def process (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO Proce
       scopeDepthAfter := st.scopes.length - 1
       openedScopeHeaders := ((st.scopes.take (st.scopes.length - scopeDepthBefore)).reverse.map (·.header)).toArray
       scopeHeadersAfter := st.scopes.map (·.header)
+      scopeChanged := !scopesBefore.isEqv st.scopes sameSourceScope
       messages, trees, wallMs := w1 - w0, heartbeats := hb1 - hb0
       envBefore, envAfter := st.env, newConsts, skipped := skipped?.isSome, aborted?, exampleEnv? }
     idx := idx + 1

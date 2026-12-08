@@ -2987,11 +2987,30 @@ end Other"""
                     self.assertNotIn("\nemitBoth unusedOne unusedTwo\n", content)
                     self.assert_importable(content, case["consumer"] + "\n", "CompoundScopeExtraction")
 
+    def test_extraction_replays_section_variables_and_escapes_scope_names(self):
+        cases = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())["additional_cases"]
+        names = (
+            "extract a theorem with a variable introduced by a compound macro",
+            "extract a theorem in a namespace named with a quoted keyword",
+        )
+        with core_gateway() as base:
+            for name in names:
+                case = next(row for row in cases if row["name"] == name)
+                for tool in ("extract_decls", "extract_theorems"):
+                    with self.subTest(tool=tool, case=name):
+                        result = self.run_tool(base, tool, case["args"]["content"])
+                        self.assertEqual(result["lean_messages"]["errors"], [], result)
+                        content = result["documents"][case["document"]]["content"]
+                        self.assert_importable(content, case["consumer"] + "\n", "ExtractionScope")
+
     def test_scoped_merge_compiles_for_a_separate_consumer(self):
+        cases = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())["additional_cases"]
+        quoted = next(row for row in cases if row["name"] == "merge declarations in a namespace named with a quoted keyword")
         cases = [
             ("namespaces", ["namespace A\ndef val : Nat := 1\nend A",
                             "namespace A\ndef val : Nat := 2\ntheorem result : val = 2 := rfl\nend A"],
              "example : A.val = 1 := rfl\nexample : A.val_1 = 2 := A.result"),
+            (quoted["name"], quoted["args"]["documents"], quoted["consumer"]),
             ("fresh global shares a local binder",
              ["namespace Demo\ndef point : Nat × Nat := (1, 2)\nend Demo",
               "namespace Demo\ndef point : Nat × Nat := (7, 8)\n"

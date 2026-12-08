@@ -215,6 +215,13 @@ def mergeScopes (env : Environment) : IO Unit := do
   let ds ← mergeDecls 0 p
   unless ds.map (·.name) == #[`X.Y.inc, `X.Y.correct, `X.Y.useIt] && ds.all (·.clean) do
     throw <| IO.userError s!"expected clean declarations in dependency order: {source}"
+  let keywordScopes ← mergeSource #[
+    "namespace «if».Nested\ndef val : Nat := 1\nend «if».Nested",
+    "namespace «if».Nested\ndef val : Nat := 2\ntheorem result : val = 2 := rfl\nend «if».Nested"]
+  let reader := "\nexample : «if».Nested.val = 1 := rfl\nexample : «if».Nested.val_1 = 2 := «if».Nested.result\n"
+  let checked ← process base {} (keywordScopes ++ reader)
+  if checked.hasErrors then
+    throw <| IO.userError s!"could not use the merged keyword namespace: {keywordScopes}\n{(← checked.leanMessages).errors}"
   let block := "mutual\n theorem yes : True := trivial\n theorem also : True := trivial\nend"
   let once ← mergeSource #[block, block]
   unless (once.splitOn "mutual").length == 2 do throw <| IO.userError s!"repeated a mutual block: {once}"

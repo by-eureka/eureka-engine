@@ -780,6 +780,39 @@
       "consumer": "example : Nat.succ 0 = 1 := Next.carried"
     },
     {
+      "tool": "extract_theorems",
+      "name": "extract a theorem with a variable introduced by a compound macro",
+      "args": {
+        "content": "import Init\nopen Lean\nmacro \"setupVar \" localName:ident : command => do\n  let binder ← `(command| variable ($localName : Nat))\n  let option ← `(command| set_option autoImplicit false)\n  return ⟨mkNullNode #[binder, option]⟩\nsection\nsetupVar k\ntheorem keepsBinder : k = k := rfl\nend\n"
+      },
+      "expected": {"documents": {"keepsBinder": {"kind": "theorem"}}},
+      "document": "keepsBinder",
+      "consumer": "example (k : Nat) : k = k := keepsBinder k"
+    },
+    {
+      "tool": "extract_theorems",
+      "name": "extract a theorem in a namespace named with a quoted keyword",
+      "args": {
+        "content": "import Init\nnamespace «if».Nested\ntheorem answer : True := trivial\nend «if».Nested\n"
+      },
+      "expected": {"documents": {"if.Nested.answer": {"kind": "theorem"}}},
+      "document": "if.Nested.answer",
+      "consumer": "example : True := «if».Nested.answer"
+    },
+    {
+      "tool": "merge",
+      "name": "merge declarations in a namespace named with a quoted keyword",
+      "args": {
+        "documents": [
+          "import Init\nnamespace «if».Nested\ndef val : Nat := 1\nend «if».Nested\n",
+          "import Init\nnamespace «if».Nested\ndef val : Nat := 2\ntheorem result : val = 2 := rfl\nend «if».Nested\n"
+        ]
+      },
+      "expected": {},
+      "contains": "end «if»",
+      "consumer": "example : «if».Nested.val = 1 := rfl\nexample : «if».Nested.val_1 = 2 := «if».Nested.result"
+    },
+    {
       "tool": "extract_decls",
       "name": "select an anonymous instance by its generated name",
       "args": {

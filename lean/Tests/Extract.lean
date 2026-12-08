@@ -166,6 +166,22 @@ private def compoundMacroScopes (base : BaseEnv) : IO Unit := do
 
 def extractionMacroScopes (base : BaseEnv) : IO Unit := do
   compoundMacroScopes base
+  let scopedVariables := "import Init\nopen Lean\nmacro \"setupVar \" localName:ident : command => do\n" ++
+    "  let binder ← `(command| variable ($localName : Nat))\n" ++
+    "  let option ← `(command| set_option autoImplicit false)\n  return ⟨mkNullNode #[binder, option]⟩\n" ++
+    "section\nsetupVar k\ntheorem keepsBinder : k = k := rfl\nend\n"
+  let keywordScope := "import Init\nnamespace «if».Nested\ntheorem answer : True := trivial\nend «if».Nested\n"
+  for tool in [extractDecls, extractTheorems] do
+    for (input, name, consumer) in [
+        (scopedVariables, "keepsBinder", "example (k : Nat) : k = k := keepsBinder k"),
+        (keywordScope, "if.Nested.answer", "example : True := «if».Nested.answer")] do
+      let result ← extractResult base tool input
+      let docs ← IO.ofExcept (result.getObjVal? "documents")
+      let doc ← IO.ofExcept (docs.getObjVal? name)
+      let content ← IO.ofExcept (doc.getObjValAs? String "content")
+      let replay ← process base {} (content ++ "\n" ++ consumer ++ "\n")
+      if replay.hasErrors then
+        throw <| IO.userError s!"could not use the extracted {name}: {content}\n{(← replay.leanMessages).errors}"
   let source := "import Init\nmacro \"enter \" name:ident : command => `(namespace $name)\n" ++
     "macro \"leave \" name:ident : command => `(end $name)\n" ++
     "macro \"activateNat\" : command => `(open Nat)\n" ++

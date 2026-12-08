@@ -232,9 +232,10 @@ Lean expands a dotted namespace or section into one frame per name component. -/
 private def pushMergeScopes (scopes : Array MergeScope) (doc : Nat) (cmd : CmdInfo) (text : String) : Array MergeScope := Id.run do
   let mut out := scopes
   let headers := cmd.openedScopeHeaders
+  let tokens := Parser.getTokenTable cmd.envAfter
   for i in [:headers.size] do
     let h := headers[i]!
-    let label := (Name.mkSimple h).toString
+    let label := nameInSource (Name.mkSimple h) tokens
     let opening := if headers.size == 1 then text else
       -- The name is the final token of a section or namespace command.
       let start := (cmd.stx.getArgs.reverse.findSome? fun arg =>
