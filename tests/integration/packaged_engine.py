@@ -370,17 +370,19 @@ class PackagedEngine(unittest.TestCase):
         self.assertEqual(verdict["lean_messages"]["errors"], [], verdict)
         self.assertIs(verdict["negation"]["okay"], True, verdict)
 
-    def test_mathlib_merge_keeps_simp_registration(self):
+    def test_mathlib_merge_preserves_simp_rules(self):
         catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
         cases = {row["name"]: row for row in catalog["additional_cases"]}
         for name in ("merge duplicate proofs while preserving a simp registration",
-                     "merge convertible proofs while preserving the original simp rewrite"):
+                     "merge convertible proofs while preserving the original simp rewrite",
+                     "merge an explicit simp alias without changing its rewrite"):
             with self.subTest(name=name):
                 case = cases[name]
                 documents = [doc.replace("import Init", self.imports, 1) for doc in case["args"]["documents"]]
                 merged = self.run_tool(case["tool"], documents=documents, ignore_imports=False)
                 self.assertEqual(merged["lean_messages"]["errors"], [], merged)
-                self.assertIn(case["contains"], merged["content"])
+                if "contains" in case:
+                    self.assertIn(case["contains"], merged["content"])
                 checked = self.run_tool("check", content=merged["content"] + "\n" + case["consumer"],
                                         ignore_imports=False)
                 self.assertIs(checked["okay"], True, checked)

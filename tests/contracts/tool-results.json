@@ -321,6 +321,22 @@
     },
     {
       "tool": "merge",
+      "name": "merge an explicit simp alias without changing its rewrite",
+      "args": {
+        "documents": [
+          "import Init\ndef atSource (x : Nat) : Nat := x\ndef toLeft (x : Nat) : Nat := x\ndef toRight (x : Nat) : Nat := x\ntheorem leftRule (x : Nat) : atSource x = toLeft x := rfl\n",
+          "import Init\ndef atSource (x : Nat) : Nat := x\ndef toLeft (x : Nat) : Nat := x\ndef toRight (x : Nat) : Nat := x\ntheorem rightRule (x : Nat) : atSource x = toRight x := rfl\ntheorem rightWitness (x : Nat) : atSource x = x ∧ True := by\n  refine ⟨?_, trivial⟩\n  conv => lhs; simp only [rightRule]\n  guard_target =ₛ toRight x = x\n  rfl\n"
+        ]
+      },
+      "expected": {
+        "tool_messages": {
+          "infos": ["merging `rightRule` into `leftRule` (document 2)"]
+        }
+      },
+      "consumer": "example (x : Nat) : atSource x = x ∧ True := rightWitness x"
+    },
+    {
+      "tool": "merge",
       "name": "merge declarations across renamed Lean universes",
       "args": {
         "documents": [
