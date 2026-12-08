@@ -181,8 +181,13 @@ def appendTacticEdit (src : String) (node : Syntax) (tac : String) : Option Edit
     return { start := kwEnd.idx, stop := kwEnd.idx, text := s!" {tac}" }
   let last := tactics.back!
   let lastEnd ← last.getTailPos?
-  if seqIsMultiline src kwPos seq then
-    let indent := lineIndent src (last.getPos?.getD lastEnd)
+  let nestedTail := !(findNodes last (fun child =>
+    child.isOfKind ``Parser.Tactic.tacticSeq1Indented && child.getTailPos? == some lastEnd)).isEmpty
+  -- A semicolon after an undelimited nested sequence belongs to that sequence.
+  -- A new line at the enclosing sequence's first tactic column ends it.
+  if nestedTail || seqIsMultiline src kwPos seq then
+    let firstPos := tactics[0]!.getPos?.getD kwPos
+    let indent := ((FileMap.ofString src).toPosition firstPos).column
     let afterComment := trailingTacticCommentEnd src last lastEnd
     return { start := afterComment, stop := afterComment, text := "\n" ++ String.mk (List.replicate indent ' ') ++ tac }
   else
@@ -273,14 +278,30 @@ def setOptionNodeAt? (cmd : CmdInfo) (pos : RawPos) : Option Syntax :=
 
 /-- Tactic blocks that ended with goals open, and the number of goals at that block. -/
 def openGoalBlocks (p : Processed) (d : Decl) : IO (Array (Syntax × Nat)) := do
+  let messages ← d.cmd.messages.filterM fun m => do
+    return m.severity == .error && (← m.data.toString).startsWith "unsolved goals"
+  if messages.isEmpty then return #[]
+  let infos := tacticInfos d.cmd
+  let mut seen : Std.HashSet Nat := {}
   let mut blocks := #[]
-  for m in d.cmd.messages do
-    if m.severity != .error || !(← m.data.toString).startsWith "unsolved goals" then continue
+  for m in messages do
     let pos := p.inputCtx.fileMap.ofPosition m.pos
     if !d.syn.containsPos pos then continue
     let some node := innermostAt d.syn.core pos (fun n =>
       n.isOfKind ``Parser.Term.byTactic || n.getKind.toString.endsWith "cdot") | continue
-    let goals := (tacticAt? d.cmd pos).map (·.2.goalsAfter.length) |>.getD 1
+    let start := (node.getPos?.getD pos).idx
+    if seen.contains start then continue
+    seen := seen.insert start
+    let last := (node.getArgs.find? isTacticSeq).bind fun seq => (seqTactics seq).back?
+    -- A bracketed sequence reports its error at the closing brace. A bullet's
+    -- own info describes the outer goal list, so read the last tactic inside it.
+    let remaining : Nat := last.map (fun tactic =>
+      infos.foldl (fun count (_, info) =>
+        if info.stx.getKind == tactic.getKind && info.stx.getRange? == tactic.getRange? then
+          Nat.max count info.goalsAfter.length
+        else count) 0) |>.getD 0
+    let goals := if remaining > 0 then remaining else
+      (tacticAt? d.cmd pos).map (·.2.goalsAfter.length) |>.getD 1
     blocks := blocks.push (node, goals)
   return blocks
 
@@ -444,12 +465,18 @@ def runRepairs (base : BaseEnv) (cfg : ProcessConfig) (s0 : RepairState)
         if let some s' ← tryEdit s base cfg d edit (fun before after => after.errors == 0 || after.firstError > before.firstError) then
           s := s'.bump pass
     | "insert_sorries" =>
-      let mut edits : Array Edit := #[]
+      let mut insertions : Std.HashMap Nat String := {}
       for d in s.selectedNow do
-        for (node, goals) in ← openGoalBlocks s.p d do
+        let blocks := (← openGoalBlocks s.p d).qsort fun a b =>
+          (a.1.getPos?.getD 0).idx > (b.1.getPos?.getD 0).idx
+        for (node, goals) in blocks do
           let tac := if goals > 1 then "all_goals sorry" else "sorry"
-          if let some e := appendTacticEdit s.content node tac then edits := edits.push e
-      for _ in edits do s := s.bump pass
+          if let some e := appendTacticEdit s.content node tac then
+            -- Co-located insertions run from the innermost block outwards.
+            let text := insertions.getD e.start "" ++ e.text
+            insertions := insertions.insert e.start text
+            s := s.bump pass
+      let edits := insertions.toArray.map fun (pos, text) => { start := pos, stop := pos, text }
       s ← s.apply base cfg edits
     | "remove_extraneous_tactics" =>
       let mut edits : Array Edit := #[]

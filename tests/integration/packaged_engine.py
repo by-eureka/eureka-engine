@@ -425,6 +425,22 @@ class PackagedEngine(unittest.TestCase):
         self.assertEqual(checked["lean_messages"]["errors"], [], checked)
         self.assertEqual(checked["lean_messages"]["warnings"], [], checked)
 
+    def test_terminal_repair_keeps_nested_mathlib_goals_at_their_depth(self):
+        statement = "theorem nested (x : ℤ) : (True ∧ (x + 1)^2 = x^2 + 2*x + 1) ∧ x = x"
+        source = (f"{self.imports}\n{statement} := by\n"
+                  "  constructor\n  · constructor\n    · skip -- keep the inner proof note\n")
+        repaired = self.run_tool("repair_proofs", content=source, ignore_imports=False,
+                                 repairs=["insert_sorries", "apply_terminal_tactics"],
+                                 terminal_tactics=["exact True.intro", "ring"])
+        self.assertIs(repaired["okay"], True, repaired)
+        self.assertEqual(repaired["repair_stats"]["insert_sorries"], 3)
+        self.assertEqual(repaired["repair_stats"]["apply_terminal_tactics"], 3)
+        self.assertIn("skip; exact True.intro -- keep the inner proof note", repaired["content"])
+        consumer = "\nexample (x : ℤ) : (x + 1)^2 = x^2 + 2*x + 1 := (nested x).1.2\n"
+        verified = self.run_tool("verify_proof", content=repaired["content"] + consumer,
+                                 formal_statement=f"{self.imports}\n{statement} := sorry\n", ignore_imports=False)
+        self.assertIs(verified["okay"], True, verified)
+
     def test_terminal_repair_combines_mathlib_and_core_tactics(self):
         equation = "(n + 1)^2 = n^2 + 2*n + 1"
         statement = f"{self.imports}\ntheorem pairing (n : ℤ) : True ∧ {equation} := "
