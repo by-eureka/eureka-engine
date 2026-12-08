@@ -724,6 +724,22 @@
       "consumer": "example : True := keep\nexample : Library.Nested.entry = 8 := rfl"
     },
     {
+      "tool": "extract_theorems",
+      "name": "extract a declaration in a namespace opened by a macro",
+      "args": {
+        "content": "import Init\nmacro \"enter \" name:ident : command => `(namespace $name)\nmacro \"leave \" name:ident : command => `(end $name)\nmacro \"activateNat\" : command => `(open Nat)\nmacro \"activateNumbers\" : command => `(activateNat)\nmacro \"emit \" n:ident : command => `(def $n := 19)\nenter Trial.Inner\nopen Nat in def spare := succ 1\nemit unused\ntheorem inside : True := trivial\nleave Trial.Inner\ntheorem outside : True := trivial\nactivateNumbers\ntheorem withOpen : succ 0 = 1 := rfl\n"
+      },
+      "expected": {
+        "documents": {
+          "Trial.Inner.inside": {"kind": "theorem", "local_type_dependencies": [], "local_value_dependencies": []},
+          "outside": {"kind": "theorem"},
+          "withOpen": {"kind": "theorem"}
+        }
+      },
+      "document": "Trial.Inner.inside",
+      "consumer": "example : True := Trial.Inner.inside"
+    },
+    {
       "tool": "extract_decls",
       "name": "select an anonymous instance by its generated name",
       "args": {

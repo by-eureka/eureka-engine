@@ -148,6 +148,7 @@ structure ExtractOptions where
 structure ExtractionIndex where
   producer : Std.HashMap Name Nat
   commandDeps : Array (Array Nat)
+  scopeCommands : Array Bool
 
 private def resolveSourceNamespace (env : Environment) (currNamespace : Name)
     (openDecls : List OpenDecl) (id : Ident) : List Name :=
@@ -220,13 +221,32 @@ where
     else
       stx.getArgs.foldl (fun found child => visit env namespaces currNamespace opens child found) used
 
+private def preservesSourceScope (cmd : CmdInfo) (previousDepth : Nat)
+    (infos : Array (ContextInfo × Info)) : Bool := Id.run do
+  let changesContext (stx : Syntax) :=
+    isScopingCommand stx || (innerCommand stx).isOfKind ``Parser.Command.«export»
+  if previousDepth != cmd.scopeDepthAfter || changesContext cmd.stx then return true
+  let mut expanded := cmd.stx
+  for (_, info) in infos do
+    -- Follow the outer command's expansion. Macro calls inside proofs belong to the proof.
+    if let .ofMacroExpansionInfo expansion := info then
+      if expansion.stx == expanded then
+        expanded := expansion.output
+        if changesContext expanded then return true
+  return false
+
 /-- Earlier commands needed to replay each source command. Compute this once
 per full extraction, including references erased from the kernel expression. -/
 def sourceDependencies (p : Processed) : ExtractionIndex := Id.run do
   let mut deps := #[]
   let mut producer : Std.HashMap Name Nat := {}
   let mut namespaceProducer : Std.HashMap Name Nat := {}
+  let mut scopeCommands := #[]
+  let mut previousDepth := 0
   for cmd in p.cmds do
+    let infos := allInfos cmd
+    scopeCommands := scopeCommands.push (preservesSourceScope cmd previousDepth infos)
+    previousDepth := cmd.scopeDepthAfter
     let mut refs : Array Name := #[]
     let constants := cmd.newConsts.map (fun n => (n, cmd.envAfter)) ++ cmd.exampleEnv?.toList.toArray
     for (n, env) in constants do
@@ -239,7 +259,7 @@ def sourceDependencies (p : Processed) : ExtractionIndex := Id.run do
     if !namespaceProducer.isEmpty then
       for ns in proofNamespaces cmd do
         if let some i := namespaceProducer[ns]? then required := required.insert i
-    for (ctx, info) in allInfos cmd do
+    for (ctx, info) in infos do
       match info with
       | .ofTermInfo ti =>
         unless producer.isEmpty do
@@ -261,7 +281,7 @@ def sourceDependencies (p : Processed) : ExtractionIndex := Id.run do
       while !ns.isAnonymous && !cmd.envBefore.isNamespace ns do
         namespaceProducer := namespaceProducer.insert ns cmd.index
         ns := ns.getPrefix
-  return { producer, commandDeps := deps }
+  return { producer, commandDeps := deps, scopeCommands }
 
 /-- Reproduce the selected command in its original context. Dependencies precede
 their consumers, so a single backwards pass collects the transitive closure. -/
@@ -272,7 +292,7 @@ def selfContained (p : Processed) (_decls : Array Decl) (d : Decl) (localDeps : 
   for n in localDeps do
     if let some i := index.producer[n]? then needed := needed.insert i
   for cmd in cmds.reverse do
-    if needed.contains cmd.index || isScopingCommand cmd.stx || (innerCommand cmd.stx).isOfKind ``Parser.Command.«export» then
+    if needed.contains cmd.index || index.scopeCommands[cmd.index]! then
       needed := needed.insert cmd.index
       for i in index.commandDeps[cmd.index]! do needed := needed.insert i
   let header := trim (byteSlice p.content 0 p.bodyPos.idx)
