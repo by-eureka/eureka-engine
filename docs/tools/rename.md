@@ -1,6 +1,6 @@
 # rename
 
-Rename declarations and their references in Lean code. Uses of qualified export aliases follow the renamed declaration and keep any field projections. Names that match keywords or notation at the edit site are quoted.
+Rename declarations and their references in Lean code. Uses of qualified export aliases follow the renamed declaration and keep any field projections. Names that match keywords or notation at the edit site are quoted. Hygienic term and tactic quotations retain their local bindings when captured declarations are renamed.
 
 ## HTTP API
 

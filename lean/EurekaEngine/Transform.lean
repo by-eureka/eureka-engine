@@ -553,6 +553,7 @@ private def collectConstantRefs (p : Processed) (decls : Array Decl)
       if seen.contains (b.idx, e.idx) then continue
       let inSelector := selectors.any fun (start, stop) => start.idx ≤ b.idx && e.idx ≤ stop.idx
       if forExpansion && inSelector then continue
+      -- A macro expansion may report a reference at the span of the macro call.
       if (forExpansion || sourceOnly) && raw.toString != sliceStr p.content b e then continue
       let written := id.eraseMacroScopes
       -- For old.fst the reference to old owns the edit. The projection
