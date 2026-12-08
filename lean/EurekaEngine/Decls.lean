@@ -325,9 +325,9 @@ def reportedInstanceNames (decls : Array Decl) : Std.HashMap Nat Name :=
 /-- Pre-scan the declarations to decide which theorem bodies to elaborate. Extraction can
 finish matching instance names after the same elaboration pass has generated them. -/
 def prepareSelection (base : BaseEnv) (cfg : ProcessConfig) (content : String) (sel : Selection)
-    (allowReportedInstances : Bool := false) : EngineM PreparedSelection := do
+    (timeoutSeconds : Float) (allowReportedInstances : Bool := false) : EngineM PreparedSelection := do
   if !sel.isActive then return { config := cfg }
-  let decls ← tryIO (scanDecls base cfg content)
+  let decls ← tryLeanIO timeoutSeconds (scanDecls base cfg content)
   let pending := allowReportedInstances && sel.requestsReportedInstances && decls.any (·.1.isAnonymousInstance)
   match resolveSelection sel decls (deferName := fun name => pending && couldBeReportedInstanceName name) with
   | .error e => userError e

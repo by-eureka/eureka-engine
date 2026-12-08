@@ -74,32 +74,6 @@ def Selection.parse (args : Json) (theoremsOnlyDefault : Bool := true) : EngineM
     indices? := ← Args.intList? args "indices"
     theoremsOnly := ← Args.bool args "theorems_only" theoremsOnlyDefault }
 
-/-- Render a deadline to the nearest millisecond, keeping at least one decimal place. -/
-def formatSeconds (t : Float) : String := Id.run do
-  let millis := (t * 1000).round.toUInt64.toNat
-  let whole := millis / 1000
-  let remainder := millis % 1000
-  let tenths := remainder / 100
-  let hundredths := remainder / 10 % 10
-  let thousandths := remainder % 10
-  if thousandths != 0 then return s!"{whole}.{tenths}{hundredths}{thousandths}"
-  if hundredths != 0 then return s!"{whole}.{tenths}{hundredths}"
-  return s!"{whole}.{tenths}"
-
-/-- The timeout result shared by the frontend and both worker modes. -/
-def deadlineError (seconds : Float) : Fatal :=
-  .runtime s!"lean worker timeout after {formatSeconds seconds}s" (some "LeanTimeout")
-
-/-- Run a Lean action, converting cancellation into the API's timeout error. -/
-def tryLeanIO (timeoutSeconds : Float) (action : IO α) : EngineM α := do
-  match ← action.toBaseIO with
-  | .ok result => return result
-  | .error e =>
-    if toString e == timeoutMarker then
-      throw (deadlineError timeoutSeconds)
-    else
-      internalError (toString e)
-
 /-- Run the frontend, converting cancellation into the API's timeout error. -/
 def runProcess (base : BaseEnv) (cfg : ProcessConfig) (content : String)
     (timeoutSeconds : Float) : EngineM Processed :=
@@ -152,7 +126,7 @@ def check (base : BaseEnv) (args : Json) (cancelTk? : Option IO.CancelToken) : E
   let sel ← Selection.parse args
   let cfg := common.toConfig cancelTk?
   tryIO (trace "check: args parsed")
-  let selection ← prepareSelection base cfg content sel (allowReportedInstances := true)
+  let selection ← prepareSelection base cfg content sel common.timeoutSeconds (allowReportedInstances := true)
   tryIO (trace "check: selection applied")
   let p ← runProcess base selection.config content common.timeoutSeconds
   tryIO (trace "check: processed")

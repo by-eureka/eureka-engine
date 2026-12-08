@@ -188,9 +188,17 @@ def extractAnonymousInstance (base : BaseEnv) : IO Unit := do
   let source := "import Init\nnamespace Samples\n" ++
     "instance : Inhabited (Option Nat) := ⟨some 11⟩\nend Samples\n" ++
     "theorem chosen : True := trivial\ntheorem skipped : True := by exact Nat.zero\n"
+  let cancelled ← IO.CancelToken.new
+  cancelled.set
+  let args := Json.mkObj [("content", toJson source), ("names", toJson #["chosen"]),
+    ("timeout_seconds", toJson (0.125 : Float))]
+  for tool in [extractDecls, extractTheorems] do
+    let .error (.runtime "lean worker timeout after 0.125s" (some "LeanTimeout")) ←
+        (tool base args (some cancelled)).run
+      | throw <| IO.userError "cancelled extraction selection did not return the requested deadline"
   let instanceName := "Samples.instInhabitedOptionNat"
   let sel : Selection := { names? := some #[instanceName], indices? := some #[1], theoremsOnly := false }
-  let .ok plan ← (prepareSelection base {} source sel (allowReportedInstances := true)).run
+  let .ok plan ← (prepareSelection base {} source sel 120 (allowReportedInstances := true)).run
     | throw <| IO.userError "a generated instance name could not be deferred"
   let processed ← process base plan.config source
   let decls ← collectDecls processed
