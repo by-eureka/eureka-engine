@@ -391,9 +391,10 @@ class PackagedEngine(unittest.TestCase):
         args["content"] = args["content"].replace("import Init", self.imports, 1)
         result = self.run_tool(case["tool"], **args)
         self.assertEqual(result["lean_messages"]["errors"], [], result)
-        prefix, formal_start, _ = args["content"].partition("open scoped Scores in\n")
-        formal = prefix + formal_start + "theorem wrong : Rating.amount = 0 := sorry\n"
-        candidate = prefix + f"theorem wrong : {result['negated']['wrong']} := by decide\n"
+        prefix, _, _ = args["content"].partition("theorem ordinary ")
+        formal = prefix + "open scoped Scores\ntheorem wrong : Rating.amount = 0 := sorry\n"
+        candidate = (prefix + f"theorem wrong : {result['negated']['wrong']} := by decide\n"
+                     f"example : {result['negated']['wrongNotation']} := by decide\n")
         verdict = self.run_tool("verify_proof", formal_statement=formal, content=candidate,
                                 ignore_imports=False, verify_negation=True)
         self.assertEqual(verdict["lean_messages"]["errors"], [], verdict)

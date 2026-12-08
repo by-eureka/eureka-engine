@@ -832,15 +832,20 @@
       "tool": "disprove",
       "name": "print a disproof goal with its scoped instance",
       "args": {
-        "content": "import Init\nclass Rating where\n  amount : Nat\ninstance (priority := low) ambient : Rating := ⟨0⟩\nnamespace Scores\nscoped instance (priority := high) boosted : Rating := ⟨1⟩\nend Scores\nopen scoped Scores in\ntheorem wrong : Rating.amount = 0 := sorry\ntheorem ordinary : Rating.amount = 0 := rfl\n",
+        "content": "import Init\nclass Rating where\n  amount : Nat\ninstance (priority := low) ambient : Rating := ⟨0⟩\nnamespace Scores\nscoped instance (priority := high) boosted : Rating := ⟨1⟩\nscoped notation \"RESULT\" => true\nend Scores\ntheorem ordinary : Rating.amount = 0 := rfl\nopen scoped Scores\ntheorem wrong : Rating.amount = 0 := sorry\ntheorem wrongNotation : RESULT = false := sorry\n",
         "terminal_tactics": ["decide"]
       },
       "expected": {
-        "disproved_theorems": ["wrong"],
-        "disproof_outcomes": {"wrong": "negation_proved", "ordinary": "inconclusive"},
-        "negated": {"wrong": "¬Rating.amount (self := Scores.boosted) = 0", "ordinary": "¬Rating.amount = 0"},
+        "disproved_theorems": ["wrong", "wrongNotation"],
+        "disproof_outcomes": {"wrong": "negation_proved", "wrongNotation": "negation_proved", "ordinary": "inconclusive"},
+        "negated": {
+          "wrong": "¬Rating.amount (self := Scores.boosted) = 0",
+          "wrongNotation": "¬true = false",
+          "ordinary": "¬Rating.amount = 0"
+        },
         "results": {
           "wrong": "Disprove: goal is false! Proof of negation by decide.",
+          "wrongNotation": "Disprove: goal is false! Proof of negation by decide.",
           "ordinary": "Disprove: failed to prove negation."
         }
       }

@@ -1424,8 +1424,8 @@ end Other"""
         case = next(row for row in cases if row["name"] == "print a disproof goal with its scoped instance")
         options = case["args"].copy()
         source = options.pop("content")
-        prefix, formal_start, _ = source.partition("open scoped Scores in\n")
-        formal = prefix + formal_start + "theorem wrong : Rating.amount = 0 := sorry\n"
+        prefix, _, _ = source.partition("theorem ordinary ")
+        formal = prefix + "open scoped Scores\ntheorem wrong : Rating.amount = 0 := sorry\n"
         with core_gateway() as base:
             for ignore_imports in (True, False):
                 with self.subTest(ignore_imports=ignore_imports):
@@ -1433,7 +1433,11 @@ end Other"""
                     self.assertEqual(result["lean_messages"]["errors"], [], result)
                     for field, expected in case["expected"].items():
                         self.assertEqual(result[field], expected, field)
-                    candidate = prefix + f"theorem wrong : {result['negated']['wrong']} := by decide\n"
+                    goal = result["negated"]["wrong"]
+                    notation_goal = result["negated"]["wrongNotation"]
+                    importer = f"example : {goal} := by decide\nexample : {notation_goal} := by decide\n"
+                    self.assert_importable(source, importer, "ScopedInstanceSource")
+                    candidate = prefix + f"theorem wrong : {goal} := by decide\n"
                     reader = "example : ¬ (@Rating.amount Scores.boosted = 0) := wrong\n"
                     self.assert_importable(candidate, reader, "ScopedInstanceDisproof")
                     verified = self.run_tool(base, "verify_proof", candidate, formal_statement=formal,
