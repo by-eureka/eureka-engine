@@ -86,6 +86,24 @@ def declarationRenames (env : Environment) : IO Unit := do
   unless !compiled.hasErrors && compiled.state.env.contains `Fixture.widget do
     throw <| IO.userError s!"renaming under notation changed the proof: {renamed}\n{(← compiled.leanMessages).errors}"
 
+  let exports := "namespace Values\ndef old : Nat × Nat := (7, 8)\nend Values\n" ++
+    "namespace Public\nexport Values (old)\nend Public\n" ++
+    "namespace old\nexport Public (old)\nend old\n" ++
+    "def fromExport (Values : Nat) := Public.old.snd\n" ++
+    "def fromForwarded := old.old.fst\n" ++
+    "open Public renaming old -> chosen in\ndef fromLocal := chosen.fst\n"
+  let consumer := "example : fromExport 0 = 8 := rfl\n" ++
+    "example : fromForwarded = 7 := rfl\nexample : fromLocal = 7 := rfl\n" ++
+    "example : Public.renamed = old.renamed := rfl\n"
+  let original ← process base {} ("import Init\n" ++ exports ++ consumer.replace ".renamed" ".old")
+  unless !original.hasErrors do
+    throw <| IO.userError s!"the export fixture did not compile: {(← original.leanMessages).errors}"
+  let (renamed, errors) ← run exports [("Values.old", "Values.renamed")]
+  eqValue "exported rename diagnostics" errors #[]
+  let checked ← process base {} (renamed ++ consumer)
+  unless !checked.hasErrors && (renamed.splitOn "chosen.fst").length == 2 do
+    throw <| IO.userError s!"renaming broke an exported reference: {renamed}\n{(← checked.leanMessages).errors}"
+
   let recursiveSrc := "def tally (count count_1 : Nat) : Nat → Nat\n" ++
     "  | 0 => count_1\n  | n + 1 => tally count (count_1 + count) n -- preserve this comment\n"
   let (renamed, messages) ← run recursiveSrc [("tally", "count")]
