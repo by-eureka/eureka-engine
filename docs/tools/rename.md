@@ -40,7 +40,7 @@ Read `content` to see both changes. The declaration is now named `bar`, and the 
 
 ??? "`declarations` · dict · required · Map from old declaration names to new names"
     A dictionary mapping original declaration names to their new names (JSON format).
-    All references to renamed declarations are updated throughout the code.
+    All references to renamed declarations are updated throughout the code. Moving a declaration updates its export to the destination namespace and retains other members under their original export.
 
     CLI supports `key=val,key=val` format or `--declarations-file mapping.json`.
 

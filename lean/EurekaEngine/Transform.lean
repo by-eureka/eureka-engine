@@ -667,11 +667,88 @@ private def recursiveBinding (r : RecursiveRef) (lctx : LocalContext)
     let name := nameInSource exposed.userName (Parser.getTokenTable r.ctx.env)
     return (name, signature.pretty)
 
+private partial def exportCommand? (stx : Syntax) : Option Syntax :=
+  if stx.isOfKind ``Parser.Command.«export» then some stx
+  else if stx.isOfKind ``Parser.Command.in then exportCommand? stx[2]
+  else none
+
+private partial def eraseCommandTokens (stx : Syntax) (edits : Array Edit := #[]) : Array Edit := Id.run do
+  match stx with
+  | .atom .. | .ident .. =>
+    let (some b, some e) := (stx.getPos?, stx.getTailPos?) | return edits
+    return edits.push ⟨b.idx, e.idx, ""⟩
+  | _ => return stx.getArgs.foldl (fun acc child => eraseCommandTokens child acc) edits
+
+/-- Separate moved members from selectors relative to the original export namespace. -/
+private def movedExportEdits (p : Processed) (refs : Array ConstantRef) (mapping : Array (Name × Name)) :
+    Array Edit × Std.HashSet Nat := Id.run do
+  let targets := refs.foldl (init := ({} : Std.HashMap Nat Name)) fun acc ref =>
+    if ref.locals.isSome then acc else
+      let old := userFacingName ref.target
+      match renamedConst mapping old with
+      | some new => if old.getPrefix != new.getPrefix then acc.insert ref.start.idx new else acc
+      | none => acc
+  if targets.isEmpty then return (#[], {})
+  let mut edits := #[]
+  let mut handled : Std.HashSet Nat := {}
+  for cmd in p.cmds do
+    let some stx := exportCommand? cmd.stx | continue
+    let `(export $source ($ids*)) := stx | continue
+    let moves := ids.filterMap fun id => do
+      let b ← id.raw.getPos?
+      let e ← id.raw.getTailPos?
+      let target ← targets[b.idx]?
+      let count := target.getNumParts - id.getId.getNumParts
+      let scope := (target.components.take count).foldl (· ++ ·) Name.anonymous
+      let member := target.replacePrefix scope .anonymous
+      return (({ start := b.idx, stop := e.idx, text := "" } : Edit), scope, member)
+    if moves.isEmpty then continue
+    let tokens := Parser.getTokenTable cmd.envBefore
+    let qualified := fun scope => nameInSource (`_root_ ++ scope) tokens
+    let mut primary := none
+    -- Reuse the source command when no member stays in its namespace. This also preserves
+    -- an enclosing `in` command and avoids an export from a namespace that may disappear.
+    if moves.size == ids.size then
+      let some (_, scope, _) := moves.find? (fun (_, scope, _) => scope != cmd.currNamespace)
+        | let removed := eraseCommandTokens cmd.stx
+          edits := edits ++ removed
+          handled := removed.foldl (fun acc edit => acc.insert edit.start) handled
+          continue
+      if let (some b, some e) := (source.raw.getPos?, source.raw.getTailPos?) then
+        primary := some scope
+        edits := edits.push ⟨b.idx, e.idx, qualified scope⟩
+    let mut additional : Array String := #[]
+    for (edit, scope, member) in moves do
+      let ident := nameInSource member tokens
+      handled := handled.insert edit.start
+      if primary == some scope then
+        edits := edits.push { edit with text := ident }
+      else
+        edits := edits.push edit
+        -- The moved declaration itself already supplies this name in the exporting namespace.
+        if scope != cmd.currNamespace then
+          additional := additional.push s!"export {qualified scope} ({ident})"
+    unless additional.isEmpty do
+      -- Place the extra commands after any trailing comment on the original export.
+      let tail := (cmd.stx.getTrailingTailPos?.getD cmd.endPos).idx
+      let mut split := cmd.endPos.idx
+      while split < tail && byteAt? p.content split != some 10 do split := split + 1
+      let hasBreak := split < tail
+      let newline := if hasBreak && split > 0 && byteAt? p.content (split - 1) == some 13 then
+        "\r\n" else "\n"
+      let pos := if hasBreak then split + 1 else tail
+      let separator := if hasBreak then "" else newline
+      edits := edits.push ⟨pos, pos, separator ++ String.intercalate newline additional.toList ++ newline⟩
+  return (edits, handled)
+
 /-- Rename resolved declarations and protect existing uses that a new name could shadow. -/
 def constantRenameEdits (p : Processed) (decls : Array Decl) (mapping : Array (Name × Name)) : IO (Array Edit) := do
   if mapping.isEmpty then return #[]
-  let mut edits := #[]
-  for r in collectConstantRefs p decls do
+  let refs := collectConstantRefs p decls
+  let (exports, moved) := movedExportEdits p refs mapping
+  let mut edits := exports
+  for r in refs do
+    if moved.contains r.start.idx then continue
     let c := userFacingName r.target
     let w := r.written.replacePrefix `_root_ .anonymous
     let dest := (renamedConst mapping c).getD c

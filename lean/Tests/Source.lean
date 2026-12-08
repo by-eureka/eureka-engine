@@ -75,6 +75,29 @@ def declarationRenames (env : Environment) : IO Unit := do
   eqValue "import-only name does not rewrite references" untouched ("import Init\n" ++ imported ++ "\n")
   eqValue "missing declaration" errors #["Declaration 'Nat.succ' not found"]
 
+  let renamedExports := "namespace Original\ndef old : Nat := 7\ndef stay : Nat := 8\n" ++
+    "def oldRoot : Nat := 5\nend Original\nnamespace Publication\n" ++
+    "export Original (old stay) -- keep this comment\nexport Original (oldRoot)\nend Publication\n" ++
+    "namespace Forwarded\nexport Original (old oldRoot)\nend Forwarded\n"
+  let (renamed, messages) ← run renamedExports
+    [("Original.old", "Destination.renamed"), ("Original.oldRoot", "rootName")]
+  eqValue "moved export diagnostics" messages #[]
+  let readers := "example : Publication.renamed = 7 := rfl\n" ++
+    "example : Publication.stay = 8 := rfl\nexample : Publication.rootName = 5 := rfl\n" ++
+    "example : Forwarded.renamed = 7 := rfl\nexample : Forwarded.rootName = 5 := rfl\n"
+  let compiled ← process base {} (renamed ++ readers)
+  unless !compiled.hasErrors && (renamed.splitOn "-- keep this comment").length == 2 do
+    throw <| IO.userError s!"moving a declaration broke its export: {renamed}\n{(← compiled.leanMessages).errors}"
+
+  let inRoot := "namespace RootTest\ndef old : Nat := 5\nend RootTest\n" ++
+    "export RootTest (old /- retain inside -/) -- retain after\n"
+  let (renamed, messages) ← run inRoot [("RootTest.old", "rootName")]
+  eqValue "redundant export diagnostics" messages #[]
+  let compiled ← process base {} (renamed ++ "example : rootName = 5 := rfl\n")
+  unless !compiled.hasErrors && (renamed.splitOn "/- retain inside -/").length == 2 &&
+      (renamed.splitOn "-- retain after").length == 2 do
+    throw <| IO.userError s!"the redundant export survived or lost comments: {renamed}"
+
   let scopedSource := "namespace Fixture\nsection\nlocal notation \"widget\" => (42 : Nat)\n" ++
     "def old := 7\ndef read := old\nend\n" ++
     "section\nlocal notation \"_root_.Fixture.widget\" => (99 : Nat)\n" ++
