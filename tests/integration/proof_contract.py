@@ -2653,6 +2653,35 @@ end Other"""
                     self.assertEqual(result["repair_stats"]["remove_extraneous_tactics"], 1)
                     self.assertEqual(result["repair_stats"]["apply_terminal_tactics"], 1)
 
+    def test_repairs_insert_inside_named_and_anonymous_branches(self):
+        catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        case = next(row for row in catalog["additional_cases"] if row["name"] == "close an open named tactic branch")
+        source = case["args"]["content"]
+        region = "case left =>\n    skip -- keep this proof note\n  case right => rfl"
+        next_source = source.replace(region, "next => skip\n  next => rfl")
+        examples = [(source, source.replace(region, case["contains"])),
+                    (next_source, next_source.replace("next => skip", "next => skip; rfl"))]
+        with core_gateway() as base:
+            for original, expected in examples:
+                for stage in (False, True):
+                    with self.subTest(stage=stage, expected=expected):
+                        content = original
+                        if stage:
+                            staged = self.run_tool(base, "repair_proofs", content, repairs=["insert_sorries"])
+                            self.assertIs(staged["okay"], True, staged)
+                            self.assertEqual(staged["repair_stats"]["insert_sorries"], 1)
+                            content = staged["content"]
+                        result = self.run_tool(base, "repair_proofs", content, repairs=["apply_terminal_tactics"],
+                                               terminal_tactics=["rfl"])
+                        self.assertIs(result["okay"], True, result)
+                        self.assertEqual(result["repair_stats"]["apply_terminal_tactics"], 1)
+                        self.assertEqual(result["content"], expected)
+                        verified = self.run_tool(base, "verify_proof", result["content"],
+                                                 formal_statement=case["formal_statement"])
+                        self.assertIs(verified["okay"], True, verified)
+                        self.assertEqual(verified["failed_declarations"], [], verified)
+                        self.assert_importable(result["content"], case["consumer"], "RepairedCase")
+
     def test_terminal_repairs_keep_successful_sites_and_user_comments(self):
         prefix = ('import Init\n-- saved /- failed: no terminal tactic applied -/ and /- unsafe: could not replace -/\n'
                   'theorem pair (p : Prop) (h : p) : ')

@@ -297,7 +297,8 @@ def openGoalBlocks (p : Processed) (d : Decl) : IO (Array (Syntax × Nat)) := do
     let pos := p.inputCtx.fileMap.ofPosition m.pos
     if !d.syn.containsPos pos then continue
     let some node := innermostAt d.syn.core pos (fun n =>
-      n.isOfKind ``Parser.Term.byTactic || n.getKind.toString.endsWith "cdot") | continue
+      n.isOfKind ``Parser.Term.byTactic || n.getKind.toString.endsWith "cdot" ||
+      n.isOfKind ``Parser.Tactic.case || n.isOfKind ``Parser.Tactic.«tacticNext_=>_») | continue
     let start := (node.getPos?.getD pos).idx
     if seen.contains start then continue
     seen := seen.insert start

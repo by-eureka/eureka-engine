@@ -568,6 +568,22 @@ class PackagedEngine(unittest.TestCase):
                                  formal_statement=f"{self.imports}\n{statement} := sorry\n", ignore_imports=False)
         self.assertIs(verified["okay"], True, verified)
 
+    def test_terminal_repair_runs_mathlib_inside_a_named_case(self):
+        equality = "(x + 1)^2 = x^2 + 2*x + 1"
+        statement = f"{self.imports}\ntheorem answer (x : ℤ) : {equality} ∧ True := "
+        source = (statement + "by\n  constructor\n  case left =>\n    skip -- expand the square\n"
+                  "  case right => trivial\n")
+        repaired = self.run_tool("repair_proofs", content=source, ignore_imports=False,
+                                 repairs=["apply_terminal_tactics"], terminal_tactics=["ring"])
+        self.assertIs(repaired["okay"], True, repaired)
+        self.assertEqual(repaired["repair_stats"]["apply_terminal_tactics"], 1)
+        self.assertIn("skip -- expand the square\n    ring\n  case right => trivial", repaired["content"])
+        reader = f"\nexample (x : ℤ) : {equality} := (answer x).1\n"
+        verified = self.run_tool("verify_proof", formal_statement=statement + "sorry",
+                                 content=repaired["content"] + reader, ignore_imports=False)
+        self.assertIs(verified["okay"], True, verified)
+        self.assertEqual(verified["failed_declarations"], [], verified)
+
     def test_terminal_repair_combines_mathlib_and_core_tactics(self):
         equation = "(n + 1)^2 = n^2 + 2*n + 1"
         statement = f"{self.imports}\ntheorem pairing (n : ℤ) : True ∧ {equation} := "

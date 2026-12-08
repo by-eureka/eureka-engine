@@ -4,7 +4,7 @@ Attempt to repair broken theorem proofs. Available repairs:
 
 - `insert_sorries` — append `sorry` to proofs that end with goals still open
 - `remove_extraneous_tactics` — truncate trailing tactics after the proof closes
-- `apply_terminal_tactics` — try terminal tactics at each `sorry` and at each block left with goals open
+- `apply_terminal_tactics` — try terminal tactics at each `sorry` and at each block left with goals open, including `case` and `next` branches
 - `replace_unsafe_tactics` — replace `native_decide` with `decide +kernel`
 - `remove_unknown_options` — strip `set_option` commands referencing an unknown option
 - `enable_autoImplicit` — set `autoImplicit true` when a command needs auto-implicit binders
