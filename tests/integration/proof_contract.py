@@ -1692,6 +1692,31 @@ end Other"""
             self.assertEqual(unchecked["normalize_stats"], {"remove_opens": 1})
             self.assert_importable(unchecked["content"], "example : chosen = 2 := rfl", "ScopedUnchecked")
 
+    def test_normalization_preserves_macro_opens_while_removing_independent_scopes(self):
+        cases = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())["additional_cases"]
+        case, = (case for case in cases
+                 if case["name"] == "normalize independent scopes while keeping opens used by quotations")
+        options = case["args"].copy()
+        source = options.pop("content")
+        self.assert_importable(source, case["consumer"], "OriginalMacroOpens")
+        with core_gateway() as base:
+            for failsafe in (True, False):
+                with self.subTest(failsafe=failsafe):
+                    result = self.run_tool(base, case["tool"], source, failsafe=failsafe, **options)
+                    self.assertEqual(result["lean_messages"]["errors"], [], result)
+                    self.assertEqual(result["tool_messages"]["warnings"], [], result)
+                    self.assertEqual(result["normalize_stats"], case["expected"]["normalize_stats"])
+                    text = result["content"]
+                    self.assertIn("open Nat in\nopen Values in\nmacro", text)
+                    self.assertIn("section Captured\nopen Values\nmacro", text)
+                    self.assertNotIn("open List", text)
+                    self.assertIn(case["contains"], text)
+                    self.assert_importable(text, case["consumer"], "NormalizedMacroOpens")
+            result = self.run_tool(base, case["tool"], source, normalizations=["remove_opens"])
+            self.assertEqual(result["lean_messages"]["errors"], [], result)
+            self.assertEqual(result["normalize_stats"], {"remove_opens": 2})
+            self.assert_importable(result["content"], case["consumer"], "MacroOpensOnly")
+
     def test_erasing_local_proofs_preserves_types_for_an_importing_module(self):
         contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
         case = contract["tools"]["have2sorry"]
