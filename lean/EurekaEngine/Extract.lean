@@ -442,7 +442,8 @@ def extractProofStates : Tool := fun base args cancelTk? => do
   for i in [:ends.size] do
     let line := i + 1
     let hover : RawPos := RawPos.ofIdx ends[i]!
-    while let some next := p.cmds[cmdIndex + 1]? do
+    while true do
+      let some next := p.cmds[cmdIndex + 1]? | break
       if hover.idx < next.startPos.idx then break
       cmdIndex := cmdIndex + 1
     let some cmd := p.cmds[cmdIndex]? | break

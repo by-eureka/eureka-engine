@@ -247,7 +247,7 @@ def proofStatesAtLineEnds (base : BaseEnv) : IO Unit := do
         throw <| IO.userError s!"wrong proof states at line ends: {result}"
 
 def proofStateOutputLimit (base : BaseEnv) : IO Unit := do
-  let literal := String.ofList (List.replicate 20000 'x')
+  let literal := String.join (List.replicate 2000 "xxxxxxxxxx")
   let skips := String.join (List.replicate 280 "  skip\n")
   let source := s!"import Init\ntheorem bounded : \"{literal}\" = \"{literal}\" := by\n{skips}  rfl\n"
   let result ← extractResult base extractProofStates source
