@@ -320,19 +320,19 @@ def verifyNegationWithAnswerAliases (env : Environment) : IO Unit := do
     unless lean.errors.isEmpty do throw <| IO.userError s!"the disproof did not elaborate: {lean.errors}"
     expectVerdict (← IO.ofExcept (result.getObjVal? "negation")) accepted (if accepted then #[] else #["claim"])
 
-def verifyNegationWithPolymorphicAnswers (env : Environment) : IO Unit := do
+def verifyNegationWithUnquantifiedAnswers (env : Environment) : IO Unit := do
   let options := [("verify_negation", toJson true)]
   let answer := "def answer.{u} : Type u := "
   let theoremHead := "theorem claim.{u} : "
-  let expectUnsupported (formal candidate : String) : IO Unit := do
+  let expectUnsupported (formal candidate kind : String) : IO Unit := do
     let result ← verifySources env formal candidate options
     let lean ← IO.ofExcept (result.getObjValAs? Msgs "lean_messages")
     unless lean.errors.isEmpty do throw <| IO.userError s!"the disproof did not elaborate: {lean.errors}"
     let negation ← IO.ofExcept (result.getObjVal? "negation")
     expectVerdict negation false #["claim"]
     let tool ← IO.ofExcept (negation.getObjValAs? Msgs "tool_messages")
-    unless tool.errors == #["Cannot verify the negation of 'claim': its type depends on universe-polymorphic answer 'answer'"] do
-      throw <| IO.userError s!"unexpected polymorphic answer diagnostic: {tool.errors}"
+    unless tool.errors == #[s!"Cannot verify the negation of 'claim': its type depends on {kind} answer 'answer'"] do
+      throw <| IO.userError s!"unexpected answer diagnostic: {tool.errors}"
   let fixtures := [
     ("", "answer.{u}", "PUnit.unit", "fun ⟨x⟩ => PEmpty.elim x"),
     ("abbrev chosen.{u} := answer.{u}\n", "chosen.{u}", "PUnit.unit", "fun ⟨x⟩ => PEmpty.elim x"),
@@ -345,11 +345,17 @@ def verifyNegationWithPolymorphicAnswers (env : Environment) : IO Unit := do
     expectVerdict (← verifySources env formal positive options) true #[]
     let negative := answer ++ "PEmpty.{u+1}\n" ++ support ++ theoremHead ++
       s!"¬ Nonempty {type} := {refute}"
-    expectUnsupported formal negative
+    expectUnsupported formal negative "universe-polymorphic"
   let dependent := answer ++ "sorry\nopaque witness : answer.{0} := sorry\n" ++
     "theorem claim : witness = witness := sorry"
   expectUnsupported dependent (answer ++ "PEmpty.{u+1}\n" ++
-    "theorem claim : ∀ w : answer.{0}, ¬ (w = w) := fun x => PEmpty.elim x")
+    "theorem claim : ∀ w : answer.{0}, ¬ (w = w) := fun x => PEmpty.elim x") "universe-polymorphic"
+  let box := "\ninductive Box : Type where | wrap : answer → Box\n"
+  let formal := "def answer : Type := sorry" ++ box ++ "theorem claim : Nonempty Box := sorry"
+  let positive := "def answer : Type := Unit" ++ box ++ "theorem claim : Nonempty Box := ⟨Box.wrap Unit.unit⟩"
+  expectVerdict (← verifySources env formal positive options) true #[]
+  expectUnsupported formal ("def answer : Type := Empty" ++ box ++
+    "theorem claim : ¬ Nonempty Box := fun ⟨.wrap x⟩ => Empty.elim x") "unquantified"
   let formal := answer ++ "sorry\ntheorem claim : False := sorry"
   let result ← verifySources env formal "theorem claim : ¬ False := id" options
   expectVerdict (← IO.ofExcept (result.getObjVal? "negation")) true #[]

@@ -72,22 +72,22 @@ private def derivedAnswerDefs (env : Environment) (sorried : Array Name) : NameS
     return derived
   return (collect.run {}).1
 
-/-- Find a polymorphic answer that a negated statement cannot quantify over. -/
-private def polymorphicAnswerDependency (env : Environment) (type : Expr)
-    (answers polymorphic : NameSet) : Option Name := Id.run do
-  if polymorphic.isEmpty then return none
+/-- Find an answer still referenced by a type after quantification. -/
+private def remainingAnswerDependency (env : Environment) (type : Expr)
+    (answers : Array Name) : Option Name := Id.run do
   let mut pending := type.getUsedConstants.toList
   let mut visited : NameSet := {}
   while !pending.isEmpty do
     let name :: rest := pending | break
     pending := rest
-    if polymorphic.contains name then return some name
+    if answers.contains name then return some name
     if visited.contains name || !isLocalConstant env name then continue
     visited := visited.insert name
     let some info := env.find? name | continue
-    -- An answer binder contributes its type. Its placeholder value is discarded.
-    let dependencies := if answers.contains name then info.type.getUsedConstantsAsSet
-      else info.getUsedConstantsAsSet
+    -- A referenced theorem contributes its type. Its proof does not affect the negation.
+    let dependencies := match info with
+      | .thmInfo thm => thm.type.getUsedConstantsAsSet
+      | _ => info.getUsedConstantsAsSet
     pending := dependencies.toList ++ pending
   return none
 
@@ -156,6 +156,11 @@ def compareDecl (envC : Environment) (opts : Options) (useDefEq : Bool) (sorried
   let expectedType ← if negate && req.decl.syn.isTheorem then
     negatedType req.decl.env opts sorried req.info.type derived
   else pure req.info.type
+  if negate && req.decl.syn.isTheorem && !sorried.isEmpty then
+    if let some answer := remainingAnswerDependency req.decl.env expectedType sorried then
+      let kind := if (req.decl.env.find? answer).any (!·.levelParams.isEmpty) then
+        "universe-polymorphic answer" else "unquantified answer"
+      return #[s!"Cannot verify the negation of '{n}': its type depends on {kind} '{userFacingName answer}'"]
   if !(← typesMatch envC opts useDefEq sorried expectedType candType) then
     return #[s!"{what} '{n}' does not match expected signature: expected type {← ppIn envC opts expectedType}, got {← ppIn envC opts candType}"]
   -- Definitions must have the same value, unless the statement left them as sorry.
@@ -191,21 +196,11 @@ def verifyAgainst (pc : Processed) (formal : Array Required) (candidate : Array 
     (candDecls : Array Decl) (opts : Options) (useDefEq : Bool) (sorried : Array Name)
     (reports : Array DeclReport) (negate : Bool) (derived : NameSet := {}) : IO VerifyOutcome := do
   let envC := pc.state.env
-  let polymorphic : NameSet := if negate then
-    formal.foldl (fun names req =>
-      if req.sorriedDef && !req.info.levelParams.isEmpty then names.insert req.name else names) {}
-    else {}
-  let answers : NameSet := if polymorphic.isEmpty then {} else sorried.foldl (·.insert ·) {}
   let mut tool : Msgs := {}
   let mut failed : Array Name := #[]
   for req in formal do
     let cand? := candidate.find? fun c => c.decl.userName == req.decl.userName
-    let unsupported := if req.decl.syn.isTheorem then
-      polymorphicAnswerDependency req.decl.env req.info.type answers polymorphic
-      else none
-    let errs ← match unsupported with
-      | some answer => pure #[s!"Cannot verify the negation of '{req.decl.userName}': its type depends on universe-polymorphic answer '{userFacingName answer}'"]
-      | none => compareDecl envC opts useDefEq sorried req cand? negate derived
+    let errs ← compareDecl envC opts useDefEq sorried req cand? negate derived
     for e in errs do
       tool := tool.error e
     if !errs.isEmpty then failed := failed.push req.decl.userName
