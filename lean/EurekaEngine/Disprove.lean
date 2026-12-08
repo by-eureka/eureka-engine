@@ -54,10 +54,9 @@ private partial def declarationContext? (stx : Syntax) (name : Name) (tree : Inf
     children.findSome? fun child => declarationContext? stx name child ctx?
   | .hole _ => none
 
-/-- Run tactic `tac` on a fresh goal in the final environment or a recorded declaration context. -/
-def runTacticOn (p : Processed) (type : Expr) (tac : String)
-    (cancelTk? : Option IO.CancelToken := none) (context? : Option ContextInfo := none)
-    (scopeLevels : List Name := []) : IO TacticOutcome := do
+private def runTacticOnWithImports (p : Processed) (auditedImports? : Option Environment)
+    (type : Expr) (tac : String) (cancelTk? : Option IO.CancelToken) (context? : Option ContextInfo)
+    (scopeLevels : List Name) : IO TacticOutcome := do
   checkCancellation cancelTk?
   let env := (context?.map (·.env)).getD p.state.env
   let stx ← match Parser.runParserCategory env `tactic (terminalScript tac) with
@@ -77,7 +76,9 @@ def runTacticOn (p : Processed) (type : Expr) (tac : String)
           return .failed "proof is incomplete"
         -- A tactic can use assumptions or placeholders through earlier declarations.
         for c in proof.getUsedConstants do
-          let axioms ← Lean.collectAxioms c
+          let axioms ← match auditedImports? with
+            | some imported => pure (collectAxiomsExceptWithImports (← getEnv) imported c #[])
+            | none => Lean.collectAxioms c
           if axioms.contains ``sorryAx then
             return .failed "proof is incomplete"
           if let some axiomName := (disallowedAxioms axioms #[] #[])[0]? then
@@ -101,11 +102,17 @@ def runTacticOn (p : Processed) (type : Expr) (tac : String)
     if toString e == timeoutMarker then throw e
     return .failed (toString e)
 
-/-- Run `plausible` on the statement; returns the counterexample report if one was found. -/
-def plausibleCounterexample (p : Processed) (type : Expr)
+/-- Run tactic `tac` on a fresh goal in the final environment or a recorded declaration context. -/
+def runTacticOn (p : Processed) (type : Expr) (tac : String)
     (cancelTk? : Option IO.CancelToken := none) (context? : Option ContextInfo := none)
-    (scopeLevels : List Name := []) : IO (Option String) := do
-  match ← runTacticOn p type "plausible" cancelTk? context? scopeLevels with
+    (scopeLevels : List Name := []) : IO TacticOutcome := do
+  checkCancellation cancelTk?
+  runTacticOnWithImports p (← legacyAxiomImports? p) type tac cancelTk? context? scopeLevels
+
+private def plausibleCounterexampleWithImports (p : Processed) (auditedImports? : Option Environment)
+    (type : Expr) (cancelTk? : Option IO.CancelToken) (context? : Option ContextInfo)
+    (scopeLevels : List Name) : IO (Option String) := do
+  match ← runTacticOnWithImports p auditedImports? type "plausible" cancelTk? context? scopeLevels with
   | .proved => return none
   | .failed msg =>
     let report := trim msg
@@ -114,6 +121,13 @@ def plausibleCounterexample (p : Processed) (type : Expr)
         report.endsWith "\n-------------------" then
       return some report
     return none
+
+/-- Run `plausible` on the statement; returns the counterexample report if one was found. -/
+def plausibleCounterexample (p : Processed) (type : Expr)
+    (cancelTk? : Option IO.CancelToken := none) (context? : Option ContextInfo := none)
+    (scopeLevels : List Name := []) : IO (Option String) := do
+  checkCancellation cancelTk?
+  plausibleCounterexampleWithImports p (← legacyAxiomImports? p) type cancelTk? context? scopeLevels
 
 def disprove : Tool := fun base args cancelTk? => do
   let t0 ← tryIO nowMs
@@ -125,6 +139,10 @@ def disprove : Tool := fun base args cancelTk? => do
   let p ← runProcess base cfg content common.timeoutSeconds
   let decls ← tryIO (collectDecls p)
   let chosen ← selectedDecls p sel decls
+  let auditedImports? ← if chosen.isEmpty then pure none else
+    tryLeanIO common.timeoutSeconds do
+      checkCancellation cancelTk?
+      legacyAxiomImports? p
   let mut results : Array (String × Json) := #[]
   let mut outcomes : Array (String × Json) := #[]
   let mut negated : Array (String × Json) := #[]
@@ -145,12 +163,12 @@ def disprove : Tool := fun base args cancelTk? => do
     let mut outcome := DisproofOutcome.inconclusive
     -- A counterexample search first, then the terminal tactics on the negation.
     if let some report ← tryLeanIO common.timeoutSeconds (contexts.findSomeM? fun context =>
-        plausibleCounterexample p ci.type cancelTk? context scopeLevels) then
+        plausibleCounterexampleWithImports p auditedImports? ci.type cancelTk? context scopeLevels) then
       outcome := .counterexample report
     else
       for tac in tactics do
         let proved ← tryLeanIO common.timeoutSeconds (contexts.anyM fun context => do
-          match ← runTacticOn p negType tac cancelTk? context scopeLevels with
+          match ← runTacticOnWithImports p auditedImports? negType tac cancelTk? context scopeLevels with
           | .proved => return true
           | .failed _ => return false)
         if proved then

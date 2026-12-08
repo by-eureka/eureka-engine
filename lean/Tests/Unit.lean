@@ -62,6 +62,9 @@ def main (args : List String) : IO Unit := do
   Tests.verifyOpaqueValues env
   Tests.verifyAbstractAnswerDefinitions env
   Tests.verifyAllowedProofs env
+  Tests.verifyDeclarationVisibility env
+  Tests.verifyModuleImports env
+  Tests.verifyModuleAxiomPolicy env
   Tests.verifyStatementAxioms env
   Tests.verifyQuantifiedNegations env
   Tests.verifyIndexedConstructors env
@@ -129,6 +132,7 @@ def main (args : List String) : IO Unit := do
   Tests.extraction env
   Tests.extractionWithoutProofs env
   Tests.extractMutualWithoutProofs env
+  Tests.disproofModuleImports env
   Tests.disproofAttempts env
   Tests.disproofTacticDiagnostics env
   Tests.disproofTacticScripts env

@@ -279,6 +279,7 @@ Signature mismatches preserve the types of overloaded numerals in the expected a
 |---------|---------|
 | `Missing required declaration '{name}'` | A symbol in `formal_statement` is missing from `content` |
 | `Kind mismatch for '{name}': candidate has {X} but expected {Y}` | Mismatch between definition kinds (e.g., `theorem` vs `def`) |
+| `Visibility mismatch for '{name}': candidate declaration is private but expected public` | A public declaration in the statement is private in the candidate and cannot be imported |
 | `Theorem '{name}' does not match expected signature: expected {X}, got {Y}` | Type of theorem has been changed |
 | `Definition '{name}' does not match expected signature: expected {X}, got {Y}` | Type or value of definition has been changed |
 | `Unsafe function '{name}' detected` | Use of an `unsafe` function |

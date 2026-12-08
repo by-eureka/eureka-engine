@@ -86,6 +86,21 @@ class PackagedEngine(unittest.TestCase):
         self.assertEqual(verified["failed_declarations"], [])
         self.assertEqual(verified["content"], source)
 
+    def test_mathlib_verifier_preserves_public_module_exports(self):
+        source = ("module\npublic import Mathlib.Tactic.Ring\n"
+                  "public theorem square_shift (x : ℤ) : (x + 1)^2 = x^2 + 2*x + 1 := by ring\n")
+        formal = source.replace("by ring", "sorry")
+        for spelling, exported in [("public theorem", True), ("theorem", False)]:
+            with self.subTest(spelling=spelling):
+                verified = self.run_tool("verify_proof", formal_statement=formal,
+                                         content=source.replace("public theorem", spelling), ignore_imports=False)
+                self.assertEqual(verified["lean_messages"]["errors"], [], verified)
+                self.assertIs(verified["okay"], exported, verified)
+                self.assertEqual(verified["failed_declarations"], [] if exported else ["square_shift"])
+                self.assertEqual(verified["tool_messages"]["errors"], [] if exported else [
+                    "Visibility mismatch for 'square_shift': candidate declaration is private but expected public",
+                ])
+
     def test_option_repair_preserves_unselected_mathlib_declarations(self):
         first = "def chosen (x : ℤ) := (x + 1)^2\n"
         second = "def neighbor (x : ℤ) := x^2 + 2*x + 1\n"
