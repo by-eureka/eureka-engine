@@ -199,6 +199,27 @@ def copiedTacticLocals (env : Environment) : IO Unit := do
         proof.getUsedConstants.contains `answer.h do
       throw <| IO.userError s!"the copied tactic lost a local: {output}\n{(← p.leanMessages).errors}"
 
+def inferredTacticLocals (env : Environment) : IO Unit := do
+  let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
+  let definitions := "import Init\nstructure Flavor where score : Nat\n"
+  let proof := "  have h : True := by\n    guard_expr (default : Flavor) = (default : Flavor)\n" ++
+    "    exact True.intro\n  exact h\n"
+  for (binders, setup, type) in [
+      ("[Inhabited Flavor]", "", "Inhabited Flavor → True"),
+      ("(n : Nat)", "  letI : Inhabited Flavor := ⟨⟨n⟩⟩\n", "Nat → True")] do
+    let source := definitions ++ s!"theorem answer {binders} (unused : Bool) : True := by\n" ++ setup ++ proof
+    let args := Json.mkObj [("content", toJson source), ("include_have_body", toJson true),
+      ("include_whole_context", toJson false), ("reconstruct_callsite", toJson true)]
+    let .ok lifted ← (have2lemma base args none).run | throw <| IO.userError "could not lift the copied tactic"
+    let names ← IO.ofExcept (lifted.getObjValAs? (Array String) "lemma_names")
+    let content ← IO.ofExcept (lifted.getObjValAs? String "content")
+    let replay ← process base {} (content ++ s!"\nexample : {type} := @answer.h\n")
+    let some parent := (replay.state.env.find? `answer).bind constValue? | throw <| IO.userError content
+    let some moved := (replay.state.env.find? `answer.h).bind constValue? | throw <| IO.userError content
+    unless names == #["answer.h"] && !replay.hasErrors && !parent.hasSorry && !moved.hasSorry &&
+        parent.getUsedConstants.contains `answer.h do
+      throw <| IO.userError s!"the copied tactic lost an inferred local: {content}\n{(← replay.leanMessages).errors}"
+
 def proofOnlyUniverses (env : Environment) : IO Unit := do
   let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
   let body := "  have h : True := by\n    let T := Type u\n    exact True.intro\n  exact h\n"
@@ -224,6 +245,28 @@ def proofOnlyUniverses (env : Environment) : IO Unit := do
       unless extracted == names && !p.hasErrors && ci.levelParams == levels && !lifted.hasSorry &&
           ((constValue? ci).any (·.getUsedConstants.contains `answer.h)) == reconstruct do
         throw <| IO.userError s!"universe context changed in a lifted proof: {output}\n{(← p.leanMessages).errors}"
+
+def tacticOnlyUniverses (env : Environment) : IO Unit := do
+  let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
+  let setup := "import Init\ntheorem answer.{u} : Nonempty (Type u) := by\n  let T := Type u\n"
+  for (tactic, whole, keepsLet) in [
+      ("guard_expr Type u = Type u", false, false), ("guard_expr Type u = Type u", true, true),
+      ("clear T", false, true)] do
+    let source := setup ++ s!"  have h : True := by\n    {tactic}\n    exact True.intro\n" ++
+      "  cases h\n  exact ⟨PUnit.{u+1}⟩\n"
+    let args := Json.mkObj [("content", toJson source), ("include_have_body", toJson true),
+      ("include_whole_context", toJson whole), ("reconstruct_callsite", toJson true)]
+    let .ok result ← (have2lemma base args none).run | throw <| IO.userError "tactic universe lifting failed"
+    let content ← IO.ofExcept (result.getObjValAs? String "content")
+    let names ← IO.ofExcept (result.getObjValAs? (Array String) "lemma_names")
+    let call := if keepsLet then "answer.h.{1}" else "answer.h"
+    let replay ← process base {} (content ++ s!"\nexample : True := {call}\n")
+    let some parent := (replay.state.env.find? `answer).bind constValue? | throw <| IO.userError content
+    let some lifted := replay.state.env.find? `answer.h | throw <| IO.userError content
+    let expected := if keepsLet then [`u] else []
+    unless names == #["answer.h"] && !replay.hasErrors && !parent.hasSorry &&
+        parent.getUsedConstants.contains `answer.h && lifted.levelParams == expected do
+      throw <| IO.userError s!"the copied tactic lost its universe: {content}\n{(← replay.leanMessages).errors}"
 
 def repeatedTermHoles (env : Environment) : IO Unit := do
   let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }

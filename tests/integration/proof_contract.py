@@ -1864,6 +1864,36 @@ end Other"""
                     self.assertEqual(checked["failed_declarations"], [])
                     self.assert_importable(source, case["consumer"], "QuotedProof")
 
+    def test_lifted_tactic_keeps_its_inferred_local_instance(self):
+        catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        case = next(row for row in catalog["additional_cases"]
+                    if row["name"] == "lift a tactic that needs an inferred local instance")
+        options = case["args"].copy()
+        with core_gateway() as base:
+            result = self.run_tool(base, case["tool"], options.pop("content"), **options)
+            self.assertEqual(result["lean_messages"]["errors"], [], result)
+            self.assertEqual(result["lemma_names"], case["expected"]["lemma_names"])
+            self.assert_importable(result["content"], case["consumer"], "InferredHave")
+
+    def test_lifted_tactic_keeps_declared_universes_in_both_context_modes(self):
+        setup = "import Init\ntheorem answer.{u} : Nonempty (Type u) := by\n  let T := Type u\n"
+        cases = [("guard_expr Type u = Type u", False, False), ("guard_expr Type u = Type u", True, True),
+                 ("clear T", False, True)]
+        with core_gateway() as base:
+            for tactic, whole, keeps_let in cases:
+                with self.subTest(tactic=tactic, whole=whole):
+                    content = (setup + f"  have h : True := by\n    {tactic}\n    exact True.intro\n"
+                               "  cases h\n  exact ⟨PUnit.{u+1}⟩\n")
+                    self.assert_importable(content, "example : Nonempty Type := answer.{0}", "OriginalTacticUniverse")
+                    result = self.run_tool(base, "have2lemma", content, include_have_body=True,
+                                           include_whole_context=whole, reconstruct_callsite=True)
+                    self.assertEqual(result["lean_messages"]["errors"], [], result)
+                    self.assertEqual(result["lemma_names"], ["answer.h"])
+                    name = "answer.h.{1}" if keeps_let else "answer.h"
+                    self.assert_importable(result["content"],
+                                           f"example : True := {name}\nexample : Nonempty Type := answer.{{0}}",
+                                           "LiftedTacticUniverse")
+
     def test_lifted_lemma_preserves_typed_local_definitions(self):
         prefix = ("import Init\nnamespace TypedLocal\ntheorem answer (n : Nat) : (0 : Nat) = 0 := by\n"
                   "  let e : Fin (n + 1) := ⟨0, Nat.zero_lt_succ _⟩\n  have h : e.val = 0 := ")

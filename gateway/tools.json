@@ -1753,7 +1753,7 @@
     "name": "include_have_body",
     "type": "checkbox",
     "description": "Include proof bodies in extracted lemmas",
-    "details": "If `true`, extracted lemmas include the original proof and the user-declared universes it needs. If `false`, they use `sorry` as placeholder. Defaults to false.\n\nA proof that calls a declaration from its own recursive block stays in place. The tool reports a warning and still lifts independent proofs.",
+    "details": "If `true`, extracted lemmas include the original proof and the user-declared universes it needs. When context is minimized, this keeps local instances needed to elaborate copied tactics. Universes used only to elaborate tactics stay in scope for the lifted proof. If `false`, they use `sorry` as placeholder. Defaults to false.\n\nA proof that calls a declaration from its own recursive block stays in place. The tool reports a warning and still lifts independent proofs.",
     "default": false
    },
    {

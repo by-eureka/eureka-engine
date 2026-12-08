@@ -65,7 +65,7 @@ This tool is partially powered by [`extract_goal`](https://leanprover-community.
     If `true` (default), only `theorem`/`lemma` declarations are processed. Set to `false` to process all declaration kinds (`def`/`instance`/`abbrev`/`opaque`/etc). When `false`, `names` and `indices` select over all declarations rather than just theorems.
 
 ??? "`include_have_body` · bool · default: `False` · Include proof bodies in extracted lemmas"
-    If `true`, extracted lemmas include the original proof and the user-declared universes it needs. If `false`, they use `sorry` as placeholder. Defaults to false.
+    If `true`, extracted lemmas include the original proof and the user-declared universes it needs. When context is minimized, this keeps local instances needed to elaborate copied tactics. Universes used only to elaborate tactics stay in scope for the lifted proof. If `false`, they use `sorry` as placeholder. Defaults to false.
 
     A proof that calls a declaration from its own recursive block stays in place. The tool reports a warning and still lifts independent proofs.
 

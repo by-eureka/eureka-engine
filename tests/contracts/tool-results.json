@@ -538,6 +538,34 @@
       "consumer": "example : 7 = 7 := @answer.h Nat inferInstance 7"
     },
     {
+      "tool": "have2lemma",
+      "name": "lift a tactic that needs an inferred local instance",
+      "args": {
+        "content": "import Init\ninductive Flavor where | vanilla\ntheorem answer [Inhabited Flavor] (_unused : Bool) : True := by\n  have h : True := by\n    guard_expr (default : Flavor) = (default : Flavor)\n    exact True.intro\n  exact h\n",
+        "include_have_body": true,
+        "include_whole_context": false,
+        "reconstruct_callsite": true
+      },
+      "expected": {
+        "lemma_names": ["answer.h"]
+      },
+      "consumer": "example : Inhabited Flavor → True := @answer.h"
+    },
+    {
+      "tool": "have2lemma",
+      "name": "lift a tactic that mentions a declaration-local universe",
+      "args": {
+        "content": "import Init\ntheorem answer.{u} : Nonempty (Type u) := by\n  let T := Type u\n  have h : True := by\n    guard_expr Type u = Type u\n    exact True.intro\n  cases h\n  exact ⟨PUnit.{u+1}⟩\n",
+        "include_have_body": true,
+        "include_whole_context": false,
+        "reconstruct_callsite": true
+      },
+      "expected": {
+        "lemma_names": ["answer.h"]
+      },
+      "consumer": "example : True := answer.h\nexample : Nonempty Type := answer.{0}"
+    },
+    {
       "tool": "repair_proofs",
       "name": "repair two selected examples across a multiline edit",
       "args": {
