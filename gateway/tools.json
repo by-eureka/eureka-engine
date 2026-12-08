@@ -2462,7 +2462,7 @@
     "name": "failsafe",
     "type": "checkbox",
     "description": "Return original if normalization fails",
-    "details": "When true, return the original source if normalization adds Lean errors or changes a declaration that originally elaborated. The checks compare declaration names, types and definition values. Defaults to true.",
+    "details": "When true, return the original source if normalization introduces a new Lean error or changes a declaration that originally elaborated. Existing diagnostics may move with their source or disappear. The checks compare declaration names, types and definition values. Defaults to true.",
     "default": true
    },
    {

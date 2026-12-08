@@ -328,34 +328,13 @@ private partial def delimitsTermHole (stx hole : Syntax) : Bool :=
   (stx.isOfKind ``Parser.Term.anonymousCtor && stx[1].getArgs.contains hole) ||
   stx.getArgs.any (delimitsTermHole · hole)
 
-/-- Match pre-existing errors by message and by their byte position after the edits.
-An error inside a replaced range cannot justify a new diagnostic. -/
-private def preservesErrors (before after : Processed) (edits : Array Edit) : IO Bool := do
-  if !after.hasErrors then return true
-  if !before.hasErrors then return false
-  let edits := orderedEdits edits
-  let mut remaining : Std.HashMap (Nat × String) Nat := {}
-  for m in before.allMessages do
-    if m.severity != .error then continue
-    let pos := (before.inputCtx.fileMap.ofPosition m.pos).idx
-    let some shifted := editedPosition? edits pos | continue
-    let key := (shifted, ← m.data.toString)
-    remaining := remaining.insert key (remaining.getD key 0 + 1)
-  for m in after.allMessages do
-    if m.severity != .error then continue
-    let key := ((after.inputCtx.fileMap.ofPosition m.pos).idx, ← m.data.toString)
-    let count := remaining.getD key 0
-    if count == 0 then return false
-    remaining := remaining.insert key (count - 1)
-  return true
-
 private def firstTerminalEdit (s : RepairState) (base : BaseEnv) (cfg : ProcessConfig) (d : Decl)
     (tactics : Array String) (makeEdit : String → Option Edit)
     (better : DeclHealth → DeclHealth → Bool) : IO (Option (RepairState × Edit)) := do
   let attempt (tac : String) : IO (Option (RepairState × Edit)) := do
     let some edit := makeEdit tac | return none
     let some improved ← tryEdit s base cfg d edit better | return none
-    unless ← preservesErrors s.p improved.p #[edit] do return none
+    unless ← preservesErrors s.p improved.p #[#[edit]] do return none
     return some (improved.bump "apply_terminal_tactics", edit)
   if let some result ← tactics.findSomeM? attempt then return some result
   if tactics.size < 2 then return none
@@ -635,7 +614,7 @@ private def trySimplification (s : RepairState) (base : BaseEnv) (cfg : ProcessC
   let some changed := editedDecl? trial d edits | return none
   let health := declHealth trial.p changed
   if health.errors > 0 || health.sorries > (declHealth s.p d).sorries then return none
-  if !(← preservesErrors s.p trial.p edits) then return none
+  if !(← preservesErrors s.p trial.p #[edits]) then return none
   let affected := s.decls.filter (fun old => old.cmd.index ≥ d.cmd.index)
   let candidates ← requiredDecls trial.p (trial.decls.filter (fun newDecl => newDecl.cmd.index ≥ changed.cmd.index))
   let mut byName : Std.HashMap Name Required := {}

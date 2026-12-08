@@ -36,6 +36,7 @@ def main (args : List String) : IO Unit := do
   Tests.normalizationScopes env
   Tests.normalizationLocalSettings env
   Tests.normalizationValueFailsafe env
+  Tests.normalizationDiagnosticFailsafe env
   Tests.commandLocalOpens env
   Tests.namespaceOpens env
   Tests.declarationRenames env
