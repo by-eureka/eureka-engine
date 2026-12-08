@@ -280,6 +280,25 @@ class PackagedEngine(unittest.TestCase):
         self.assertIs(verdict["okay"], True, verdict)
         self.assertEqual(verdict["failed_declarations"], [])
 
+    def test_mathlib_extraction_respects_local_shadowing(self):
+        identity = "(coefficient + add_comm)^2 = coefficient^2 + 2*coefficient*add_comm + add_comm^2"
+        statement = f"theorem expanded (coefficient add_comm : ℚ) : {identity}"
+        source = (f"{self.imports}\ndef coefficient : ℚ := 7\n{statement} := by ring\n"
+                  "theorem usesGlobal (coefficient : ℚ) :\n"
+                  "    coefficient + _root_.coefficient = _root_.coefficient + coefficient := add_comm _ _\n")
+        extracted = self.run_tool("extract_decls", content=source, ignore_imports=False)
+        self.assertEqual(extracted["lean_messages"]["errors"], [], extracted)
+        local = extracted["documents"]["expanded"]
+        global_use = extracted["documents"]["usesGlobal"]
+        self.assertEqual(local["local_syntactic_dependencies"], [])
+        self.assertNotIn("add_comm", local["external_syntactic_dependencies"])
+        self.assertEqual(global_use["local_syntactic_dependencies"], ["coefficient"])
+        self.assertIn("add_comm", global_use["external_syntactic_dependencies"])
+        self.assertNotIn("def coefficient", local["content"])
+        checked = self.run_tool("verify_proof", formal_statement=f"{self.imports}\n{statement} := sorry\n",
+                                content=local["content"], ignore_imports=False)
+        self.assertIs(checked["okay"], True, checked)
+
     def test_repairs_the_indexed_mathlib_example_after_an_earlier_edit(self):
         identity = "example (x : ℤ) : (x + 1)^2 = x^2 + 2*x + 1 := "
         source = f"{self.imports}\nset_option eurekaUnknownExampleOption true\n{identity}sorry\n"

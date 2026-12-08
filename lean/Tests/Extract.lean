@@ -57,6 +57,31 @@ def extraction (env : Environment) : IO Unit := do
       !(← IO.ofExcept (states.getObjValAs? Bool "truncated")) do
     throw <| IO.userError s!"missing intermediate or final proof state: {rows}"
 
+def extractionSyntacticShadowing (base : BaseEnv) : IO Unit := do
+  let source := "import Init\ndef count : Nat := 17\n" ++
+    "theorem bound (count : Nat) : count = count := rfl\n" ++
+    "theorem unused (count : Nat) : True := trivial\n" ++
+    "theorem imported (id : Nat) : id = id := rfl\n" ++
+    "theorem mixed (count : Nat) : count + _root_.count = count + 17 := rfl\n" ++
+    "theorem localLet : True := by\n  let count := true\n" ++
+    "  have h : count = true := rfl\n  trivial\n" ++
+    "theorem dropped : True := by\n  guard_expr count = count\n  trivial\n" ++
+    "theorem witness : True := trivial\n" ++
+    "theorem sharedSite : (True → True) ∧ True := by\n" ++
+    "  constructor\n  all_goals\n    try intro witness\n    exact witness\n"
+  let processed ← process base {} source
+  let messages ← processed.leanMessages
+  unless messages.errors.isEmpty do
+    throw <| IO.userError s!"shadowing fixture failed to elaborate: {messages.errors}"
+  let decls ← collectDecls processed
+  for (name, expected) in [(`bound, #[]), (`unused, #[]), (`imported, #[]),
+      (`mixed, #[`count]), (`localLet, #[]), (`dropped, #[`count]), (`sharedSite, #[`witness])] do
+    let some decl := decls.find? (·.userName == name)
+      | throw <| IO.userError s!"missing fixture declaration {name}"
+    let (localDeps, externalDeps) := syntacticDeps decl
+    unless localDeps == expected && !externalDeps.contains ``id do
+      throw <| IO.userError s!"wrong syntactic dependencies for {name}: {localDeps}, {externalDeps}"
+
 def extractionNumeralTypes (base : BaseEnv) : IO Unit := do
   let source := "import Init\ntheorem answer : (1 : Int) - 2 ≠ 0 := by decide\n"
   for tool in [extractDecls, extractTheorems] do

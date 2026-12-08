@@ -82,20 +82,26 @@ def splitConsts (env : Environment) (e : Expr) : Array Name × Array Name := Id.
 first, then name resolution in the declaration's scope. -/
 def syntacticDeps (d : Decl) : Array Name × Array Name := Id.run do
   let env := d.cmd.envAfter
-  -- Position → constant, from term infos whose syntax is an identifier.
-  let mut byPos : Std.HashMap Nat Name := {}
+  -- A recorded local reference must not fall back to a global with the same spelling.
+  let mut byPos : Std.HashMap Nat (Option Name) := {}
   for (_, ti) in termInfos d.cmd do
-    if ti.stx.isIdent then
-      if let .const c _ := ti.expr.getAppFn then
-        if let some p := ti.stx.getPos? then
-          byPos := byPos.insert p.idx c
+    unless ti.stx.isIdent do continue
+    let some p := ti.stx.getPos? | continue
+    let ref := ti.expr.getAppFn
+    if ti.isBinder || ref.isFVar then
+      -- A tactic can use the same identifier in several goals. Keep a global use
+      -- at this position even if it also resolved to a local in another goal.
+      if !byPos.contains p.idx then
+        byPos := byPos.insert p.idx none
+    else if let .const c _ := ref then
+      byPos := byPos.insert p.idx (some c)
   let mut loc := #[]
   let mut ext := #[]
   let idents := identsOf d.syn.core
   for (p, id) in idents do
     let c? : Option Name :=
       match byPos.get? p.idx with
-      | some c => some c
+      | some c? => c?
       | none =>
         match resolveGlobalNameCompat env d.cmd.currNamespace d.cmd.openDecls id |>.filter (·.2.isEmpty) with
         | [(c, _)] => some c
