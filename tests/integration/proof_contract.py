@@ -2199,6 +2199,41 @@ end Other"""
                     self.assertEqual(repeated["content"], result["content"])
                     self.assertEqual(repeated["simplification_stats"]["remove_unused_tactics"], 0)
 
+    def test_simp_linter_removes_arguments_across_comments_and_line_breaks(self):
+        source = (
+            "import Init\nset_option linter.unusedSimpArgs true\nnamespace Ω\n"
+            "theorem target (n m : Nat) : (n + 0, 0 + m) = (n, m) := by\n"
+            "  simp only [Nat.mul_one /- keep α, /- nested -/ -/\n    , Nat.add_zero,"
+            " Nat.zero_add, -- keep β,\n    Nat.one_mul]\n"
+            "theorem untouched (n : Nat) : n + 0 = n := by simp [Nat.mul_one]\n"
+            "end Ω\n"
+        )
+        expected = source.replace("Nat.mul_one /-", " /-", 1).replace("    , Nat.add_zero", "     Nat.add_zero")
+        expected = expected.replace("Nat.zero_add, -- keep β,\n    Nat.one_mul", "Nat.zero_add -- keep β,\n    ")
+        with core_gateway() as base:
+            original = self.run_tool(base, "check", source)
+            errors = original["lean_messages"]["errors"]
+            options = {"names": ["Ω.target"], "simplifications": ["apply_linter_hints"]}
+            if len(errors) == 1 and "unknown option" in errors[0].lower() and "linter.unusedSimpArgs" in errors[0]:
+                old_source = source.replace("set_option linter.unusedSimpArgs true\n", "")
+                result = self.run_tool(base, "simplify_theorems", old_source, **options)
+                self.assertEqual(result["lean_messages"]["errors"], [], result)
+                self.assertEqual(result["content"], old_source, result)
+                self.assertEqual(result["simplification_stats"]["apply_linter_hints"], 0)
+                return
+            self.assertEqual(errors, [], original)
+            result = self.run_tool(base, "simplify_theorems", source, **options)
+            self.assertEqual(result["content"], expected, result)
+            self.assertEqual(result["simplification_stats"]["apply_linter_hints"], 2)
+            self.assertEqual(result["lean_messages"]["errors"], [], result)
+            verified = self.run_tool(base, "verify_proof", result["content"], formal_statement=source)
+            self.assertIs(verified["okay"], True, verified)
+            self.assert_importable(result["content"], "example : (2 + 0, 0 + 3) = (2, 3) := Ω.target 2 3",
+                                   "SimpHintTrivia")
+            repeated = self.run_tool(base, "simplify_theorems", result["content"], **options)
+            self.assertEqual(repeated["content"], result["content"])
+            self.assertEqual(repeated["simplification_stats"]["apply_linter_hints"], 0)
+
     def test_simplifier_checks_alternatives_and_applies_the_full_suggested_edit(self):
         # The first alternative fails. The second is one editor action spanning two lines.
         source = r'''import Lean

@@ -133,6 +133,20 @@ class PackagedEngine(unittest.TestCase):
         self.assertIs(checked["okay"], True, checked)
         self.assertEqual(checked["failed_declarations"], [])
 
+    def test_mathlib_simp_hints_preserve_comments_between_arguments(self):
+        declaration = "theorem keepsTrivia (n : ℤ) : n + 0 = n := "
+        source = (f"{self.imports}\nset_option linter.unusedSimpArgs true\n{declaration}by\n"
+                  "  simp only [Int.mul_one /- keep α, -/\n    , Int.add_zero]\n")
+        simplified = self.run_tool("simplify_theorems", content=source, ignore_imports=False,
+                                   simplifications=["apply_linter_hints"])
+        expected = source.replace("Int.mul_one /-", " /-").replace("    , Int.add_zero", "     Int.add_zero")
+        self.assertEqual(simplified["content"], expected, simplified)
+        self.assertEqual(simplified["simplification_stats"]["apply_linter_hints"], 1)
+        self.assertEqual(simplified["lean_messages"]["errors"], [], simplified)
+        witness = simplified["content"] + "example : (7 : ℤ) + 0 = 7 := keepsTrivia 7\n"
+        verdict = self.run_tool("verify_proof", content=witness, formal_statement=source, ignore_imports=False)
+        self.assertIs(verdict["okay"], True, verdict)
+
     def test_generated_instance_name_round_trips_in_mathlib(self):
         source = (self.imports + "\nnamespace Packaged\n"
                   "instance : Inhabited (Option ℤ) := ⟨some 11⟩\nend Packaged\n")

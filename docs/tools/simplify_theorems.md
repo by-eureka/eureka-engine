@@ -145,9 +145,9 @@ The proof of `foo` becomes `by rfl`. In `simplification_stats`, `remove_unused_t
     In `theorem foo (a : Nat) : a + 0 = a := by simp?`, the `simp?` reports `Try this: simp only [add_zero]`, and so is replaced by that.
 
 ??? "`apply_linter_hints`"
-    Applies the fix that linter warnings carry.
+    Removes unused arguments reported by Lean's simp argument linter. The simplifier keeps comments around the argument and its comma, including in multiline lists.
 
-    In `theorem foo (a : Nat) : a + 0 = a := by simp [Nat.mul_one]`, the `Nat.mul_one` argument is unused, and the linter's hint drops it, leaving `simp`.
+    In `theorem foo (a : Nat) : a + 0 = a := by simp [Nat.mul_one]`, the linter reports `Nat.mul_one` as unused and the simplifier removes it from the list.
 
 <!-- Not functional
 #### `simplify_have_exact`

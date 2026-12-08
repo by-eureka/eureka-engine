@@ -62,6 +62,7 @@ def main (args : List String) : IO Unit := do
   Tests.verifyNegationWithAnswerAliases env
   Tests.permittedMutualProofs env
   Tests.repairEdits env
+  Tests.simpArgumentEdits env
   Tests.simplifyTacticCandidates env
   Tests.returnedLineEndings
   Tests.proofHoles env
@@ -75,6 +76,7 @@ def main (args : List String) : IO Unit := do
   Tests.simplifyAlternatives env
   Tests.suggestedProofEdits env
   Tests.simplifySelectedProofs env
+  Tests.simplifyLinterHintTrivia env
   Tests.scopedProofRepairs env
   Tests.mergeHeaders
   Tests.mergeComparisons env
