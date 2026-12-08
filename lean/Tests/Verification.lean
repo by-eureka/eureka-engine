@@ -277,6 +277,14 @@ def verifyQuantifiedNegations (env : Environment) : IO Unit := do
       throw <| IO.userError s!"candidate did not elaborate: {msgs}"
     expectVerdict result false #["count", "unused", "flag", "claim"]
     expectVerdict (← IO.ofExcept (result.getObjVal? "negation")) valid (if valid then #[] else #["claim"])
+  for source in ["", "def witness : Nat := 0", "example : True := trivial"] do
+    let result ← verifySources env source source options
+    expectVerdict result true #[]
+    let negation ← IO.ofExcept (result.getObjVal? "negation")
+    expectVerdict negation false #[]
+    let msgs ← IO.ofExcept (negation.getObjValAs? Msgs "tool_messages")
+    unless msgs.errors == #["Cannot verify a negation without a named theorem in formal_statement"] do
+      throw <| IO.userError s!"unexpected diagnostic for a statement without theorems: {msgs.errors}"
 
 def verifyIndexedConstructors (env : Environment) : IO Unit := do
   let formal := "inductive Packet.{u} (α : Type u) : Nat → Type u where\n" ++
