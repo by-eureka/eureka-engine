@@ -499,6 +499,28 @@ class PackagedEngine(unittest.TestCase):
         checked = self.run_tool("check", content=lifted["content"] + consumer)
         self.assertIs(checked["okay"], True, checked)
 
+    def test_mathlib_lifting_preserves_references_in_the_lemma_namespace(self):
+        rows = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())["additional_cases"]
+        cases = {row["name"]: row for row in rows}
+        names = (
+            "lift a proof without capturing a name in the lemma namespace",
+            "lift a hole without changing its proposition in the lemma namespace",
+            "lift a proof without replacing its instance in the lemma namespace",
+        )
+        for name in names:
+            with self.subTest(case=name):
+                case = cases[name]
+                args = dict(case["args"], ignore_imports=False)
+                args["content"] = args["content"].replace("import Init", self.imports, 1)
+                lifted = self.run_tool(case["tool"], **args)
+                self.assertEqual(lifted["lean_messages"]["errors"], [], lifted["content"])
+                self.assertEqual(lifted["lemma_names"], case["expected"]["lemma_names"])
+                checked = self.run_tool("check", content=lifted["content"] + "\n" + case["consumer"],
+                                        ignore_imports=False)
+                unfinished = case.get("unfinished", [])
+                self.assertEqual(checked["lean_messages"]["errors"], [], checked)
+                self.assertEqual(checked["failed_declarations"], unfinished, checked)
+
     def test_mathlib_lifting_quotes_a_keyword_binder(self):
         equation = "(«match» + 1)^2 = «match»^2 + 2 * «match» + 1"
         source = (f"{self.imports}\ntheorem expanded («match» : ℤ) : {equation} := by\n"

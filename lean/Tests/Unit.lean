@@ -105,6 +105,7 @@ private def runLemmaTests (env : Lean.Environment) : IO Unit := do
   Tests.liftedImplicitArguments env
   Tests.liftedSectionVariables env
   Tests.quotedLiftedNames env
+  Tests.liftedNamespaceReferences env
   Tests.reconstructedLemmaCalls env
   Tests.mergedLemmaBinderStyles env
   Tests.liftedNumeralTypes env

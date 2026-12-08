@@ -864,6 +864,39 @@
     },
     {
       "tool": "have2lemma",
+      "name": "lift a proof without capturing a name in the lemma namespace",
+      "args": {
+        "content": "import Init\nnamespace Outer\ntheorem witness : True := trivial\nnamespace answer\ndef witness : Nat := 7\nend answer\ntheorem answer : True := by\n  have h : True := by exact witness\n  exact h\nend Outer\n",
+        "include_have_body": true,
+        "reconstruct_callsite": true
+      },
+      "expected": {"lemma_names": ["Outer.answer.h"]},
+      "consumer": "example : True := Outer.answer.h\nexample : Outer.answer.witness = 7 := rfl"
+    },
+    {
+      "tool": "sorry2lemma",
+      "name": "lift a hole without changing its proposition in the lemma namespace",
+      "args": {
+        "content": "import Init\ndef selected : Prop := True\nnamespace answer\ndef selected : Prop := False\nend answer\ntheorem answer : selected := by\n  exact (sorry : selected)\n",
+        "reconstruct_callsite": true
+      },
+      "expected": {"lemma_names": ["answer.sorried"]},
+      "consumer": "example : selected := answer.sorried\nexample : ¬answer.selected := id",
+      "unfinished": ["answer.sorried", "answer"]
+    },
+    {
+      "tool": "have2lemma",
+      "name": "lift a proof without replacing its instance in the lemma namespace",
+      "args": {
+        "content": "import Init\nclass Flavor where\n  score : Nat\ninstance (priority := low) ambient : Flavor := ⟨0⟩\nnamespace answer\nscoped instance (priority := high) boosted : Flavor := ⟨1⟩\nend answer\ntheorem answer : Flavor.score = 0 := by\n  have h : Flavor.score = 0 := by rfl\n  exact h\n",
+        "include_have_body": true,
+        "reconstruct_callsite": true
+      },
+      "expected": {"lemma_names": ["answer.h"]},
+      "consumer": "example : Flavor.score = 0 := answer.h\nopen scoped answer in\nexample : Flavor.score = 1 := rfl"
+    },
+    {
+      "tool": "have2lemma",
       "name": "a shared have elaborated with different local types",
       "args": {
         "content": "import Init\ntheorem answer : (∀ x : Nat, x = x) ∧ (∀ x : Bool, x = x) := by\n  constructor <;> intro x\n  all_goals\n    have h : x = x := by rfl\n    exact h",

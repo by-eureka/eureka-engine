@@ -136,6 +136,48 @@ def quotedLiftedNames (env : Environment) : IO Unit := do
         parent.getUsedConstants.contains liftedName do
       throw <| IO.userError s!"invalid reconstructed name: {output}\n{(← p.leanMessages).errors}"
 
+def liftedNamespaceReferences (env : Environment) : IO Unit := do
+  let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
+  let copied := "theorem witness : True := trivial\nnamespace answer\ndef witness : Nat := 7\n" ++
+    "end answer\ntheorem answer : True := by\n  have h : True := by exact witness\n  exact h\n"
+  let hole := "def selected : Prop := True\nnamespace answer\ndef selected : Prop := False\n" ++
+    "end answer\ntheorem answer : selected := by\n  exact (sorry : selected)\n"
+  for (tool, source, suffix, type, includeBody) in [
+      (have2lemma, copied, "h", "True", true), (sorry2lemma, hole, "sorried", "selected", false)] do
+    for outer in ["", "Outer"] do
+      let qualifier := if outer.isEmpty then "" else outer ++ "."
+      let content := "import Init\n" ++
+        (if outer.isEmpty then source else s!"namespace {outer}\n{source}end {outer}\n")
+      let args := Json.mkObj [("content", toJson content), ("include_have_body", toJson includeBody),
+        ("reconstruct_callsite", toJson true)]
+      let .ok result ← (tool base args none).run | throw <| IO.userError "could not lift the proof"
+      let output ← IO.ofExcept (result.getObjValAs? String "content")
+      let names ← IO.ofExcept (result.getObjValAs? (Array String) "lemma_names")
+      let lifted := s!"{qualifier}answer.{suffix}"
+      let expectedType := if type == "selected" then qualifier ++ type else type
+      let consumer := s!"\nexample : {expectedType} := {lifted}\n"
+      let replay ← process base {} (output ++ consumer)
+      let some parent := (replay.state.env.find? (qualifier ++ "answer").toName).bind constValue?
+        | throw <| IO.userError output
+      unless names == #[lifted] && !replay.hasErrors && !parent.hasSorry &&
+          parent.getUsedConstants.contains lifted.toName do
+        throw <| IO.userError s!"lifted code changed resolution: {output}\n{(← replay.leanMessages).errors}"
+  let setup := "import Init\nclass Flavor where\n  score : Nat\n" ++
+    "instance (priority := low) ambient : Flavor := ⟨0⟩\nnamespace answer\n" ++
+    "scoped instance (priority := high) boosted : Flavor := ⟨1⟩\nend answer\n"
+  for (tool, body, name) in [
+      (have2lemma, "by rfl", "answer.h"), (sorry2lemma, "sorry", "answer.sorried")] do
+    let content := setup ++ s!"theorem answer : Flavor.score = 0 := by\n" ++
+      s!"  have h : Flavor.score = 0 := {body}\n  exact h\n"
+    let args := Json.mkObj [("content", toJson content), ("include_have_body", toJson true),
+      ("reconstruct_callsite", toJson true)]
+    let .ok result ← (tool base args none).run | throw <| IO.userError "could not lift the instance goal"
+    let output ← IO.ofExcept (result.getObjValAs? String "content")
+    let names ← IO.ofExcept (result.getObjValAs? (Array String) "lemma_names")
+    let replay ← process base {} (output ++ s!"\nexample : Flavor.score = 0 := {name}\n")
+    unless names == #[name] && !replay.hasErrors do
+      throw <| IO.userError s!"lifted signature changed its instance: {output}\n{(← replay.leanMessages).errors}"
+
 def reconstructedLemmaCalls (env : Environment) : IO Unit := do
   let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
   let hole := "sorry/- keep α -/"
