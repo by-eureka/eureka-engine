@@ -79,6 +79,8 @@ def liftGoal (ctx : ContextInfo) (g : MVarId) (name : Name) (wholeContext : Bool
     (scopeLevels : List Name := []) (proof? : Option Expr := none) (declLevels : List Name := []) :
     IO (Except String Lifted) := do
   let ctx := { ctx with options := mergeOptions ctx.options ppOpts }
+  let tokens := Parser.getTokenTable ctx.env
+  let renderName (n : Name) := nameInSource n tokens
   ctx.runMetaM {} do
     try
       -- Compute argument spellings at the source site. Cleanup can drop a later
@@ -145,14 +147,14 @@ def liftGoal (ctx : ContextInfo) (g : MVarId) (name : Name) (wholeContext : Bool
           match sortDeclLevelParams scopeLevels (levels.toList.reverse ++ scopeLevels) allLevels with
           | .ok ordered => pure ordered
           | .error e => throwError e
-        let levelArgs := ordered.map fun u => if proofOnly.contains u then u.toString else "_"
+        let levelArgs := ordered.map fun u => if proofOnly.contains u then renderName u else "_"
         -- An implicit parameter can occur only in the copied proof, so the
         -- goal does not necessarily give Lean enough information to infer it.
         let arguments := reverted.filter fun id => !(lctx.get! id).isLet
         let explicitCall := arguments.any fun id => !(lctx.get! id).binderInfo.isExplicit
         let exposeNames := arguments.any fun id =>
           (named.get! id).userName.hasMacroScopes || isShadowed original exposed id
-        let callArgs := arguments.map fun id => (exposed.get! id).userName.toString
+        let callArgs := arguments.map fun id => renderName (exposed.get! id).userName
         let hasInaccessible := renamed && reverted.any fun id =>
           (named.get! id).userName.hasMacroScopes && !(lctx.get! id).binderInfo.isInstImplicit
         let hasShadow := reverted.any (isShadowed original exposed)
@@ -182,12 +184,12 @@ def liftGoal (ctx : ContextInfo) (g : MVarId) (name : Name) (wholeContext : Bool
         let sig := (← PrettyPrinter.ppTerm ⟨stx⟩).pretty
         let bodyBinders := (reverted.extract (reverted.size - remaining) reverted.size).map fun id =>
           let d := original.get! id
-          if d.userName.hasMacroScopes then (lctx.get! id).userName.toString
+          if d.userName.hasMacroScopes then renderName (lctx.get! id).userName
           -- Cleanup may remove the newer namesake. Introduce the hidden
           -- argument anonymously so rename_i can still name it.
           else if isShadowed original exposed id &&
               (decl.lctx.findFromUserName? d.userName).any (·.fvarId == id) then "_"
-          else d.userName.toString
+          else renderName d.userName
         return .ok {
           signature := sig, type := ty, callArgs, explicitCall, levelArgs
           exposeNames, bodyBinders, hasInaccessible, shadowsRoot }
@@ -220,8 +222,9 @@ private def newLemmaName (d : Decl) (suffix : Name) (env : Environment) (used : 
 private def declarationName (ns full : Name) : Name :=
   if ns.isPrefixOf full then full.replacePrefix ns .anonymous else `_root_ ++ full
 
-private def callName (ns full : Name) (lifted : Lifted) : String :=
-  if ns.isAnonymous && !lifted.shadowsRoot then full.toString else (`_root_ ++ full).toString
+private def callName (env : Environment) (ns full : Name) (lifted : Lifted) : String :=
+  let name := if ns.isAnonymous && !lifted.shadowsRoot then full else `_root_ ++ full
+  nameInSource name (Parser.getTokenTable env)
 
 private def Lifted.call (l : Lifted) (ref : String) : String :=
   let ref := if l.levelArgs.isEmpty then ref else ref ++ ".{" ++ ", ".intercalate l.levelArgs ++ "}"
@@ -410,7 +413,7 @@ def have2lemma : Tool := fun base args cancelTk? => do
           lemmaNames := lemmaNames.push full.toString
           proofs := proofs.push ⟨l.signature, l.bodyBinders⟩
           if !la.reconstructCallsite then continue
-          let ref := callName d.cmd.currNamespace full l
+          let ref := callName ctx.env d.cmd.currNamespace full l
           if l.hasInaccessible then inaccessible := inaccessible.push ref
           else calls := calls.push (l.call ref)
       if proofs.isEmpty then continue
@@ -582,7 +585,7 @@ def sorry2lemma : Tool := fun base args cancelTk? => do
               lemmaNames := lemmaNames.push full.toString
               pure full
           if !la.reconstructCallsite || site.kind != "sorried" then continue
-          let ref := callName d.cmd.currNamespace called l
+          let ref := callName ctx.env d.cmd.currNamespace called l
           if l.hasInaccessible then
             tool := tool.error s!"'{ref}': an inaccessible hypothesis is in scope; the call site cannot be reconstructed"
             calls := calls.push s!"sorry /- try using {ref} here -/"

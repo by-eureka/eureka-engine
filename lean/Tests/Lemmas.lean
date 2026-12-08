@@ -57,6 +57,44 @@ def liftedImplicitArguments (env : Environment) : IO Unit := do
   unless !p.hasErrors && !parent.hasSorry && parent.getUsedConstants.contains `answer.sorried do
     throw <| IO.userError s!"the reconstructed hole lost its strict implicit argument: {output}\n{(← p.leanMessages).errors}"
 
+def quotedLiftedNames (env : Environment) : IO Unit := do
+  let base : BaseEnv :=
+    { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
+  let keyword := "theorem «by» («match» : Nat) : «match» = «match» := by\n" ++
+    "  have «let» : «match» = «match» := rfl\n  exact «let»\n"
+  let hole := "namespace «where»\n" ++
+    "theorem «by» («match» : Nat) : «match» = «match» ∧ True := ⟨sorry, trivial⟩\n" ++
+    "end «where»\n"
+  let notationDecl := "local notation \"widget\" => true\n" ++
+    "local notation \"proof.h\" => false\n" ++
+    "theorem proof («widget» : Nat) : «widget» = «widget» := by\n" ++
+    "  have h : «widget» = «widget» := rfl\n  exact h\n"
+  let universeDecl := "theorem proof.{«match»} : True := by\n  have h : True := by\n" ++
+    "    let T := Type «match»\n    exact True.intro\n  exact h\n"
+  let shadow := "theorem proof («match» : Nat) («match» : Bool) : «match» = «match» := by\n" ++
+    "  have h : «match» = «match» := by\n" ++
+    "    rename_i n\n    let keep := Nat.succ n\n    rfl\n  exact h\n"
+  let fixtures : List (Tool × String × Name × Name × Bool) :=
+    [(have2lemma, keyword, `«by», `«by».«let», true),
+     (sorry2lemma, hole, `«where».«by», `«where».«by».sorried, false),
+     (have2lemma, notationDecl, `proof, `proof.h, true),
+     (have2lemma, universeDecl, `proof, `proof.h, true),
+     (have2lemma, shadow, `proof, `proof.h, true)]
+  for (tool, source, parentName, liftedName, includeBody) in fixtures do
+    let args := Json.mkObj [("content", toJson ("import Init\n" ++ source)),
+      ("reconstruct_callsite", toJson true), ("include_have_body", toJson includeBody),
+      ("extract_errors", toJson false)]
+    let .ok result ← (tool base args none).run | throw <| IO.userError "could not lift a quoted name"
+    let output ← IO.ofExcept (result.getObjValAs? String "content")
+    let names ← IO.ofExcept (result.getObjValAs? (Array String) "lemma_names")
+    let checkSource := if includeBody then output else output.replace ":= sorry" ":= rfl"
+    let p ← process base {} checkSource
+    let some parent := (p.state.env.find? parentName).bind constValue?
+      | throw <| IO.userError checkSource
+    unless names == #[liftedName.toString] && !p.hasErrors && !parent.hasSorry &&
+        parent.getUsedConstants.contains liftedName do
+      throw <| IO.userError s!"invalid reconstructed name: {output}\n{(← p.leanMessages).errors}"
+
 def reconstructedLemmaCalls (env : Environment) : IO Unit := do
   let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
   let hole := "sorry/- keep α -/"

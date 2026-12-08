@@ -254,6 +254,31 @@
   },
   "additional_cases": [
     {
+      "tool": "have2lemma",
+      "name": "lift a proof whose quoted binder shadows notation",
+      "args": {
+        "content": "local notation \"widget\" => true\nlocal notation \"answer.h\" => false\ntheorem answer («widget» : Nat) : «widget» = «widget» := by\n  have h : «widget» = «widget» := rfl\n  exact h\n",
+        "include_have_body": true,
+        "reconstruct_callsite": true
+      },
+      "expected": {"lemma_names": ["answer.h"]},
+      "contains": "answer.«h» «widget»",
+      "consumer": "example (n : Nat) : n = n := answer.«h» n\nexample (n : Nat) : n = n := answer n"
+    },
+    {
+      "tool": "sorry2lemma",
+      "name": "reconstruct a hole under quoted Lean names",
+      "args": {
+        "content": "namespace «where»\ntheorem «by» («match» : Nat) : «match» = «match» ∧ True := ⟨sorry, trivial⟩\nend «where»\n",
+        "extract_errors": false,
+        "reconstruct_callsite": true
+      },
+      "expected": {"lemma_names": ["where.by.sorried"]},
+      "contains": "sorried «match»",
+      "unfinished": ["where.by.sorried", "where.by"],
+      "consumer": "example (n : Nat) : n = n := «where».«by».sorried n\nexample (n : Nat) : n = n ∧ True := «where».«by» n"
+    },
+    {
       "tool": "merge",
       "name": "merge an unfolded theorem into the original challenge",
       "args": {

@@ -1767,7 +1767,7 @@
     "name": "reconstruct_callsite",
     "type": "checkbox",
     "description": "Replace have statement with lemma call",
-    "details": "If `true`, the original `have` is replaced with a call to the extracted lemma. The call passes retained local arguments, including implicit parameters used only in the copied proof. Defaults to false.",
+    "details": "If `true`, the original `have` is replaced with a call to the extracted lemma. The call passes retained local arguments, including implicit parameters used only in the copied proof. Names that coincide with keywords or local notation are quoted. Defaults to false.",
     "default": false
    },
    {
@@ -2097,7 +2097,7 @@
     "name": "reconstruct_callsite",
     "type": "checkbox",
     "description": "Replace sorry with lemma call",
-    "details": "If `true`, the original `sorry` is replaced with a call to the extracted lemma. The call passes retained local arguments, including implicit parameters and local instances. Defaults to false.",
+    "details": "If `true`, the original `sorry` is replaced with a call to the extracted lemma. The call passes retained local arguments, including implicit parameters and local instances. Names that coincide with keywords or local notation are quoted. Defaults to false.",
     "default": false
    },
    {
