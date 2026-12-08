@@ -91,6 +91,12 @@ private def enteredNamespaces (source : Name) : Name → List Name
   | ns@(.str parent _) => if ns.isPrefixOf source then [] else enteredNamespaces source parent ++ [ns]
   | _ => []
 
+private def activateLemmaNamespaces (namespaces : List Name) (type : Expr) : MetaM Bool := do
+  if namespaces.isEmpty then return false
+  -- Lean's qualified declaration opens its namespace, activating scoped instances.
+  for ns in namespaces do activateScoped ns
+  return (← changedInstanceAnalysis? type).isSome
+
 /-- Lift the goal `g` (living in `ctx`'s metavariable context) to a statement named `name`.
 For a copied `have`, `sourceLevels` supplies the universes used during elaboration. -/
 def liftGoal (ctx : ContextInfo) (g : MVarId) (name : Name) (wholeContext : Bool) (ppOpts : Options)
@@ -200,10 +206,7 @@ def liftGoal (ctx : ContextInfo) (g : MVarId) (name : Name) (wholeContext : Bool
             mergeOptions defaults opts
           else opts
         let printedType := annotateNumeralTypes ty
-        -- Lean's qualified declaration opens its namespace, activating scoped instances.
-        for ns in newNamespaces do activateScoped ns
-        let changedInstances ← if newNamespaces.isEmpty then pure false else
-          Option.isSome <$> changedInstanceAnalysis? printedType
+        let changedInstances ← activateLemmaNamespaces newNamespaces printedType
         let renderSignature (withNotation : Bool) := withOptions (fun opts =>
             let opts := signatureOptions opts
             -- Signature printing can replace positional options while collecting binders.
