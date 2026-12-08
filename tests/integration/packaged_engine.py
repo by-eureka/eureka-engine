@@ -323,6 +323,27 @@ class PackagedEngine(unittest.TestCase):
         self.assertIs(verdict["okay"], True, verdict)
         self.assertEqual(verdict["failed_declarations"], [])
 
+    def test_erased_mathlib_have_preserves_the_inferred_ascription(self):
+        identity = "(x + 1)^2 = x^2 + 2*x + 1"
+        source = (f"{self.imports}\ntheorem answer (x : ℤ) : {identity} := by\n"
+                  f"  have h : _ /- keep -/ ∧ True := ⟨(show {identity} from by ring), True.intro⟩\n"
+                  "  exact h.1\n")
+        erased = self.run_tool("have2sorry", content=source, ignore_imports=False)
+        self.assertEqual(erased["lean_messages"]["errors"], [], erased)
+        self.assertEqual(erased["tool_messages"]["warnings"], [], erased)
+        self.assertIn("/- keep -/ ∧ True := sorry", erased["content"])
+        self.assertNotIn("have h : _", erased["content"])
+        repaired = self.run_tool("repair_proofs", content=erased["content"], ignore_imports=False,
+                                 repairs=["apply_terminal_tactics"],
+                                 terminal_tactics=["exact ⟨(by ring), True.intro⟩"])
+        self.assertIs(repaired["okay"], True, repaired)
+        self.assertEqual(repaired["repair_stats"]["apply_terminal_tactics"], 1)
+        consumer = "\nexample : (3 : ℤ)^2 = 2^2 + 2*2 + 1 := answer 2\n"
+        checked = self.run_tool("verify_proof", content=repaired["content"] + consumer,
+                                formal_statement=source, ignore_imports=False)
+        self.assertIs(checked["okay"], True, checked)
+        self.assertEqual(checked["failed_declarations"], [])
+
     def test_repair_and_lift_a_transformed_mathlib_proof(self):
         identity = "(x + 1)^2 = x^2 + 2*x + 1"
         local_type = f"(have claim := {identity}; claim)"

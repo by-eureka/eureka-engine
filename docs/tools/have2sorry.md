@@ -1,6 +1,6 @@
 # have2sorry
 
-Replace proofs of `have` statements with `sorry`. Write out an inferred type with any overloaded numeral types it needs so the rest of the proof can still use the binding.
+Replace proofs of `have` statements with `sorry`. Write out inferred result and binder types and fill placeholders in annotations before erasing the proof. The replacement preserves overloaded numeral types. If a shared tactic site needs different annotations in different branches, the binding stays in place and a warning explains why.
 
 ## HTTP API
 

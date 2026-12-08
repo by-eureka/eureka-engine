@@ -1,6 +1,6 @@
 # normalize
 
-Standardize Lean file formatting to prepare for other operations, especially `merge` operations. Use this tool to detect when a file is unusually structured, in which case other Axle operations may behave unexpectedly.
+Standardize Lean file formatting to prepare for other operations, especially `merge` operations. When section removal flattens a noncomputable section, Engine preserves noncomputability in the returned source. Use this tool to detect when a file is unusually structured, in which case other Axle operations may behave unexpectedly.
 
 ## HTTP API
 

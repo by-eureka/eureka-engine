@@ -95,4 +95,19 @@ def declarationRenames (env : Environment) : IO Unit := do
   unless !checked.hasErrors && (renamed.splitOn "/- self -/").length == 2 do
     throw <| IO.userError s!"indexed call or its source comment changed: {renamed}"
 
+  let cases := [
+    ("dependent projection",
+      "def old (pick : Nat) : (n : Nat) → Fin (n + 1)\n  | 0 => 0\n  | n+1 => (old pick n).castSucc\n",
+      "example : (pick 4 3).val = 0 := rfl"),
+    ("section parameter shadowed by a local definition",
+      "section\nvariable {α : Type u}\ndef old (pick : α) : Nat → α\n" ++
+        "  | 0 => pick\n  | n+1 => let α := true; if α then old pick n else pick\nend\n",
+      "example : pick 7 3 = 7 := rfl")]
+  for (label, declaration, consumer) in cases do
+    let (renamed, messages) ← run declaration [("old", "pick")]
+    eqValue label messages #[]
+    let compiled ← process base {} (renamed ++ consumer ++ "\n")
+    unless !compiled.hasErrors && compiled.state.env.contains `pick do
+      throw <| IO.userError s!"renaming lost the {label}: {renamed}\n{(← compiled.leanMessages).errors}"
+
 end Tests
