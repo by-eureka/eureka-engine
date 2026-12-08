@@ -16,6 +16,17 @@ def disproofModuleImports (env : Environment) : IO Unit := do
   let outcomes ← IO.ofExcept (result.getObjVal? "disproof_outcomes")
   unless outcomes == Json.mkObj [("claim", toJson "negation_proved")] do
     throw <| IO.userError s!"the imported theorem did not refute the claim: {result}"
+  let noClaim := s!"module\n{exported}import Init\ndef witness := 0\n"
+  let base ← loadStrictHeaders base (({} : Options).setBool `experimental.module true) #[noClaim]
+  let args := Json.mkObj [("content", toJson noClaim), ("ignore_imports", toJson false)]
+  let .ok result ← (disprove base args none).run
+    | throw <| IO.userError "disproof could not process a module with no theorems"
+  let messages ← IO.ofExcept (result.getObjValAs? Msgs "lean_messages")
+  let disproved ← IO.ofExcept (result.getObjValAs? (Array String) "disproved_theorems")
+  unless messages.errors.isEmpty && disproved.isEmpty &&
+      (← IO.ofExcept (result.getObjVal? "disproof_outcomes")) == Json.mkObj [] &&
+      (← IO.ofExcept (result.getObjVal? "negated")) == Json.mkObj [] do
+    throw <| IO.userError s!"disproof returned results for a module with no theorems: {result}"
 
 def disproofAttempts (env : Environment) : IO Unit := do
   let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{module := `Init}], env }

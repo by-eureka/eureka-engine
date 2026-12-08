@@ -203,6 +203,64 @@ def verifyModuleImports (env : Environment) : IO Unit := do
   let .ok result ← (verifyProof base args none).run
     | throw <| IO.userError "could not verify the proof with a public module import"
   expectVerdict result true #[]
+  let classical := header ++ s!"{exported}theorem usesClassical (p : Prop) : True ∧ (p ∨ ¬ p) := " ++
+    "⟨Classical.choice ⟨True.intro⟩, Classical.em p⟩\n"
+  let p ← process base { ignoreImports := false } classical
+  let decls ← collectDecls p
+  let auditedImports? ← legacyAxiomImports? p
+  let axioms := collectAxiomsExceptWithImports p.state.env (auditedImports?.getD p.state.env)
+    `usesClassical #[]
+  let reports ← reportDecls p decls
+  unless !p.hasErrors && axioms.contains ``Classical.choice &&
+      (axioms.filter (· == ``Classical.choice)).size == 1 &&
+      (disallowedAxioms axioms #[] #[]).isEmpty && reports.size == 1 &&
+      !reports.any DeclReport.failed do
+    throw <| IO.userError s!"unexpected axioms for a classical module proof: {axioms}"
+  unless (← reportDecls p #[]).isEmpty do
+    throw <| IO.userError "empty selection returned declaration reports"
+  let plain := classical.replace (header ++ exported) "import Init\n"
+  let p ← process base {} plain
+  let full := collectAxiomsExcept p.state.env `usesClassical #[]
+  let stopped := collectAxiomsExcept p.state.env `usesClassical #[``Classical.choice, ``Classical.em]
+  unless !p.hasErrors && full.contains ``Classical.choice && stopped.isEmpty do
+    throw <| IO.userError s!"axiom traversal did not respect its stop set: {full}, {stopped}"
+
+def verifyModuleAxiomPolicy (env : Environment) : IO Unit :=
+  IO.FS.withTempDir fun dir => do
+    let exported := if (Parser.runParserCategory env `command "public section").isOk then "public " else ""
+    let dependency := s!"module\n{exported}import Init\nprivate axiom hiddenAssumption : False\n" ++
+      s!"{exported}theorem first : False := hiddenAssumption\n" ++
+      s!"{exported}theorem second : False := hiddenAssumption\n" ++
+      s!"{exported}theorem unfinished : True := sorry\n"
+    IO.FS.writeFile (dir / "AuditFixture.lean") dependency
+    let compiler := (← Lean.findSysroot) / "bin" / "lean"
+    let built ← IO.Process.output {
+      cmd := compiler.toString, cwd := some dir
+      args := #["-Dexperimental.module=true", "-o", "AuditFixture.olean", "AuditFixture.lean"] }
+    unless built.exitCode == 0 do
+      throw <| IO.userError s!"could not compile the axiom audit fixture: {built.stdout}{built.stderr}"
+    let searchPath ← Lean.searchPathRef.get
+    Lean.searchPathRef.set (dir :: searchPath)
+    try
+      let source := s!"module\n{exported}import AuditFixture\n" ++
+        s!"{exported}theorem combined : False ∧ False := ⟨first, second⟩\n" ++
+        s!"{exported}theorem pending : True := unfinished\n"
+      let base : BaseEnv := {
+        name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
+      let base ← loadStrictHeaders base (({} : Options).setBool `experimental.module true) #[source]
+      let p ← process base { ignoreImports := false } source
+      let decls ← collectDecls p
+      let #[combined, pending] ← reportDecls p decls
+        | throw <| IO.userError "expected reports for both module theorems"
+      let #[assumption] := combined.badAxioms
+        | throw <| IO.userError s!"expected one shared imported axiom: {combined.badAxioms}"
+      let allowed ← reportDecls p decls #[assumption.toString] #[`pending]
+      unless !p.hasErrors && assumption.toString.endsWith ".hiddenAssumption" &&
+          !combined.hasErrors && !combined.usesSorry && pending.usesSorry &&
+          pending.badAxioms.isEmpty && allowed.size == 2 && !allowed.any DeclReport.failed do
+        throw <| IO.userError "imported axioms, sorries or allowances were classified incorrectly"
+    finally
+      Lean.searchPathRef.set searchPath
 
 def verifyQuantifiedNegations (env : Environment) : IO Unit := do
   let options := [("verify_negation", toJson true)]
