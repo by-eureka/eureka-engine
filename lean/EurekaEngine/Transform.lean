@@ -626,7 +626,7 @@ def renamedConst (mapping : Array (Name × Name)) (c : Name) : Option Name := Id
 
 private partial def quotedIdents (stx : Syntax) (found : Array Syntax := #[]) : Array Syntax :=
   if stx.isIdent then found.push stx
-  else if stx.isQuot || stx.isAnyAntiquot || stx.isOfKind hygieneInfoKind then found
+  else if stx.isAnyAntiquot || stx.isOfKind hygieneInfoKind then found
   else stx.getArgs.foldl (fun found child => quotedIdents child found) found
 
 /-- Update a quotation's captured declarations without changing the identifier's hygiene.
@@ -666,8 +666,12 @@ private def quotationRenameEdits (p : Processed) (mapping : Array (Name × Name)
         let w := written.eraseMacroScopes
         if (ti.lctx.findFromUserName? w.getRoot).isSome then continue
         let targets := resolveGlobalNameCompat ctx.env ctx.currNamespace ctx.openDecls written
-        let renamed := targets.map fun (old, _) => renamedConst mapping (userFacingName old)
-        unless renamed.any Option.isSome do continue
+        let renamed := targets.map fun (old, _) =>
+          let original := userFacingName old
+          (renamedConst mapping original).filter (· != original)
+        let protect := !targets.isEmpty && !(Name.isPrefixOf `_root_ w) &&
+          mapping.any fun (old, dest) => old != dest && constantStem w dest > 0
+        unless renamed.any Option.isSome || protect do continue
         let spelling := raw.toString
         let slot := slots[spelling]?.getD (stem ++ toString slots.size)
         if !slots.contains spelling then

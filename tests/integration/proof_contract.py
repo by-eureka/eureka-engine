@@ -1922,6 +1922,21 @@ end Other"""
         self.assertIn(case["contains"], result["content"])
         self.assert_importable(result["content"], case["consumer"], "SwappedCaptures")
 
+    def test_rename_updates_nested_quotations_and_protects_existing_captures(self):
+        source = ("import Init\ndef shared : Nat := 7\n"
+                  "namespace Values\ndef old : Nat := 5\n"
+                  "macro \"readShared\" : term => `(shared)\nend Values\n"
+                  "macro \"defineFive\" : command => "
+                  "`(command| macro \"nestedFive\" : term => `(Values.old))\n")
+        consumer = ("defineFive\nexample : nestedFive = 5 := rfl\n"
+                    "example : readShared = 7 := rfl")
+        self.assert_importable(source, consumer, "OriginalNestedQuotes")
+        with core_gateway() as base:
+            result = self.run_tool(base, "rename", source, declarations={"Values.old": "Values.shared"})
+        self.assertEqual(result["tool_messages"]["errors"], [], result)
+        self.assertEqual(result["lean_messages"]["errors"], [], result["content"])
+        self.assert_importable(result["content"], consumer, "RenamedNestedQuotes")
+
     def test_root_recursive_renames_remain_callable_from_another_module(self):
         cases = [
             ("generated name already in scope",
