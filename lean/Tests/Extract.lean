@@ -68,18 +68,28 @@ def extractionSyntacticShadowing (base : BaseEnv) : IO Unit := do
     "theorem dropped : True := by\n  guard_expr count = count\n  trivial\n" ++
     "theorem witness : True := trivial\n" ++
     "theorem sharedSite : (True → True) ∧ True := by\n" ++
-    "  constructor\n  all_goals\n    try intro witness\n    exact witness\n"
+    "  constructor\n  all_goals\n    try intro witness\n    exact witness\n" ++
+    "theorem sharedSiteReversed : True ∧ (True → True) := by\n" ++
+    "  constructor\n  all_goals\n    try intro witness\n    exact witness\n" ++
+    "def Left.member : Nat := 7\ndef Right.member : Bool := true\n" ++
+    "open Left Right in def singleGlobal : Nat := member\n" ++
+    "open Left Right in\n" ++
+    "theorem overloaded : (∃ n : Nat, n = n) ∧ (∃ b : Bool, b = b) := by\n" ++
+    "  constructor\n  all_goals exact ⟨member, rfl⟩\n"
   let processed ← process base {} source
   let messages ← processed.leanMessages
   unless messages.errors.isEmpty do
     throw <| IO.userError s!"shadowing fixture failed to elaborate: {messages.errors}"
   let decls ← collectDecls processed
   for (name, expected) in [(`bound, #[]), (`unused, #[]), (`imported, #[]),
-      (`mixed, #[`count]), (`localLet, #[]), (`dropped, #[`count]), (`sharedSite, #[`witness])] do
+      (`mixed, #[`count]), (`localLet, #[]), (`dropped, #[`count]), (`sharedSite, #[`witness]),
+      (`sharedSiteReversed, #[`witness]), (`singleGlobal, #[`Left.member]),
+      (`overloaded, #[`Left.member, `Right.member])] do
     let some decl := decls.find? (·.userName == name)
       | throw <| IO.userError s!"missing fixture declaration {name}"
     let (localDeps, externalDeps) := syntacticDeps decl
-    unless localDeps == expected && !externalDeps.contains ``id do
+    unless localDeps.size == expected.size && expected.all (localDeps.contains ·) &&
+        !externalDeps.contains ``id do
       throw <| IO.userError s!"wrong syntactic dependencies for {name}: {localDeps}, {externalDeps}"
 
 def extractionNumeralTypes (base : BaseEnv) : IO Unit := do

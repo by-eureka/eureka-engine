@@ -1934,6 +1934,12 @@ end Other"""
             "theorem erased : True := by\n"
             "  guard_expr count = count\n"
             "  trivial\n"
+            "def Left.member : Nat := 7\n"
+            "def Right.member : Bool := true\n"
+            "open Left Right in\n"
+            "theorem overloaded : (∃ n : Nat, n = n) ∧ (∃ b : Bool, b = b) := by\n"
+            "  constructor\n"
+            "  all_goals exact ⟨member, rfl⟩\n"
         )
         with core_gateway() as base:
             for tool, options in (("extract_decls", {}), ("extract_decls", {"dependencies_only": True}),
@@ -1948,6 +1954,8 @@ end Other"""
                     self.assertEqual(docs["mixed"]["local_syntactic_dependencies"], ["count"])
                     self.assertEqual(docs["erased"]["local_syntactic_dependencies"], ["count"])
                     self.assertEqual(docs["erased"]["local_value_dependencies"], [])
+                    self.assertCountEqual(docs["overloaded"]["local_syntactic_dependencies"],
+                                          ["Left.member", "Right.member"])
                     if not options:
                         self.assertNotIn("def count", docs["wrap"]["content"])
                         self.assert_importable(docs["wrap"]["content"],

@@ -340,12 +340,12 @@ Each document in the `documents` dictionary contains:
     Empty for theorems when `elaborate_proofs=false` — do not use it in that mode.
 
 ??? "`local_syntactic_dependencies` · list[str] · Local constants explicitly written in source"
-    Local constants referenced by identifiers written in the source. With elaboration enabled, Lean's resolution distinguishes global names from parameters and local variables.
+    Local constants referenced by identifiers written in the source. With elaboration enabled, Lean's resolution distinguishes global names from parameters and local variables. If a tactic resolves one identifier to different constants in separate goals, each resolved constant is included.
 
     Incomplete for theorems when `elaborate_proofs=false` — use with caution.
 
 ??? "`external_syntactic_dependencies` · list[str] · External constants explicitly written in source"
-    External constants referenced by identifiers written in the source. With elaboration enabled, Lean's resolution distinguishes global names from parameters and local variables.
+    External constants referenced by identifiers written in the source. With elaboration enabled, Lean's resolution distinguishes global names from parameters and local variables. If a tactic resolves one identifier to different constants in separate goals, each resolved constant is included.
 
     Incomplete for theorems when `elaborate_proofs=false` — use with caution.
 
