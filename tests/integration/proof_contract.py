@@ -446,14 +446,19 @@ class ProviderContract(unittest.TestCase):
             self.assertEqual(selected["lean_messages"]["errors"], [])
             self.assertFalse(selected["documents"]["witness"]["is_sorry"])
 
-            collision = (f"import Init\nnamespace Helpers\ntheorem {short} : True := by exact Nat.zero\n"
-                         f"end Helpers\n{definition}")
-            exact = self.run_tool(base, "extract_decls", collision, names=[short], ignore_imports=False)
-            self.assertEqual(set(exact.get("documents", {})), {short}, exact)
-            self.assertEqual(exact["lean_messages"]["errors"], [], exact)
-            qualified = self.run_tool(base, "extract_decls", collision, names=[f"Helpers.{short}"])
-            self.assertEqual(set(qualified.get("documents", {})), {f"Helpers.{short}"}, qualified)
-            self.assertTrue(qualified["lean_messages"]["errors"], qualified)
+            custom = ('macro "asOne" first:command _second:command : command => pure first\n'
+                      "asOne #check Nat #check Int\n")
+            for commands in ("", custom):
+                with self.subTest(custom_command=bool(commands)):
+                    collision = (f"import Init\n{commands}namespace Helpers\n"
+                                 f"theorem {short} : True := by exact Nat.zero\n"
+                                 f"end Helpers\n{definition}")
+                    exact = self.run_tool(base, "extract_decls", collision, names=[short], ignore_imports=False)
+                    self.assertEqual(set(exact.get("documents", {})), {short}, exact)
+                    self.assertEqual(exact["lean_messages"]["errors"], [], exact)
+                    qualified = self.run_tool(base, "extract_decls", collision, names=[f"Helpers.{short}"])
+                    self.assertEqual(set(qualified.get("documents", {})), {f"Helpers.{short}"}, qualified)
+                    self.assertTrue(qualified["lean_messages"]["errors"], qualified)
 
     def test_share_reported_instance_selectors_across_tools(self):
         header = "import Init\nclass Weight where\n  value : Nat\n"

@@ -107,10 +107,15 @@ def reportedInstanceSelection (base : BaseEnv) : IO Unit := do
   let .error (.user error) ← (check base ambiguous none).run | throw <| IO.userError "an ambiguous name was accepted"
   unless error == s!"Ambiguous name '{short}': matches {left.userName}, {rightDecl.userName}" do
     throw <| IO.userError error
-  let collision := header ++ s!"namespace Other\ntheorem {short} : True := by exact Nat.zero\nend Other\n" ++ leftBody
-  let exactName := Json.mkObj [("content", toJson collision), ("theorems_only", toJson false), ("names", toJson #[short])]
-  let .ok exactResult ← (check base exactName none).run | throw <| IO.userError "exact instance name was rejected"
-  unless (← IO.ofExcept (exactResult.getObjValAs? Bool "okay")) do
-    throw <| IO.userError s!"an unselected suffix proof blocked the exact instance: {exactResult}"
+  let custom := "macro \"asOne\" first:command _second:command : command => pure first\n" ++
+    "asOne #check Nat #check Int\n"
+  for commands in ["", custom] do
+    let collision := header ++ commands ++
+      s!"namespace Other\ntheorem {short} : True := by exact Nat.zero\nend Other\n" ++ leftBody
+    let exactName := Json.mkObj [("content", toJson collision), ("theorems_only", toJson false), ("names", toJson #[short])]
+    let .ok exactResult ← (check base exactName none).run | throw <| IO.userError "exact instance name was rejected"
+    let failed ← IO.ofExcept (exactResult.getObjValAs? (Array String) "failed_declarations")
+    unless (← IO.ofExcept (exactResult.getObjValAs? Bool "okay")) && failed.isEmpty do
+      throw <| IO.userError s!"an unselected suffix proof blocked the exact instance: {exactResult}"
 
 end Tests
