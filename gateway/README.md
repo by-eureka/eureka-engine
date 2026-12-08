@@ -102,7 +102,8 @@ and the image's entrypoint is the worker; the subprocess backend runs `WORKER_CO
    Nothing is sent before that line; `WORKER_START_TIMEOUT` bounds the wait.
 2. Each request is one line: `{"id": "<uuid>", "tool": "check", "args": {...}}`. `args` is the
    request body minus `environment`, with `timeout_seconds` always present (the worker's
-   cooperative budget). The frontend checks the budget before and after commands, including the last command in a file.
+   cooperative budget). The frontend checks the budget before and after commands. The worker also
+   checks it after building and encoding the response.
 3. The response is one line: `{"id": "<uuid>", "result": {...}}`, where `result` is the response
    body or a fatal envelope. Lines may be tens of megabytes.
 

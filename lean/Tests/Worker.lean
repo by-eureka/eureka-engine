@@ -26,9 +26,12 @@ def warmDeadlines : IO Unit := Deadline.withWatchdog fun watchdog => do
     while !(← token.isSet) && (← IO.monoMsNow) < limit do
       IO.sleep 5
     return ← token.isSet
+  let late ← watchdog.withTimeout 1 fun token => do
+    IO.sleep 20
+    return token
   let immediate ← watchdog.withTimeout 0 fun token => do return ← token.isSet
   let recovered ← watchdog.withTimeout 5000 fun token => do return ← token.isSet
-  unless expired && immediate && !recovered do
+  unless expired && (← late.isSet) && immediate && !recovered do
     throw <| IO.userError "the deadline watcher did not cancel and recover across requests"
 
 def workerRequests (base : BaseEnv) : IO Unit := do
@@ -156,7 +159,8 @@ def strictRequests (base : BaseEnv) : IO Unit := do
   let timed ← StrictProcess.decodeResult 124 "" (toJson 17) 1.25
   unless (timed.getObjValAs? String "error_type").toOption == some "LeanTimeout" do
     throw <| IO.userError s!"wrong deadline verdict: {timed}"
-  for (status, output) in [(1, ""), (0, "invalid"), (0, "{\"id\":8}"), (0, "{\"id\":17}")] do
+  for (status, output) in [(1, ""), (0, "invalid"), (0, "{\"id\":8}"), (0, "{\"id\":17}"),
+      (0, "{\"id\":\"17\",\"result\":{}}")] do
     let reply ← (StrictProcess.decodeResult status output (toJson 17) 1).toBaseIO
     if reply.isOk then throw <| IO.userError s!"accepted broken child reply: {output}"
   let source := "import Init\ntheorem a : True := trivial"

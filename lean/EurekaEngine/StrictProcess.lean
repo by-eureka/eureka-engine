@@ -20,7 +20,7 @@ def openReplyStream : IO IO.FS.Stream := do
 /-- Validate the child's result before passing it back to the warm worker's client. -/
 def decodeResult (status : UInt32) (response : String) (id : Json) (timeout : Float) : IO Json := do
   if status == 124 then
-    return Fatal.toJson (.runtime s!"lean worker timeout after {formatSeconds timeout}s" (some "LeanTimeout"))
+    return (deadlineError timeout).toJson
   if status != 0 then throw <| IO.userError s!"strict-import worker exited with status {status}"
   if response.isEmpty then throw <| IO.userError "strict-import worker exited without a reply"
   let reply ← IO.ofExcept (Json.parse response)
