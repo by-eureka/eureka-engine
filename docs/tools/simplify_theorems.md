@@ -54,7 +54,7 @@ The proof of `foo` becomes `by rfl`. In `simplification_stats`, `remove_unused_t
     When `theorems_only` is `false`, these select over all declarations (not just theorems).
 
 ??? "`indices` · list · Theorem indices to process"
-    Optional list of theorem indices to process (0-based). Supports negative indices:
+    Optional list of theorem indices to process (0-based). Indices refer to the declaration order in the submitted source, even when earlier edits move a declaration. Supports negative indices:
     `-1` is the last theorem, `-2` is second-to-last, etc.
     If not specified, all theorems are processed.
     When `theorems_only` is `false`, these select over all declarations (not just theorems).

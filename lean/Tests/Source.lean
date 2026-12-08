@@ -26,6 +26,10 @@ def sourceEdits : IO Unit := do
     "!αβ\nx𝔸y\nend"
   eqValue "overlapping edit skipped, adjacent edit applied"
     (applyEdits "abcdef" #[⟨2, 5, "bad"⟩, ⟨0, 3, "A"⟩, ⟨3, 4, "B"⟩]) "ABef"
+  let edits := orderedEdits #[⟨2, 5, "bad"⟩, ⟨4, 4, "𝔸"⟩, ⟨0, 3, "A"⟩, ⟨3, 4, "B"⟩]
+  eqValue "position inside a replacement disappears" (editedPosition? edits 2) none
+  eqValue "position at a multibyte insertion moves with its original text" (editedPosition? edits 4) (some 6)
+  eqValue "surviving position after a skipped edit" (editedPosition? edits 5) (some 7)
 
   eqValue "line ends are byte offsets" (lineEnds src) #[4, 13]
   eqValue "unterminated final line" (lineEnds "a\nβ") #[1, 4]

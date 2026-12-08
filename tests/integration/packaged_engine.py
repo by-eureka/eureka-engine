@@ -169,6 +169,19 @@ class PackagedEngine(unittest.TestCase):
         self.assertIs(verdict["okay"], True, verdict)
         self.assertEqual(verdict["failed_declarations"], [])
 
+    def test_repairs_the_indexed_mathlib_example_after_an_earlier_edit(self):
+        identity = "example (x : ℤ) : (x + 1)^2 = x^2 + 2*x + 1 := "
+        source = f"{self.imports}\nset_option eurekaUnknownExampleOption true\n{identity}sorry\n"
+        repaired = self.run_tool("repair_proofs", content=source, ignore_imports=False, theorems_only=False,
+                                 indices=[0], repairs=["remove_unknown_options", "apply_terminal_tactics"],
+                                 terminal_tactics=["ring"])
+        self.assertIs(repaired["okay"], True, repaired)
+        self.assertEqual(repaired["repair_stats"]["apply_terminal_tactics"], 1)
+        self.assertEqual(repaired["content"], f"{self.imports}\n{identity}by ring\n")
+        checked = self.run_tool("check", content=repaired["content"], ignore_imports=False)
+        self.assertEqual(checked["lean_messages"]["errors"], [], checked)
+        self.assertEqual(checked["lean_messages"]["warnings"], [], checked)
+
     def test_repair_and_lift_a_transformed_mathlib_proof(self):
         identity = "(x + 1)^2 = x^2 + 2*x + 1"
         local_type = f"(have claim := {identity}; claim)"

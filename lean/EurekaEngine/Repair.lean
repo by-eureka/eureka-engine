@@ -66,17 +66,6 @@ def declHealth (p : Processed) (d : Decl) : DeclHealth := Id.run do
     sorries := max sorries (countProofHoles exprs)
   return { errors, firstError := first, sorries }
 
-/-- The declaration called `name` in a (re-)processed file. -/
-def findDecl (decls : Array Decl) (name : Name) : Option Decl :=
-  decls.find? (·.userName == name)
-
-/-- Re-elaborate `content` and measure the declaration `name`. -/
-def measure (base : BaseEnv) (cfg : ProcessConfig) (content : String) (name : Name) :
-    IO (Processed × Array Decl × Option DeclHealth) := do
-  let p ← process base cfg content
-  let decls ← collectDecls p
-  return (p, decls, (findDecl decls name).map (declHealth p))
-
 /-- Is the declaration healthy: no errors and no sorries? -/
 def DeclHealth.clean (h : DeclHealth) : Bool := h.errors == 0 && h.sorries == 0
 
@@ -201,6 +190,8 @@ structure RepairState where
   content : String
   p : Processed
   decls : Array Decl
+  /-- The current byte position for each originally selected declaration, in source order. -/
+  selectedStarts : Array (Option Nat) := #[]
   stats : Array (String × Nat) := repairs.map (·, 0)
   tool : Msgs := {}
 
@@ -209,9 +200,19 @@ def RepairState.bump (s : RepairState) (k : String) : RepairState :=
   | some i => { s with stats := s.stats.modify i fun (k, n) => (k, n + 1) }
   | none => { s with stats := s.stats.push (k, 1) }
 
-/-- The selected declarations of the current state (by name, since positions move). -/
-def selectedNow (s : RepairState) (names : Array Name) : Array Decl :=
-  s.decls.filter fun d => names.contains d.userName
+def RepairState.select (s : RepairState) (chosen : Array Decl) : RepairState :=
+  { s with selectedStarts := chosen.map (fun d => some d.syn.startPos.idx) }
+
+private def findDeclAt (decls : Array Decl) (start : Nat) : Option Decl :=
+  decls.find? (·.syn.startPos.idx == start)
+
+private def RepairState.selectedAt (s : RepairState) (slot : Nat) : Option Decl := do
+  let start? ← s.selectedStarts[slot]?
+  let start ← start?
+  findDeclAt s.decls start
+
+private def RepairState.selectedNow (s : RepairState) : Array Decl :=
+  s.selectedStarts.filterMap (·.bind (findDeclAt s.decls))
 
 /-- Apply `edits` to the state's content and re-elaborate. -/
 def RepairState.apply (s : RepairState) (base : BaseEnv) (cfg : ProcessConfig) (edits : Array Edit) : IO RepairState := do
@@ -219,16 +220,21 @@ def RepairState.apply (s : RepairState) (base : BaseEnv) (cfg : ProcessConfig) (
   let content := applyEdits s.content edits
   let p ← process base cfg content
   let decls ← collectDecls p
-  return { s with content, p, decls }
+  let applied := orderedEdits edits
+  let selectedStarts := s.selectedStarts.map (·.bind (editedPosition? applied))
+  return { s with content, p, decls, selectedStarts }
+
+private def editedDecl? (s : RepairState) (d : Decl) (edits : Array Edit) : Option Decl := do
+  let start ← editedPosition? (orderedEdits edits) d.syn.startPos.idx
+  findDeclAt s.decls start
 
 /-- Try an edit on a declaration; keep it when `better` says the new health improves on the old. -/
 def tryEdit (s : RepairState) (base : BaseEnv) (cfg : ProcessConfig) (d : Decl) (edit : Edit)
     (better : DeclHealth → DeclHealth → Bool) : IO (Option RepairState) := do
   let before := declHealth s.p d
-  let content := applyEdits s.content #[edit]
-  let (p, decls, after?) ← measure base cfg content d.userName
-  match after? with
-  | some after => if better before after then return some { s with content, p, decls } else return none
+  let trial ← s.apply base cfg #[edit]
+  match editedDecl? trial d #[edit] with
+  | some after => return if better before (declHealth trial.p after) then some trial else none
   | none => return none
 
 /-- The `set_option` construct around a position: a `set_option … in` wrapper (command, term or
@@ -273,14 +279,14 @@ private def firstTerminalEdit (s : RepairState) (base : BaseEnv) (cfg : ProcessC
   return none
 
 private def terminalRepairs (base : BaseEnv) (cfg : ProcessConfig) (s0 : RepairState)
-    (name : Name) (tactics : Array String) : IO RepairState := do
-  let unclosed (s : RepairState) (pos : RawPos) : RepairState :=
+    (slot : Nat) (tactics : Array String) : IO RepairState := do
+  let unclosed (s : RepairState) (d : Decl) (pos : RawPos) : RepairState :=
     let line := (s.p.inputCtx.fileMap.toPosition pos).line
-    { s with tool := s.tool.error s!"apply_terminal_tactics: no terminal tactic closed the goal at line {line} in '{name}'" }
+    { s with tool := s.tool.error s!"apply_terminal_tactics: no terminal tactic closed the goal at line {line} in '{d.userName}'" }
   let mut s := s0
   let mut next := 0
   repeat
-    let some d := findDecl s.decls name | break
+    let some d := s.selectedAt slot | break
     let some (site, b, e) := nextRepairSite? d.syn.core next (fun n =>
       n.isOfKind ``Parser.Tactic.tacticSorry || n.isOfKind ``Parser.Term.sorry) | break
     let makeEdit (tac : String) : Option Edit := some {
@@ -290,12 +296,12 @@ private def terminalRepairs (base : BaseEnv) (cfg : ProcessConfig) (s0 : RepairS
       s := improved
       next := b.idx + edit.text.utf8ByteSize
     | none =>
-      s := unclosed s b
+      s := unclosed s d b
       next := e.idx
   -- Visit inner and later blocks first. Re-read their current syntax after each accepted edit.
   let mut before := s.content.utf8ByteSize + 1
   repeat
-    let some d := findDecl s.decls name | break
+    let some d := s.selectedAt slot | break
     let blocks ← openGoalBlocks s.p d
     let eligible := blocks.filter fun (n, _) => n.getPos?.any (fun b => b.idx < before)
     let ordered := eligible.qsort fun a b => (a.1.getPos?.getD 0).idx > (b.1.getPos?.getD 0).idx
@@ -305,10 +311,10 @@ private def terminalRepairs (base : BaseEnv) (cfg : ProcessConfig) (s0 : RepairS
     let makeEdit := fun tac => appendTacticEdit s.content node (if goals > 1 then s!"all_goals {tac}" else tac)
     match ← firstTerminalEdit s base cfg d tactics makeEdit (fun old new => new.errors < old.errors && new.sorries ≤ old.sorries) with
     | some (improved, _) => s := improved
-    | none => s := unclosed s b
+    | none => s := unclosed s d b
   return s
 
-def runRepairs (base : BaseEnv) (cfg : ProcessConfig) (s0 : RepairState) (names : Array Name)
+def runRepairs (base : BaseEnv) (cfg : ProcessConfig) (s0 : RepairState)
     (passes : Array String) (terminalTactics : Array String) : IO RepairState := do
   let mut s := s0
   let fm (s : RepairState) := s.p.inputCtx.fileMap
@@ -347,8 +353,8 @@ def runRepairs (base : BaseEnv) (cfg : ProcessConfig) (s0 : RepairState) (names 
           pure true
         catch _ => pure false : IO Bool)
       if !available then continue
-      for name in names do
-        let some d := findDecl s.decls name | continue
+      for slot in [:s.selectedStarts.size] do
+        let some d := s.selectedAt slot | continue
         let h := declHealth s.p d
         if h.errors == 0 then continue
         if pass == "enable_autoImplicit" then
@@ -362,7 +368,7 @@ def runRepairs (base : BaseEnv) (cfg : ProcessConfig) (s0 : RepairState) (names 
           s := s'.bump pass
     | "insert_sorries" =>
       let mut edits : Array Edit := #[]
-      for d in selectedNow s names do
+      for d in s.selectedNow do
         for (node, goals) in ← openGoalBlocks s.p d do
           let tac := if goals > 1 then "all_goals sorry" else "sorry"
           if let some e := appendTacticEdit s.content node tac then edits := edits.push e
@@ -370,7 +376,7 @@ def runRepairs (base : BaseEnv) (cfg : ProcessConfig) (s0 : RepairState) (names 
       s ← s.apply base cfg edits
     | "remove_extraneous_tactics" =>
       let mut edits : Array Edit := #[]
-      for d in selectedNow s names do
+      for d in s.selectedNow do
         for m in d.cmd.messages do
           if m.severity != .error then continue
           let text ← m.data.toString
@@ -384,12 +390,12 @@ def runRepairs (base : BaseEnv) (cfg : ProcessConfig) (s0 : RepairState) (names 
       for _ in edits do s := s.bump pass
       s ← s.apply base cfg edits
     | "apply_terminal_tactics" =>
-      for name in names do s ← terminalRepairs base cfg s name terminalTactics
+      for slot in [:s.selectedStarts.size] do s ← terminalRepairs base cfg s slot terminalTactics
     | "replace_unsafe_tactics" =>
-      for name in names do
+      for slot in [:s.selectedStarts.size] do
         let mut next := 0
         repeat
-          let some d := findDecl s.decls name | break
+          let some d := s.selectedAt slot | break
           let some (_, b, e) := nextRepairSite? d.syn.core next (fun n => n.getKind.toString.endsWith "nativeDecide") | break
           let edit : Edit := { start := b.idx, stop := e.idx, text := "decide +kernel" }
           match ← tryEdit s base cfg d edit (fun before after => after.errors ≤ before.errors && after.sorries ≤ before.sorries) with
@@ -398,7 +404,7 @@ def runRepairs (base : BaseEnv) (cfg : ProcessConfig) (s0 : RepairState) (names 
             next := b.idx + edit.text.utf8ByteSize
           | none =>
             let line := ((fm s).toPosition b).line
-            s := { s with tool := s.tool.error s!"replace_unsafe_tactics: native_decide at line {line} in '{name}' could not be replaced by decide +kernel" }
+            s := { s with tool := s.tool.error s!"replace_unsafe_tactics: native_decide at line {line} in '{d.userName}' could not be replaced by decide +kernel" }
             next := e.idx
     | _ => pure ()
   return s
@@ -416,9 +422,8 @@ def repairProofs : Tool := fun base args cancelTk? => do
   let p ← runProcess base cfg content common.timeoutSeconds
   let decls ← tryIO (collectDecls p)
   let chosen ← selectedDecls base cfg content sel p decls
-  let names := chosen.map (·.userName)
-  let s0 : RepairState := { content := p.content, p, decls }
-  let s ← tryLeanIO common.timeoutSeconds (runRepairs base cfg s0 names passes terminal)
+  let s0 := ({ content := p.content, p, decls } : RepairState).select chosen
+  let s ← tryLeanIO common.timeoutSeconds (runRepairs base cfg s0 passes terminal)
   let lean ← tryIO s.p.leanMessages
   let mut tool := s.tool
   if p.headerSubstituted then
@@ -486,13 +491,12 @@ An error inside a replaced range cannot justify a new diagnostic. -/
 private def preservesErrors (before after : Processed) (edits : Array Edit) : IO Bool := do
   if !after.hasErrors then return true
   if !before.hasErrors then return false
+  let edits := orderedEdits edits
   let mut remaining : Std.HashMap (Nat × String) Nat := {}
   for m in before.allMessages do
     if m.severity != .error then continue
     let pos := (before.inputCtx.fileMap.ofPosition m.pos).idx
-    if edits.any (fun e => e.start ≤ pos && pos < e.stop) then continue
-    let shifted := edits.foldl (init := pos) fun n e =>
-      if e.stop ≤ pos then n + e.text.utf8ByteSize - (e.stop - e.start) else n
+    let some shifted := editedPosition? edits pos | continue
     let key := (shifted, ← m.data.toString)
     remaining := remaining.insert key (remaining.getD key 0 + 1)
   for m in after.allMessages do
@@ -508,7 +512,7 @@ declaration and its consumers with the same kernel comparison used by verify_pro
 private def trySimplification (s : RepairState) (base : BaseEnv) (cfg : ProcessConfig)
     (d : Decl) (edits : Array Edit) : IO (Option RepairState) := do
   let trial ← s.apply base cfg edits
-  let some changed := findDecl trial.decls d.userName | return none
+  let some changed := editedDecl? trial d edits | return none
   let health := declHealth trial.p changed
   if health.errors > 0 || health.sorries > (declHealth s.p d).sorries then return none
   if !(← preservesErrors s.p trial.p edits) then return none
@@ -532,7 +536,7 @@ private def renameUnusedBinders (s : RepairState) (base : BaseEnv) (cfg : Proces
   -- Work right to left so the remaining byte offsets refer to the original binders.
   let mut kept := s
   for e in edits.qsort (fun a b => a.start > b.start) do
-    let some current := findDecl kept.decls d.userName | break
+    let some current := findDeclAt kept.decls d.syn.startPos.idx | break
     if let some trial ← trySimplification kept base cfg current #[e] then
       kept := trial.bump "rename_unused_vars"
   return kept
@@ -585,14 +589,13 @@ def simplifyTheorems : Tool := fun base args cancelTk? => do
   let p ← runProcess base cfg content common.timeoutSeconds
   let decls ← tryIO (collectDecls p)
   let chosen ← selectedDecls base cfg content sel p decls
-  let names := chosen.map (·.userName)
-  let mut s : RepairState := { content := p.content, p, decls, stats := simplifications.map (·, 0) }
+  let mut s := ({ content := p.content, p, decls, stats := simplifications.map (·, 0) } : RepairState).select chosen
   let mut iterations := 0
   while iterations < 10 do
     let beforeRound := s.content
     iterations := iterations + 1
-    for name in names do
-      let some d := findDecl s.decls name | continue
+    for slot in [:s.selectedStarts.size] do
+      let some d := s.selectedAt slot | continue
       let some body := d.syn.body? | continue
       if (declHealth s.p d).errors > 0 then continue
       let beforeDecl := s.content

@@ -732,6 +732,41 @@ end Other"""
             self.assertIs(checked["okay"], True, checked)
             self.assertEqual(checked["lean_messages"]["errors"], [])
 
+    def test_indexed_proof_edits_respect_duplicate_declaration_positions(self):
+        header = "import Init\n"
+        cases = [
+            ("repair_proofs", "sorry", "by trivial",
+             {"repairs": ["apply_terminal_tactics"], "terminal_tactics": ["trivial"]}),
+            ("simplify_theorems", "by\n  skip\n  trivial", "by\n  trivial",
+             {"simplifications": ["remove_unused_tactics"]}),
+        ]
+        with core_gateway() as base:
+            for tool, body, changed, args in cases:
+                declaration = "theorem duplicate : True := "
+                original = declaration + body + "\n"
+                source = header + original + original
+                for index in (0, 1):
+                    with self.subTest(tool=tool, index=index):
+                        result = self.run_tool(base, tool, source, indices=[index], **args)
+                        self.assertTrue(result["lean_messages"]["errors"], result)
+                        if index == 0:
+                            self.assertEqual(result["content"], header + declaration + changed + "\n" + original)
+                        else:
+                            self.assertTrue(result["content"].startswith(header + original), result)
+
+    def test_repair_preserves_the_selected_example_after_removing_an_option(self):
+        header = "import Init\n"
+        example = "example : True := sorry\n"
+        source = header + "set_option eurekaUnknownExampleOption true\n" + example + example
+        with core_gateway() as base:
+            result = self.run_tool(base, "repair_proofs", source, indices=[1], theorems_only=False,
+                                   repairs=["remove_unknown_options", "apply_terminal_tactics"],
+                                   terminal_tactics=["trivial"])
+            self.assertIs(result["okay"], True, result)
+            self.assertEqual(result["content"], header + example + "example : True := by trivial\n")
+            self.assertEqual(result["repair_stats"]["remove_unknown_options"], 1)
+            self.assertEqual(result["repair_stats"]["apply_terminal_tactics"], 1)
+
     def test_terminal_repairs_at_separate_holes_and_unfinished_blocks(self):
         with core_gateway() as base:
             for label, body, expected, count in [

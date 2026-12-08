@@ -1399,7 +1399,7 @@
     "name": "indices",
     "type": "list",
     "description": "Theorem indices to process",
-    "details": "Optional list of theorem indices to process (0-based). Supports negative indices:\n`-1` is the last theorem, `-2` is second-to-last, etc.\nIf not specified, all theorems are processed.\nWhen `theorems_only` is `false`, these select over all declarations (not just theorems).",
+    "details": "Optional list of theorem indices to process (0-based). Indices refer to the declaration order in the submitted source, even when earlier edits move a declaration. Supports negative indices:\n`-1` is the last theorem, `-2` is second-to-last, etc.\nIf not specified, all theorems are processed.\nWhen `theorems_only` is `false`, these select over all declarations (not just theorems).",
     "required": false,
     "placeholder": "0, 1, -1",
     "cli_list_type": "int"
@@ -1554,7 +1554,7 @@
     "name": "indices",
     "type": "list",
     "description": "Theorem indices to process",
-    "details": "Optional list of theorem indices to process (0-based). Supports negative indices:\n`-1` is the last theorem, `-2` is second-to-last, etc.\nIf not specified, all theorems are processed.\nWhen `theorems_only` is `false`, these select over all declarations (not just theorems).",
+    "details": "Optional list of theorem indices to process (0-based). Indices refer to the declaration order in the submitted source, even when earlier edits move a declaration. Supports negative indices:\n`-1` is the last theorem, `-2` is second-to-last, etc.\nIf not specified, all theorems are processed.\nWhen `theorems_only` is `false`, these select over all declarations (not just theorems).",
     "required": false,
     "placeholder": "0, 1, -1",
     "cli_list_type": "int"

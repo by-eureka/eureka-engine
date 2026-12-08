@@ -62,6 +62,7 @@ def main (args : List String) : IO Unit := do
   Tests.proofHoles env
   Tests.repairDecisions env
   Tests.repairPasses env
+  Tests.repairSelection env
   Tests.nestedOptionRepairs env
   Tests.simplifyBinders env
   Tests.simplifyAlternatives env
