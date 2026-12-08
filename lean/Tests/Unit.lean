@@ -83,6 +83,7 @@ def main (args : List String) : IO Unit := do
   Tests.scopedProofRepairs env
   Tests.mergeHeaders
   Tests.mergeComparisons env
+  Tests.mergeChallengeSignatures env
   Tests.mergeDecisions env
   Tests.mergeScopes env
   Tests.coreLemmaLifting env

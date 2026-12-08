@@ -38,6 +38,10 @@ structure MergeDecl where
   pos : Nat
   /-- A mutual block is emitted as one command, including all its members. -/
   mutualBlock : Bool := false
+  sourceName : Name := .anonymous
+  syntax? : Option SynDecl := none
+  privateDecl : Bool := false
+  protectedDecl : Bool := false
 
 /-- Compare expressions after aligning the declaration's universe binders by position. -/
 private def sameExpr (useDefEq : Bool) (a b : MergeDecl) (lhs rhs : Expr) : Bool :=
@@ -87,7 +91,9 @@ def mergeDecls (doc : Nat) (p : Processed) : IO (Array MergeDecl) := do
       doc, name := d.userName, kind := d.syn.kind, isTheorem := d.syn.isTheorem
       type := ci.type, value? := constValue? ci, levelParams := ci.levelParams, env := d.env
       text := stxText p.content d.cmd.stx, clean, deps, pos := d.cmd.startPos.idx
-      mutualBlock := (innerCommand d.cmd.stx).isOfKind ``Parser.Command.mutual }
+      mutualBlock := (innerCommand d.cmd.stx).isOfKind ``Parser.Command.mutual
+      sourceName := d.userName, syntax? := some d.syn, privateDecl := isPrivateName n
+      protectedDecl := isProtected p.state.env n }
   return out
 
 /-- Source edits to constant references and declaration names in the original environment. -/
@@ -334,6 +340,33 @@ private def renderMergeUnits (units : Array MergeUnit) (header : String) : Strin
     active := u.scopes
   return "\n\n".intercalate parts.toList ++ "\n"
 
+private def makeProofPrivate (decl : SynDecl) : Option Edit := do
+  let visibility := decl.modifiers[2]
+  if let (some start, some stop) := (visibility.getPos?, visibility.getTailPos?) then
+    return { start := start.idx, stop := stop.idx, text := "private" }
+  let start ← ((decl.modifiers.getArgs.toList.drop 3).findSome? (·.getPos?)) <|> decl.core.getPos?
+  return { start := start.idx, stop := start.idx, text := "private " }
+
+/-- Export the challenge type at root scope, with no ambient universe or variable binders. -/
+private def challengeUnit (signature : MergeDecl) (proofName : Name) : IO MergeUnit := do
+  let opts := ({} : Options).setBool `pp.universes true |>.setBool `pp.explicit true
+    |>.setBool `pp.fullNames true |>.setBool `pp.piBinderNames true |>.setBool `pp.notation false
+    |>.setBool `pp.proofs true |>.setBool `pp.deepTerms true
+  let type ← runMetaIn signature.env opts do
+    return (← ppExpr (annotateNumeralTypes signature.type)).pretty
+  let tokens := Parser.getTokenTable signature.env
+  let levels := ".{" ++ String.intercalate ", " (signature.levelParams.map (nameInSource · tokens)) ++ "}"
+  let name := nameInSource signature.name tokens
+  let helper := nameInSource (`_root_ ++ proofName) tokens
+  let visibility := if signature.privateDecl then "private "
+    else if signature.protectedDecl then "protected "
+    else if signature.env.header.isModule then "public " else ""
+  let text := s!"{visibility}theorem {name}{levels} : {type} :=\n  @{helper}{levels}"
+  let text := if signature.protectedDecl && !signature.privateDecl && signature.env.header.isModule then
+    "public section\n" ++ text ++ "\nend"
+    else text
+  return { text, provides := #[signature.name], needs := #[proofName] ++ signature.deps }
+
 def merge : Tool := fun base args cancelTk? => do
   let t0 ← tryIO nowMs
   let some documents ← Args.strList? args "documents" | Args.invalid "documents" "List[String]"
@@ -408,6 +441,7 @@ def merge : Tool := fun base args cancelTk? => do
   -- Read proof quality and dependencies from the originals. Aliases may give two
   -- declarations the same name before their alternatives have been combined.
   let mut merged : Array MergeDecl := #[]
+  let mut challenges : Std.HashMap Name MergeDecl := {}
   let mut docEdits : Array (Array Edit) := #[]
   for i in [:processed.size] do
     let some p := processed[i]? | continue
@@ -428,16 +462,56 @@ def merge : Tool := fun base args cancelTk? => do
         | some m =>
           -- Prefer the complete proof; keep the other as an alternative.
           if d.mutualBlock || (!m.clean && d.clean) then
+            if m.isTheorem && d.isTheorem && m.levelParams != d.levelParams then
+              challenges := challenges.insertIfNew m.name m
             merged := merged.set! j { d with alts := m.alts.push m.text ++ d.alts }
           else
             merged := merged.set! j { m with alts := m.alts.push d.text }
         | none => pure ()
       | none => merged := merged.push d
+  let mut sourceMaps := docMaps
+  let mut proofMaps := documents.map fun _ => (#[] : Array (Name × Name))
+  let mut visibilityEdits := documents.map fun _ => (#[] : Array Edit)
+  let mut wrappers := #[]
+  let mut preserved := #[]
+  -- Commands in the proof's document keep access to its private proof, including
+  -- uses inside an opaque scope that must stay together. Other documents use the export.
+  for j in [:merged.size] do
+    let some proof := merged[j]? | continue
+    let some first := challenges[proof.name]? | continue
+    if first.levelParams == proof.levelParams then continue
+    let some visibility := proof.syntax?.bind makeProofPrivate
+      | userError s!"cannot preserve the universe signature of '{first.name}'"
+    let stem := proof.name.appendAfter "_merge_proof"
+    let mut helper := stem
+    let mut index := 1
+    while usedNames.contains helper || processed.any (·.state.env.contains helper) do
+      helper := stem.appendAfter s!"_{index}"
+      index := index + 1
+    usedNames := usedNames.insert helper
+    sourceMaps := sourceMaps.modify proof.doc fun names =>
+      (names.filter (·.1 != proof.sourceName)).push (proof.sourceName, helper)
+    proofMaps := proofMaps.modify proof.doc (·.push (proof.name, helper))
+    visibilityEdits := visibilityEdits.modify proof.doc (·.push visibility)
+    let type := renamedExpr docMaps[first.doc]! first.type
+    let deps := (first.type.getUsedConstants.filter (isLocalConstant first.env ·)).map fun name =>
+      let name := userFacingName name
+      (renamedConst docMaps[first.doc]! name).getD name
+    let signature := { first with type, deps }
+    wrappers := wrappers.push (← tryIO <| challengeUnit signature helper)
+    preserved := preserved.push signature
+    merged := merged.set! j { proof with name := helper }
+  merged := merged.map fun entry =>
+    { entry with deps := entry.deps.map fun n => (renamedConst proofMaps[entry.doc]! n).getD n }
   let mut units := #[]
   for i in [:processed.size] do
     let some p := processed[i]? | continue
-    units := units ++ mergeUnits i p (originals[i]?.getD #[]) merged (docMaps[i]?.getD #[])
-      (docEdits[i]?.getD #[]) includeAlts
+    let mapping := sourceMaps[i]!
+    let edits ← if proofMaps[i]!.isEmpty then pure docEdits[i]!
+      else tryIO <| renameEdits p mapping
+    units := units ++ mergeUnits i p originals[i]! merged mapping
+      (edits ++ visibilityEdits[i]!) includeAlts
+  units := units ++ wrappers
   if common.ignoreImports then
     let source := processed[0]?.map (fun p => trim (byteSlice p.content 0 p.bodyPos.idx)) |>.getD ""
     header := { text := if source.isEmpty then base.headerText else source }
@@ -450,22 +524,28 @@ def merge : Tool := fun base args cancelTk? => do
       let p' ← process base cfg out
       let messages ← p'.leanMessages
       let mut changed := #[]
-      if header.combinesImports && !p'.hasErrors then
+      if (header.combinesImports || !preserved.isEmpty) && !p'.hasErrors then
         let actual := (← mergeDecls 0 p').foldl
           (fun entries decl => entries.insert decl.name decl) ({} : Std.HashMap Name MergeDecl)
-        for entry in merged do
-          checkCancellation cancelTk?
-          unless entry.clean do continue
-          let mapping := docMaps[entry.doc]?.getD #[]
-          let expected := { entry with
-            type := renamedExpr mapping entry.type, value? := entry.value?.map (renamedExpr mapping) }
-          unless (actual[entry.name]?).any (fun candidate =>
-              candidate.clean && compatibleDecls true candidate expected) do
-            changed := changed.push entry.name
+        if header.combinesImports then
+          for entry in merged do
+            checkCancellation cancelTk?
+            unless entry.clean do continue
+            let mapping := sourceMaps[entry.doc]!
+            let expected := { entry with
+              type := renamedExpr mapping entry.type, value? := entry.value?.map (renamedExpr mapping) }
+            unless (actual[entry.name]?).any (fun candidate =>
+                candidate.clean && compatibleDecls true candidate expected) do
+              changed := changed.push s!"Combined imports changed the elaboration of `{entry.name}`."
+        for signature in preserved do
+          unless (actual[signature.name]?).any (fun candidate =>
+              candidate.clean && candidate.levelParams == signature.levelParams &&
+                candidate.type == signature.type) do
+            changed := changed.push s!"Merge changed the challenge signature of `{signature.name}`."
       pure (messages, changed)
     else pure (({} : Msgs), #[])
-  for name in changed do
-    tool := tool.error s!"Combined imports changed the elaboration of `{name}`."
+  for message in changed do
+    tool := tool.error message
   let t1 ← tryIO nowMs
   let elabMs : Nat := processed.foldl (fun (n : Nat) p => n + p.elabMs) 0
   return Json.mkObj [

@@ -2278,6 +2278,7 @@ end Other"""
                 with self.subTest(use_def_eq=use_def_eq):
                     merged = self.run_tool(base, "merge", "", **case["args"], use_def_eq=use_def_eq)
                     source = merged["content"]
+                    self.assertIn(case["contains"], source)
                     self.assertEqual(merged["lean_messages"]["errors"], [], source)
                     self.assertEqual(merged["tool_messages"]["errors"], [], source)
                     self.assertEqual(merged["tool_messages"]["infos"], case["expected"]["tool_messages"]["infos"])
@@ -2285,6 +2286,19 @@ end Other"""
                     self.assertNotIn("def copy_1", source)
                     self.assertNotIn("sorry", source)
                     self.assert_importable(source, case["consumer"], "MergedUniverses")
+
+    def test_merge_keeps_a_protected_theorem_public_in_module_mode(self):
+        header = "module\npublic import Init\npublic section\nnamespace Exported\n"
+        first = header + "protected theorem claim.{u} {α : Type u} (x : α) : x = x := sorry\nend Exported\nend"
+        second = header + "theorem proved.{v} {α : Type v} (x : α) : x = x := rfl\nend Exported\nend"
+        with core_gateway() as base:
+            merged = self.run_tool(base, "merge", "", documents=[first, second], ignore_imports=False)
+        source = merged["content"]
+        self.assertEqual(merged["lean_messages"]["errors"], [], source)
+        self.assertEqual(merged["tool_messages"]["errors"], [], source)
+        self.assertIn("protected theorem Exported.claim.{u}", source)
+        self.assertNotIn("sorry", source)
+        self.assert_importable(source, "example (n : Nat) : n = n := Exported.claim.{0} n", "ProtectedMerge")
 
     def test_merge_preserves_distinct_universe_signatures(self):
         shared = "def holdsFor.{z} (_ : Type z) : Prop := True\n"
