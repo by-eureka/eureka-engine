@@ -135,7 +135,7 @@ The surrounding `section` and `end` are gone from `content`. The theorem `foo` r
     ```
 
 ??? "`remove_opens`"
-    Removes `open` commands, both standalone commands and `open ... in` prefixes (including nested chains like `open A in open B in ...`). An `open` that sits behind a non-`open` command (e.g. `def foo := 1 in open A`) is kept unchanged, with a tool warning.
+    Removes `open` commands, both standalone commands and `open ... in` prefixes (including nested chains like `open A in open B in ...`). An open in scope for a Lean syntax quotation is kept so the quotation still resolves in its original context. An `open` that sits behind a non-`open` command (e.g. `def foo := 1 in open A`) is kept unchanged, with a tool warning.
 
     Removing `open` commands changes how names and notations resolve, so combine this with `expand_decl_names` and `expand_scoped_notations`; a tool warning is emitted when either is missing.
 
@@ -156,7 +156,7 @@ The surrounding `section` and `end` are gone from `content`. The theorem `foo` r
     ```
 
 ??? "`expand_decl_names`"
-    Fully qualifies term references, including aliases and projected fields. Names are quoted for the local parser scope and use `_root_` when a binder or nearer namespace would capture the qualification. Member names in `open` and `export` lists stay relative to their namespace.
+    Fully qualifies term references, including aliases and projected fields. Names are quoted for the local parser scope and use `_root_` when a binder or nearer namespace would capture the qualification. Member names in `open` and `export` lists stay relative to their namespace. Parser category names in syntax and macro declarations are kept as written.
 
     **Before:**
     ```lean
