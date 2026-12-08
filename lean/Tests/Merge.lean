@@ -240,12 +240,21 @@ def mergeSimpPatterns (env : Environment) : IO Unit := do
   let other := "@[simp 1100] theorem competitor (x : Nat) : mergeNode (x + 1) = mergeRight (x + 1) := rfl\n"
   let witness (rhs : String) := "example (x : Nat) : mergeNode (x + 1) = x + 1 := by\n" ++
     "  conv => lhs; simp\n" ++ s!"  guard_target =ₛ {rhs} (x + 1) = x + 1\n  rfl\n"
+  let aliasWitness := (witness "mergeRight").replace "lhs; simp" "lhs; simp only [right_rule]"
   let cases := [
     (defs ++ "@[simp 1000] " ++ rule ++ other ++ witness "mergeRight",
       defs ++ "@[simp 1200] " ++ rule ++ other ++ witness "mergeLeft", witness "mergeLeft"),
     (defs ++ "@[simp 1200] " ++ rule.replace "rfl" "sorry" ++ other ++ witness "mergeLeft",
       defs ++ "@[simp 1000] " ++ rule, witness "mergeLeft"),
     (defs ++ rule, defs ++ "@[simp] " ++ rightRule ++ witness "mergeRight", witness "mergeRight"),
+    (defs ++ rule, defs ++ rightRule.replace "merge_rule" "right_rule" ++ aliasWitness, ""),
+    (defs ++ rule, defs ++ rightRule.replace "merge_rule" "right_rule" ++
+      "attribute [local simp] right_rule\n" ++
+      (witness "mergeNode").replace "lhs; simp" "lhs; simp [-right_rule]" ++
+      witness "mergeRight", witness "mergeNode"),
+    (defs ++ rule, defs ++ "namespace Rules\nlocal notation \"node\" => mergeNode\n" ++
+      rightRule.replace "mergeNode" "node" ++ aliasWitness.replace "right_rule" "merge_rule" ++
+      "end Rules\n", ""),
     (defs ++ rule, defs ++ "@[simp] " ++ rightRule ++
       (witness "mergeRight").replace "lhs; simp" "lhs; simp only [merge_rule]" ++
       "attribute [-simp] merge_rule\n" ++ witness "mergeNode", witness "mergeRight"),

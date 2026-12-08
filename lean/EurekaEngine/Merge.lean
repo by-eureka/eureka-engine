@@ -251,6 +251,22 @@ private def simpAttrs (d : MergeDecl) : Array Syntax :=
     -- declModifiers holds optional @[…] with the comma-separated attributes.
     syn.modifiers[1][0][1].getArgs.getEvenElems.filter (·[1].isOfKind ``Parser.Attr.simp)
 
+private partial def simpReferenceRanges (stx : Syntax) (ranges : Array (RawPos × RawPos) := #[]) :
+    Array (RawPos × RawPos) :=
+  -- `attribute [simp] name` and `attribute [-simp] name` select the rule by name.
+  if stx.isOfKind ``Parser.Command.«attribute» &&
+      stx[2].getArgs.getEvenElems.any (fun attr =>
+        attr[1].isOfKind ``Parser.Attr.simp ||
+        (attr.isOfKind ``Parser.Command.eraseAttr && attr[1].getId == `simp)) then
+    match stx[4].getPos?, stx[4].getTailPos? with
+    | some start, some stop => ranges.push (start, stop)
+    | _, _ => ranges
+  else if stx.isOfKind ``Parser.Tactic.simpLemma || stx.isOfKind ``Parser.Tactic.simpErase then
+    match stx.getPos?, stx.getTailPos? with
+    | some start, some stop => ranges.push (start, stop)
+    | _, _ => ranges
+  else stx.getArgs.foldl (fun ranges child => simpReferenceRanges child ranges) ranges
+
 /-- A duplicate's simplification registration still matters in its source scope. -/
 private def simpRegistration (p : Processed) (cmd : CmdInfo) (d : MergeDecl)
     (target : Name) : Option String := do
@@ -269,8 +285,11 @@ private def mergeUnits (doc : Nat) (p : Processed) (originals winners : Array Me
   let originalsAt := originals.foldl (init := ({} : Std.HashMap Nat (Array MergeDecl))) fun atPos d =>
     atPos.insert d.pos ((atPos.getD d.pos #[]).push d)
   let mut chosenAt : Std.HashMap Nat (Array MergeDecl) := {}
+  let mut chosenPositions : Std.HashMap Name Nat := {}
   for d in winners do
-    if d.doc == doc then chosenAt := chosenAt.insert d.pos ((chosenAt.getD d.pos #[]).push d)
+    if d.doc == doc then
+      chosenAt := chosenAt.insert d.pos ((chosenAt.getD d.pos #[]).push d)
+      chosenPositions := chosenPositions.insert d.name d.pos
   let mut units := #[]
   let mut scopes : Array MergeScope := #[]
   let root : MergeScope := { doc, pos := 0, depth := 0, opening := "section", closing := "end" }
@@ -297,7 +316,7 @@ private def mergeUnits (doc : Nat) (p : Processed) (originals winners : Array Me
       (simpRegistration p cmd d target).map (target, ·)
     let mut text := if removed.isEmpty then renamedText (stxText p.content cmd.stx) pos edits
       else "\n\n".intercalate (registrations.map Prod.snd).toList
-    if text.isEmpty then continue
+    if text.isEmpty && helpers.isEmpty then continue
     let mut needs := chosen.flatMap (·.deps)
     if !registrations.isEmpty then
       needs := registrations.map Prod.fst
@@ -315,16 +334,27 @@ private def mergeUnits (doc : Nat) (p : Processed) (originals winners : Array Me
       if depth < before then
         scopes := scopes.filter (·.depth ≤ depth)
         continue
-      if isScopeSetting cmd.stx || !registrations.isEmpty then
-        if scopes.isEmpty then scopes := #[root]
-        let scopedNeeds := scopes.flatMap (·.needs)
-        units := units ++ helpers.map (fun u => {u with scopes, needs := u.needs ++ scopedNeeds})
-        scopes := scopes.modify (scopes.size - 1) fun f => {f with setup := f.setup.push text, needs := f.needs ++ needs}
-        units := units.push {scopes, needs := scopes.flatMap (·.needs)}
-        continue
-      if isScopingCommand cmd.stx || chosen.any (·.kind == "instance") then
+      -- A later proof can be inside the scope opened by an attribute that uses
+      -- the forwarding lemma. Order both declarations inside that same group.
+      let usesLaterProof := text.isEmpty && helpers.any fun u =>
+        u.needs.any fun n => chosenPositions[n]?.any (pos < ·)
+      if usesLaterProof then
         if scopes.isEmpty then scopes := #[root]
         opaqueDepth := some depth
+      else
+        if !helpers.isEmpty then
+          let scopedNeeds := scopes.flatMap (·.needs)
+          units := units ++ helpers.map (fun u => {u with scopes, needs := u.needs ++ scopedNeeds})
+        if text.isEmpty then continue
+        if isScopeSetting cmd.stx || !registrations.isEmpty then
+          if scopes.isEmpty then scopes := #[root]
+          scopes := scopes.modify (scopes.size - 1) fun f =>
+            {f with setup := f.setup.push text, needs := f.needs ++ needs}
+          units := units.push {scopes, needs := scopes.flatMap (·.needs)}
+          continue
+        if isScopingCommand cmd.stx || chosen.any (·.kind == "instance") then
+          if scopes.isEmpty then scopes := #[root]
+          opaqueDepth := some depth
     for d in chosen do
       if includeAlts || !d.clean then
         for alt in d.alts do
@@ -333,7 +363,7 @@ private def mergeUnits (doc : Nat) (p : Processed) (originals winners : Array Me
     let provided := chosen.map (·.name)
     let scopedNeeds := scopes.flatMap (·.needs)
     if opaqueDepth.isSome then
-      let groupedText := "\n\n".intercalate ((helpers.map (·.text)).push text).toList
+      let groupedText := "\n\n".intercalate (((helpers.map (·.text)).push text).filter (!·.isEmpty)).toList
       group := {
         provides := group.provides ++ provided ++ helpers.flatMap (·.provides)
         needs := group.needs ++ needs ++ scopedNeeds ++ helpers.flatMap (·.needs)
@@ -560,15 +590,37 @@ def merge : Tool := fun base args cancelTk? => do
   for i in [:processed.size] do
     let some p := processed[i]? | continue
     let mapping := sourceMaps[i]!
-    let mut forwarders : Std.HashMap Name (Name × MergeUnit) := {}
-    for d in originals[i]! do
-      if !d.isTheorem || retainedPositions.contains (i, d.pos) || (simpAttrs d).isEmpty then continue
+    let declarations := originals[i]!
+    let mut convertible := #[]
+    let mut unregistered : Std.HashSet Name := {}
+    for d in declarations do
+      if !d.isTheorem || retainedPositions.contains (i, d.pos) then continue
       let target := (renamedConst mapping d.name).getD d.name
       let some proof := retained[target]? | continue
       let type := renamedExpr mapping d.type
       if sameType false {d with type} proof then continue
-      -- Definitional equality suffices for sharing a proof. Simp uses the
-      -- original pattern and replacement, even when they are convertible.
+      if (simpAttrs d).isEmpty then unregistered := unregistered.insert d.name
+      convertible := convertible.push (d, target, type)
+    let references := if unregistered.isEmpty then {} else Id.run do
+      let droppedPositions := declarations.foldl (init := ({} : Std.HashSet Nat)) fun positions d =>
+        if retainedPositions.contains (i, d.pos) then positions else positions.insert d.pos
+      let mut used : Std.HashSet Name := {}
+      for cmd in p.cmds do
+        if droppedPositions.contains cmd.startPos.idx then continue
+        let ranges := simpReferenceRanges cmd.stx
+        if ranges.isEmpty then continue
+        for (_, ti) in termInfos cmd do
+          if ti.isBinder then continue
+          let (some start, some stop) := (ti.stx.getPos?, ti.stx.getTailPos?) | continue
+          unless ranges.any (fun (b, e) => b.idx ≤ start.idx && stop.idx ≤ e.idx) do continue
+          for name in ti.expr.getUsedConstants.map userFacingName do
+            if unregistered.contains name then used := used.insert name
+      return used
+    let mut forwarders : Std.HashMap Name (Name × MergeUnit) := {}
+    for (d, target, type) in convertible do
+      if unregistered.contains d.name && !references.contains d.name then continue
+      -- Definitional equality suffices for sharing a proof. Uses such as
+      -- `simp only` and `attribute [simp]` still need the original statement.
       let helper := freshHelperName (target.appendAfter "_merge_simp") usedNames processed
       usedNames := usedNames.insert helper
       let signature := {d with

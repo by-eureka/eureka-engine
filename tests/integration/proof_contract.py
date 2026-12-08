@@ -2498,6 +2498,24 @@ end Other"""
         self.assertEqual(result["lean_messages"]["errors"], [], result)
         self.assert_importable(result["content"], case["consumer"], "MergedRemovedSimp")
 
+    def test_merge_keeps_the_pattern_of_an_explicit_simp_alias(self):
+        catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        case, = (row for row in catalog["additional_cases"]
+                 if row["name"] == "merge an explicit simp alias without changing its rewrite")
+        first, second = case["args"]["documents"]
+        reader = case["consumer"]
+        self.assert_importable(first, "", "OriginalLeftRule")
+        standalone_attribute = (second.replace("theorem rightWitness", "attribute [local simp] rightRule\n"
+                                                "theorem rightWitness")
+                                .replace("simp only [rightRule]", "simp"))
+        with core_gateway() as base:
+            for label, document in (("tactic argument", second), ("standalone attribute", standalone_attribute)):
+                with self.subTest(reference=label):
+                    self.assert_importable(document, reader, "OriginalRightRule")
+                    result = self.run_tool(base, case["tool"], "", documents=[first, document])
+                    self.assertEqual(result["lean_messages"]["errors"], [], result)
+                    self.assert_importable(result["content"], reader, "MergedExplicitRule")
+
     def test_merge_compares_universe_parameters_by_position(self):
         contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
         case, = (row for row in contract["additional_cases"]
