@@ -105,6 +105,22 @@ class PackagedEngine(unittest.TestCase):
         self.assertIs(checked["okay"], True, checked)
         self.assertEqual(checked["failed_declarations"], [], checked)
 
+    def test_packaged_erasure_keeps_an_inferred_where_helper(self):
+        source = (f"{self.imports}\nnamespace Erasure\n"
+                  "def square (n : _) := helper (Int.ofNat n)\n"
+                  "where helper x := (x + 1)^2\nend Erasure\n")
+        result = self.run_tool("theorem2sorry", content=source, ignore_imports=False, theorems_only=False,
+                               names=["Erasure.square"])
+        self.assertEqual(result["lean_messages"]["errors"], [], result)
+        self.assertEqual(result["tool_messages"]["warnings"], [], result)
+        self.assertEqual(result["content"].count(":= sorry"), 1)
+        proof = ("\nexample : Nat → ℤ := Erasure.square\n"
+                 "example (x : ℤ) : Erasure.square.helper x = x^2 + 2*x + 1 := by\n"
+                 "  unfold Erasure.square.helper\n  ring\n")
+        checked = self.run_tool("check", content=result["content"] + proof, ignore_imports=False)
+        self.assertIs(checked["okay"], True, checked)
+        self.assertEqual(checked["failed_declarations"], ["Erasure.square"])
+
     def test_repair_selects_a_reported_mathlib_instance_name(self):
         statement = "(x + 1)^2 = x^2 + 2*x + 1"
         source = (f"{self.imports}\nnamespace PackagedSelection\n"

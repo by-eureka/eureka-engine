@@ -89,59 +89,6 @@ def theorem2lemma : Tool := fun base args cancelTk? => do
     if current != target then edits := edits.push { start := b.idx, stop := e.idx, text := target }
   transformResponse base ta cancelTk? p (applyEdits p.content edits) {} t0
 
-/-! ## theorem2sorry -/
-
-/-- Edit replacing the body of a declaration by `:= sorry`. -/
-def sorryBodyEdit (src : String) (d : Decl) : Option Edit := do
-  let body ← d.syn.body?
-  let b ← body.getPos?
-  let e ← body.getTailPos?
-  let _ := src
-  return { start := b.idx, stop := e.idx, text := ":= sorry" }
-
-/-- Lean elaborates an omitted result annotation as a synthetic type hole on the
-body's source span, in the context of the declaration's original binders. -/
-private def inferredResult? (cmd : CmdInfo) (edit : Edit) (opts : Options) : IO (Option String) := do
-  for (ctx, ti) in termInfos cmd do
-    unless ti.stx.isOfKind ``Parser.Term.hole &&
-        (ti.stx.getPos?.map (·.idx)) == some edit.start &&
-        (ti.stx.getTailPos?.map (·.idx)) == some edit.stop do continue
-    return ← ctx.runMetaM ti.lctx do
-      let ty ← instantiateMVars ti.expr
-      if ty.hasExprMVar || ty.hasSorry then return none
-      return some (← withOptions (fun o => mergeOptions o opts) (ppExpr (annotateNumeralTypes ty))).pretty
-  return none
-
-def theorem2sorry : Tool := fun base args cancelTk? => do
-  let t0 ← tryIO nowMs
-  let ta ← TransformArgs.parse args
-  let cfg := ta.common.toConfig cancelTk?
-  let (p, decls, elaborated) ← parseForTransform base cfg ta
-  let chosen ← selectedDecls p ta.sel decls
-  let omitted (d : Decl) := d.syn.sig?.any fun sig => sig.isOfKind ``Parser.Command.optDeclSig && sig[1].getNumArgs == 0
-  -- The usual theorem-only path can erase proofs without elaborating them.
-  let cmds ← if elaborated then pure p.cmds else if chosen.any omitted then do
-    let typed ← runProcess base cfg ta.content ta.common.timeoutSeconds
-    pure typed.cmds
-  else pure #[]
-  let mut edits : Array Edit := #[]
-  let mut tool : Msgs := {}
-  for d in chosen do
-    if d.syn.kind == "axiom" || d.syn.kind == "inductive" || d.syn.kind == "structure" ||
-       d.syn.kind == "class" || d.syn.kind == "class inductive" then continue
-    let some e := sorryBodyEdit p.content d | continue
-    if omitted d then
-      let ty? ← tryIO do
-        let some cmd := cmds[d.cmd.index]? | return none
-        inferredResult? cmd e ta.common.ppOptions
-      let some ty := ty? | do
-        tool := tool.warning s!"Could not infer the result type of '{d.userName}'; its body was kept"
-        continue
-      edits := edits.push {e with text := ": " ++ ty ++ " := sorry"}
-    else
-      edits := edits.push e
-  transformResponse base ta cancelTk? p (applyEdits p.content edits) tool t0
-
 /-! ## have2sorry -/
 
 /-- All `have` nodes (tactic and term) inside a syntax tree, outermost first. -/
@@ -311,6 +258,121 @@ def have2sorry : Tool := fun base args cancelTk? => do
       if let some w := warn? then
         tool := tool.warning w
         if let some tail := (haveDeclNode? h).bind Syntax.getTailPos? then bindingEnd := tail.idx
+  transformResponse base ta cancelTk? p (applyEdits p.content edits) tool t0
+
+/-! ## theorem2sorry -/
+
+private def attachedWhere? (body : Syntax) : Option (Syntax × RawPos) := do
+  let parts := (if body.isOfKind ``Parser.Command.declValEqns then body[0] else body).getArgs
+  let i ← parts.findIdx? (fun part => part[0].isOfKind ``Parser.Term.whereDecls)
+  let prior ← (parts.extract 0 i).reverse.findSome? (·.getTailPos?)
+  return (parts[i]![0], prior)
+
+/-- Edit replacing the body of a declaration by `:= sorry`. -/
+def sorryBodyEdit (src : String) (d : Decl) : Option Edit := do
+  let body ← d.syn.body?
+  let b ← body.getPos?
+  let e ← (attachedWhere? body).map Prod.snd <|> body.getTailPos?
+  let _ := src
+  return { start := b.idx, stop := e.idx, text := ":= sorry" }
+
+private def omittedResult (d : Decl) : Bool :=
+  d.syn.sig?.any fun sig => sig.isOfKind ``Parser.Command.optDeclSig && sig[1].getNumArgs == 0
+
+private def inferredErasureResult (terms : Array HaveTermInfo) (body : Syntax) (opts : Options) :
+    IO (Option String) := do
+  -- The declaration's result hole precedes other holes on this span, including
+  -- the result of any equation compiler elaboration.
+  for (ctx, ti, _) in terms do
+    unless ti.stx.isOfKind ``Parser.Term.hole && ti.stx.getRange? == body.getRange? do continue
+    return ← ctx.runMetaM ti.lctx do
+      let ty ← instantiateMVars ti.expr
+      if ty.hasExprMVar || ty.hasSorry then return none
+      let printed ← withOptions (fun o => mergeOptions o opts) (ppExpr (annotateNumeralTypes ty))
+      return some printed.pretty
+  return none
+
+private def erasedBinderEdits (src : String) (terms : Array HaveTermInfo) (opts : Options)
+    (binders : Syntax) : IO (Except String (Array Edit)) := do
+  let mut edits := #[]
+  for binder in binders.getArgs do
+    let names := inferredHaveBinderNames binder
+    if !names.isEmpty then
+      match ← annotateHaveBinder src terms opts binder names with
+      | .ok annotated => edits := edits ++ annotated
+      | .error reason => return .error reason
+    else
+      for hole in haveHoles #[] binder[2] do
+        let candidates := (haveTermInfosAt terms hole).filter fun (_, ti, _) => isHaveHole ti.stx
+        let (some b, some e) := (hole.getPos?, hole.getTailPos?)
+          | return .error "a binder's range could not be recovered"
+        match ← renderHaveTerm candidates opts with
+        | .ok ty => edits := edits.push ⟨b.idx, e.idx, "(" ++ ty ++ ")"⟩
+        | .error reason => return .error reason
+  return .ok edits
+
+private def inferredErasureEdits (src : String) (d : Decl) (cmd : CmdInfo) (edit : Edit)
+    (opts : Options) : IO (Except String (Array Edit)) := do
+  let some body := d.syn.body? | return .ok #[edit]
+  let terms := termInfosWithTacticContexts cmd
+  let infer (stx : Syntax) :=
+    renderHaveTerm ((haveTermInfosAt terms stx).filter fun (_, ti, _) => isHaveHole ti.stx) opts
+  let mut edits : Array Edit := #[]
+  let mut bodyEdit := edit
+  if omittedResult d then
+    let some ty ← inferredErasureResult terms body opts
+      | return .error "its inferred result type could not be recovered"
+    bodyEdit := { edit with text := ": " ++ ty ++ " := sorry" }
+    if let some sig := d.syn.sig? then
+      match ← erasedBinderEdits src terms opts sig[0] with
+      | .ok annotated => edits := edits ++ annotated
+      | .error reason => return .error reason
+  if let some (helpers, _) := attachedWhere? body then
+    for entry in helpers[1].getArgs do
+      unless entry.isOfKind ``Parser.Term.letRecDecl do continue
+      let decl := entry[2][0]
+      unless decl.isOfKind ``Parser.Term.letIdDecl || decl.isOfKind ``Parser.Term.letEqnsDecl do
+        continue
+      match ← erasedBinderEdits src terms opts decl[1] with
+      | .ok annotated => edits := edits ++ annotated
+      | .error reason => return .error reason
+      if decl[2].getNumArgs == 0 then
+        -- A where helper's result type hole is on its name, not on its body.
+        let some stop := decl[1].getTailPos? <|> decl[0].getTailPos?
+          | return .error "a helper's range could not be recovered"
+        match ← infer decl[0] with
+        | .ok ty => edits := edits.push ⟨stop.idx, stop.idx, " : " ++ ty⟩
+        | .error reason => return .error reason
+  return .ok (edits.push bodyEdit)
+
+def theorem2sorry : Tool := fun base args cancelTk? => do
+  let t0 ← tryIO nowMs
+  let ta ← TransformArgs.parse args
+  let cfg := ta.common.toConfig cancelTk?
+  let (p, decls, elaborated) ← parseForTransform base cfg ta
+  let chosen ← selectedDecls p ta.sel decls
+  let needsTypes (d : Decl) := omittedResult d || (d.syn.body?.bind attachedWhere?).isSome
+  -- The usual theorem-only path can erase proofs without elaborating them.
+  let cmds ← if elaborated then pure p.cmds else if chosen.any needsTypes then do
+    let typed ← runProcess base cfg ta.content ta.common.timeoutSeconds
+    pure typed.cmds
+  else pure #[]
+  let mut edits : Array Edit := #[]
+  let mut tool : Msgs := {}
+  for d in chosen do
+    if d.syn.kind == "axiom" || d.syn.kind == "inductive" || d.syn.kind == "structure" ||
+       d.syn.kind == "class" || d.syn.kind == "class inductive" then continue
+    let some e := sorryBodyEdit p.content d | continue
+    if needsTypes d then
+      let changes ← tryIO do
+        let some cmd := cmds[d.cmd.index]?
+          | return .error "its elaborated declaration was unavailable"
+        inferredErasureEdits p.content d cmd e ta.common.ppOptions
+      match changes with
+      | .ok delta => edits := edits ++ delta
+      | .error reason => tool := tool.warning s!"The body of '{d.userName}' was kept because {reason}"
+    else
+      edits := edits.push e
   transformResponse base ta cancelTk? p (applyEdits p.content edits) tool t0
 
 /-! ## rename -/

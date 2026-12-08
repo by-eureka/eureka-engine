@@ -53,6 +53,49 @@ def sourceTransforms (env : Environment) : IO Unit := do
     let actual ← output (← transform base have2sorry src)
     unless actual == expected do throw <| IO.userError actual
 
+def eraseDeclarationSignatures (env : Environment) : IO Unit := do
+  let base ← initBase env
+  let source := "import Init\nnamespace Erasure\n" ++
+    "theorem answer (n : Nat) : n = n := helper n\nwhere helper (m : Nat) : m = m := rfl\n" ++
+    "def inferred (x : _) := identity (Nat.succ x)\nwhere identity y := y\n" ++
+    "def paired (x b) := (Nat.succ x, !b)\n" ++
+    "def equations : Nat → Nat\n  | 0 => companion 3\n  | n+1 => n\n" ++
+    "where companion (m : Nat) := m + 1\n" ++
+    "def typed : Nat := helper 3\nwhere helper (n : Nat) := default\n" ++
+    "def byEquations : Nat := lookup 0\nwhere lookup\n  | 0 => 4\n  | n+1 => n\n" ++
+    "end Erasure\n"
+  let names := #["answer", "inferred", "paired", "equations", "typed", "byEquations"]
+  let reader := "example : (3 : Nat) = 3 := Erasure.answer.helper 3\n" ++
+    "example : Erasure.inferred.identity 7 = 7 := rfl\n" ++
+    "example : Nat → Bool → Nat × Bool := Erasure.paired\n" ++
+    "example : Erasure.equations.companion 7 = 8 := rfl\n" ++
+    "example : Erasure.typed.helper 0 = 0 := rfl\n" ++
+    "example : Erasure.byEquations.lookup 0 = 4 := rfl\n"
+  unless !(← process base {} (source ++ reader)).hasErrors do
+    throw <| IO.userError "the erasure fixture and consumers must elaborate before rewriting"
+  let result ← transform base theorem2sorry source [
+    ("names", toJson names), ("theorems_only", toJson false)]
+  let rendered ← output result
+  let compiled ← process base {} (rendered ++ reader)
+  if compiled.hasErrors then
+    let errors := (← compiled.leanMessages).errors
+    throw <| IO.userError s!"erasure broke a helper or signature: {rendered}\n{errors}"
+  for name in names do
+    let full := `Erasure ++ Name.mkSimple name
+    let some value := (compiled.state.env.find? full).bind constValue?
+      | throw <| IO.userError s!"erasure dropped {full}: {rendered}"
+    unless value.hasSorry do throw <| IO.userError s!"erasure left the original body of {full}"
+
+  let unresolved := "import Init\ndef missing x := unknownErasureTerm x\n" ++
+    "def undecided : Nat := 3\nwhere helper n := n\n"
+  let partialResult ← transform base theorem2sorry (unresolved ++ "def complete x := Nat.succ x\n") [
+    ("theorems_only", toJson false), ("reparse", toJson false)]
+  let partialSource ← output partialResult
+  let diagnostics ← IO.ofExcept (partialResult.getObjValAs? Msgs "tool_messages")
+  unless partialSource == unresolved ++ "def complete (x : Nat) : Nat := sorry\n" &&
+      diagnostics.warnings.size == 2 do
+    throw <| IO.userError s!"an unresolved signature blocked or received an erasure: {partialResult}"
+
 def eraseLocalProofs (env : Environment) : IO Unit := do
   let base ← initBase env
   let header := "import Init\ntheorem demo : True := "

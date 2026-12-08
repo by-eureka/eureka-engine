@@ -358,6 +358,18 @@
     },
     {
       "tool": "theorem2sorry",
+      "name": "erase a body while preserving inferred where helpers",
+      "args": {
+        "content": "import Init\nnamespace Erasure\ndef task (n : _) := identity (Nat.succ n)\nwhere identity value := value\nend Erasure\n",
+        "names": ["Erasure.task"],
+        "theorems_only": false
+      },
+      "contains": "where identity (value : Nat) : Nat := value",
+      "consumer": "example : Nat → Nat := Erasure.task\nexample : Erasure.task.identity 7 = 7 := rfl",
+      "unfinished": ["Erasure.task"]
+    },
+    {
+      "tool": "theorem2sorry",
       "name": "erase an inferred result with integer numerals",
       "args": {
         "content": "import Init\ndef answer := (show (1 : Int) - 2 ≠ 0 from by decide)\n",

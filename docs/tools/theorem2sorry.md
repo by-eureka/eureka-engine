@@ -1,6 +1,6 @@
 # theorem2sorry
 
-Strip proofs from theorems, replacing them with `sorry`. When erasing a declaration with an inferred result type, write out the type with any overloaded numeral types it needs.
+Strip proofs from theorems, replacing them with `sorry`. Write out parameter and result types inferred from the erased body, preserving the types of overloaded numerals. Attached `where` helpers keep their bodies and receive any inferred signature annotations they need.
 
 ## HTTP API
 

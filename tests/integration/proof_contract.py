@@ -1608,6 +1608,25 @@ end Other"""
             self.assertEqual(result["content"].count(":= sorry"), len(erased))
             self.assert_importable(result["content"], reader, "Erased")
 
+    def test_erasing_a_body_keeps_inferred_where_signatures_importable(self):
+        catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        case, = (row for row in catalog["additional_cases"]
+                 if row["name"] == "erase a body while preserving inferred where helpers")
+        args = case["args"].copy()
+        source = args.pop("content")
+        reader = case["consumer"]
+        self.assert_importable(source, reader, "OriginalHelpers")
+        with core_gateway() as base:
+            for ending in ("\n", "\r\n"):
+                with self.subTest(ending=repr(ending)):
+                    result = self.run_tool(base, case["tool"], source.replace("\n", ending), **args)
+                    self.assertEqual(result["lean_messages"]["errors"], [], result)
+                    self.assertEqual(result["tool_messages"]["warnings"], [], result)
+                    self.assertIn("def task (n : (Nat)) : Nat := sorry", result["content"])
+                    self.assertIn(case["contains"], result["content"])
+                    self.assertEqual(result["content"].count(ending), result["content"].count("\n"))
+                    self.assert_importable(result["content"], reader, "ErasedHelpers")
+
     def test_rewritten_numeral_types_compile_for_an_independent_consumer(self):
         contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
         cases = {case["name"]: case for case in contract["additional_cases"]}
