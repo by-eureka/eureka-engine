@@ -163,6 +163,16 @@ def mergeDecisions (env : Environment) : IO Unit := do
   for part in ["def val_1 : Nat := 7", "def val_2 : Nat := 2", "def twice_1 := val_2 + val_2", "set_option pp.universes true"] do
     unless (source.splitOn part).length > 1 do throw <| IO.userError s!"missing {part} in {source}"
 
+  let left := "def seed : Nat := 5\nmacro \"firstSeed\" : term => `(seed)\n"
+  let right := "def seed : Nat := 7\nmacro \"secondSeed\" : term => `(seed)\n"
+  let args := Json.mkObj [("documents", toJson #[left, right])]
+  let .ok result ← (merge base args none).run | throw <| IO.userError "could not merge macro captures"
+  let source ← IO.ofExcept (result.getObjValAs? String "content")
+  let reader := "\nexample : firstSeed = 5 := rfl\nexample : secondSeed = 7 := rfl\n"
+  let checked ← process base {} (source ++ reader)
+  unless !checked.hasErrors do
+    throw <| IO.userError s!"merge changed a macro capture: {source}\n{(← checked.leanMessages).errors}"
+
 /-- The selected proof can move between source frames, while its local names,
 the order of compile-time checks, and the exported declarations remain observable. -/
 def mergeScopes (env : Environment) : IO Unit := do
@@ -201,6 +211,23 @@ def mergeScopes (env : Environment) : IO Unit := do
   let errors ← IO.ofExcept (msgs.getObjValAs? (Array String) "errors")
   unless warnings.contains "Some command groups depend on one another. Check the merged file's Lean diagnostics." && !errors.isEmpty do
     throw <| IO.userError s!"expected a warning and the compiler error for the cyclic proofs: {cyclic}"
+
+  let root := "def seed : Nat := 5\n"
+  let opened := "namespace Extra\ndef seed : Nat := 7\nend Extra\n" ++
+    "open Extra in\nmacro \"otherSeed\" : term => `(seed)\nopen Extra in\ndef readSeed : Nat := seed\n"
+  let merged ← mergeSource #[root, opened]
+  let reader := "\nexample : otherSeed = 7 := rfl\nexample : readSeed = 7 := rfl\n"
+  let checked ← process base {} (merged ++ reader)
+  unless !checked.hasErrors do
+    throw <| IO.userError s!"another document changed how an open name resolves: {merged}\n{(← checked.leanMessages).errors}"
+
+  let declared := "namespace Values.seed\ndef fst : Nat := 100\nend Values.seed\n"
+  let projected := "namespace Values\ndef seed : Nat × Nat := (7, 8)\nend Values\n" ++
+    "open Values in\ndef readField : Nat := seed.fst\n"
+  let merged ← mergeSource #[declared, projected]
+  let checked ← process base {} (merged ++ "\nexample : readField = 7 := rfl\n")
+  unless !checked.hasErrors do
+    throw <| IO.userError s!"a new declaration took precedence over a field projection: {merged}\n{(← checked.leanMessages).errors}"
 
 def mergeSimpRegistrations (env : Environment) : IO Unit := do
   let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{module := `Init}], env }

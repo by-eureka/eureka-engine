@@ -2766,6 +2766,21 @@ end Other"""
                     self.assertIs(checked["okay"], True, checked)
                     self.assertEqual(checked["lean_messages"]["errors"], [])
 
+    def test_merge_preserves_macro_quotations_after_conflict_renames(self):
+        catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        case, = (row for row in catalog["additional_cases"]
+                 if row["name"] == "merge conflicting declarations without changing macro captures")
+        first, second = case["args"]["documents"]
+        first_proof, *second_proofs = case["consumer"].splitlines()
+        self.assert_importable(first, first_proof, "OriginalFirstCapture")
+        self.assert_importable(second, "\n".join(second_proofs), "OriginalSecondCapture")
+        with core_gateway() as base:
+            result = self.run_tool(base, case["tool"], "", **case["args"])
+        self.assertEqual(result["tool_messages"]["errors"], [], result)
+        self.assertEqual(result["lean_messages"]["errors"], [], result["content"])
+        self.assert_importable(result["content"], case["consumer"], "MergedMacroCaptures")
+        self.assertIn(case["contains"], result["content"])
+
     def test_merged_simp_registration_survives_import(self):
         catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
         examples = {
@@ -2815,6 +2830,35 @@ end Other"""
                     result = self.run_tool(base, case["tool"], "", documents=[first, document])
                     self.assertEqual(result["lean_messages"]["errors"], [], result)
                     self.assert_importable(result["content"], reader, "MergedExplicitRule")
+
+    def test_merge_preserves_references_under_cross_document_shadowing(self):
+        catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        case, = (row for row in catalog["additional_cases"]
+                 if row["name"] == "merge documents without shadowing open names")
+        first, second = case["args"]["documents"]
+        first_proof, *second_proofs = case["consumer"].splitlines()
+        self.assert_importable(first, first_proof, "OriginalRootName")
+        self.assert_importable(second, "\n".join(second_proofs), "OriginalOpenName")
+        with core_gateway() as base:
+            result = self.run_tool(base, case["tool"], "", **case["args"])
+        self.assertEqual(result["tool_messages"]["errors"], [], result)
+        self.assertEqual(result["lean_messages"]["errors"], [], result["content"])
+        self.assert_importable(result["content"], case["consumer"], "MergedOpenNames")
+
+    def test_merge_protects_projections_from_new_qualified_declarations(self):
+        first = "import Init\nnamespace Values.seed\ndef fst : Nat := 100\nend Values.seed\n"
+        second = ("import Init\nnamespace Values\ndef seed : Nat × Nat := (7, 8)\nend Values\n"
+                  "open Values in\ndef projected : Nat := seed.fst\n"
+                  "open Values in\nmacro \"capturedField\" : term => `(seed.fst)\n")
+        consumer = "example : projected = 7 := rfl\nexample : capturedField = 7 := rfl"
+        self.assert_importable(second, consumer, "OriginalProjections")
+        with core_gateway() as base:
+            for documents in ([first, second], [second, first]):
+                with self.subTest(documents=documents):
+                    result = self.run_tool(base, "merge", "", documents=documents)
+                    self.assertEqual(result["tool_messages"]["errors"], [], result)
+                    self.assertEqual(result["lean_messages"]["errors"], [], result["content"])
+                    self.assert_importable(result["content"], consumer, "MergedProjections")
 
     def test_merge_compares_universe_parameters_by_position(self):
         contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
