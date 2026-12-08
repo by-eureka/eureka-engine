@@ -28,7 +28,7 @@ structure Lifted where
   callArgs : Array String
   /-- Use `@` to pass the retained implicit arguments explicitly. -/
   explicitCall : Bool := false
-  /-- Universe arguments that the lifted proof uses without constraining its type. -/
+  /-- Explicit universe arguments for the reconstructed call, in declaration order. -/
   levelArgs : List String := []
   /-- Universes used only to elaborate the copied proof, scoped to the new declaration. -/
   tacticLevels : List String := []
@@ -77,11 +77,10 @@ private def contextBinderCount : Expr → Nat
   | _ => 0
 
 /-- Lift the goal `g` (living in `ctx`'s metavariable context) to a statement named `name`.
-For a copied `have`, `sourceLevels?` supplies the universes used during elaboration and
-lets the reconstructed call pass known universe arguments from the original scope. -/
+For a copied `have`, `sourceLevels` supplies the universes used during elaboration. -/
 def liftGoal (ctx : ContextInfo) (g : MVarId) (name : Name) (wholeContext : Bool) (ppOpts : Options)
     (scopeLevels : List Name := []) (proof? : Option Expr := none) (declLevels : List Name := [])
-    (sourceLocals : Array FVarId := #[]) (sourceLevels? : Option (Array Name) := none) :
+    (sourceLocals : Array FVarId := #[]) (sourceLevels : Array Name := #[]) :
     IO (Except String Lifted) := do
   let ctx := { ctx with options := mergeOptions ctx.options ppOpts }
   let tokens := Parser.getTokenTable ctx.env
@@ -152,13 +151,11 @@ def liftGoal (ctx : ContextInfo) (g : MVarId) (name : Name) (wholeContext : Bool
         let levels := allLevels.filter (!scopeLevels.contains ·)
         -- Unlike a level of the finished proof, a tactic-only level need not be
         -- a parameter of the new lemma. Make it available just during elaboration.
-        let tacticLevels := (sourceLevels?.getD #[]).filter fun u =>
+        let tacticLevels := sourceLevels.filter fun u =>
           declLevels.contains u && !scopeLevels.contains u && !allLevels.contains u
         -- A level can occur in a retained let without being constrained by any
-        -- argument at the call site. A copied have can pass levels from its declaration.
-        let callLevels := if sourceLevels?.isSome then
-            allLevels.filter fun u => scopeLevels.contains u || declLevels.contains u
-          else proofOnly
+        -- argument at the call site. Pass the original level when it is in scope.
+        let callLevels := allLevels.filter fun u => scopeLevels.contains u || declLevels.contains u
         let ordered ← if callLevels.isEmpty then pure [] else
           match sortDeclLevelParams scopeLevels (levels.toList.reverse ++ scopeLevels) allLevels with
           | .ok ordered => pure ordered
@@ -218,6 +215,11 @@ def declWrittenName (d : Decl) : String :=
   match d.syn.declId? with
   | some id => id[0].getId.eraseMacroScopes.toString
   | none => d.userName.toString
+
+private def declaredUniverses (d : Decl) : List Name :=
+  d.syn.declId?.toList.flatMap fun id =>
+    (expandDeclIdCore id).2[1].getArgs.toList.filterMap fun stx =>
+      if stx.isIdent then some stx.getId else none
 
 private def freshName (base : Name) (taken : Name → Bool) : Name := Id.run do
   let mut n := base
@@ -404,9 +406,7 @@ def have2lemma : Tool := fun base args cancelTk? => do
     let scopes := proofScopes src body
     let terms := termInfosWithTacticContexts d.cmd
     let tactics := tacticInfos d.cmd
-    let declLevels := d.syn.declId?.toList.flatMap fun id =>
-      (expandDeclIdCore id).2[1].getArgs.toList.filterMap fun stx =>
-        if stx.isIdent then some stx.getId else none
+    let declLevels := declaredUniverses d
     let mut liftedHaves : Array HaveSite := #[]
     for h in haveNodes body do
       let some declNode := haveDeclNode? h | continue
@@ -445,7 +445,7 @@ def have2lemma : Tool := fun base args cancelTk? => do
         let full := newLemmaName d bound p.state.env used
         let written := declarationName d.cmd.currNamespace full
         let lifted ← tryIO <| liftGoal ctx g written la.includeWholeContext ta.common.ppOptions d.cmd.levelNames
-          proof? declLevels sourceLocals (some sourceLevels)
+          proof? declLevels sourceLocals sourceLevels
         match lifted with
         | .error e => tool := tool.warning e
         | .ok l =>
@@ -635,15 +635,17 @@ def sorry2lemma : Tool := fun base args cancelTk? => do
     let sites ← tryIO (collectSites d.cmd body extractSorries extractErrors)
     let mut texts : Array String := #[]
     let keyword := lemmaKeyword d.cmd.envBefore
-    -- Lemmas already made for this parent, for deduplication: (short name, type).
-    let mut made : Array (Name × Expr) := #[]
+    let declLevels := declaredUniverses d
+    -- Keep the emitted type and universe arguments for reuse.
+    let mut made : Array (Name × Expr × List String) := #[]
     let parentType? := d.name?.bind fun n => (d.env.find? n).map (·.type)
     for site in sites do
       let mut calls : Array String := #[]
       for (ctx, g) in site.goals do
         let full := newLemmaName d (Name.mkSimple site.kind) p.state.env used
         let written := declarationName d.cmd.currNamespace full
-        let lifted ← tryIO <| liftGoal ctx g written la.includeWholeContext ta.common.ppOptions d.cmd.levelNames
+        let lifted ← tryIO <| liftGoal ctx g written la.includeWholeContext ta.common.ppOptions
+          d.cmd.levelNames (declLevels := declLevels)
         match lifted with
         | .error e => tool := tool.warning e
         | .ok l =>
@@ -652,27 +654,27 @@ def sorry2lemma : Tool := fun base args cancelTk? => do
             if !mergeDuplicates then return none
             if d.syn.isTheorem then
               if let some pt := parentType? then
-                if ← isDefEq pt l.type then return some Name.anonymous
-            for (n, t) in made do
-              if ← isDefEq t l.type then return some n
+                if ← isDefEq pt l.type then return some (Name.anonymous, [])
+            for (n, t, levelArgs) in made do
+              if ← isDefEq t l.type then return some (n, levelArgs)
             return none
-          let called ← match dup? with
-            | some .anonymous => continue
-            | some n => pure n
+          let (called, levelArgs) ← match dup? with
+            | some (.anonymous, _) => continue
+            | some reused => pure reused
             | none => do
               used := used.insert full
-              made := made.push (full, l.type)
+              made := made.push (full, l.type, l.levelArgs)
               texts := texts.push (withProofScopes scopes site.pos s!"{keyword} {l.signature} := sorry")
               lemmaNames := lemmaNames.push full.toString
-              pure full
+              pure (full, l.levelArgs)
           if !la.reconstructCallsite || site.kind != "sorried" then continue
           let ref := callName ctx.env d.cmd.currNamespace called l
           if l.hasInaccessible then
             tool := tool.error s!"'{ref}': an inaccessible hypothesis is in scope; the call site cannot be reconstructed"
             calls := calls.push s!"sorry /- try using {ref} here -/"
           else
-            -- Definitionally equal statements can differ in binder visibility.
-            let application := { l with explicitCall := l.explicitCall || dup?.isSome }
+            -- Definitionally equal statements can differ in binder visibility and universe parameters.
+            let application := { l with levelArgs, explicitCall := l.explicitCall || dup?.isSome }
             calls := calls.push (application.call ref)
       -- A source site can close both data and proof goals. Replace it only
       -- when the reconstructed calls cover every goal at that site.

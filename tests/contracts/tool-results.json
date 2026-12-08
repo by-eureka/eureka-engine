@@ -1021,6 +1021,23 @@
       "unfinished": ["answer.sorried", "answer"]
     },
     {
+      "tool": "sorry2lemma",
+      "name": "reuse a lifted hole with a universe in a retained let",
+      "args": {
+        "content": "import Init\ntheorem answer.{u} : (True ∧ True) ∧ Nonempty (Type u) := by\n  constructor\n  · constructor\n    · let T := Type u\n      exact sorry\n    · exact sorry\n  · exact ⟨PUnit.{u+1}⟩\n",
+        "include_whole_context": true,
+        "reconstruct_callsite": true,
+        "merge_duplicates": true,
+        "extract_errors": false
+      },
+      "expected": {
+        "lemma_names": ["answer.sorried"]
+      },
+      "contains": "exact (@answer.sorried.{u})",
+      "consumer": "example : True := answer.sorried.{1}\nexample : (True ∧ True) ∧ Nonempty Type := answer.{0}",
+      "unfinished": ["answer.sorried", "answer"]
+    },
+    {
       "tool": "simplify_theorems",
       "name": "simplify an anonymous instance by its reported name",
       "args": {

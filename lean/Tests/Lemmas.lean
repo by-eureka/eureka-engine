@@ -268,6 +268,32 @@ def tacticOnlyUniverses (env : Environment) : IO Unit := do
         parent.getUsedConstants.contains `answer.h && lifted.levelParams == expected do
       throw <| IO.userError s!"the copied tactic lost its universe: {content}\n{(← replay.leanMessages).errors}"
 
+def liftedHoleUniverses (env : Environment) : IO Unit := do
+  let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
+  let polymorphic := "    · let T := Type u\n      exact sorry\n"
+  let monomorphic := "    · exact sorry\n"
+  for declaration in ["theorem answer.{u}", "universe u\ntheorem answer"] do
+    for firstPolymorphic in [true, false] do
+      let holes := if firstPolymorphic then polymorphic ++ monomorphic else monomorphic ++ polymorphic
+      let source := s!"import Init\n{declaration} : (True ∧ True) ∧ Nonempty (Type u) := by\n" ++
+        "  constructor\n  · constructor\n" ++ holes ++ "  · exact ⟨PUnit.{u+1}⟩\n"
+      for merge in [false, true] do
+        let args := Json.mkObj [("content", toJson source), ("include_whole_context", toJson true),
+          ("reconstruct_callsite", toJson true), ("merge_duplicates", toJson merge),
+          ("extract_errors", toJson false)]
+        let .ok result ← (sorry2lemma base args none).run | throw <| IO.userError "universe lifting failed"
+        let names ← IO.ofExcept (result.getObjValAs? (Array String) "lemma_names")
+        let content ← IO.ofExcept (result.getObjValAs? String "content")
+        let complete := content.replace ":= sorry" ":= by exact True.intro"
+        let first := if firstPolymorphic then "answer.sorried.{1}" else "answer.sorried"
+        let reader := s!"\nexample : True := {first}\n" ++ "example : (True ∧ True) ∧ Nonempty Type := answer.{0}\n"
+        let replay ← process base {} (complete ++ reader)
+        let some parent := (replay.state.env.find? `answer).bind constValue? | throw <| IO.userError content
+        let expected := if merge then #["answer.sorried"] else #["answer.sorried", "answer.sorried_1"]
+        unless names == expected && !replay.hasErrors && !parent.hasSorry &&
+            names.all (fun name => parent.getUsedConstants.contains name.toName) do
+          throw <| IO.userError s!"rewriting a hole lost its universe: {content}\n{(← replay.leanMessages).errors}"
+
 def repeatedTermHoles (env : Environment) : IO Unit := do
   let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
   let options := [("reconstruct_callsite", toJson true), ("include_whole_context", toJson false),

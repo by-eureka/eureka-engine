@@ -2097,7 +2097,7 @@
     "name": "reconstruct_callsite",
     "type": "checkbox",
     "description": "Replace sorry with lemma call",
-    "details": "If `true`, the original `sorry` is replaced with a call to the extracted lemma. The call passes retained local arguments, including implicit parameters and local instances. Names that coincide with keywords or local notation are quoted. Defaults to false.",
+    "details": "If `true`, the original `sorry` is replaced with a call to the extracted lemma. The call passes retained local arguments, including implicit parameters and local instances. It also passes known universe arguments of the emitted lemma, including when several holes share that lemma. Names that coincide with keywords or local notation are quoted. Defaults to false.",
     "default": false
    },
    {

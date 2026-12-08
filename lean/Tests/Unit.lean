@@ -106,6 +106,7 @@ def main (args : List String) : IO Unit := do
   Tests.inferredTacticLocals env
   Tests.proofOnlyUniverses env
   Tests.tacticOnlyUniverses env
+  Tests.liftedHoleUniverses env
   Tests.recursiveLemmaBodies env
   Tests.focusedUnsolvedGoals env
   Tests.repeatedHaveBodies env

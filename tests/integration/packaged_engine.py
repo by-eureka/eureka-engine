@@ -627,6 +627,25 @@ class PackagedEngine(unittest.TestCase):
         self.assertIs(verdict["okay"], True, verdict)
         self.assertEqual(verdict["failed_declarations"], [])
 
+    def test_lifted_mathlib_holes_share_a_repair_with_universe_arguments(self):
+        catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        case = next(row for row in catalog["additional_cases"]
+                    if row["name"] == "reuse a lifted hole with a universe in a retained let")
+        args = case["args"].copy()
+        source = self.imports + "\n" + args.pop("content").split("\n", 1)[1]
+        lifted = self.run_tool(case["tool"], content=source, ignore_imports=False, **args)
+        self.assertEqual(lifted["lean_messages"]["errors"], [], lifted)
+        self.assertEqual(lifted["lemma_names"], case["expected"]["lemma_names"])
+        repaired = self.run_tool("repair_proofs", content=lifted["content"], ignore_imports=False,
+                                 names=lifted["lemma_names"], repairs=["apply_terminal_tactics"],
+                                 terminal_tactics=["exact True.intro"])
+        self.assertIs(repaired["okay"], True, repaired)
+        self.assertEqual(repaired["repair_stats"]["apply_terminal_tactics"], 1)
+        content = repaired["content"] + "\n" + case["consumer"]
+        verdict = self.run_tool("verify_proof", content=content, formal_statement=source, ignore_imports=False)
+        self.assertIs(verdict["okay"], True, verdict)
+        self.assertEqual(verdict["failed_declarations"], [], verdict)
+
     def test_repeated_mathlib_term_hole_lifts_both_goals(self):
         source = (f"{self.imports}\ntheorem answer (x : ℤ) : (x + 1)^2 = x^2 + 2*x + 1 ∧ (x + 4) - 4 = x := by\n"
                   "  constructor <;> exact (sorry)\n")
