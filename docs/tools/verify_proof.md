@@ -181,7 +181,7 @@ See the corresponding [Github issue](https://github.com/AxiomMath/axiom-lean-eng
 
     Limitations:
 
-    - A universe-polymorphic sorried def is not quantified over. It remains a constant in the negated type.
+    - If a theorem depends on a universe-polymorphic answer, negation verification fails because the verifier cannot quantify over that answer.
     - The verifier leaves fixed opaque definitions folded.
     - When `formal_statement` contains several theorems, each is negated independently. This may be logically inconsistent but is out of the scope of `verify_proof`.
 

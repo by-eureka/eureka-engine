@@ -72,6 +72,25 @@ private def derivedAnswerDefs (env : Environment) (sorried : Array Name) : NameS
     return derived
   return (collect.run {}).1
 
+/-- Find a polymorphic answer that a negated statement cannot quantify over. -/
+private def polymorphicAnswerDependency (env : Environment) (type : Expr)
+    (answers polymorphic : NameSet) : Option Name := Id.run do
+  if polymorphic.isEmpty then return none
+  let mut pending := type.getUsedConstants.toList
+  let mut visited : NameSet := {}
+  while !pending.isEmpty do
+    let name :: rest := pending | break
+    pending := rest
+    if polymorphic.contains name then return some name
+    if visited.contains name || !isLocalConstant env name then continue
+    visited := visited.insert name
+    let some info := env.find? name | continue
+    -- An answer binder contributes its type. Its placeholder value is discarded.
+    let dependencies := if answers.contains name then info.type.getUsedConstantsAsSet
+      else info.getUsedConstantsAsSet
+    pending := dependencies.toList ++ pending
+  return none
+
 /-- Check kernel equality in the candidate's environment. When the statement has answer holes,
 also require equality without unfolding those definitions, even through aliases or at other universes. -/
 def typesMatch (env : Environment) (opts : Options) (useDefEq : Bool) (sorried : Array Name)
@@ -172,11 +191,21 @@ def verifyAgainst (pc : Processed) (formal : Array Required) (candidate : Array 
     (candDecls : Array Decl) (opts : Options) (useDefEq : Bool) (sorried : Array Name)
     (reports : Array DeclReport) (negate : Bool) (derived : NameSet := {}) : IO VerifyOutcome := do
   let envC := pc.state.env
+  let polymorphic : NameSet := if negate then
+    formal.foldl (fun names req =>
+      if req.sorriedDef && !req.info.levelParams.isEmpty then names.insert req.name else names) {}
+    else {}
+  let answers := if polymorphic.isEmpty then {} else NameSet.ofList sorried.toList
   let mut tool : Msgs := {}
   let mut failed : Array Name := #[]
   for req in formal do
     let cand? := candidate.find? fun c => c.decl.userName == req.decl.userName
-    let errs ← compareDecl envC opts useDefEq sorried req cand? negate derived
+    let unsupported := if req.decl.syn.isTheorem then
+      polymorphicAnswerDependency req.decl.env req.info.type answers polymorphic
+      else none
+    let errs ← match unsupported with
+      | some answer => pure #[s!"Cannot verify the negation of '{req.decl.userName}': its type depends on universe-polymorphic answer '{userFacingName answer}'"]
+      | none => compareDecl envC opts useDefEq sorried req cand? negate derived
     for e in errs do
       tool := tool.error e
     if !errs.isEmpty then failed := failed.push req.decl.userName
