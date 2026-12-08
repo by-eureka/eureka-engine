@@ -183,6 +183,22 @@ def typedLocalDefinitions (env : Environment) : IO Unit := do
       unless parent.getUsedConstants.contains name && !parent.hasSorry && lifted.hasSorry == hasHole do
         throw <| IO.userError s!"the original proof did not use the lifted lemma: {output}"
 
+def copiedTacticLocals (env : Environment) : IO Unit := do
+  let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
+  for tactic in ["clear n", "guard_hyp n : Nat"] do
+    let source := "import Init\ntheorem answer (n : Nat) (unused : Bool) : True := by\n" ++
+      s!"  have h : True := by\n    {tactic}\n    exact True.intro\n  exact h\n"
+    let args := Json.mkObj [("content", toJson source), ("include_have_body", toJson true),
+      ("include_whole_context", toJson false), ("reconstruct_callsite", toJson true)]
+    let .ok result ← (have2lemma base args none).run | throw <| IO.userError "could not lift the copied tactic"
+    let output ← IO.ofExcept (result.getObjValAs? String "content")
+    let names ← IO.ofExcept (result.getObjValAs? (Array String) "lemma_names")
+    let p ← process base {} (output ++ "\nexample : Nat → True := @answer.h\n")
+    let some proof := (p.state.env.find? `answer).bind constValue? | throw <| IO.userError output
+    unless !p.hasErrors && names == #["answer.h"] && !proof.hasSorry &&
+        proof.getUsedConstants.contains `answer.h do
+      throw <| IO.userError s!"the copied tactic lost a local: {output}\n{(← p.leanMessages).errors}"
+
 def proofOnlyUniverses (env : Environment) : IO Unit := do
   let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
   let body := "  have h : True := by\n    let T := Type u\n    exact True.intro\n  exact h\n"

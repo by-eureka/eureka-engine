@@ -76,7 +76,8 @@ private def contextBinderCount : Expr → Nat
 
 /-- Lift the goal `g` (living in `ctx`'s metavariable context) to a statement named `name`. -/
 def liftGoal (ctx : ContextInfo) (g : MVarId) (name : Name) (wholeContext : Bool) (ppOpts : Options)
-    (scopeLevels : List Name := []) (proof? : Option Expr := none) (declLevels : List Name := []) :
+    (scopeLevels : List Name := []) (proof? : Option Expr := none) (declLevels : List Name := [])
+    (sourceLocals : Array FVarId := #[]) :
     IO (Except String Lifted) := do
   let ctx := { ctx with options := mergeOptions ctx.options ppOpts }
   let tokens := Parser.getTokenTable ctx.env
@@ -90,6 +91,8 @@ def liftGoal (ctx : ContextInfo) (g : MVarId) (name : Name) (wholeContext : Bool
       let shadowsRoot := (exposed.findFromUserName? name.getRoot).any (!·.isImplementationDetail)
       let proof? ← proof?.mapM instantiateMVars
       let proofFVars := (proof?.map fun proof => (collectFVars {} proof).fvarIds).getD #[]
+      -- Elaborating the copied tactic can need a local that its proof term omits.
+      let proofFVars := proofFVars ++ sourceLocals.filter (original.contains ·)
       -- Recursive calls are auxiliary locals until the enclosing declaration
       -- is defined. A standalone copy cannot use them.
       let recursiveNames := original.auxDeclToFullName.toList
@@ -327,6 +330,17 @@ private structure HaveSite where
 
 private abbrev HaveBodyInfo := ContextInfo × TermInfo × List MetavarContext
 
+/-- Include references such as `clear h` that disappear from the kernel proof. -/
+private def haveSourceLocals (terms : Array HaveBodyInfo) (begin stop : RawPos) : Array FVarId :=
+  let refs := terms.foldl (init := ({} : CollectFVars.State)) fun collected (_, ti, _) =>
+    if ti.isBinder then collected else
+      match ti.stx.getPos?, ti.stx.getTailPos? with
+      | some b, some e => if begin.idx ≤ b.idx && e.idx ≤ stop.idx then
+          collectFVars collected ti.expr
+        else collected
+      | _, _ => collected
+  refs.fvarIds
+
 /-- Find each elaboration of the body, including tactic executions that only record their entry goal. -/
 private def haveBodyInfos (terms : Array HaveBodyInfo) (tactics : Array (ContextInfo × TacticInfo))
     (begin stop : RawPos) : Array HaveBodyInfo := Id.run do
@@ -383,6 +397,8 @@ def have2lemma : Tool := fun base args cancelTk? => do
       if bodies.isEmpty then
         tool := tool.warning s!"could not find the elaborated body of the have at line {(p.inputCtx.fileMap.toPosition (h.getPos?.getD 0)).line}"
         continue
+      let sourceLocals := if includeBody && !la.includeWholeContext then haveSourceLocals terms bb be
+        else #[]
       let bound := (haveBoundName? declNode).getD `this
       let mut seen : Std.HashSet (Array (FVarId × Expr × Option Expr) × Expr) := {}
       let mut proofs : Array HaveProof := #[]
@@ -405,7 +421,7 @@ def have2lemma : Tool := fun base args cancelTk? => do
         let full := newLemmaName d bound p.state.env used
         let written := declarationName d.cmd.currNamespace full
         let lifted ← tryIO <| liftGoal ctx g written la.includeWholeContext ta.common.ppOptions d.cmd.levelNames
-          proof? declLevels
+          proof? declLevels sourceLocals
         match lifted with
         | .error e => tool := tool.warning e
         | .ok l =>

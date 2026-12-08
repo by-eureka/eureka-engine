@@ -1861,6 +1861,23 @@ end Other"""
                                        delab_options={"pp.letVarTypes": False})
             self.assertIn("let e :=", overridden["content"])
 
+    def test_lifted_tactics_retain_locals_dropped_from_the_kernel_proof(self):
+        with core_gateway() as base:
+            for tactic in ("clear n", "guard_hyp n : Nat"):
+                with self.subTest(tactic=tactic):
+                    source = ("import Init\ntheorem answer (n : Nat) (unused : Bool) : True := by\n"
+                              f"  have h : True := by\n    {tactic}\n    exact True.intro\n"
+                              "  exact h\n")
+                    self.assert_importable(source, "", "OriginalTactics")
+                    result = self.run_tool(base, "have2lemma", source, include_have_body=True,
+                                           include_whole_context=False, reconstruct_callsite=True)
+                    self.assertEqual(result["lemma_names"], ["answer.h"])
+                    self.assertEqual(result["lean_messages"]["errors"], [], result)
+                    reader = "example : Nat → True := @answer.h\nexample : True := answer 5 true\n"
+                    self.assert_importable(result["content"], reader, "LiftedTactics")
+                    verdict = self.run_tool(base, "verify_proof", result["content"], formal_statement=source)
+                    self.assertIs(verdict["okay"], True, verdict)
+
     def test_lifted_proof_preserves_explicit_and_section_universes(self):
         source = ("import Init\nset_option Elab.async false\nnamespace Universes\nuniverse u\n"
                   "theorem answer.{v} (α : Type u) (x : α) : x = x := by\n"

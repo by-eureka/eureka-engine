@@ -101,6 +101,7 @@ def main (args : List String) : IO Unit := do
   Tests.mergedLemmaBinderStyles env
   Tests.liftedNumeralTypes env
   Tests.typedLocalDefinitions env
+  Tests.copiedTacticLocals env
   Tests.proofOnlyUniverses env
   Tests.recursiveLemmaBodies env
   Tests.repeatedHaveBodies env
