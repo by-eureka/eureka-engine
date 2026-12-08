@@ -236,6 +236,31 @@ def terminalRepairBoundaries (env : Environment) : IO Unit := do
   run (s!"theorem answer : {statement} := by\n  have h : {statement} := by\n    sorry\n  exact h\n")
     tactic tactic s!"example : {statement} := answer\n"
 
+def terminalRepairMixedGoals (env : Environment) : IO Unit := do
+  let base := repairBase env
+  let header := "import Init\ntheorem pairing (n : Nat) : True ∧ n = n := by\n  constructor\n"
+  let run (body : String) (tactics : Array String) :=
+    runProofTool repairProofs base (header ++ "  " ++ body ++ "\n")
+      [("repairs", toJson #["apply_terminal_tactics"]), ("terminal_tactics", toJson tactics)]
+  let tactics := #["first | skip | fail \"still open\"", "exact True.intro -- keep α", "rfl"]
+  for (body, scripts) in [("skip -- keep β", tactics), ("all_goals sorry", tactics),
+      ("all_goals exact sorry", #["unavailableTerminalTactic"] ++ tactics)] do
+    let result ← run body scripts
+    let output ← IO.ofExcept (result.getObjValAs? String "content")
+    let checked ← runProofTool check base (output ++ "example : (7 : Nat) = 7 := (pairing 7).2\n") []
+    unless (← IO.ofExcept (result.getObjValAs? Bool "okay")) &&
+        (← passCount result "repair_stats" "apply_terminal_tactics") == 1 &&
+        hasText output "exact True.intro -- keep α" &&
+        (!hasText body "keep β" || hasText output "skip -- keep β") &&
+        (← IO.ofExcept (checked.getObjValAs? Bool "okay")) do
+      throw <| IO.userError s!"could not combine terminal tactics at {body}: {result}"
+
+  let rejected ← run "skip" #["skip", "exact True.intro"]
+  unless !(← IO.ofExcept (rejected.getObjValAs? Bool "okay")) &&
+      (← passCount rejected "repair_stats" "apply_terminal_tactics") == 0 &&
+      (← IO.ofExcept (rejected.getObjValAs? String "content")) == header ++ "  skip\n" do
+    throw <| IO.userError s!"an incomplete combination changed the proof: {rejected}"
+
 def terminalRepairElaboratedHoles (env : Environment) : IO Unit := do
   let base := repairBase env
   let header := "import Init\ndef answer : Nat := "

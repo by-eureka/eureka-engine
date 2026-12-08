@@ -326,13 +326,31 @@ private def preservesErrors (before after : Processed) (edits : Array Edit) : IO
   return true
 
 private def firstTerminalEdit (s : RepairState) (base : BaseEnv) (cfg : ProcessConfig) (d : Decl)
-    (tactics : Array String) (makeEdit : String → Option Edit) (better : DeclHealth → DeclHealth → Bool) : IO (Option (RepairState × Edit)) := do
-  for tac in tactics do
-    let some edit := makeEdit tac | continue
-    if let some improved ← tryEdit s base cfg d edit better then
-      if ← preservesErrors s.p improved.p #[edit] then
-        return some (improved.bump "apply_terminal_tactics", edit)
-  return none
+    (tactics : Array String) (makeEdit : String → Option Edit)
+    (better : DeclHealth → DeclHealth → Bool) : IO (Option (RepairState × Edit)) := do
+  let attempt (tac : String) : IO (Option (RepairState × Edit)) := do
+    let some edit := makeEdit tac | return none
+    let some improved ← tryEdit s base cfg d edit better | return none
+    unless ← preservesErrors s.p improved.p #[edit] do return none
+    return some (improved.bump "apply_terminal_tactics", edit)
+  if let some result ← tactics.findSomeM? attempt then return some result
+  if tactics.size < 2 then return none
+  -- A site can run once per goal. Backtrack if a script succeeds without closing its goal.
+  let combine (scripts : Array String) :=
+    "first" ++ String.join (scripts.toList.map fun tac => s!"\n| (\n{tac}\n) <;> done")
+  if let some result ← attempt (combine tactics) then return some result
+  -- An unavailable tactic can prevent the whole fallback from parsing. Parse
+  -- each edit in the original command so nested syntax scopes stay active.
+  let parserContext : Parser.ParserModuleContext := {
+    env := d.cmd.envBefore, options := s.p.opts, currNamespace := d.cmd.currNamespace,
+    openDecls := d.cmd.openDecls }
+  let parsed := tactics.filter fun tac => Id.run do
+    let some edit := makeEdit tac | return false
+    let input := Parser.mkInputContext (applyEdits s.content #[edit]) s.p.inputCtx.fileName
+    let (_, _, messages) := Parser.parseCommand input parserContext { pos := d.cmd.startPos } {}
+    return !messages.hasErrors
+  if parsed.size < 2 || parsed.size == tactics.size then return none
+  attempt (combine parsed)
 
 private def terminalRepairs (base : BaseEnv) (cfg : ProcessConfig) (s0 : RepairState)
     (slot : Nat) (tactics : Array String) : IO RepairState := do
@@ -351,7 +369,8 @@ private def terminalRepairs (base : BaseEnv) (cfg : ProcessConfig) (s0 : RepairS
       let script := terminalScript tac
       let text := if !termHole then script else if delimited then s!"by {script}" else s!"(by {script})"
       return { start := b.idx, stop := e.idx, text }
-    match ← firstTerminalEdit s base cfg d tactics makeEdit (fun old new => new.errors ≤ old.errors && new.sorries < old.sorries) with
+    match ← firstTerminalEdit s base cfg d tactics makeEdit (fun old new =>
+        new.errors ≤ old.errors && new.sorries < old.sorries) with
     | some (improved, edit) =>
       s := improved
       next := b.idx + edit.text.utf8ByteSize
@@ -371,7 +390,8 @@ private def terminalRepairs (base : BaseEnv) (cfg : ProcessConfig) (s0 : RepairS
     let makeEdit := fun tac =>
       let script := terminalScript tac
       appendTacticEdit s.content node (if goals > 1 then s!"all_goals {script}" else script)
-    match ← firstTerminalEdit s base cfg d tactics makeEdit (fun old new => new.errors < old.errors && new.sorries ≤ old.sorries) with
+    match ← firstTerminalEdit s base cfg d tactics makeEdit (fun old new =>
+        new.errors < old.errors && new.sorries ≤ old.sorries) with
     | some (improved, _) => s := improved
     | none => s := unclosed s d b
   return s
