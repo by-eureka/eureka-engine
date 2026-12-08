@@ -2467,6 +2467,20 @@ end Other"""
                     self.assert_importable(merged["content"], case["consumer"], "MergedSimp")
                     self.assertEqual(merged["content"].count(f"theorem {theorem} "), 1)
 
+    def test_merged_simp_rule_can_still_be_used_explicitly_and_removed(self):
+        catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        case, = (row for row in catalog["additional_cases"]
+                 if row["name"] == "merge convertible proofs while preserving the original simp rewrite")
+        first, second = case["args"]["documents"]
+        explicit = case["consumer"].replace("lhs; simp", "lhs; simp only [merge_rule]")
+        without_rule = case["consumer"].replace("guard_target =ₛ mergeRight", "guard_target =ₛ mergeNode")
+        second += explicit + "\nattribute [-simp] merge_rule\n" + without_rule + "\n"
+        self.assert_importable(second, case["consumer"], "OriginalRemovedSimp")
+        with core_gateway() as base:
+            result = self.run_tool(base, "merge", "", documents=[first, second])
+        self.assertEqual(result["lean_messages"]["errors"], [], result)
+        self.assert_importable(result["content"], case["consumer"], "MergedRemovedSimp")
+
     def test_merge_compares_universe_parameters_by_position(self):
         contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
         case, = (row for row in contract["additional_cases"]

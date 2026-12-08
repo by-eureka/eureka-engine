@@ -246,6 +246,9 @@ def mergeSimpPatterns (env : Environment) : IO Unit := do
     (defs ++ "@[simp 1200] " ++ rule.replace "rfl" "sorry" ++ other ++ witness "mergeLeft",
       defs ++ "@[simp 1000] " ++ rule, witness "mergeLeft"),
     (defs ++ rule, defs ++ "@[simp] " ++ rightRule ++ witness "mergeRight", witness "mergeRight"),
+    (defs ++ rule, defs ++ "@[simp] " ++ rightRule ++
+      (witness "mergeRight").replace "lhs; simp" "lhs; simp only [merge_rule]" ++
+      "attribute [-simp] merge_rule\n" ++ witness "mergeNode", witness "mergeRight"),
     (defs ++ rule, defs ++ "namespace Rules\nlocal notation \"node\" => mergeNode\n" ++
       "@[local simp] " ++ rightRule.replace "mergeNode" "node" ++
       witness "mergeRight" ++ "end Rules\n", "")]

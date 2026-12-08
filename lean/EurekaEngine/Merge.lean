@@ -303,6 +303,9 @@ private def mergeUnits (doc : Nat) (p : Processed) (originals winners : Array Me
       needs := registrations.map Prod.fst
     else if chosen.isEmpty then
       needs := (termInfos cmd).flatMap fun (_, ti) => ti.expr.getUsedConstants.map fun n => mapped (userFacingName n)
+    else if !forwarders.isEmpty then
+      needs := needs ++ (termInfos cmd).flatMap fun (_, ti) =>
+        ti.expr.getUsedConstants.filterMap fun n => (forwarders[userFacingName n]?).map Prod.fst
     if opaqueDepth.isNone then
       if !cmd.openedScopeHeaders.isEmpty then
         scopes := pushMergeScopes scopes doc cmd text
@@ -573,9 +576,13 @@ def merge : Tool := fun base args cancelTk? => do
         privateDecl := true, protectedDecl := false}
       let forwarder ← tryIO <| theoremForwarder signature target (qualifyName := true)
       forwarders := forwarders.insert d.name (helper, forwarder)
-    let edits ← if proofMaps[i]!.isEmpty then pure docEdits[i]!
-      else tryIO <| renameEdits p mapping
-    units := units ++ mergeUnits i p originals[i]! merged mapping forwarders
+    -- Later uses of the old name, including `attribute [-simp]` and
+    -- `simp only`, must resolve to the same rewrite as the registration.
+    let referenceMap := (mapping.filter fun (n, _) => !forwarders.contains n) ++
+      forwarders.toArray.map (fun (source, (helper, _)) => (source, helper))
+    let edits ← if proofMaps[i]!.isEmpty && forwarders.isEmpty then pure docEdits[i]!
+      else tryIO <| renameEdits p referenceMap
+    units := units ++ mergeUnits i p originals[i]! merged referenceMap forwarders
       (edits ++ visibilityEdits[i]!) includeAlts
   units := units ++ wrappers
   if common.ignoreImports then
