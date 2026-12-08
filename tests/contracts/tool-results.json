@@ -999,6 +999,28 @@
     },
     {
       "tool": "disprove",
+      "name": "disproof selects one theorem emitted by a command macro",
+      "args": {
+        "content": "import Init\nnamespace Evidence\nscoped syntax \"refute_here\" : tactic\nmacro_rules | `(tactic| refute_here) => `(tactic| exact id)\nend Evidence\nopen Lean\nmacro (name := verdict_macro) \"claims \" first:ident second:ident value:ident : command => do\n  let support ← `(command| syntax \"claimSupportWord\" : term)\n  let scopedClaim ← `(command| open scoped Evidence in theorem $first : False := sorry)\n  let otherClaim ← `(command| theorem $second : False := sorry)\n  let definition ← `(command| def $value : Nat := 42)\n  return ⟨mkNullNode #[support, scopedClaim, otherClaim, definition]⟩\nnamespace Trials\nclaims disputed sibling dataValue\nend Trials\ntheorem outside : False := sorry\n",
+        "indices": [0, -4],
+        "theorems_only": false,
+        "terminal_tactics": ["refute_here"]
+      },
+      "expected": {
+        "disproved_theorems": ["Trials.disputed"],
+        "disproof_outcomes": {
+          "Trials.disputed": "negation_proved"
+        },
+        "negated": {
+          "Trials.disputed": "¬False"
+        },
+        "results": {
+          "Trials.disputed": "Disprove: goal is false! Proof of negation by refute_here."
+        }
+      }
+    },
+    {
+      "tool": "disprove",
       "name": "disproof with proof-only and section universes",
       "args": {
         "content": "import Init\nsection\nuniverse v\ntheorem answer.{u} : False := by\n  let T := Type u\n  sorry\nend\ntheorem outside : False := sorry\n",

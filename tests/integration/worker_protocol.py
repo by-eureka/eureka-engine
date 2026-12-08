@@ -335,6 +335,25 @@ class CompiledWorkerProtocol(unittest.TestCase):
                         "theorems": [expected[name]], "definitions": [],
                     })
 
+    def test_disproof_keeps_generated_sibling_selection_separate(self):
+        contract = ROOT / "tests/contracts/tool-results.json"
+        case = next(row for row in json.loads(contract.read_text())["additional_cases"]
+                    if row["name"] == "disproof selects one theorem emitted by a command macro")
+        args = dict(case["args"], indices=list(reversed(case["args"]["indices"])))
+        requests = [
+            {"id": mode, "tool": "disprove", "args": dict(args, ignore_imports=ignore_imports)}
+            for mode, ignore_imports in (("warm", True), ("strict", False))
+        ]
+        _, replies = self.exchange([], requests, imports="import Init")
+        self.assertEqual([reply["id"] for reply in replies], ["warm", "strict"])
+        for reply in replies:
+            with self.subTest(mode=reply["id"]):
+                result = reply["result"]
+                self.assertIn("lean_messages", result, result)
+                self.assertEqual(result["lean_messages"]["errors"], [], result)
+                for field, expected in case["expected"].items():
+                    self.assertEqual(result[field], expected, result)
+
     def test_disproof_verdict_quantifies_answers_behind_aliases_on_the_same_worker(self):
         formal = ("def answer : Nat := sorry\nabbrev via : Nat := answer\n"
                   "theorem claim : via < via := sorry")
