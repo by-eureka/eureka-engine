@@ -2374,6 +2374,27 @@ end Other"""
                         self.assert_importable(docs["erased"]["content"],
                                                "example : True := erased", "UsesGlobal")
 
+    def test_extraction_keeps_instances_used_only_to_elaborate_tactics(self):
+        source = (
+            "import Init\ninductive Flavor where | vanilla\n"
+            "def usualFlavor := Flavor.vanilla\n"
+            "instance localFlavor : Inhabited Flavor := ⟨usualFlavor⟩\n"
+            "instance ignored : Inhabited Unit := ⟨()⟩\n"
+            "theorem keep : True := by\n"
+            "  guard_expr (default : Flavor) = Flavor.vanilla\n"
+            "  trivial\n"
+        )
+        with core_gateway() as base:
+            for tool in ("extract_decls", "extract_theorems"):
+                with self.subTest(tool=tool):
+                    result = self.run_tool(base, tool, source)
+                    self.assertEqual(result["lean_messages"]["errors"], [], result)
+                    document = result["documents"]["keep"]
+                    self.assertEqual(document["local_type_dependencies"], [])
+                    self.assertEqual(document["local_value_dependencies"], [])
+                    self.assertNotIn("instance ignored", document["content"])
+                    self.assert_importable(document["content"], "example : True := keep", "InferredExtraction")
+
     def test_extraction_preserves_namespaces_referenced_only_by_local_opens(self):
         library = ("def Library.seed := 7\ndef Library.Nested.entry := 8\n"
                    "def Library.Library.unrelated := 9\ndef unused := 10\n")

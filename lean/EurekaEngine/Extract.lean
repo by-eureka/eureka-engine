@@ -242,8 +242,13 @@ def sourceDependencies (p : Processed) : ExtractionIndex := Id.run do
     for (ctx, info) in allInfos cmd do
       match info with
       | .ofTermInfo ti =>
-        if let .const c _ := ti.expr.getAppFn then
-          if let some i := producer[c]? then required := required.insert i
+        unless producer.isEmpty do
+          -- Tactics can elaborate terms whose implicit arguments never enter the proof.
+          let expr := if ti.expr.hasMVar then (instantiateMVarsCore ctx.mctx ti.expr).1 else ti.expr
+          required := expr.foldConsts required fun name needed =>
+            match producer[name]? with
+            | some i => needed.insert i
+            | none => needed
       | .ofCommandInfo command =>
         for ns in usedNamespaces ctx command.stx do
           if let some i := namespaceProducer[ns]? then required := required.insert i
