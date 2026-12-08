@@ -558,6 +558,8 @@ private def collectConstantRefs (p : Processed) (decls : Array Decl)
         identifiers := identifiers.insert b.idx (e, written)
       let some c := constantAt? ti | continue
       if c == ``sorryAx then continue
+      -- Lean attaches dummy constants to parser category names for editor navigation.
+      if (`Lean.Parser.Category).isPrefixOf c then continue
       if seen.contains (b.idx, e.idx) then continue
       let inSelector := selectors.any fun (start, stop) => start.idx ≤ b.idx && e.idx ≤ stop.idx
       if forExpansion && inSelector then continue
@@ -1033,15 +1035,34 @@ private partial def dropOpenPrefixes (stx : Syntax) : Syntax :=
 private def hasLocalAttributeKind (stx : Syntax) : Bool :=
   (stx.find? fun node => node.isOfKind ``Parser.Term.attrKind && !node[0].isNone).isSome
 
-private def needsNormalizationScope (cmd : CmdInfo) (removeOpens : Bool) : Bool :=
+private def hasQuotation (stx : Syntax) : Bool :=
+  (stx.find? (·.isQuot)).isSome
+
+/-- Keep the opens that affect how source quotations are parsed and resolve their identifiers. -/
+private def quotationOpenCommands (p : Processed) : Std.HashSet Nat := Id.run do
+  let mut active : Array (Nat × Nat) := #[]
+  let mut keep : Std.HashSet Nat := {}
+  for cmd in p.cmds do
+    let depth := cmd.scopeDepthAfter
+    while !active.isEmpty do
+      let (_, openedAtDepth) := active.back!
+      if openedAtDepth ≤ depth then break
+      active := active.pop
+    if cmd.stx.isOfKind ``Parser.Command.open then
+      active := active.push (cmd.index, depth)
+    else if hasQuotation cmd.stx then
+      keep := keep.insert cmd.index
+      for (index, _) in active do keep := keep.insert index
+      active := #[]
+  return keep
+
+private def needsNormalizationScope (cmd : CmdInfo) : Bool :=
   let body := innerCommand cmd.stx
   let kind := body.getKind
-  if kind == ``Parser.Command.open then
-    !removeOpens || !(dropOpenPrefixes cmd.stx).isOfKind ``Parser.Command.open
-  else if kind == ``Parser.Command.namespace || kind == ``Parser.Command.section ||
+  if kind == ``Parser.Command.namespace || kind == ``Parser.Command.section ||
       kind == ``Parser.Command.end || kind.toString.endsWith "noncomputableSection" then
     false
-  else if isScopingCommand body then true
+  else if isScopingCommand body || hasQuotation body then true
   else
     (declsInCommand cmd.index body).any fun decl =>
       hasLocalAttributeKind decl.decl[0] ||
@@ -1051,7 +1072,7 @@ private def needsNormalizationScope (cmd : CmdInfo) (removeOpens : Bool) : Bool 
 /-- Commands such as opens, local attributes and options can depend on enclosing
 namespaces or expire with their scope. Keep those blocks and flatten independent siblings.
 Lean may open or close several frames with one dotted delimiter. -/
-private def normalizationScopes (p : Processed) (removeOpens : Bool) : Std.HashSet Nat := Id.run do
+private def normalizationScopes (p : Processed) : Std.HashSet Nat := Id.run do
   let mut scopes : Array NormalizeScope := #[]
   let mut protectedStarts : Std.HashSet Nat := {}
   let mut ends : Std.HashMap Nat Nat := {}
@@ -1061,7 +1082,7 @@ private def normalizationScopes (p : Processed) (removeOpens : Bool) : Std.HashS
     if after > depth then
       scopes := scopes.push ⟨cmd.index, depth, after, cmd.stx.isOfKind ``Parser.Command.namespace⟩
     if let some owner := scopes.back? then
-      if needsNormalizationScope cmd removeOpens then
+      if needsNormalizationScope cmd then
         let block := (scopes.find? (·.isNamespace)).getD owner
         protectedStarts := protectedStarts.insert block.start
     if after < depth then
@@ -1089,15 +1110,15 @@ private def normalizationScopes (p : Processed) (removeOpens : Bool) : Std.HashS
   return keep
 
 /-- One normalization pass over a processed file. Returns the edits and how many changes were made. -/
-def normalizePass (p : Processed) (decls : Array Decl) (pass : String) (ppOpts : Options)
-    (removeOpens := false) : IO (Array Edit × Nat × Array String) := do
+def normalizePass (p : Processed) (decls : Array Decl) (pass : String) (ppOpts : Options) :
+    IO (Array Edit × Nat × Array String) := do
   let src := p.content
   let mut edits : Array Edit := #[]
   let mut warnings : Array String := #[]
   let mut count := 0
   match pass with
   | "remove_sections" =>
-    let keep := normalizationScopes p removeOpens
+    let keep := normalizationScopes p
     let mut sawNoncomputable := false
     for cmd in p.cmds do
       if keep.contains cmd.index then continue
@@ -1124,7 +1145,9 @@ def normalizePass (p : Processed) (decls : Array Decl) (pass : String) (ppOpts :
     if sawNoncomputable then
       edits := edits.push { start := p.bodyPos.idx, stop := p.bodyPos.idx, text := "\nnoncomputable section\n" }
   | "remove_opens" =>
+    let keep := quotationOpenCommands p
     for cmd in p.cmds do
+      if keep.contains cmd.index then continue
       if cmd.stx.getKind == ``Parser.Command.open then
         if let some (b, e) := commandSpan src cmd.stx then
           edits := edits.push { start := b, stop := e, text := "" }
@@ -1227,10 +1250,10 @@ def normalizePass (p : Processed) (decls : Array Decl) (pass : String) (ppOpts :
   | other => warnings := warnings.push s!"unknown normalization '{other}'"
   return (edits, count, warnings)
 
-/-- All normalizations, in the order they are applied: names and notations are expanded while the
-`open`s and namespaces they rely on are still present. -/
+/-- Expand names and notations in their original scope. Remove opens before
+flattening sections, while each open still has its original scope. -/
 def normalizations : Array String := #[
-  "expand_decl_names", "expand_scoped_notations", "remove_sections", "remove_opens",
+  "expand_decl_names", "expand_scoped_notations", "remove_opens", "remove_sections",
   "remove_duplicates", "split_open_in_commands", "normalize_module_comments", "normalize_doc_comments"]
 
 private def firstNormalizationChange (before after : Processed)
@@ -1267,7 +1290,7 @@ def normalize : Tool := fun base args cancelTk? => do
   for pass in normalizations do
     if !passes.contains pass then continue
     let decls ← tryIO (collectDecls current)
-    let (edits, count, warnings) ← tryIO (normalizePass current decls pass common.ppOptions (passes.contains "remove_opens"))
+    let (edits, count, warnings) ← tryIO (normalizePass current decls pass common.ppOptions)
     for w in warnings do tool := tool.warning w
     if edits.isEmpty then continue
     stats := stats.bump pass count
