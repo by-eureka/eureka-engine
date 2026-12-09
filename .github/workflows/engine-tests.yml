@@ -134,7 +134,7 @@ jobs:
             .["StrictProcess.c"].summary as $strict | .["Deadline.c"].summary as $deadline |
             $check.lines.percent >= 52.75 and $check.branches.percent >= 46.75 and
             $worker.lines.percent >= 71.5 and $worker.branches.percent >= 67 and
-            $verify.lines.percent >= 52 and $verify.branches.percent >= 46 and
+            $verify.lines.percent >= 57 and $verify.branches.percent >= 53 and
             $repair.lines.percent >= 54.1 and $repair.branches.percent >= 50.5 and
             $transform.lines.percent >= 53 and $transform.branches.percent >= 48.75 and
             $dispatch.lines.percent >= 85 and $dispatch.branches.percent >= 58 and
