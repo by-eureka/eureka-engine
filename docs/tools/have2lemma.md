@@ -73,7 +73,7 @@ This tool is partially powered by [`extract_goal`](https://leanprover-community.
     If `true`, lemmas include all context variables. If `false`, attempts to minimize the context. Defaults to true.
 
 ??? "`reconstruct_callsite` · bool · default: `False` · Replace have statement with lemma call"
-    If `true`, the original `have` is replaced with a call to the extracted lemma. The call passes retained local arguments, including implicit parameters used only in the copied proof. Names that coincide with keywords or local notation are quoted. Defaults to false.
+    If `true`, the original `have` is replaced with a call to the extracted lemma. The call passes retained local arguments, including implicit parameters used only in the copied proof. Names that coincide with keywords or local notation are quoted. Unnamed hypotheses are exposed locally with `expose_names`. Defaults to false.
 
 ??? "`verbosity` · number · default: `0` · Pretty-printer verbosity level (0-2)"
     Preset buckets of pretty-printer options, addressing the ambiguity problem described under `delab_options`:
@@ -295,7 +295,7 @@ theorem example_theorem (p q r : Prop) : p ∧ r → p ∨ q := by
 ```
 Here, in the main theorem, we removed the body of the have statement, replacing it with an application of the lemmas we just generated!
 
-**Why make this configurable?**
+**Use a hypothesis introduced without a name**
 
 Let's make a very small change to our original proof. Instead of running `intro hpr`, we'll have Lean generate the name for us, and just run `intros`.
 ```
@@ -312,16 +312,12 @@ lemma example_theorem.h2 (p q r : Prop) (a : p ∧ r) (h1 : p) : r := sorry
 
 theorem example_theorem (p q r : Prop) : p ∧ r → p ∨ q := by
   intros
-  have h1 : p := sorry /- try using example_theorem.h1 here -/
-  have h2 : r := sorry /- try using example_theorem.h2 here -/
+  have h1 : p := (by expose_names; exact example_theorem.h1 p q r h)
+  have h2 : r := (by expose_names; exact example_theorem.h2 p q r h h1)
   left
   assumption
 ```
-Uh oh. What happened? Notice that when we run `intros`, we introduce a new hypothesis with type `p ∧ r` -- but we haven't given it a name! This means we can't ever refer to it explicitly (i.e., it is *inaccessible*). (This is a Lean quirk which can be disabled, but hygienic names are generally a good thing.) `have2lemma` automatically generated the name `a` in the lemmas, but we can't assign anything to it -- so our tool complains that we've encountered an inaccessible variable, and gives up.
-
-### Summary
-
-These configuration options provide some flexibility around usage, at the cost of correctness in some cases. Try to keep this in mind when generating bug reports -- some of these errors aren't fixable without significant effort.
+The original `intros` introduced an unnamed hypothesis. Each reconstructed call uses `expose_names` inside its proof to name this hypothesis and pass it to the extracted lemma.
 
 ## Related guides
 

@@ -37,15 +37,12 @@ structure Lifted where
   exposeNames : Bool := false
   /-- Local binders that the printer left after the signature's colon. -/
   bodyBinders : Array String := #[]
-  /-- Whether an inaccessible hypothesis had to be renamed (the call site cannot pass it). -/
-  hasInaccessible : Bool
   /-- A local binder shadows the first component of the written lemma name. -/
   shadowsRoot : Bool := false
 
 /-- Fresh accessible names for the inaccessible hypotheses of a local context. -/
-def renameInaccessible (lctx : LocalContext) : LocalContext × Bool := Id.run do
+def renameInaccessible (lctx : LocalContext) : LocalContext := Id.run do
   let mut lctx := lctx
-  let mut renamed := false
   let mut used : Std.HashSet Name := {}
   for d in lctx.decls.toList do
     if let some d := d then
@@ -63,8 +60,7 @@ def renameInaccessible (lctx : LocalContext) : LocalContext × Bool := Id.run do
         candidate := Name.mkSimple s!"{base}_{i}"
       used := used.insert candidate
       lctx := lctx.setUserName d.fvarId candidate
-      renamed := true
-  return (lctx, renamed)
+  return lctx
 
 -- An ordinary name can be inaccessible because a later binder reused it.
 private def isShadowed (source exposed : LocalContext) (id : FVarId) : Bool :=
@@ -140,7 +136,7 @@ def liftGoal (ctx : ContextInfo) (g : MVarId) (name : Name) (wholeContext : Bool
       for d in decl.lctx do
         if isShadowed original exposed d.fvarId then
           named := named.setUserName d.fvarId (exposed.get! d.fvarId).userName
-      let (lctx, renamed) := renameInaccessible named
+      let lctx := renameInaccessible named
       let target ← instantiateMVars decl.type
       withLCtx lctx (← getLocalInstances) do
         -- Keep binders belonging to the goal in its result type. Only reverted
@@ -195,8 +191,6 @@ def liftGoal (ctx : ContextInfo) (g : MVarId) (name : Name) (wholeContext : Bool
         let exposeNames := arguments.any fun id =>
           (named.get! id).userName.hasMacroScopes || isShadowed original exposed id
         let callArgs := arguments.map fun id => renderName (exposed.get! id).userName
-        let hasInaccessible := renamed && reverted.any fun id =>
-          (named.get! id).userName.hasMacroScopes && !(lctx.get! id).binderInfo.isInstImplicit
         let hasShadow := reverted.any (isShadowed original exposed)
         -- Reverted lets become part of the new signature. Keep their type and
         -- proof fields, and annotate coercions that could otherwise be inferred away.
@@ -249,7 +243,7 @@ def liftGoal (ctx : ContextInfo) (g : MVarId) (name : Name) (wholeContext : Bool
         return .ok {
           signature := sig, type := ty, callArgs, explicitCall, levelArgs
           tacticLevels := tacticLevels.toList.map renderName
-          exposeNames, bodyBinders, hasInaccessible, shadowsRoot }
+          exposeNames, bodyBinders, shadowsRoot }
     catch e =>
       return .error (← e.toMessageData.toString)
 
@@ -526,7 +520,6 @@ def have2lemma : Tool := fun base args cancelTk? => do
       let mut seen : Std.HashSet (Array (FVarId × Expr × Option Expr) × Expr) := {}
       let mut proofs : Array HaveProof := #[]
       let mut calls : Array String := #[]
-      let mut inaccessible : Array String := #[]
       for (ctx, ti, contexts) in bodies do
         let (ctx, g, key, proof?) ← tryIO <| ctx.runMetaM ti.lctx do
           let ty ← match ti.expectedType? with
@@ -553,14 +546,10 @@ def have2lemma : Tool := fun base args cancelTk? => do
           proofs := proofs.push ⟨l.signature, l.bodyBinders, l.tacticLevels⟩
           if !la.reconstructCallsite then continue
           let ref := callName ctx.env d.cmd.currNamespace full l
-          if l.hasInaccessible then inaccessible := inaccessible.push ref
-          else calls := calls.push (l.call ref)
+          calls := calls.push (l.call ref)
       if proofs.isEmpty then continue
       let mut call? := none
       if la.reconstructCallsite && proofs.size == seen.size then
-        for ref in inaccessible do
-          calls := calls.push s!"sorry /- try using {ref} here -/"
-          tool := tool.error s!"'{ref}': an inaccessible hypothesis is in scope; the call site was replaced by sorry"
         if calls.size == 1 then call? := calls[0]?
         else
           let alternatives := String.join (calls.toList.map fun c => s!" | exact {c}")
@@ -776,13 +765,9 @@ def sorry2lemma : Tool := fun base args cancelTk? => do
               pure (full, l.levelArgs)
           if !la.reconstructCallsite || site.kind != "sorried" then continue
           let ref := callName ctx.env d.cmd.currNamespace called l
-          if l.hasInaccessible then
-            tool := tool.error s!"'{ref}': an inaccessible hypothesis is in scope; the call site cannot be reconstructed"
-            calls := calls.push s!"sorry /- try using {ref} here -/"
-          else
-            -- Definitionally equal statements can differ in binder visibility and universe parameters.
-            let application := { l with levelArgs, explicitCall := l.explicitCall || dup?.isSome }
-            calls := calls.push (application.call ref)
+          -- Definitionally equal statements can differ in binder visibility and universe parameters.
+          let application := { l with levelArgs, explicitCall := l.explicitCall || dup?.isSome }
+          calls := calls.push (application.call ref)
       -- A source site can close both data and proof goals. Replace it only
       -- when the reconstructed calls cover every goal at that site.
       if !calls.isEmpty && calls.size == site.goals.size then

@@ -2773,6 +2773,30 @@ end Other"""
             verdict = self.run_tool(base, "verify_proof", candidate, formal_statement=statement + "sorry")
             self.assertIs(verdict["okay"], True, verdict)
 
+    def test_lifted_calls_forward_unnamed_local_arguments(self):
+        catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        cases = {case["name"]: case for case in catalog["additional_cases"]}
+        with core_gateway() as base:
+            for name in ("reconstruct lifted calls under an anonymous match pattern",
+                         "pass an unnamed hypothesis to a lifted obligation"):
+                case = cases[name]
+                for ignore_imports in (True, False):
+                    with self.subTest(case=name, ignore_imports=ignore_imports):
+                        args = dict(case["args"])
+                        original = args.pop("content")
+                        result = self.run_tool(base, case["tool"], original, ignore_imports=ignore_imports, **args)
+                        self.assertEqual(result["lean_messages"]["errors"], [], result)
+                        self.assertEqual(result["tool_messages"]["errors"], [], result)
+                        self.assertEqual(result["lemma_names"], case["expected"]["lemma_names"])
+                        self.assertIn(case["contains"], result["content"])
+                        complete = result["content"]
+                        if case["tool"] == "sorry2lemma":
+                            complete = complete.replace(" := sorry", " := by assumption", 1)
+                        verified = self.run_tool(base, "verify_proof", complete, formal_statement=original,
+                                                 ignore_imports=ignore_imports)
+                        self.assertIs(verified["okay"], True, verified)
+                        self.assert_importable(complete, case["consumer"] + "\n", "LiftedAnonymous")
+
     def test_lifted_hole_forwards_a_strict_implicit_binder(self):
         source = "import Init\ntheorem answer ⦃n : Nat⦄ : True := by\n  exact (sorry : True)\n"
         with core_gateway() as base:
