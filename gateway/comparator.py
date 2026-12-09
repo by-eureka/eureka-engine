@@ -107,31 +107,42 @@ class ComparatorResult:
     report: str
 
 
-def _strip_header(source: str) -> str:
-    """Drop `import` lines: the template's module provides the imports (Mathlib)."""
-    body = [line for line in source.splitlines() if not line.startswith("import ")]
-    return "\n".join(body).strip() + "\n"
+def _prepare_sources(root: Path, path: str, timeout: int, formal_statement: str, content: str) -> tuple[str, str]:
+    """Use the template's Lean parser to replace imports without elaborating the submitted code."""
+    helper = Path(__file__).with_name("comparator_header.lean").resolve()
+    proc = subprocess.run(["lean", "--run", str(helper)], cwd=root, env={**os.environ, "PATH": path},
+                          input=json.dumps([formal_statement, content]) + "\n", capture_output=True, text=True,
+                          timeout=timeout, check=True)
+    challenge, solution = json.loads(proc.stdout)
+    return challenge, solution
 
 
 def run_comparator(cfg: ComparatorConfig, formal_statement: str, content: str,
                    theorem_names: list[str], definition_names: list[str]) -> ComparatorResult:
     """Judge `content` against `formal_statement` with Comparator, in a fresh template copy."""
-    if not theorem_names:
+    if not theorem_names and not cfg.bundled:
         return ComparatorResult(False, "error", "the formal statement declares no theorem")
+    if not theorem_names and not definition_names:
+        return ComparatorResult(False, "error", "the formal statement declares no theorem or definition hole")
     root = Path(tempfile.mkdtemp(prefix="comparator-", dir=os.environ.get("COMPARATOR_WORKDIR")))
     try:
         for name in ("lakefile.toml", "lake-manifest.json", "lean-toolchain", "Proofs.lean"):
             shutil.copy(cfg.template / name, root / name)
+        path = f"{Path.home() / '.elan/bin'}:{Path.home() / '.local/bin'}:{os.environ.get('PATH', '')}"
+        try:
+            challenge, solution = _prepare_sources(root, path, cfg.timeout, formal_statement, content)
+        except (OSError, ValueError, subprocess.CalledProcessError) as error:
+            detail = getattr(error, "stderr", None) or getattr(error, "stdout", None) or str(error)
+            return ComparatorResult(False, "error", f"could not prepare Lean import headers: {detail[-65536:].strip()}")
         (root / "Proofs").mkdir()
-        (root / "Proofs/Challenge.lean").write_text("import Mathlib\n\n" + _strip_header(formal_statement))
-        (root / "Proofs/Solution.lean").write_text("import Mathlib\n\n" + _strip_header(content))
+        (root / "Proofs/Challenge.lean").write_text(challenge, encoding="utf-8")
+        (root / "Proofs/Solution.lean").write_text(solution, encoding="utf-8")
         config = json.loads((cfg.template / "config.json").read_text())
         config["theorem_names"] = theorem_names
         config["definition_names"] = definition_names
         (root / "config.json").write_text(json.dumps(config, indent=4) + "\n")
         packages = root / ".lake/packages"
         packages.parent.mkdir()
-        path = f"{Path.home() / '.elan/bin'}:{Path.home() / '.local/bin'}:{os.environ.get('PATH', '')}"
         # A transient unit, so RuntimeMaxSec kills the whole process tree; it does not inherit
         # our environment, hence the explicit PATH.
         command = [

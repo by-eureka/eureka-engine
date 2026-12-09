@@ -98,6 +98,30 @@ def generatedLemmaLifting (env : Environment) : IO Unit := do
       messages.warnings.any (fun w => (w.splitOn "does not match expected signature").length == 2) do
     throw <| IO.userError s!"generated lifting changed the theorem's statement: {output}"
 
+  let paired := "import Init\nmacro \"emitClaims \" first:ident second:ident \" from \" proof:term : command =>\n" ++
+    "  `(section\n    theorem $first : True := True.intro\n    theorem $second : True := $proof\n  end)\n"
+  let invocation := "emitClaims earlier later from (by\n  have linked : True := earlier\n  exact linked)\n"
+  let independent := "theorem plain : True := by\n  have usual : True := True.intro\n  exact usual\n"
+  let (names, output, messages) ← run have2lemma (paired ++ invocation ++ independent) []
+  let replay ← process base {} (output ++ "\nexample : True := plain.usual\n")
+  let some later := (replay.state.env.find? `later).bind constValue? | throw <| IO.userError output
+  let some plain := (replay.state.env.find? `plain).bind constValue? | throw <| IO.userError output
+  unless names == #["plain.usual"] && output.startsWith (paired ++ invocation) && !replay.hasErrors &&
+      !later.hasSorry && later.getUsedConstants.contains `earlier && !plain.hasSorry &&
+      plain.getUsedConstants.contains `plain.usual &&
+      messages.warnings.any (·.endsWith "lifting introduced Lean errors") do
+    throw <| IO.userError s!"a copied macro proof lost its dependency: {output}"
+
+  let unrelated := "#check unknownName\n"
+  let complete := paired ++ invocation.replace ":= earlier" ":= True.intro"
+  let (names, output, messages) ← run have2lemma (complete ++ unrelated) []
+  let replay ← process base {} output
+  let errors := (← replay.leanMessages).errors
+  unless names == #["later.linked"] && output.endsWith unrelated && errors.size == 1 &&
+      errors.any (fun error => (error.splitOn "unknownName").length == 2) &&
+      messages.warnings.isEmpty do
+    throw <| IO.userError s!"an existing diagnostic blocked an independent macro proof lift: {output}"
+
 def liftedImplicitArguments (env : Environment) : IO Unit := do
   let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
   for (binders, proof, arguments) in [
