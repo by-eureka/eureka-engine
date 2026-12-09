@@ -12,184 +12,196 @@ import Tests.Selection
 import Tests.Source
 import Tests.Worker
 
+/-- Print the test's name before entering it, including when the runner stops mid-test. -/
+private def runNativeTest (name : String) (test : IO Unit) : IO Unit := do
+  let err ← IO.getStderr
+  err.putStrLn s!"Running {name}"
+  err.flush
+  test
+
+macro "run_test " test:term : doElem => do
+  let fn := if test.raw.isOfKind ``Lean.Parser.Term.app then test.raw[0] else test.raw
+  let label := Lean.quote fn.getId.toString
+  `(doElem| runNativeTest $label $test)
+
 private def runTransformTests (env : Lean.Environment) : IO Unit := do
-  Tests.sourceTransforms env
-  Tests.eraseGeneratedProofArguments env
-  Tests.eraseDeclarationSignatures env
-  Tests.eraseSectionParameters env
-  Tests.eraseUniverseBodyReferences env
-  Tests.eraseLocalProofs env
-  Tests.eraseInferredHaveTypes env
-  Tests.eraseHaveSelection env
-  Tests.eraseWrittenMacroHaves env
-  Tests.rewrittenNumeralTypes env
-  Tests.normalization env
-  Tests.normalizationNameScopes env
-  Tests.normalizationScopes env
-  Tests.normalizationLocalSettings env
-  Tests.normalizationValueFailsafe env
-  Tests.normalizationGeneratedNames env
-  Tests.normalizationDiagnosticFailsafe env
-  Tests.commandLocalOpens env
-  Tests.namespaceOpens env
-  Tests.declarationRenames env
-  Tests.generatedDeclarationRenames env
+  run_test Tests.sourceTransforms env
+  run_test Tests.eraseGeneratedProofArguments env
+  run_test Tests.eraseDeclarationSignatures env
+  run_test Tests.eraseSectionParameters env
+  run_test Tests.eraseUniverseBodyReferences env
+  run_test Tests.eraseLocalProofs env
+  run_test Tests.eraseInferredHaveTypes env
+  run_test Tests.eraseHaveSelection env
+  run_test Tests.eraseWrittenMacroHaves env
+  run_test Tests.rewrittenNumeralTypes env
+  run_test Tests.normalization env
+  run_test Tests.normalizationNameScopes env
+  run_test Tests.normalizationScopes env
+  run_test Tests.normalizationLocalSettings env
+  run_test Tests.normalizationValueFailsafe env
+  run_test Tests.normalizationGeneratedNames env
+  run_test Tests.normalizationDiagnosticFailsafe env
+  run_test Tests.commandLocalOpens env
+  run_test Tests.namespaceOpens env
+  run_test Tests.declarationRenames env
+  run_test Tests.generatedDeclarationRenames env
 
 private def runFrontendAndWorkerTests (base : EurekaEngine.BaseEnv) : IO Unit := do
-  Tests.frontendDeadlines base
-  Tests.diagnosticDeadlines
-  Tests.diagnosticTiming base
-  Tests.checkDiagnostics base
-  Tests.checkGeneratedDeclarations base
-  Tests.checkGeneratedMutualDeclarations base
-  Tests.checkGeneratedSelection base
-  Tests.declarationAttribution base
-  Tests.scratchContexts base
-  Tests.importHandling base
-  Tests.importOrder base
-  Tests.workerRequests base
-  Tests.strictRequests base
-  Tests.strictReplyIsolation base
-  Tests.strictReaderLifetimes
-  Tests.workerStartup
-  Tests.workerPipeFailures base
-  Tests.toolDispatch base.env
-  Tests.publishedInputErrors base
+  run_test Tests.frontendDeadlines base
+  run_test Tests.diagnosticDeadlines
+  run_test Tests.diagnosticTiming base
+  run_test Tests.checkDiagnostics base
+  run_test Tests.checkGeneratedDeclarations base
+  run_test Tests.checkGeneratedMutualDeclarations base
+  run_test Tests.checkGeneratedSelection base
+  run_test Tests.declarationAttribution base
+  run_test Tests.scratchContexts base
+  run_test Tests.importHandling base
+  run_test Tests.importOrder base
+  run_test Tests.workerRequests base
+  run_test Tests.strictRequests base
+  run_test Tests.strictReplyIsolation base
+  run_test Tests.strictReaderLifetimes
+  run_test Tests.workerStartup
+  run_test Tests.workerPipeFailures base
+  run_test Tests.toolDispatch base.env
+  run_test Tests.publishedInputErrors base
 
 private def runVerificationTests (env : Lean.Environment) : IO Unit := do
-  Tests.verification env
-  Tests.verifyGeneratedDeclarations env
-  Tests.verifyStableGeneratedDiagnostics env
-  Tests.verifyRepairedHygienicProofs env
-  Tests.verifyRepairedHygienicValues env
-  Tests.verifyHygienicDeclarations env
-  Tests.verifyHygienicTypes env
-  Tests.compareDeclarations env
-  Tests.verifyNumeralDiagnostics env
-  Tests.verifyRepairedDefinition env
-  Tests.verifyOpaqueValues env
-  Tests.verifyAbstractAnswerDefinitions env
-  Tests.verifyAllowedProofs env
-  Tests.verifyDeclarationVisibility env
-  Tests.verifyModuleImports env
-  Tests.verifyModuleAxiomPolicy env
-  Tests.verifyStatementAxioms env
-  Tests.verifyQuantifiedNegations env
-  Tests.verifyIndexedConstructors env
-  Tests.verifyStructureProjections env
-  Tests.verifyDependentNegation env
-  Tests.verifyNegationWithAnswerAliases env
-  Tests.verifyNegationWithUnquantifiedAnswers env
-  Tests.permittedMutualProofs env
-  Tests.permittedGeneratedProofs env
-  Tests.permittedHygienicProofs env
+  run_test Tests.verification env
+  run_test Tests.verifyGeneratedDeclarations env
+  run_test Tests.verifyStableGeneratedDiagnostics env
+  run_test Tests.verifyRepairedHygienicProofs env
+  run_test Tests.verifyRepairedHygienicValues env
+  run_test Tests.verifyHygienicDeclarations env
+  run_test Tests.verifyHygienicTypes env
+  run_test Tests.compareDeclarations env
+  run_test Tests.verifyNumeralDiagnostics env
+  run_test Tests.verifyRepairedDefinition env
+  run_test Tests.verifyOpaqueValues env
+  run_test Tests.verifyAbstractAnswerDefinitions env
+  run_test Tests.verifyAllowedProofs env
+  run_test Tests.verifyDeclarationVisibility env
+  run_test Tests.verifyModuleImports env
+  run_test Tests.verifyModuleAxiomPolicy env
+  run_test Tests.verifyStatementAxioms env
+  run_test Tests.verifyQuantifiedNegations env
+  run_test Tests.verifyIndexedConstructors env
+  run_test Tests.verifyStructureProjections env
+  run_test Tests.verifyDependentNegation env
+  run_test Tests.verifyNegationWithAnswerAliases env
+  run_test Tests.verifyNegationWithUnquantifiedAnswers env
+  run_test Tests.permittedMutualProofs env
+  run_test Tests.permittedGeneratedProofs env
+  run_test Tests.permittedHygienicProofs env
 
 private def runRepairTests (env : Lean.Environment) : IO Unit := do
-  Tests.repairEdits env
-  Tests.simpArgumentEdits env
-  Tests.simplifyTacticCandidates env
-  Tests.returnedLineEndings
-  Tests.proofHoles env
-  Tests.repairDecisions env
-  Tests.repairPasses env
-  Tests.repairSelection env
-  Tests.terminalRepairBoundaries env
-  Tests.terminalRepairMacroProofs env
-  Tests.insertWrittenMacroPlaceholders env
-  Tests.removeExtraneousMacroTactics env
-  Tests.terminalRepairMixedGoals env
-  Tests.nestedOpenGoalRepairs env
-  Tests.terminalRepairElaboratedHoles env
-  Tests.nestedOptionRepairs env
-  Tests.selectedOptionRepairs env
-  Tests.simplifyBinders env
-  Tests.simplifyAlternatives env
-  Tests.suggestedProofEdits env
-  Tests.simplifySelectedProofs env
-  Tests.simplifyGeneratedProofs env
-  Tests.simplifyLinterHintTrivia env
-  Tests.kernelTacticRepairs env
-  Tests.scopedProofRepairs env
+  run_test Tests.repairEdits env
+  run_test Tests.simpArgumentEdits env
+  run_test Tests.simplifyTacticCandidates env
+  run_test Tests.returnedLineEndings
+  run_test Tests.proofHoles env
+  run_test Tests.repairDecisions env
+  run_test Tests.repairPasses env
+  run_test Tests.repairSelection env
+  run_test Tests.terminalRepairBoundaries env
+  run_test Tests.terminalRepairMacroProofs env
+  run_test Tests.insertWrittenMacroPlaceholders env
+  run_test Tests.removeExtraneousMacroTactics env
+  run_test Tests.terminalRepairMixedGoals env
+  run_test Tests.nestedOpenGoalRepairs env
+  run_test Tests.terminalRepairElaboratedHoles env
+  run_test Tests.nestedOptionRepairs env
+  run_test Tests.selectedOptionRepairs env
+  run_test Tests.simplifyBinders env
+  run_test Tests.simplifyAlternatives env
+  run_test Tests.suggestedProofEdits env
+  run_test Tests.simplifySelectedProofs env
+  run_test Tests.simplifyGeneratedProofs env
+  run_test Tests.simplifyLinterHintTrivia env
+  run_test Tests.kernelTacticRepairs env
+  run_test Tests.scopedProofRepairs env
 
 private def runMergeTests (env : Lean.Environment) : IO Unit := do
-  Tests.mergeHeaders
-  Tests.mergeComparisons env
-  Tests.mergeChallengeSignatures env
-  Tests.mergeAlternateComments env
-  Tests.mergeDecisions env
-  Tests.mergeGeneratedProofs env
-  Tests.mergeScopes env
-  Tests.mergeSimpRegistrations env
-  Tests.mergeSimpPatterns env
+  run_test Tests.mergeHeaders
+  run_test Tests.mergeComparisons env
+  run_test Tests.mergeChallengeSignatures env
+  run_test Tests.mergeAlternateComments env
+  run_test Tests.mergeDecisions env
+  run_test Tests.mergeGeneratedProofs env
+  run_test Tests.mergeScopes env
+  run_test Tests.mergeSimpRegistrations env
+  run_test Tests.mergeSimpPatterns env
 
 private def runLemmaTests (env : Lean.Environment) : IO Unit := do
-  Tests.coreLemmaLifting env
-  Tests.generatedLemmaLifting env
-  Tests.liftedImplicitArguments env
-  Tests.liftedSectionVariables env
-  Tests.quotedLiftedNames env
-  Tests.liftedNamespaceReferences env
-  Tests.reconstructedLemmaCalls env
-  Tests.mergedLemmaBinderStyles env
-  Tests.liftedNumeralTypes env
-  Tests.typedLocalDefinitions env
-  Tests.copiedTacticLocals env
-  Tests.inferredTacticLocals env
-  Tests.proofOnlyUniverses env
-  Tests.tacticOnlyUniverses env
-  Tests.liftedHoleUniverses env
-  Tests.recursiveLemmaBodies env
-  Tests.liftingSiteCancellation env
-  Tests.liftingCancellationDuringPrinting env
-  Tests.focusedUnsolvedGoals env
-  Tests.repeatedHaveBodies env
-  Tests.closedLemmaStatements env
-  Tests.lemmaLifting env
-  Tests.repeatedTermHoles env
-  Tests.proofLocalScopes env
-  Tests.proofLocalOptions
-  Tests.liftTermSnapshots env
+  run_test Tests.coreLemmaLifting env
+  run_test Tests.generatedLemmaLifting env
+  run_test Tests.liftedImplicitArguments env
+  run_test Tests.liftedSectionVariables env
+  run_test Tests.quotedLiftedNames env
+  run_test Tests.liftedNamespaceReferences env
+  run_test Tests.reconstructedLemmaCalls env
+  run_test Tests.mergedLemmaBinderStyles env
+  run_test Tests.liftedNumeralTypes env
+  run_test Tests.typedLocalDefinitions env
+  run_test Tests.copiedTacticLocals env
+  run_test Tests.inferredTacticLocals env
+  run_test Tests.proofOnlyUniverses env
+  run_test Tests.tacticOnlyUniverses env
+  run_test Tests.liftedHoleUniverses env
+  run_test Tests.recursiveLemmaBodies env
+  run_test Tests.liftingSiteCancellation env
+  run_test Tests.liftingCancellationDuringPrinting env
+  run_test Tests.focusedUnsolvedGoals env
+  run_test Tests.repeatedHaveBodies env
+  run_test Tests.closedLemmaStatements env
+  run_test Tests.lemmaLifting env
+  run_test Tests.repeatedTermHoles env
+  run_test Tests.proofLocalScopes env
+  run_test Tests.proofLocalOptions
+  run_test Tests.liftTermSnapshots env
 
 private def runExtractionTests (base : EurekaEngine.BaseEnv) : IO Unit := do
-  Tests.extractionTypeHashes base
-  Tests.extractionSyntacticShadowing base
-  Tests.reportedInstanceSelection base
-  Tests.extractionLocalOpens base
-  Tests.extractionMacroScopes base
-  Tests.extractionGeneratedDeclarations base
-  Tests.extractionGeneratedDependencies base
-  Tests.extractionInferredTacticDependencies base
-  Tests.proofStatesAtLineEnds base
-  Tests.proofStateOutputLimit base
-  Tests.extractionNumeralTypes base
-  Tests.extractAnonymousExamples base
-  Tests.extractAnonymousInstance base
-  Tests.extraction base.env
-  Tests.extractionWithoutProofs base.env
-  Tests.extractMutualWithoutProofs base.env
+  run_test Tests.extractionTypeHashes base
+  run_test Tests.extractionSyntacticShadowing base
+  run_test Tests.reportedInstanceSelection base
+  run_test Tests.extractionLocalOpens base
+  run_test Tests.extractionMacroScopes base
+  run_test Tests.extractionGeneratedDeclarations base
+  run_test Tests.extractionGeneratedDependencies base
+  run_test Tests.extractionInferredTacticDependencies base
+  run_test Tests.proofStatesAtLineEnds base
+  run_test Tests.proofStateOutputLimit base
+  run_test Tests.extractionNumeralTypes base
+  run_test Tests.extractAnonymousExamples base
+  run_test Tests.extractAnonymousInstance base
+  run_test Tests.extraction base.env
+  run_test Tests.extractionWithoutProofs base.env
+  run_test Tests.extractMutualWithoutProofs base.env
 
 private def runDisproofTests (env : Lean.Environment) : IO Unit := do
-  Tests.disproofGeneratedDeclarations env
-  Tests.disproofHygienicDeclarations env
-  Tests.disproofModuleImports env
-  Tests.disproofPrintedInstances env
-  Tests.disproofAttempts env
-  Tests.disproofTacticDiagnostics env
-  Tests.disproofTacticScripts env
-  Tests.disproofCancellation env
-  Tests.disproofUniverses env
-  Tests.disproofNumeralTypes env
-  Tests.disproofDeclarationScope env
-  Tests.disproofProofOnlyUniverses env
+  run_test Tests.disproofGeneratedDeclarations env
+  run_test Tests.disproofHygienicDeclarations env
+  run_test Tests.disproofModuleImports env
+  run_test Tests.disproofPrintedInstances env
+  run_test Tests.disproofAttempts env
+  run_test Tests.disproofTacticDiagnostics env
+  run_test Tests.disproofTacticScripts env
+  run_test Tests.disproofCancellation env
+  run_test Tests.disproofUniverses env
+  run_test Tests.disproofNumeralTypes env
+  run_test Tests.disproofDeclarationScope env
+  run_test Tests.disproofProofOnlyUniverses env
 
 def main (args : List String) : IO Unit := do
   if args.head? == some "--strict-request" then return ← Tests.strictPeer args
-  Tests.arguments
-  Tests.checkOptions
-  Tests.deadlines
-  Tests.warmDeadlines
-  Tests.selection
-  Tests.sourceEdits
+  run_test Tests.arguments
+  run_test Tests.checkOptions
+  run_test Tests.deadlines
+  run_test Tests.warmDeadlines
+  run_test Tests.selection
+  run_test Tests.sourceEdits
   Lean.initSearchPath (← Lean.findSysroot)
   unsafe Lean.enableInitializersExecution
   let env ← EurekaEngine.importModulesCompat #[{ module := `Init }] {}
