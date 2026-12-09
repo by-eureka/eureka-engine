@@ -47,6 +47,7 @@ private def runFrontendAndWorkerTests (base : EurekaEngine.BaseEnv) : IO Unit :=
   Tests.importOrder base
   Tests.workerRequests base
   Tests.strictRequests base
+  Tests.strictReplyIsolation base
   Tests.strictReaderLifetimes
   Tests.workerStartup
   Tests.workerPipeFailures base

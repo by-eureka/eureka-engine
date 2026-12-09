@@ -9,6 +9,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 from tests.integration.core_gateway import ROOT
 
@@ -159,6 +160,17 @@ class CompiledWorkerProtocol(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(result.stdout, "")
                 self.assertIn(diagnostic, result.stderr)
+
+    def test_standalone_strict_worker_does_not_fall_back_when_the_reply_file_cannot_open(self):
+        with tempfile.TemporaryDirectory(prefix="eureka-strict-reply-") as directory:
+            reply = Path(directory) / "reply-file"
+            reply.mkdir()
+            with patch.dict(os.environ, {"EUREKA_STRICT_REPLY_FILE": str(reply)}):
+                result = self.start(["--strict-request", "5000"])
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.stdout, "")
+            self.assertIn(str(reply), result.stderr)
+            self.assertTrue(reply.is_dir())
 
     def test_standalone_strict_worker_writes_one_reply_to_stdout(self):
         lean = ROOT / "lean"
