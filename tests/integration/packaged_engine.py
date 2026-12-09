@@ -286,6 +286,47 @@ class PackagedEngine(unittest.TestCase):
         self.assertIs(checked["okay"], True, checked)
         self.assertEqual(checked["failed_declarations"], [], checked)
 
+    def test_mathlib_erases_a_written_macro_proof(self):
+        contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        case = next(row for row in contract["additional_cases"]
+                    if row["name"] == "erase a proof written as a command macro argument")
+        args = dict(case["args"], content=case["args"]["content"].replace("import Init", self.imports, 1))
+        for ignore_imports in (True, False):
+            with self.subTest(ignore_imports=ignore_imports):
+                result = self.run_tool("theorem2sorry", ignore_imports=ignore_imports, **args)
+                self.assertEqual(result["tool_messages"]["errors"], [])
+                self.assertEqual(result["tool_messages"]["warnings"], [])
+                self.assertIn(case["contains"], result["content"])
+                check = self.run_tool("check", content=result["content"] + "\n" + case["consumer"],
+                                      ignore_imports=ignore_imports)
+                self.assertIs(check["okay"], True, check)
+                self.assertEqual(check["failed_declarations"], case["unfinished"])
+
+    def test_mathlib_erases_a_written_macro_have(self):
+        contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        case = next(row for row in contract["additional_cases"]
+                    if row["name"] == "erase a written have in a generated theorem")
+        args = dict(case["args"], content=case["args"]["content"].replace("import Init", self.imports, 1))
+        for ignore_imports in (True, False):
+            with self.subTest(ignore_imports=ignore_imports):
+                result = self.run_tool(case["tool"], ignore_imports=ignore_imports, **args)
+                self.assertEqual(result["lean_messages"]["errors"], [], result)
+                self.assertEqual(result["tool_messages"]["warnings"], [], result)
+                self.assertIn(case["contains"], result["content"])
+                check = self.run_tool("check", content=result["content"] + "\n" + case["consumer"],
+                                      ignore_imports=ignore_imports)
+                self.assertTrue(check["okay"], check)
+                self.assertEqual(check["failed_declarations"], case["unfinished"])
+                repaired = self.run_tool("repair_proofs", content=result["content"], names=args["names"],
+                                         repairs=["apply_terminal_tactics"],
+                                         terminal_tactics=case["repair"]["terminal_tactics"],
+                                         ignore_imports=ignore_imports)
+                self.assertEqual(repaired["repair_stats"]["apply_terminal_tactics"], case["repair"]["applied"])
+                verdict = self.run_tool("verify_proof", content=repaired["content"], formal_statement=args["content"],
+                                        ignore_imports=ignore_imports)
+                self.assertTrue(verdict["okay"], verdict)
+                self.assertEqual(verdict["failed_declarations"], [])
+
     def test_packaged_erasure_keeps_an_inferred_where_helper(self):
         source = (f"{self.imports}\nnamespace Erasure\n"
                   "def square (n : _) := helper (Int.ofNat n)\n"
@@ -626,6 +667,24 @@ class PackagedEngine(unittest.TestCase):
                                 ignore_imports=False)
         self.assertIs(checked["okay"], True, checked)
         self.assertEqual(checked["failed_declarations"], [])
+
+    def test_mathlib_merge_keeps_generated_proofs_together(self):
+        contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        case = next(row for row in contract["additional_cases"]
+                    if row["name"] == "merge complete proofs from the same command macro")
+        documents = [text.replace("import Init", self.imports, 1) for text in case["args"]["documents"]]
+        for ignore_imports in (True, False):
+            with self.subTest(ignore_imports=ignore_imports):
+                result = self.run_tool("merge", documents=documents, ignore_imports=ignore_imports)
+                self.assertEqual(result["lean_messages"]["errors"], [], result)
+                self.assertEqual(result["tool_messages"]["errors"], [], result)
+                self.assertEqual(result["content"].count("pair_for left right from "), 1)
+                self.assertIn(case["contains"], result["content"])
+                candidate = result["content"] + "\n" + case["consumer"]
+                verdict = self.run_tool("verify_proof", content=candidate, formal_statement=documents[0],
+                                        ignore_imports=ignore_imports)
+                self.assertIs(verdict["okay"], True, verdict)
+                self.assertEqual(verdict["failed_declarations"], [])
 
     def test_mathlib_merge_uses_a_proof_with_a_renamed_universe(self):
         signature = ("{{α : Type {level}}} [CommRing α] (x : α) : "

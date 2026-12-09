@@ -14,12 +14,14 @@ import Tests.Worker
 
 private def runTransformTests (env : Lean.Environment) : IO Unit := do
   Tests.sourceTransforms env
+  Tests.eraseGeneratedProofArguments env
   Tests.eraseDeclarationSignatures env
   Tests.eraseSectionParameters env
   Tests.eraseUniverseBodyReferences env
   Tests.eraseLocalProofs env
   Tests.eraseInferredHaveTypes env
   Tests.eraseHaveSelection env
+  Tests.eraseWrittenMacroHaves env
   Tests.rewrittenNumeralTypes env
   Tests.normalization env
   Tests.normalizationNameScopes env
@@ -85,6 +87,7 @@ private def runRepairTests (env : Lean.Environment) : IO Unit := do
   Tests.repairPasses env
   Tests.repairSelection env
   Tests.terminalRepairBoundaries env
+  Tests.terminalRepairMacroProofs env
   Tests.terminalRepairMixedGoals env
   Tests.nestedOpenGoalRepairs env
   Tests.terminalRepairElaboratedHoles env
@@ -103,6 +106,7 @@ private def runMergeTests (env : Lean.Environment) : IO Unit := do
   Tests.mergeChallengeSignatures env
   Tests.mergeAlternateComments env
   Tests.mergeDecisions env
+  Tests.mergeGeneratedProofs env
   Tests.mergeScopes env
   Tests.mergeSimpRegistrations env
   Tests.mergeSimpPatterns env

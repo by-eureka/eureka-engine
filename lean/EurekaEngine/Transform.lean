@@ -233,14 +233,76 @@ def haveSorryEdits (src : String) (cmd : CmdInfo) (haveStx : Syntax)
     | .error reason => return keep reason
   return (edits.push edit, none)
 
+partial def usesWrittenRange (edit : Edit) (stx : Syntax) : Bool :=
+  let overlaps (info : SourceInfo) :=
+    match info with
+    | .original .. =>
+      match info.getPos?, info.getTailPos? with
+      | some start, some stop => start.idx < edit.stop && edit.start < stop.idx
+      | _, _ => false
+    | _ => false
+  match stx with
+  | .node info _ children => overlaps info || children.any (usesWrittenRange edit)
+  | .atom info _ | .ident info .. => overlaps info
+  | .missing => false
+
+/-- Compare the declarations emitted by every changed macro invocation. -/
+def generatedDeclarationChange (before after : Processed) (decls : Array Decl)
+    (commands : Std.HashSet Nat) (rejectErrors := true) : IO (Option String) := do
+  let original ← requiredDecls before (decls.filter fun d => commands.contains d.cmd.index)
+  let updated ← stableGeneratedNames <$> collectElaboratedDecls after
+  let actual ← requiredDecls after (updated.filter fun d => commands.contains d.cmd.index)
+  if original.map (·.decl.userName) != actual.map (·.decl.userName) then
+    return some "an invocation produced different declarations"
+  for (expected, candidate) in original.zip actual do
+    if rejectErrors && candidate.decl.cmd.messages.any (·.severity == .error) then
+      return some s!"the invocation for '{expected.decl.userName}' did not elaborate"
+    let errors ← compareDecl after.state.env after.opts true #[] expected (some candidate) false
+    if let some error := errors[0]? then return some error
+  return none
+
+/-- Only consider positions written in the macro invocation. -/
+def invocationRange (cmd : CmdInfo) (stx : Syntax) : Option (Nat × Nat) := do
+  let .original .. := stx.getHeadInfo | none
+  let some (.original ..) := stx.getTailInfo? | none
+  let start ← stx.getPos?
+  let stop ← stx.getTailPos?
+  guard (cmd.startPos.idx ≤ start.idx && start.idx < stop.idx && stop.idx ≤ cmd.endPos.idx)
+  return (start.idx, stop.idx)
+
+private def writtenHaveSite (d : Decl) (stx : Syntax) : Option (Nat × Nat) :=
+  (haveDeclNode? stx).bind (invocationRange d.cmd)
+
+private def generatedErasureProblem (base : BaseEnv) (cfg : ProcessConfig) (ta : TransformArgs)
+    (before : Processed) (decls : Array Decl) (commands : Std.HashSet Nat) (content : String) :
+    EngineM (Option String) := do
+  let checking := { cfg with
+    skipEvaluations := true
+    mathlibOptions := false
+    runEnvLinters := false
+    globalOptions := buildOptions cfg }
+  let checked ← runProcess base checking content ta.common.timeoutSeconds
+  tryIO (generatedDeclarationChange before checked decls commands)
+
+private def sharesUnselectedHave (decls chosen : Array Decl) (d : Decl) (site : Nat × Nat) : Bool :=
+  let range : Edit := ⟨site.1, site.2, ""⟩
+  decls.any fun peer =>
+    peer.cmd.index == d.cmd.index && usesWrittenRange range peer.syn.decl &&
+      (peer.syn.sig?.any (usesWrittenRange range) ||
+        !chosen.any (·.userName == peer.userName) ||
+        !peer.syn.body?.any (fun body =>
+          (haveNodes body).any (fun stx => writtenHaveSite peer stx == some site)))
+
 def have2sorry : Tool := fun base args cancelTk? => do
   let t0 ← tryIO nowMs
   let ta ← TransformArgs.parse args
   let cfg := ta.common.toConfig cancelTk?
   let p ← runProcess base cfg ta.content ta.common.timeoutSeconds
-  let decls ← tryIO (collectDecls p)
+  let decls ← stableGeneratedNames <$> tryIO (collectElaboratedDecls p)
   let chosen ← selectedDecls p ta.sel decls
   let mut edits : Array Edit := #[]
+  let mut generatedEdits : Array Edit := #[]
+  let mut generatedCommands : Std.HashSet Nat := {}
   let mut tool : Msgs := {}
   for d in chosen do
     let some body := d.syn.body? | continue
@@ -250,14 +312,35 @@ def have2sorry : Tool := fun base args cancelTk? => do
       -- binding intact, then resume at the continuation after its value.
       if let some pos := h.getPos? then
         if pos.idx < bindingEnd then continue
+      let site := if d.generated then writtenHaveSite d h else none
+      if d.generated && site.isNone then continue
+      if let some range := site then
+        if sharesUnselectedHave decls chosen d range then
+          tool := tool.warning s!"A have in '{d.userName}' was kept because its macro argument supplies another declaration"
+          bindingEnd := range.2
+          continue
       let (changes, warn?) ← tryIO (haveSorryEdits p.content d.cmd h ta.common.ppOptions)
       if let some e := changes.back? then
-        edits := edits ++ changes
+        if d.generated then
+          let some (start, stop) := site | continue
+          unless changes.all (fun edit => start ≤ edit.start && edit.stop ≤ stop) do continue
+          for change in changes do
+            unless generatedEdits.any (fun prior =>
+                prior.start == change.start && prior.stop == change.stop && prior.text == change.text) do
+              generatedEdits := generatedEdits.push change
+          generatedCommands := generatedCommands.insert d.cmd.index
+        else
+          edits := edits ++ changes
         bindingEnd := e.stop
       if let some w := warn? then
         tool := tool.warning w
         if let some tail := (haveDeclNode? h).bind Syntax.getTailPos? then bindingEnd := tail.idx
-  transformResponse base ta cancelTk? p (applyEdits p.content edits) tool t0
+  if ta.reparse && !generatedEdits.isEmpty then
+    let proposed := applyEdits p.content (edits ++ generatedEdits)
+    if let some problem ← generatedErasureProblem base cfg ta p decls generatedCommands proposed then
+      tool := tool.warning s!"The generated proofs were kept because {problem}"
+      generatedEdits := #[]
+  transformResponse base ta cancelTk? p (applyEdits p.content (edits ++ generatedEdits)) tool t0
 
 /-! ## theorem2sorry -/
 
@@ -452,33 +535,75 @@ private def inferredErasureEdits (src : String) (d : Decl) (edit : Edit)
         | .error reason => return .error reason
   return .ok (edits.push bodyEdit)
 
+/-- A proof expression that the macro took directly from its invocation. -/
+private def writtenMacroProof (d : Decl) : Option Edit := do
+  guard d.generated
+  let body ← d.syn.body?
+  guard (body.isOfKind ``Parser.Command.declValSimple)
+  let proof := body[1]
+  let (start, stop) ← invocationRange d.cmd proof
+  return ⟨start, stop, "sorry"⟩
+
+private def generatedErasureEdit (d : Decl) : Option Edit := do
+  guard (d.syn.isTheorem && !omittedResult d && (bodyLevelParams d).isEmpty)
+  let sig ← d.syn.sig?
+  let edit ← writtenMacroProof d
+  guard (sig[0].getArgs.all (fun binder => (inferredHaveBinderNames binder).isEmpty) &&
+    (haveHoles #[] sig).isEmpty && (d.syn.body?.bind attachedWhere?).isNone && !usesWrittenRange edit sig)
+  return edit
+
 def theorem2sorry : Tool := fun base args cancelTk? => do
   let t0 ← tryIO nowMs
   let ta ← TransformArgs.parse args
   let cfg := ta.common.toConfig cancelTk?
   let signatureNeedsTypes (d : Decl) :=
     omittedResult d || (d.syn.body?.bind attachedWhere?).isSome || mayCaptureSectionVars d
-  let elaborateOriginal : EngineM (Processed × Array Decl) := do
-    let typed ← runProcess base cfg ta.content ta.common.timeoutSeconds
-    let decls ← tryIO (collectDecls typed)
-    return (typed, ← selectedDecls typed ta.sel decls)
-  let (p, chosen) ← if !ta.sel.theoremsOnly then elaborateOriginal else do
+  let elaborateOriginal (skipEvaluations := false) : EngineM (Processed × Array Decl × Array Decl) := do
+    let typed ← runProcess base { cfg with skipEvaluations } ta.content ta.common.timeoutSeconds
+    let decls ← stableGeneratedNames <$> tryIO (collectElaboratedDecls typed)
+    return (typed, decls, ← selectedDecls typed ta.sel decls)
+  let (p, decls, chosen) ← if !ta.sel.theoremsOnly then elaborateOriginal else do
     let (parsed, decls, typed) ← parseForTransform base cfg ta
-    if typed then pure (parsed, ← selectedDecls parsed ta.sel decls) else do
-      let firstLevelCommand := parsed.cmds.find? (introducesUniverseParams ·.stx)
-      let needsOriginal (d : Decl) :=
-        signatureNeedsTypes d || !(declaredLevelParams d).isEmpty ||
-          firstLevelCommand.any (fun cmd => cmd.index ≤ d.cmd.index)
-      -- Elaborating the source can make additional scoped names available for selection.
-      match ← tryIO (selectedDecls parsed ta.sel decls).run with
-      | .ok chosen => if chosen.any needsOriginal then elaborateOriginal else pure (parsed, chosen)
-      | .error err =>
-        if firstLevelCommand.isSome || decls.any needsOriginal then elaborateOriginal else throw err
+    if typed then
+      let decls ← stableGeneratedNames <$> tryIO (collectElaboratedDecls parsed)
+      pure (parsed, decls, ← selectedDecls parsed ta.sel decls)
+    else do
+      let expanded ← discoverExpandedDeclarations base cfg parsed ta.content ta.common.timeoutSeconds
+      if expanded.any (fun (_, declarations) => declarations.any (·.generated)) then
+        elaborateOriginal true
+      else do
+        let firstLevelCommand := parsed.cmds.find? (introducesUniverseParams ·.stx)
+        let needsOriginal (d : Decl) :=
+          signatureNeedsTypes d || !(declaredLevelParams d).isEmpty ||
+            firstLevelCommand.any (fun cmd => cmd.index ≤ d.cmd.index)
+        -- Elaborating the source can make additional scoped names available for selection.
+        match ← tryIO (selectedDecls parsed ta.sel decls).run with
+        | .ok chosen => if chosen.any needsOriginal then elaborateOriginal else pure (parsed, decls, chosen)
+        | .error err =>
+          if firstLevelCommand.isSome || decls.any needsOriginal then elaborateOriginal else throw err
   let mut edits : Array Edit := #[]
+  let mut generatedEdits : Array Edit := #[]
+  let mut generatedCommands : Std.HashSet Nat := {}
   let mut tool : Msgs := {}
+  let eligible := chosen.filterMap fun d => (generatedErasureEdit d).map fun edit => (d.userName, edit)
   for d in chosen do
     if d.syn.kind == "axiom" || d.syn.kind == "inductive" || d.syn.kind == "structure" ||
        d.syn.kind == "class" || d.syn.kind == "class inductive" then continue
+    if d.generated then
+      let some (_, edit) := eligible.find? (fun entry => entry.1 == d.userName)
+        | tool := tool.warning s!"The body of '{d.userName}' was kept because its proof or signature cannot be edited at the invocation"
+          continue
+      let shared := decls.any fun peer =>
+        peer.cmd.index == d.cmd.index && usesWrittenRange edit peer.syn.decl &&
+          !eligible.any (fun (name, other) =>
+            name == peer.userName && other.start == edit.start && other.stop == edit.stop)
+      if shared then
+        tool := tool.warning s!"The body of '{d.userName}' was kept because its macro argument supplies another proof"
+        continue
+      if !generatedEdits.any (fun e => e.start == edit.start && e.stop == edit.stop) then
+        generatedEdits := generatedEdits.push edit
+      generatedCommands := generatedCommands.insert d.cmd.index
+      continue
     let some e := sorryBodyEdit p.content d | continue
     if signatureNeedsTypes d || !(bodyLevelParams d).isEmpty then
       let changes ← tryIO (inferredErasureEdits p.content d e ta.common.ppOptions)
@@ -487,7 +612,12 @@ def theorem2sorry : Tool := fun base args cancelTk? => do
       | .error reason => tool := tool.warning s!"The body of '{d.userName}' was kept because {reason}"
     else
       edits := edits.push e
-  transformResponse base ta cancelTk? p (applyEdits p.content edits) tool t0
+  if ta.reparse && !generatedEdits.isEmpty then
+    let proposed := applyEdits p.content (edits ++ generatedEdits)
+    if let some change ← generatedErasureProblem base cfg ta p decls generatedCommands proposed then
+      tool := tool.warning s!"The generated proofs were kept because {change}"
+      generatedEdits := #[]
+  transformResponse base ta cancelTk? p (applyEdits p.content (edits ++ generatedEdits)) tool t0
 
 /-! ## rename -/
 
@@ -932,7 +1062,7 @@ private def generatedNamePosition (decl : Decl) : Option (Nat × Nat) := do
   return (first.idx, last.idx)
 
 /-- The written identifier a command macro passes through to its generated declaration. -/
-private def generatedNameSpan (p : Processed) (decl : Decl) : Option (Nat × Nat) := do
+def generatedNameSpan (p : Processed) (decl : Decl) : Option (Nat × Nat) := do
   let name ← decl.name?
   let (first, last) ← generatedNamePosition decl
   let id := (← decl.syn.declId?)[0]
@@ -949,6 +1079,32 @@ private def generatedRenameSpelling (decl : Decl) (name destination : Name) : Na
     let full := bare != written || name.getPrefix != destination.getPrefix
     let renamed := rewrittenName bare name destination full
     if full then `_root_ ++ renamed else renamed
+
+/-- Validate generated name edits before changing the original invocation. -/
+def generatedRenameProblems (p : Processed) (all : Array Decl) (destination : Name → Option Name) :
+    Array (Name × String) := Id.run do
+  let byPosition := all.foldl (init := ({} : Std.HashMap (Nat × Nat) (Array Decl))) fun found decl =>
+    match generatedNamePosition decl with
+    | some position => found.insert position ((found.getD position #[]).push decl)
+    | none => found
+  let mut problems : Array (Name × String) := #[]
+  for decl in all do
+    unless decl.generated do continue
+    let some name := decl.name?.map userFacingName | continue
+    let some dest := destination name | continue
+    if name == dest then continue
+    let some position := generatedNameSpan p decl
+      | problems := problems.push (name, s!"Declaration '{name}' has no written macro argument")
+        continue
+    let spelling := generatedRenameSpelling decl name dest
+    let conflicts := (byPosition.getD position #[]).any fun peer =>
+      match peer.name?.map userFacingName, generatedNameSpan p peer with
+      | some original, some _ =>
+        generatedRenameSpelling peer original ((destination original).getD original) != spelling
+      | _, _ => true
+    if conflicts then
+      problems := problems.push (name, s!"Declaration '{name}' shares its written macro argument")
+  return problems
 
 def rename : Tool := fun base args cancelTk? => do
   let t0 ← tryIO nowMs
@@ -969,28 +1125,9 @@ def rename : Tool := fun base args cancelTk? => do
   -- imported declaration can share a suffix with one of the requested names.
   let destination (name : Name) :=
     renamedConst mapping name <|> mapping.findSome? fun (old, new) => renameSuffix name old new
-  let byPosition := all.foldl (init := ({} : Std.HashMap (Nat × Nat) (Array Decl))) fun found decl =>
-    match generatedNamePosition decl with
-    | some position => found.insert position ((found.getD position #[]).push decl)
-    | none => found
-  let mut blocked : Std.HashSet Name := {}
-  for decl in all do
-    unless decl.generated do continue
-    let some name := decl.name?.map userFacingName | continue
-    let some dest := destination name | continue
-    if name == dest then continue
-    let some position := generatedNameSpan p decl
-      | tool := tool.error s!"Declaration '{name}' has no written macro argument"
-        continue
-    let spelling := generatedRenameSpelling decl name dest
-    let conflicts := (byPosition.getD position #[]).any fun peer =>
-      match peer.name?.map userFacingName, generatedNameSpan p peer with
-      | some original, some _ =>
-        generatedRenameSpelling peer original ((destination original).getD original) != spelling
-      | _, _ => true
-    if conflicts then
-      blocked := blocked.insert name
-      tool := tool.error s!"Declaration '{name}' shares its written macro argument"
+  let problems := generatedRenameProblems p all destination
+  let blocked := Std.HashSet.ofArray (problems.map Prod.fst)
+  for (_, message) in problems do tool := tool.error message
   let resolved := decls.filterMap fun decl => do
     let name ← decl.name?.map userFacingName
     guard (!blocked.contains name)
