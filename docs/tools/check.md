@@ -65,11 +65,13 @@ For interactive compilation feedback without an API, try the [Lean 4 Web Playgro
     Optional list of theorem names to process. If not specified, all theorems are processed.
     Performs a best-effort name resolution (e.g. `bar` resolves to `Foo.bar`) when no declaration
     matches the given name. When multiple declarations match, returns an error message listing the candidates.
+    This includes named declarations emitted by Lean command macros.
     When `theorems_only` is `false`, these select over all declarations (not just theorems). Use the name returned by `extract_decls` to select an anonymous instance.
 
 ??? "`indices` · list · Theorem indices to process"
     Optional list of theorem indices to process (0-based). Supports negative indices:
     `-1` is the last theorem, `-2` is second-to-last, etc.
+    Declarations emitted by command macros count at the point of expansion, in the order Lean elaborates them.
     If not specified, all theorems are processed.
     When `theorems_only` is `false`, these select over all declarations (not just theorems).
 

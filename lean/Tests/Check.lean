@@ -143,6 +143,145 @@ end Claims
           tool.infos.any (fun info => (info.splitOn "⊢ True").length > 1) do
         throw <| IO.userError s!"macro validation lost warnings or goals: {repr tool}"
 
+def checkGeneratedSelection (base : BaseEnv) : IO Unit := do
+  let source := r#"import Init
+open Lean
+macro "emitClaims" : command => do
+  let good := mkIdent `good
+  let broken := mkIdent `broken
+  let pending := mkIdent `good.pending
+  let a ← `(command| theorem $good : True := trivial)
+  let b ← `(command| theorem $broken : False := by exact True.intro)
+  let c ← `(command| theorem $pending : False := by sorry)
+  return ⟨mkNullNode #[a, b, c]⟩
+namespace Claims
+def count : Nat := 0
+emitClaims
+theorem later : False := by exact True.intro
+end Claims
+"#
+  let run (base : BaseEnv) (content : String) (options : List (String × Json))
+      (cancelTk? : Option IO.CancelToken := none) := do
+    let args := Json.mkObj (("content", toJson content) :: options)
+    let .ok row ← (check base args cancelTk?).run
+      | throw <| IO.userError s!"generated selection rejected {args}"
+    let okay ← IO.ofExcept (row.getObjValAs? Bool "okay")
+    let failed ← IO.ofExcept (row.getObjValAs? (Array String) "failed_declarations")
+    let tool ← IO.ofExcept (row.getObjValAs? Msgs "tool_messages")
+    let lean ← IO.ofExcept (row.getObjValAs? Msgs "lean_messages")
+    return (okay, failed, tool, lean)
+  let completeSelectors : List (List (String × Json)) := [
+    [("names", toJson #["good"])], [("indices", toJson (#[0] : Array Int))],
+    [("indices", toJson (#[1] : Array Int)), ("theorems_only", toJson false)]]
+  for selector in completeSelectors do
+    let (okay, failed, tool, lean) ← run base source selector
+    unless okay && failed.isEmpty && tool.isEmpty && lean.isEmpty do
+      throw <| IO.userError s!"a generated sibling leaked into the check: {failed}, {repr tool}, {repr lean}"
+  let (okay, failed, _, _) ← run base source []
+  unless !okay && failed == #["Claims.broken", "Claims.good.pending", "Claims.later"] do
+    throw <| IO.userError s!"the full check misattributed failures to a generated sibling: {failed}"
+  let usesPending := source.replace "$good : True := trivial" "$good : True := False.elim $pending"
+    |>.replace "#[a, b, c]" "#[c, a, b]"
+  let (okay, failed, _, lean) ← run base usesPending [("names", toJson #["good"])]
+  unless okay && failed == #["Claims.good"] && lean.isEmpty do
+    throw <| IO.userError s!"a selected declaration lost its dependency on a skipped proof: {failed}, {repr lean}"
+  let (okay, failed, tool, lean) ← run base source
+    [("names", toJson #["Claims.good.pending"]), ("indices", toJson (#[-2, -2] : Array Int))]
+  unless okay && failed == #["Claims.good.pending"] && lean.warnings.size == 1 && lean.errors.isEmpty &&
+      tool.infos.size == 1 && tool.infos.any (·.endsWith "⊢ False") do
+    throw <| IO.userError s!"wrong warnings or goals for the selected sorry: {failed}, {repr tool}, {repr lean}"
+
+  let pair := source.replace "$good : True := trivial" "$good : True := sorry"
+  let (okay, failed, tool, lean) ← run base pair [("names", toJson #["good", "pending"])]
+  unless okay && failed == #["Claims.good", "Claims.good.pending"] && lean.warnings.size == 2 &&
+      tool.infos.size == 2 && tool.infos.any (·.endsWith "⊢ True") && tool.infos.any (·.endsWith "⊢ False") do
+    throw <| IO.userError s!"distinct generated goals at the same position were lost: {failed}, {repr tool}, {repr lean}"
+
+  let mutualSource := r#"import Init
+open Lean
+macro "emitMutual" : command => do
+  let pending := mkIdent `pending
+  let complete := mkIdent `complete
+  `(command| mutual
+      theorem $pending : False := by sorry
+      theorem $complete : True := trivial
+    end)
+emitMutual
+"#
+  let (okay, failed, tool, lean) ← run base mutualSource [("names", toJson #["complete"])]
+  unless okay && failed.isEmpty && tool.isEmpty && lean.isEmpty do
+    throw <| IO.userError s!"the omitted mutual member emitted diagnostics: {failed}, {repr tool}, {repr lean}"
+  let (okay, failed, tool, lean) ← run base mutualSource [("indices", toJson (#[-2] : Array Int))]
+  unless okay && failed == #["pending"] && lean.warnings.size == 1 && lean.errors.isEmpty &&
+      tool.infos.size == 1 && tool.infos.any (·.endsWith "⊢ False") do
+    throw <| IO.userError s!"the selected mutual sorry lost its diagnostics: {failed}, {repr tool}, {repr lean}"
+
+  let mixed := r#"import Init
+open Lean
+macro "emitMixed" : command => do
+  let value := mkIdent `fixtureValue
+  let proof := mkIdent `fixtureProof
+  let a ← `(command| def $value : Nat := sorry)
+  let b ← `(command| theorem $proof : True := trivial)
+  return ⟨mkNullNode #[a, b]⟩
+emitMixed
+"#
+  let (okay, failed, tool, lean) ← run base mixed [("names", toJson #["fixtureProof"])]
+  unless okay && failed.isEmpty && tool.isEmpty && lean.warnings.size == 1 && lean.errors.isEmpty do
+    throw <| IO.userError s!"a selected theorem reported the generated definition’s goal: {failed}, {repr tool}, {repr lean}"
+  let (okay, failed, tool, lean) ← run base mixed
+    [("names", toJson #["fixtureValue"]), ("theorems_only", toJson false)]
+  unless okay && failed == #["fixtureValue"] && lean.warnings.size == 1 && lean.errors.isEmpty &&
+      tool.infos.size == 1 && tool.infos.any (·.endsWith "⊢ Nat") do
+    throw <| IO.userError s!"the selected generated definition lost its goal: {failed}, {repr tool}, {repr lean}"
+  let discovered ← process base { skipExpandedProofs := .all } mixed
+  let decls ← collectElaboratedDecls discovered
+  unless (decls.map (·.directlyUsesSorry)) == #[true, true] &&
+      (decls.map (·.directlyUsesSorry (includeSynthetic := false))) == #[true, false] do
+    throw <| IO.userError "discovery could not distinguish authored sorries from omitted proofs"
+
+
+  let cancellable := r#"import Lean
+open Lean Elab Tactic
+elab "cancelIfElaborated" : tactic => do
+  evalTactic (← `(tactic| trivial))
+  let some token := (← readThe Core.Context).cancelTk? | throwError "missing fixture token"
+  token.set
+macro "emitTwo" : command => do
+  let first := mkIdent `first
+  let second := mkIdent `second
+  let a ← `(command| theorem $first : True := by cancelIfElaborated)
+  let b ← `(command| theorem $second : True := trivial)
+  return ⟨mkNullNode #[a, b]⟩
+emitTwo
+"#
+  let strictBase ← loadStrictHeaders base {} #[cancellable]
+  let token ← IO.CancelToken.new
+  let strict := [("ignore_imports", toJson false)]
+  let (okay, failed, tool, lean) ← run strictBase cancellable (("names", toJson #["second"]) :: strict) (some token)
+  unless okay && failed.isEmpty && tool.isEmpty && lean.isEmpty && !(← token.isSet) do
+    throw <| IO.userError "an omitted generated proof ran during discovery or final elaboration"
+  let args := Json.mkObj ([("content", toJson cancellable), ("names", toJson #["first"])] ++ strict)
+  let .error (.runtime _ (some "LeanTimeout")) ← (check strictBase args (some token)).run
+    | throw <| IO.userError "the selected generated proof did not run"
+  unless ← token.isSet do throw <| IO.userError "the selected tactic never set the cancellation token"
+
+  let changing := r#"import Lean
+open Lean Elab Command
+elab "emitDependent" : command => do
+  let some (.thmInfo earlier) := (← getEnv).find? `earlier | throwError "missing earlier theorem"
+  let chosen := mkIdent (if earlier.value.hasSorry then `discovered else `replayed)
+  elabCommand (← `(command| theorem $chosen : True := trivial))
+theorem earlier : True := trivial
+emitDependent
+"#
+  let (okay, failed, tool, lean) ← run strictBase changing (("names", toJson #["earlier"]) :: strict)
+  unless okay && failed.isEmpty && tool.isEmpty && lean.isEmpty do
+    throw <| IO.userError "a stable named selection failed when a later generated name changed"
+  let args := Json.mkObj ([("content", toJson changing), ("indices", toJson (#[0, 1] : Array Int))] ++ strict)
+  let .error (.user "The selected declarations changed during elaboration") ← (check strictBase args none).run
+    | throw <| IO.userError "replay silently accepted a different declaration for an index"
+
 def checkDiagnostics (base : BaseEnv) : IO Unit := do
   let run (src : String) (options : List (String × Json) := []) := do
     let args := Json.mkObj (("content", toJson src) :: options)

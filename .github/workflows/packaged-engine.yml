@@ -5,6 +5,7 @@ on:
       - 'lean/**'
       - 'gateway/**'
       - 'environments.json'
+      - 'tests/contracts/proof-results.json'
       - 'tests/contracts/tool-results.json'
       - 'tests/integration/core_gateway.py'
       - 'tests/integration/packaged_engine.py'

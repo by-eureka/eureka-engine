@@ -35,16 +35,9 @@ def TransformArgs.parse (args : Json) (theoremsOnlyDefault := true) : EngineM Tr
 def selectedDecls (p : Processed) (sel : Selection) (decls : Array Decl) : EngineM (Array Decl) := do
   if !sel.isActive then
     return decls.filter fun d => (!sel.theoremsOnly || d.syn.isTheorem) && d.syn.kind != "unknown"
-  let fm := p.inputCtx.fileMap
-  let entries := decls.map fun d =>
-    let name := if d.name?.isSome && d.syn.shortName?.isSome then d.userName
-      else syntacticName fm d.cmd.currNamespace d.syn
-    (d.syn, name)
-  match resolveSelectionIndices sel entries (reportedInstanceNames decls) with
+  match resolveElaboratedSelection p.inputCtx.fileMap sel decls with
   | .error e => userError e
-  | .ok selected =>
-    return decls.zipIdx.filterMap fun (d, i) =>
-      if selected.binSearchContains i (· < ·) then some d else none
+  | .ok selected => return selected
 
 /-- Run the elaborator for normally parse-only transforms when Lean has to generate a name. -/
 private def parseForTransform (base : BaseEnv) (cfg : ProcessConfig) (ta : TransformArgs) :
