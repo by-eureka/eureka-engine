@@ -756,7 +756,9 @@ def repeatedHaveBodies (env : Environment) : IO Unit := do
       let names ← IO.ofExcept (row.getObjValAs? (Array String) "lemma_names")
       let content ← IO.ofExcept (row.getObjValAs? String "content")
       let complete := if includeBody then content else content.replace ":= sorry" ":= rfl"
-      let p ← process base {} complete
+      let readers := "\nexample (n : Nat) : n = n := answer.h n\n" ++
+        "example (b : Bool) : b = b := answer.h_1 b\n"
+      let p ← process base {} (complete ++ readers)
       let some proof := (p.state.env.find? `answer).bind constValue? | throw <| IO.userError complete
       unless names == #["answer.h", "answer.h_1"] && !p.hasErrors && !proof.hasSorry &&
           proof.getUsedConstants.contains `answer.h && proof.getUsedConstants.contains `answer.h_1 do

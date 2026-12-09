@@ -2575,6 +2575,25 @@ end Other"""
                                        delab_options={"pp.letVarTypes": False})
             self.assertIn("let e :=", overridden["content"])
 
+    def test_lifted_have_bodies_keep_order_in_a_wide_proof(self):
+        count = 256
+        setup = f"import Init\nnamespace WideLift\ntheorem answer (α : Nat) : α + {count - 1} = α + {count - 1} := by\n"
+        sites = []
+        for i in range(count):
+            proof = "rfl" if i % 2 == 0 else "by rfl"
+            sites.append(f"  have h{i} : α + {i} = α + {i} := {proof}\n")
+            if i < count - 1:
+                sites.append(f"  clear h{i} -- α\n")
+        source = setup + "".join(sites) + f"  exact h{count - 1}\nend WideLift\n"
+        with core_gateway() as base:
+            result = self.run_tool(base, "have2lemma", source, include_have_body=True,
+                                   include_whole_context=False, reconstruct_callsite=True)
+            self.assertEqual(result["lean_messages"]["errors"], [])
+            self.assertEqual(result["tool_messages"]["warnings"], [])
+            self.assertEqual(result["lemma_names"], [f"WideLift.answer.h{i}" for i in range(count)])
+            verdict = self.run_tool(base, "verify_proof", result["content"], formal_statement=source)
+            self.assertIs(verdict["okay"], True, verdict["failed_declarations"])
+
     def test_lifted_tactics_retain_locals_dropped_from_the_kernel_proof(self):
         with core_gateway() as base:
             for tactic in ("clear n", "guard_hyp n : Nat"):

@@ -443,15 +443,42 @@ private structure HaveSite where
 
 private abbrev HaveBodyInfo := ContextInfo × TermInfo × List MetavarContext
 
+private structure LocatedInfo (α : Type) where
+  start : Nat
+  stop : Nat
+  order : Nat
+  info : α
+
+private def indexInfo (infos : Array α) (syntaxOf : α → Syntax) : Array (LocatedInfo α) :=
+  (infos.zipIdx.filterMap fun (info, order) => do
+    let stx := syntaxOf info
+    let start ← stx.getPos?
+    let stop ← stx.getTailPos?
+    return { start := start.idx, stop := stop.idx, order, info }).qsort (fun a b => a.start < b.start)
+
+/-- Retrieve the snapshots contained in a written proof without scanning the entire declaration. -/
+private def infosWithin (infos : Array (LocatedInfo α)) (begin stop : Nat) : Array (LocatedInfo α) := Id.run do
+  let mut low := 0
+  let mut high := infos.size
+  while low < high do
+    let middle := low + (high - low) / 2
+    let some info := infos[middle]? | break
+    if info.start < begin then low := middle + 1 else high := middle
+  let mut contained := #[]
+  for i in [low:infos.size] do
+    let some info := infos[i]? | break
+    if stop < info.start then break
+    if info.stop ≤ stop then contained := contained.push info
+  -- Preserve the order of multiple elaborations of a shared source range.
+  return contained.qsort (fun a b => a.order < b.order)
+
 /-- Collect local arguments and universe names used while elaborating the copied proof. -/
-private def haveSourceRefs (terms : Array HaveBodyInfo) (begin stop : RawPos)
+private def haveSourceRefs (terms : Array (LocatedInfo HaveBodyInfo))
     (keepLocals keepLevels : Bool) : Array FVarId × Array Name := Id.run do
   let mut locals : CollectFVars.State := {}
   let mut levels : CollectLevelParams.State := {}
-  for (ctx, ti, _) in terms do
+  for {info := (ctx, ti, _), ..} in terms do
     if ti.isBinder then continue
-    let (some b, some e) := (ti.stx.getPos?, ti.stx.getTailPos?) | continue
-    if b.idx < begin.idx || stop.idx < e.idx then continue
     if keepLocals then locals := collectFVars locals ti.expr
     if keepLevels then levels := collectLevelParams levels ti.expr
     if ti.expr.hasMVar then
@@ -461,18 +488,17 @@ private def haveSourceRefs (terms : Array HaveBodyInfo) (begin stop : RawPos)
   return (locals.fvarIds, levels.params)
 
 /-- Find each elaboration of the body, including tactic executions that only record their entry goal. -/
-private def haveBodyInfos (terms : Array HaveBodyInfo) (tactics : Array (ContextInfo × TacticInfo))
-    (begin stop : RawPos) : Array HaveBodyInfo := Id.run do
-  let termBodies := terms.filter fun (_, ti, _) => ti.stx.getPos? == some begin && ti.stx.getTailPos? == some stop
+private def haveBodyInfos (terms : Array (LocatedInfo HaveBodyInfo))
+    (tactics : Array (LocatedInfo (ContextInfo × TacticInfo))) (begin stop : Nat) : Array HaveBodyInfo := Id.run do
+  let termBodies := terms.filterMap fun info =>
+    if info.start == begin && info.stop == stop then some info.info else none
   if !termBodies.isEmpty then return termBodies
   let mut best : Option (Nat × Nat) := none
   let mut tacticBodies := #[]
-  for (ctx, ti) in tactics do
-    let (some b, some e) := (ti.stx.getPos?, ti.stx.getTailPos?) | continue
+  for {start := b, stop := e, info := (ctx, ti), ..} in tactics do
     let g :: _ := ti.goalsBefore | continue
-    if b.idx < begin.idx || stop.idx < e.idx then continue
-    let range := (b.idx, e.idx)
-    if best.any (fun (start, stop) => start < b.idx || (start == b.idx && e.idx < stop)) then continue
+    let range := (b, e)
+    if best.any (fun (start, stop) => start < b || (start == b && e < stop)) then continue
     if best != some range then
       best := some range
       tacticBodies := #[]
@@ -494,14 +520,16 @@ private def liftHaves (p : Processed) (la : LiftArgs) (includeBody : Bool) (decl
   for d in chosen do
     checkCancellation cancelTk?
     let some body := d.syn.body? | continue
+    let haves := haveNodes body
+    if haves.isEmpty then continue
     let scopes := proofScopes src body
-    let terms := termInfosWithTacticContexts d.cmd
-    let tactics := tacticInfos d.cmd
+    let terms := indexInfo (termInfosWithTacticContexts d.cmd) fun (_, ti, _) => ti.stx
+    let tactics := indexInfo (tacticInfos d.cmd) fun (_, ti) => ti.stx
     let declLevels := declaredUniverses d
     let destination := lemmaNamespace d
     let references := if includeBody then copiedReferenceEdits p d.cmd destination else #[]
     let mut liftedHaves : Array HaveSite := #[]
-    for h in haveNodes body do
+    for h in haves do
       checkCancellation cancelTk?
       let some declNode := haveDeclNode? h | continue
       let hargs := declNode.getArgs
@@ -511,17 +539,18 @@ private def liftHaves (p : Processed) (la : LiftArgs) (includeBody : Bool) (decl
       if d.generated && !unsharedWrittenProofRange decls d body bb.idx be.idx then
         tool := keepGeneratedSite tool d
         continue
-      let bodies := haveBodyInfos terms tactics bb be
+      let bodyTerms := infosWithin terms bb.idx be.idx
+      let bodyTactics := infosWithin tactics bb.idx be.idx
+      let bodies := haveBodyInfos bodyTerms bodyTactics bb.idx be.idx
       if bodies.isEmpty then
         tool := tool.warning s!"could not find the elaborated body of the have at line {(p.inputCtx.fileMap.toPosition (h.getPos?.getD 0)).line}"
         continue
       let keepLocals := !la.includeWholeContext
       let keepLevels := !declLevels.isEmpty || !d.cmd.levelNames.isEmpty
       let (sourceLocals, sourceLevels) := if includeBody && (keepLocals || keepLevels) then
-          haveSourceRefs terms bb be keepLocals keepLevels
+          haveSourceRefs bodyTerms keepLocals keepLevels
         else (#[], #[])
-      let preserveUnnamed := includeBody && tactics.any fun (_, ti) =>
-        ti.stx.isOfKind ``Parser.Tactic.renameI && ti.stx.getPos?.any (bb ≤ ·) && ti.stx.getTailPos?.any (· ≤ be)
+      let preserveUnnamed := includeBody && bodyTactics.any fun found => found.info.2.stx.isOfKind ``Parser.Tactic.renameI
       let bound := (haveBoundName? declNode).getD `this
       let mut seen : Std.HashSet (Array (FVarId × Expr × Option Expr) × Expr) := {}
       let mut proofs : Array HaveProof := #[]
