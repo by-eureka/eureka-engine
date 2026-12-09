@@ -38,7 +38,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: [pinned, '4.21.0', '4.22.0', '4.23.0', '4.24.0', '4.25.1', '4.26.0', '4.35.0']
+        # TauCeti ships with the 4.36.0 release candidate.
+        version: [pinned, '4.21.0', '4.22.0', '4.23.0', '4.24.0', '4.25.1', '4.26.0', '4.35.0', '4.36.0-rc1']
         include:
           - version: pinned
             coverage: engine-lean-native-unit-coverage
@@ -86,7 +87,7 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: by-eureka/image-builds
-          ref: f69ed67c22c90e606e33ea29822412bdb9677717
+          ref: ${{ (github.base_ref || github.ref_name) == 'dev' && 'aa5534ae8fea57392c69f798c9748b435e266f25' || 'f69ed67c22c90e606e33ea29822412bdb9677717' }}
           path: .ci/image-builds
           persist-credentials: false
           sparse-checkout-cone-mode: false

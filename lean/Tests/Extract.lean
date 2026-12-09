@@ -307,6 +307,28 @@ end Claims
       "generated._generated_2", "generated._generated_3"] do
     throw <| IO.userError s!"generated names collided with existing declarations: {keys}, {repr lean}"
 
+  let sharedPrefixes := r#"import Init
+macro "claim " goal:term : command => `(theorem generated : $goal := by rfl)
+macro "nested " goal:term : command => `(theorem generated._generated_2 : $goal := by rfl)
+claim (22 = 22)
+nested (23 = 23)
+claim (24 = 24)
+nested (25 = 25)
+theorem generated : True := trivial
+theorem generated._generated_1 : True := trivial
+theorem generated._generated_3 : True := trivial
+"#
+  let (docs, lean) ← documents extractTheorems sharedPrefixes
+  unless lean.isEmpty do throw <| IO.userError s!"could not elaborate the name-collision fixture: {repr lean}"
+  for (name, expected) in [("generated._generated_2", "22 = 22"),
+      ("generated._generated_2._generated_1", "23 = 23"), ("generated._generated_4", "24 = 24"),
+      ("generated._generated_2._generated_2", "25 = 25")] do
+    let d ← IO.ofExcept (docs.getObjVal? name)
+    let type ← IO.ofExcept (d.getObjValAs? String "type")
+    let (selected, errors) ← documents extractTheorems sharedPrefixes [("names", toJson #[name])]
+    unless errors.isEmpty && type == expected && (selected.getObjVal? name).isOk do
+      throw <| IO.userError s!"the public name '{name}' did not retain its declaration: {d}"
+
   let someProofs := SkipProofs.some fun _ decl => decl[1][1][0].getId == `proven
   let selected : Selection := { names? := some #["proven", "trailing"] }
   let raw := "import Init\nnamespace Claims\n" ++
