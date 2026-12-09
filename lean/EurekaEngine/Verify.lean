@@ -249,53 +249,57 @@ private def candidateDeclaration (formal candidate : Array Required) (req : Requ
     !formal.any (·.decl.userName == matched.decl.userName))
   return matched
 
-private def writtenProofArgument (decl : Decl) : Option (Nat × Nat) := do
-  guard (decl.generated && decl.syn.isTheorem)
-  let body ← decl.syn.body?
-  guard (body.isOfKind ``Parser.Command.declValSimple)
-  invocationRange decl.cmd body[1]
+private def hasHygienicBody (req : Required) : Bool :=
+  req.decl.generated && req.name.hasMacroScopes &&
+    match req.info with
+    | .thmInfo _ | .defnInfo _ | .opaqueInfo _ => true
+    | _ => false
 
-private partial def eraseProofArguments (cmd : CmdInfo) (ranges : Std.HashSet (Nat × Nat))
+private def writtenBodyArgument (req : Required) : Option (Nat × Nat) := do
+  guard (hasHygienicBody req)
+  let body ← req.decl.syn.body?
+  guard (body.isOfKind ``Parser.Command.declValSimple)
+  invocationRange req.decl.cmd body[1]
+
+private partial def eraseBodyArguments (cmd : CmdInfo) (ranges : Std.HashSet (Nat × Nat))
     (stx : Syntax) : Syntax :=
   if (invocationRange cmd stx).any ranges.contains then .missing
   else
     match stx with
-    | .node info kind children => .node info kind (children.map (eraseProofArguments cmd ranges))
+    | .node info kind children => .node info kind (children.map (eraseBodyArguments cmd ranges))
     | other => other
 
-/-- Normalize only arguments that the expanded declarations used as written proof bodies. -/
-private def proofInvocationShapes (decls : Array Required) : Std.HashMap Nat Syntax := Id.run do
+/-- Normalize arguments that became written bodies of generated declarations. -/
+private def bodyInvocationShapes (decls : Array Required) : Std.HashMap Nat Syntax := Id.run do
   let mut invocations : Std.HashMap Nat (CmdInfo × Std.HashSet (Nat × Nat)) := {}
   for req in decls do
-    let some range := writtenProofArgument req.decl | continue
+    let some range := writtenBodyArgument req | continue
     let cmd := req.decl.cmd
     let (_, ranges) := invocations.getD cmd.index (cmd, {})
     invocations := invocations.insert cmd.index (cmd, ranges.insert range)
   let mut shapes := {}
   for (index, cmd, ranges) in invocations.toList do
-    let shape := eraseProofArguments cmd ranges cmd.stx
+    let shape := eraseBodyArguments cmd ranges cmd.stx
     if shape != cmd.stx then shapes := shapes.insert index shape
   return shapes
 
-private def isHygienicTheorem (req : Required) : Bool :=
-  req.decl.generated && req.decl.syn.isTheorem && req.name.hasMacroScopes
-
-/-- When a written proof edit changes a scope number, compare occurrences of the same
+/-- When a written body edit changes a scope number, compare occurrences of the same
 macro invocation in declaration order. Each matched candidate can satisfy one obligation. -/
 private def pairDeclarations (formal candidate obligations : Array Required) :
     Array (Required × Option Required) := Id.run do
   let exact := obligations.map fun req => (req, candidateDeclaration formal candidate req)
   let missing := Std.HashSet.ofArray (exact.filterMap fun (req, cand?) =>
-    if cand?.isNone && isHygienicTheorem req then some req.name else none)
+    if cand?.isNone && hasHygienicBody req then some req.name else none)
   if missing.isEmpty then return exact
-  let formalShapes := proofInvocationShapes formal
-  let candidateShapes := proofInvocationShapes candidate
+  let formalShapes := bodyInvocationShapes formal
+  let candidateShapes := bodyInvocationShapes candidate
   let aligned : Array (Option Required) := obligations.map fun req => do
-    guard (isHygienicTheorem req)
+    guard (hasHygienicBody req)
     let shape ← formalShapes[req.decl.cmd.index]?
     let stem := req.decl.userName.eraseMacroScopes
     let sharesOrigin (shapes : Std.HashMap Nat Syntax) (other : Required) :=
-      isHygienicTheorem other && other.decl.userName.eraseMacroScopes == stem &&
+      hasHygienicBody other && other.decl.syn.kind == req.decl.syn.kind &&
+        other.decl.userName.eraseMacroScopes == stem &&
         shapes[other.decl.cmd.index]? == some shape
     let original := obligations.filter (sharesOrigin formalShapes)
     guard (original.any (fun other => missing.contains other.name))
@@ -303,7 +307,7 @@ private def pairDeclarations (formal candidate obligations : Array Required) :
     guard (original.size == edited.size)
     let index ← original.findIdx? (·.name == req.name)
     edited[index]?
-  -- Scope numbers can be reused by a different occurrence when an earlier proof changes.
+  -- Scope numbers can be reused by a different occurrence when an earlier body changes.
   let reserved := Std.HashSet.ofArray (aligned.filterMap (fun matched => matched.map (·.name)))
   return (exact.zip aligned).map fun ((req, cand?), matched?) =>
     (req, matched?.or (cand?.filter (fun cand => !reserved.contains cand.name)))
