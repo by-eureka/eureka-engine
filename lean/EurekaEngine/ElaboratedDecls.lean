@@ -91,6 +91,7 @@ def stableGeneratedNames (decls : Array Decl) : Array Decl := Id.run do
   if !decls.any needsName then return decls
   let mut used := Std.HashSet.ofArray (decls.filterMap fun d =>
     if needsName d then none else some d.userName)
+  let mut nextSuffix : Std.HashMap Name Nat := {}
   let mut out := #[]
   for d in decls do
     if !needsName d then
@@ -98,10 +99,15 @@ def stableGeneratedNames (decls : Array Decl) : Array Decl := Id.run do
       continue
     let stem := d.userName.eraseMacroScopes
     let mut name := stem
-    let mut suffix := 1
-    while used.contains name do
+    if used.contains stem then
+      -- Earlier allocations consumed the lower suffixes. A written declaration
+      -- or a different generated spelling can still occupy the next one.
+      let mut suffix := nextSuffix.getD stem 1
       name := stem.str s!"_generated_{suffix}"
-      suffix := suffix + 1
+      while used.contains name do
+        suffix := suffix + 1
+        name := stem.str s!"_generated_{suffix}"
+      nextSuffix := nextSuffix.insert stem (suffix + 1)
     used := used.insert name
     out := out.push { d with userName := name }
   return out

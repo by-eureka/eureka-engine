@@ -70,7 +70,7 @@ This tool is partially powered by [`extract_goal`](https://leanprover-community.
     If `true`, lemmas include all context variables. If `false`, attempts to minimize the context. Defaults to true.
 
 ??? "`reconstruct_callsite` · bool · default: `False` · Replace sorry with lemma call"
-    If `true`, the original `sorry` is replaced with a call to the extracted lemma. The call passes retained local arguments, including implicit parameters and local instances. It also passes known universe arguments of the emitted lemma, including when several holes share that lemma. Names that coincide with keywords or local notation are quoted. Defaults to false.
+    If `true`, the original `sorry` is replaced with a call to the extracted lemma. The call passes retained local arguments, including implicit parameters and local instances. It also passes known universe arguments of the emitted lemma, including when several holes share that lemma. Names that coincide with keywords or local notation are quoted. Unnamed hypotheses are exposed locally with `expose_names`. Defaults to false.
 
 ??? "`merge_duplicates` · bool · default: `False` · Merge duplicate extracted lemmas (by definitional equality)"
     If `true`, extracted lemmas within the same parent that are definitionally equal — to each other, or to the `theorem`/`lemma` they were extracted from — are merged: duplicates collapse into a single lemma that all callsites reference, and a sorry whose goal is definitionally equal to its parent theorem/lemma is dropped rather than lifted into a restatement (e.g. a top-level `:= sorry` / `:= by sorry`). The parent-restatement check applies only to `theorem`/`lemma` parents, not `def`/`instance`/etc. Defaults to false.

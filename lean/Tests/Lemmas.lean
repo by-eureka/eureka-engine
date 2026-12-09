@@ -609,6 +609,21 @@ def lemmaLifting (env : Environment) : IO Unit := do
   let p ← process base {} src
   unless ns == #["task.sorried", "task.sorried_1"] && hasDep p `task `task.sorried && hasDep p `task `task.sorried_1 do
     throw <| IO.userError s!"missing one branch's lifted proof: {src}"
+  let unnamedProof := "theorem identityClaim (P : Prop) : P → P := by\n" ++
+    "  intro\n  have h : P := by assumption\n  exact h"
+  for whole in [false, true] do
+    let (names, src) ← run have2lemma unnamedProof [("include_have_body", toJson true),
+      ("include_whole_context", toJson whole), ("reconstruct_callsite", toJson true)]
+    let p ← process base {} src
+    unless names == #["identityClaim.h"] && !p.hasErrors && hasDep p `identityClaim `identityClaim.h do
+      throw <| IO.userError s!"could not pass the unnamed hypothesis to the lifted proof: {src}"
+    let renamedProof := "theorem firstHypothesis (P Q : Prop) : P → Q → P := by\n" ++
+      "  intro\n  intro\n  have h : P := by\n    rename_i hp _\n    exact hp\n  exact h"
+    let (names, src) ← run have2lemma renamedProof [("include_have_body", toJson true),
+      ("include_whole_context", toJson whole), ("reconstruct_callsite", toJson true)]
+    let p ← process base {} src
+    unless names == #["firstHypothesis.h"] && !p.hasErrors && hasDep p `firstHypothesis `firstHypothesis.h do
+      throw <| IO.userError s!"copied rename_i did not see both unnamed hypotheses: {src}"
   for reconstruct in [false, true] do
     let unnamed := prelude ++ "theorem p (a : Prop) : a → a := by\n  intro\n  sorry"
     let args := Json.mkObj [("content", toJson unnamed), ("reconstruct_callsite", toJson reconstruct)]
@@ -616,8 +631,9 @@ def lemmaLifting (env : Environment) : IO Unit := do
     let tool ← IO.ofExcept (r.getObjVal? "tool_messages")
     let errors ← IO.ofExcept (tool.getObjValAs? (Array String) "errors")
     let src ← IO.ofExcept (r.getObjValAs? String "content")
-    unless !errors.isEmpty == reconstruct && ((src.splitOn "try using p.sorried").length > 1) == reconstruct do
-      throw <| IO.userError s!"wrong diagnostics for the unnamed binder: {errors}"
+    let p ← process base {} (src.replace " := sorry" " := by assumption")
+    unless errors.isEmpty && !p.hasErrors && hasDep p `p `p.sorried == reconstruct do
+      throw <| IO.userError s!"wrong reconstruction for the unnamed binder: {src}\n{errors}"
   let bad := "theorem broken : True := doesNotExist"
   let (holes, _) ← run sorry2lemma bad [("extract_sorries", toJson false)]
   unless holes == #["broken.unsolved"] do throw <| IO.userError s!"missing synthetic error site: {holes}"

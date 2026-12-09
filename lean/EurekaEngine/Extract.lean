@@ -246,12 +246,13 @@ private def preservesSourceScope (cmd : CmdInfo) (infos : Array (ContextInfo × 
 
 /-- Earlier commands needed to replay each source command. Compute this once
 per full extraction, including references erased from the kernel expression. -/
-def sourceDependencies (p : Processed) : ExtractionIndex := Id.run do
+def sourceDependencies (p : Processed) (cancelTk? : Option IO.CancelToken := none) : IO ExtractionIndex := do
   let mut deps := #[]
   let mut producer : Std.HashMap Name Nat := {}
   let mut namespaceProducer : Std.HashMap Name Nat := {}
   let mut scopeCommands := #[]
   for cmd in p.cmds do
+    checkCancellation cancelTk?
     let infos := allInfos cmd
     scopeCommands := scopeCommands.push (preservesSourceScope cmd infos)
     let mut refs : Array Name := #[]
@@ -292,8 +293,8 @@ def sourceDependencies (p : Processed) : ExtractionIndex := Id.run do
 
 /-- Reproduce the selected command in its original context. Dependencies precede
 their consumers, so a single backwards pass collects the transitive closure. -/
-def selfContained (p : Processed) (_decls : Array Decl) (d : Decl) (localDeps : Array Name)
-    (index : ExtractionIndex := sourceDependencies p) : String := Id.run do
+def selfContained (p : Processed) (d : Decl) (localDeps : Array Name)
+    (index : ExtractionIndex) : String := Id.run do
   let cmds := p.cmds.extract 0 (d.cmd.index + 1)
   let mut needed : Std.HashSet Nat := ({} : Std.HashSet Nat).insert d.cmd.index
   for n in localDeps do
@@ -393,11 +394,10 @@ def documentOf (p : Processed) (decls : Array Decl) (d : Decl) (o : ExtractOptio
     d.syn.containsPos pos && (!d.generated || !decls.any fun peer =>
       peer.cmd.index == d.cmd.index && peer.name? != d.name? && peer.syn.containsPos pos)
   let emptyMsgs : Msgs := {}
-  let content :=
-    if full && !restricted && o.elaborateProofs then
-      let index := match index? with | some i => i | none => sourceDependencies p
-      selfContained p decls d (lt ++ lv) index
-    else ""
+  let content ← if full && !restricted && o.elaborateProofs then do
+    let index ← match index? with | some i => pure i | none => sourceDependencies p
+    pure (selfContained p d (lt ++ lv) index)
+  else pure ""
   fields := fields ++ #[
     ("declaration", if full then Json.str declText else ""),
     ("content", content),
@@ -453,14 +453,19 @@ def extractImpl (base : BaseEnv) (args : Json) (cancelTk? : Option IO.CancelToke
   let { processed := p, declarations := decls, generatedAliases, .. } ←
     processDeclarations base cfg content sel common.timeoutSeconds (allowReportedInstances := !theoremsOnlyTool)
   let chosen := decls.filter fun d => d.selectable theoremsOnlyTool && d.syn.kind != "unknown"
-  let index? := if !sel.isActive && elaborate && elaborateProofs && !dependenciesOnly then some (sourceDependencies p) else none
-  let mut docs : Array (String × Json) := #[]
-  for d in chosen do
-    let doc ← tryIO (documentOf p decls d o sel.isActive theoremsOnlyTool index? generatedAliases)
-    docs := docs.push (toString d.userName, doc)
-  let t1 ← tryIO nowMs
-  let fields ← tryIO <| baseResponse p tool #[("parse_ms", p.elabMs), ("total_ms", t1 - t0)]
-  return Json.mkObj <| fields.toList ++ [("documents", Json.mkObj docs.toList)]
+  tryLeanIO common.timeoutSeconds do
+    let index? ← if !sel.isActive && elaborate && elaborateProofs && !dependenciesOnly then
+      some <$> sourceDependencies p cancelTk?
+    else pure none
+    let mut docs : Array (String × Json) := #[]
+    for d in chosen do
+      checkCancellation cancelTk?
+      let doc ← documentOf p decls d o sel.isActive theoremsOnlyTool index? generatedAliases
+      docs := docs.push (toString d.userName, doc)
+    checkCancellation cancelTk?
+    let t1 ← nowMs
+    let fields ← baseResponse p tool #[("parse_ms", p.elabMs), ("total_ms", t1 - t0)]
+    return Json.mkObj <| fields.toList ++ [("documents", Json.mkObj docs.toList)]
 
 def extractDecls : Tool := fun base args tk => extractImpl base args tk false
 def extractTheorems : Tool := fun base args tk => extractImpl base args tk true
