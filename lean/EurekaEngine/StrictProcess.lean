@@ -49,12 +49,9 @@ def run (base : BaseEnv) (sysroot? : Option System.FilePath := none)
       child.stdin.flush
     catch e =>
       if let .resourceVanished .. := e then
-        -- A child can hit its deadline and close the pipe before the request is sent.
-        let status ← child.wait
-        if status != 0 then
-          return ← decodeResult status "" id timeout
-      else
-        try child.kill finally discard child.wait
+        -- Use the same exit and empty-reply diagnostics when a child closes its input early.
+        return ← decodeResult (← child.wait) "" id timeout
+      try child.kill finally discard child.wait
       throw e
     -- An external command started by Lean can outlive the strict worker.
     -- Wait for the worker itself and read its reply without waiting for pipe EOF.
