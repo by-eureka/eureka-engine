@@ -3475,6 +3475,29 @@ theorem keep : True := by bad_hint
             checked = self.run_tool(base, "verify_proof", result["content"], formal_statement=source)
             self.assertIs(checked["okay"], True, checked)
 
+    def test_written_macro_have_can_be_erased_and_repaired(self):
+        catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        case = next(row for row in catalog["additional_cases"]
+                    if row["name"] == "erase a written have in a generated theorem")
+        args = case["args"]
+        formal = args["content"]
+        with core_gateway() as base:
+            erased = self.run_tool(base, "have2sorry", formal, names=args["names"])
+            self.assertIn(case["contains"], erased["content"])
+            incomplete = self.run_tool(base, "verify_proof", erased["content"], formal_statement=formal)
+            self.assertIs(incomplete["okay"], False, incomplete)
+            self.assertEqual(incomplete["failed_declarations"], case["unfinished"])
+
+            repaired = self.run_tool(base, "repair_proofs", erased["content"], names=args["names"],
+                                     repairs=["apply_terminal_tactics"],
+                                     terminal_tactics=case["repair"]["terminal_tactics"])
+            self.assertEqual(repaired["repair_stats"]["apply_terminal_tactics"], case["repair"]["applied"])
+            candidate = repaired["content"]
+            verdict = self.run_tool(base, "verify_proof", candidate, formal_statement=formal)
+            self.assertIs(verdict["okay"], True, verdict)
+            self.assertEqual(verdict["failed_declarations"], [])
+            self.assert_importable(candidate, case["consumer"] + "\n", "RepairedMacroHave")
+
     def test_renamed_macro_proof_can_be_erased_and_restored(self):
         catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
         case = next(row for row in catalog["additional_cases"]

@@ -12,6 +12,8 @@ Attempt to repair broken theorem proofs. Available repairs:
 
 If `repairs` is omitted, all of the above run. Pass an explicit list to limit which apply. See "Available Repairs" below for details on each pass.
 
+Terminal tactics can repair proof sites written in a command macro invocation. When the site also supplies an unselected declaration or changing it changes a generated statement, the site stays in place.
+
 When `names` or `indices` select declarations, an unknown option inside an unselected declaration stays in place. The worker can still remove file-level options and wrappers that cover a selected declaration. Errors in unselected code can keep `okay` false.
 
 **Note on malformed commands:** Lean's parser silently discards source it cannot parse as a command (e.g., a stray `#fake_command`). Such text is dropped during the initial parse and never reaches `repair_proofs`. The reprinted output will not contain it. This is a property of Lean's parser, not `repair_proofs`.

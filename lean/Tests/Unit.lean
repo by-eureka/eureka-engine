@@ -21,6 +21,7 @@ private def runTransformTests (env : Lean.Environment) : IO Unit := do
   Tests.eraseLocalProofs env
   Tests.eraseInferredHaveTypes env
   Tests.eraseHaveSelection env
+  Tests.eraseWrittenMacroHaves env
   Tests.rewrittenNumeralTypes env
   Tests.normalization env
   Tests.normalizationNameScopes env
@@ -86,6 +87,7 @@ private def runRepairTests (env : Lean.Environment) : IO Unit := do
   Tests.repairPasses env
   Tests.repairSelection env
   Tests.terminalRepairBoundaries env
+  Tests.terminalRepairMacroProofs env
   Tests.terminalRepairMixedGoals env
   Tests.nestedOpenGoalRepairs env
   Tests.terminalRepairElaboratedHoles env
