@@ -2263,6 +2263,27 @@ end Other"""
             self.assert_importable(repaired["content"],
                                    "example (n : Nat) : n = n ∧ True := CoreProof.answer n", "CoreRepair")
 
+    def test_macro_lemma_lifting_keeps_proofs_that_depend_on_their_sibling(self):
+        catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        case = next(row for row in catalog["additional_cases"] if row["name"] ==
+                    "keep a macro proof that depends on an earlier declaration from the same invocation")
+        options = case["args"].copy()
+        source = options.pop("content")
+        with core_gateway() as base:
+            for ignore_imports in (True, False):
+                with self.subTest(ignore_imports=ignore_imports):
+                    lifted = self.run_tool(base, case["tool"], source, ignore_imports=ignore_imports, **options)
+                    self.assertEqual(lifted["lemma_names"], case["expected"]["lemma_names"], lifted)
+                    self.assertEqual(lifted["lean_messages"]["errors"], [], lifted)
+                    self.assertEqual(lifted["tool_messages"]["errors"], [], lifted)
+                    self.assertTrue(any(warning.endswith("lifting introduced Lean errors")
+                                        for warning in lifted["tool_messages"]["warnings"]), lifted)
+                    self.assertIn(case["contains"], lifted["content"])
+                    checked = self.run_tool(base, "verify_proof", lifted["content"], formal_statement=source,
+                                            ignore_imports=ignore_imports)
+                    self.assertIs(checked["okay"], True, checked)
+                    self.assert_importable(lifted["content"], case["consumer"], "ScopedMacroLift")
+
     def test_lifted_section_bindings_replay_in_a_separate_module(self):
         catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
         cases = {case["name"]: case for case in catalog["additional_cases"]}
