@@ -67,35 +67,35 @@ private def handleWithWatchdog (watchdog : Deadline.Watchdog) (base : BaseEnv) (
     | .ok (.str t) => t
     | _ => ""
   let args := (req.getObjVal? "args").toOption.getD (Json.mkObj [])
-  let timeout := match args.getObjVal? "timeout_seconds" with
-    | .ok (.num n) => n.toFloat
-    | _ => 120.0
+  let some run := Tools.find? tool
+    | respond out id (Fatal.toJson (.user s!"Unknown tool: {tool}"))
+  let timeout ← match ← (requestTimeout args).run with
+    | .ok seconds => pure seconds
+    | .error error =>
+      respond out id error.toJson
+      return
   let strict := (args.getObjValAs? Bool "ignore_imports").toOption == some false
   if strict then
-    if let some run := runStrict? then
-      let result ← try run line id timeout
+    if let some runStrict := runStrict? then
+      let result ← try runStrict line id timeout
                    catch e => pure (Fatal.toJson (.internal (toString e)))
       respond out id result
       return
-  let response ← match Tools.find? tool with
-    | none => pure (responseLine id (Fatal.toJson (.user s!"Unknown tool: {tool}")))
-    | some run => do
-      let (tk, encoded) ← watchdog.withTimeout (timeout * 1000).toUInt32 fun tk => do
-        let outcome ← (do
-          let base ← if strict then do
-            match ← (CommonArgs.parse args).run with
-            | .ok common => loadRequestHeaders base (buildOptions (common.toConfig (some tk))) tool args
-            | .error _ => pure base
-          else pure base
-          (run base args (some tk)).run : IO _).toBaseIO
-        let result := match outcome with
-          | .ok (.ok j) => j
-          | .ok (.error f) => f.toJson
-          | .error e => Fatal.toJson (.internal (toString e))
-        return (tk, responseLine id result)
-      if ← tk.isSet then pure (responseLine id (deadlineError timeout).toJson)
-      else pure encoded
-  writeResponse out response
+  let (tk, encoded) ← watchdog.withTimeout (timeout * 1000).toUInt32 fun tk => do
+    let outcome ← (do
+      let base ← if strict then do
+        match ← (CommonArgs.parse args).run with
+        | .ok common => loadRequestHeaders base (buildOptions (common.toConfig (some tk))) tool args
+        | .error _ => pure base
+      else pure base
+      (run base args (some tk)).run : IO _).toBaseIO
+    let result := match outcome with
+      | .ok (.ok j) => j
+      | .ok (.error f) => f.toJson
+      | .error e => Fatal.toJson (.internal (toString e))
+    return (tk, responseLine id result)
+  if ← tk.isSet then respond out id (deadlineError timeout).toJson
+  else writeResponse out encoded
 
 /-- Handle a single request. A disposable worker passes `none` to load strict imports here. -/
 def handle (base : BaseEnv) (line : String) (out : IO.FS.Stream)

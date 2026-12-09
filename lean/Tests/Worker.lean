@@ -97,6 +97,19 @@ def workerRequests (base : BaseEnv) : IO Unit := do
           some "invalid args: timeout_seconds: Float expected" do
         throw <| IO.userError s!"an invalid timeout was accepted: {result}"
 
+  let rangeError := "invalid args: timeout_seconds: must be positive and fit in an unsigned 32-bit millisecond deadline"
+  for (timeout, expected) in [(toJson 0, rangeError), (toJson (-1 : Int), rangeError),
+      (toJson (4294967.296 : Float), rangeError), (Json.str "fast", "invalid args: timeout_seconds: Float expected")] do
+    let args := Json.mkObj [("content", toJson src), ("ignore_imports", toJson false), ("timeout_seconds", timeout)]
+    let id := toJson "bad-strict-deadline"
+    let line := (Json.mkObj [("id", id), ("tool", "check"), ("args", args)]).compress
+    buffer.set {}
+    Worker.handle base line out (some fun _ _ _ => throw <| IO.userError "invalid deadline started a worker")
+    let some response := String.fromUTF8? (← buffer.get).data | throw <| IO.userError "non-UTF-8 worker output"
+    let actual ← IO.ofExcept (Json.parse response)
+    let verdict := Json.mkObj [("id", id), ("result", Json.mkObj [("user_error", toJson expected)])]
+    unless actual == verdict do throw <| IO.userError s!"wrong error for an invalid strict deadline: {actual}"
+
 /-- Echo the supervisor's request through the production strict reader and exit path. -/
 def strictPeer (argv : List String) : IO Unit := do
   match argv with
