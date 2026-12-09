@@ -25,7 +25,10 @@ def decodeResult (status : UInt32) (response : String) (id : Json) (timeout : Fl
   if response.isEmpty then throw <| IO.userError "strict-import worker exited without a reply"
   let reply ← IO.ofExcept (Json.parse response)
   unless (reply.getObjVal? "id").toOption == some id do throw <| IO.userError "invalid strict-import reply"
-  IO.ofExcept (reply.getObjVal? "result")
+  IO.ofExcept do
+    let result ← reply.getObjVal? "result"
+    let .obj _ := result | throw "strict-import worker returned a non-object result"
+    return result
 
 /-- Run strict imports in a disposable copy of this worker. Keep the input pipe open until exit
 so a child can detect the loss of its parent even when the gateway kills a timed-out worker. -/
