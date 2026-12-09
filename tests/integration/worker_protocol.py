@@ -385,6 +385,42 @@ class CompiledWorkerProtocol(unittest.TestCase):
             self.assertIs(replies[-1]["result"]["okay"], True, replies[-1])
             self.assertEqual(replies[-1]["result"]["failed_declarations"], [])
 
+    def test_check_selection_runs_evaluations_once(self):
+        macro = (
+            "open Lean\n"
+            'macro "emitWithEvaluation " evaluation:command : command => do\n'
+            "  let chosen := mkIdent `chosen\n"
+            "  let proof ← `(command| theorem $chosen : True := trivial)\n"
+            "  return ⟨mkNullNode #[evaluation, proof]⟩\n"
+        )
+        for ignore_imports in (True, False):
+            with tempfile.TemporaryDirectory(prefix="eureka-check-eval-") as directory:
+                root = Path(directory)
+                def evaluation(destination):
+                    return ("IO.FS.withFile " + json.dumps(str(destination))
+                            + ' IO.FS.Mode.append (fun file => file.putStr "run\\n")\n')
+
+                cases = {
+                    "plain": "#eval " + evaluation(root / "plain") + "theorem chosen : True := trivial\n",
+                    "generated": macro + "emitWithEvaluation #eval! " + evaluation(root / "generated"),
+                }
+                requests = [
+                    {"id": name, "tool": "check", "args": {
+                        "content": "import Init\n" + content,
+                        "names": ["chosen"], "ignore_imports": ignore_imports,
+                    }}
+                    for name, content in cases.items()
+                ]
+                _, replies = self.exchange([], requests, imports="import Init")
+                self.assertEqual([item["id"] for item in replies], list(cases))
+                for item in replies:
+                    name = item["id"]
+                    with self.subTest(case=name, ignore_imports=ignore_imports):
+                        result = item["result"]
+                        self.assertIs(result["okay"], True, result)
+                        self.assertEqual(result["failed_declarations"], [], result)
+                        self.assertEqual((root / name).read_text(), "run\n")
+
     def test_disproof_keeps_generated_sibling_selection_separate(self):
         contract = ROOT / "tests/contracts/tool-results.json"
         case = next(row for row in json.loads(contract.read_text())["additional_cases"]
