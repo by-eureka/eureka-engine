@@ -141,6 +141,18 @@ class PackagedEngine(unittest.TestCase):
                 self.assertEqual(result["failed_declarations"], [], result)
                 self.assertEqual(result["lean_messages"]["errors"], [], result)
 
+    def test_mathlib_verifies_reformatted_hygienic_types(self):
+        contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        case = next(row for row in contract["additional_cases"]
+                    if row["name"] == "verify reformatted generated types, constructors, and projections")
+        args = dict(case["args"])
+        for field in ("formal_statement", "content"):
+            args[field] = args[field].replace("import Init", self.imports, 1)
+        for ignore_imports in (True, False):
+            with self.subTest(ignore_imports=ignore_imports):
+                result = self.run_tool("verify_proof", ignore_imports=ignore_imports, **args)
+                self.assertEqual({key: result[key] for key in case["expected"]}, case["expected"], result)
+
     def test_mathlib_full_file_check_reports_macro_generated_declarations(self):
         contract = json.loads((ROOT / "tests/contracts/proof-results.json").read_text())
         cases = [case for case in contract if case["name"].startswith("full-file check reports")]

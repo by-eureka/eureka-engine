@@ -129,6 +129,83 @@ def verifyGeneratedDeclarations (env : Environment) : IO Unit := do
   expectVerdict refuted false #["refutable"]
   expectVerdict (← IO.ofExcept (refuted.getObjVal? "negation")) true #[]
 
+def verifyHygienicDeclarations (env : Environment) : IO Unit := do
+  let statement := r#"open Lean
+macro "emitClaim " claim:ident : command => do
+  let value ← `(command| def witness : Nat := 2)
+  let copied ← `(command| def copiedWitness : Nat := witness)
+  let helper ← `(command| theorem helperProof : witness = 2 := by sorry)
+  let result ← `(command| theorem $claim : copiedWitness = 2 := by sorry)
+  return ⟨mkNullNode #[value, copied, helper, result]⟩
+emitClaim answer
+emitClaim separateAnswer
+"#
+  let candidate := (statement.replace "by sorry" "rfl")
+    |>.replace "emitClaim answer" "emitClaim    answer"
+    |>.replace "emitClaim separateAnswer" "emitClaim    separateAnswer"
+  for useDefEq in [true, false] do
+    let result ← verifySources env statement candidate [("use_def_eq", toJson useDefEq)]
+    expectVerdict result true #[]
+  let changed := candidate.replace "Nat := 2" "Nat := 3"
+    |>.replace "witness = 2" "witness = 3"
+    |>.replace "copiedWitness = 2" "copiedWitness = 3"
+  let rejected ← verifySources env statement changed
+  let lean ← IO.ofExcept (rejected.getObjValAs? Msgs "lean_messages")
+  let tool ← IO.ofExcept (rejected.getObjValAs? Msgs "tool_messages")
+  unless lean.errors.isEmpty && !(← IO.ofExcept (rejected.getObjValAs? Bool "okay")) &&
+      tool.errors.any (fun error => (error.splitOn "expected value").length > 1) do
+    throw <| IO.userError s!"expected comparison of the changed generated definition: {rejected}"
+  let missing := candidate.replace "  let helper ← `(command| theorem helperProof : witness = 2 := rfl)\n" ""
+    |>.replace "#[value, copied, helper, result]" "#[value, copied, result]"
+  let rejected ← verifySources env statement missing
+  let lean ← IO.ofExcept (rejected.getObjValAs? Msgs "lean_messages")
+  let tool ← IO.ofExcept (rejected.getObjValAs? Msgs "tool_messages")
+  unless lean.errors.isEmpty && !(← IO.ofExcept (rejected.getObjValAs? Bool "okay")) &&
+      tool.errors.size == 2 && tool.errors.all (·.startsWith "Missing required declaration 'helperProof") do
+    throw <| IO.userError s!"expected both removed generated proofs to be missing: {rejected}"
+  let answerHoles := statement.replace "Nat := 2" "Nat := sorry"
+  expectVerdict (← verifySources env answerHoles candidate) true #[]
+  let specialized := candidate.replace "copiedWitness = 2" "(2 : Nat) = 2"
+  let rejected ← verifySources env answerHoles specialized
+  expectVerdict rejected false #["answer", "separateAnswer"]
+  let lean ← IO.ofExcept (rejected.getObjValAs? Msgs "lean_messages")
+  unless lean.errors.isEmpty do
+    throw <| IO.userError s!"the specialized candidate did not compile: {rejected}"
+
+def verifyHygienicTypes (env : Environment) : IO Unit := do
+  let inductiveSource := r#"open Lean
+macro "emitType " claim:ident : command => do
+  let first := mkIdent `one
+  let second := mkIdent `two
+  let data ← `(command| inductive Witness where
+    | $first:ident : Witness
+    | $second:ident : Witness)
+  let proof ← `(command| theorem $claim : (Witness.one : Witness) = Witness.one := by sorry)
+  return ⟨mkNullNode #[data, proof]⟩
+emitType answer
+"#
+  let structureSource := r#"open Lean
+macro "emitType " claim:ident : command => do
+  let field := mkIdent `number
+  let data ← `(command| structure Witness where
+    $field:ident : Nat)
+  let proof ← `(command| theorem $claim (w : Witness) : Witness.number w = Witness.number w := by sorry)
+  return ⟨mkNullNode #[data, proof]⟩
+emitType answer
+"#
+  let comparison := [("use_def_eq", toJson false)]
+  for (statement, original, revised, diagnostic) in [
+      (inductiveSource, "mkIdent `two", "mkIdent `alternate", "constructors differ"),
+      (structureSource, "$field:ident : Nat", "$field:ident : Int", "does not match expected signature")] do
+    let candidate := (statement.replace "by sorry" "rfl").replace "emitType answer" "emitType    answer"
+    expectVerdict (← verifySources env statement candidate comparison) true #[]
+    let rejected ← verifySources env statement (candidate.replace original revised) comparison
+    let lean ← IO.ofExcept (rejected.getObjValAs? Msgs "lean_messages")
+    let tool ← IO.ofExcept (rejected.getObjValAs? Msgs "tool_messages")
+    unless lean.errors.isEmpty && !(← IO.ofExcept (rejected.getObjValAs? Bool "okay")) &&
+        tool.errors.any (fun error => (error.splitOn diagnostic).length > 1) do
+      throw <| IO.userError s!"expected a mismatch in the changed generated type: {rejected}"
+
 def verifyNumeralDiagnostics (env : Environment) : IO Unit := do
   let formal := "theorem answer : (1 : Int) - 2 = 0 := sorry"
   let candidate := "theorem answer : (1 : Nat) - 2 = 0 := rfl"
