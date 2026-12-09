@@ -214,6 +214,139 @@ def extractionMacroScopes (base : BaseEnv) : IO Unit := do
           (content.splitOn "\nactivateNumbers\n").length == (if keepOpen then 2 else 1) do
         throw <| IO.userError s!"the extracted source for {name} lost its macro scope: {content}"
 
+def extractionGeneratedDeclarations (base : BaseEnv) : IO Unit := do
+  let source := r#"import Init
+open Lean
+macro "makeClaim " result:ident : command => do
+  let localValue := mkIdent `witness
+  let a ← `(command| def $localValue : Nat := 2)
+  let b ← `(command| theorem $result : $localValue = 2 := rfl)
+  return ⟨mkNullNode #[a, b]⟩
+namespace Claims
+def unused : Nat := 3
+makeClaim proven
+theorem trailing : True := trivial
+end Claims
+"#
+  let documents (tool : Tool) (content : String) (options : List (String × Json) := []) := do
+    let row ← extractResult base tool content options
+    let lean ← IO.ofExcept (row.getObjValAs? Msgs "lean_messages")
+    return (← IO.ofExcept (row.getObjVal? "documents"), lean)
+  for tool in [extractTheorems, extractDecls] do
+    let (docs, lean) ← documents tool source
+    let theoremDoc ← IO.ofExcept (docs.getObjVal? "Claims.proven")
+    let signature ← IO.ofExcept (theoremDoc.getObjValAs? String "signature")
+    let declaration ← IO.ofExcept (theoremDoc.getObjValAs? String "declaration")
+    let line ← IO.ofExcept (theoremDoc.getObjValAs? Nat "line_pos")
+    unless lean.isEmpty && line == 10 && signature == "theorem proven : witness = 2" &&
+        declaration.startsWith signature && declaration.endsWith "rfl" do
+      throw <| IO.userError s!"incorrect metadata for the generated theorem: {theoremDoc}, {repr lean}"
+    let standalone ← IO.ofExcept (theoremDoc.getObjValAs? String "content")
+    let replay ← process base {} (standalone ++ "\nexample : Claims.witness = 2 := Claims.proven")
+    unless !replay.hasErrors && replay.state.env.contains `Claims.proven &&
+        !replay.state.env.contains `Claims.unused && !replay.state.env.contains `Claims.trailing do
+      throw <| IO.userError s!"generated proof source did not replay at its original name: {standalone}"
+
+  let selectors : List (Tool × List (String × Json)) := [
+    (extractTheorems, [("indices", toJson (#[-2] : Array Int))]),
+    (extractDecls, [("indices", toJson (#[2] : Array Int))]),
+    (extractTheorems, [("names", toJson #["proven"])])]
+  let badNeighbor := source.replace "theorem trailing : True := trivial" "theorem trailing : True := by exact Nat.zero"
+  for (tool, options) in selectors do
+    let (docs, lean) ← documents tool badNeighbor options
+    let theoremDoc ← IO.ofExcept (docs.getObjVal? "Claims.proven")
+    let standalone ← IO.ofExcept (theoremDoc.getObjValAs? String "content")
+    unless lean.isEmpty && standalone.isEmpty && (docs.getObjVal? "Claims.trailing").isOk == false do
+      throw <| IO.userError s!"selection included the unselected proof or returned full content: {docs}, {repr lean}"
+
+  let broken := source.replace "$localValue = 2 := rfl" "$localValue = 2 := by exact True.intro"
+  let (docs, lean) ← documents extractDecls broken
+  let theoremDoc ← IO.ofExcept (docs.getObjVal? "Claims.proven")
+  let definitionDoc ← IO.ofExcept (docs.getObjVal? "Claims.witness")
+  let theoremMessages ← IO.ofExcept (theoremDoc.getObjValAs? Msgs "declaration_messages")
+  let definitionMessages ← IO.ofExcept (definitionDoc.getObjValAs? Msgs "declaration_messages")
+  unless lean.errors.size == 1 && theoremMessages.errors.isEmpty && definitionMessages.errors.isEmpty &&
+      (← IO.ofExcept (theoremDoc.getObjValAs? Bool "is_sorry")) &&
+      !(← IO.ofExcept (definitionDoc.getObjValAs? Bool "is_sorry")) do
+    throw <| IO.userError s!"shared generated diagnostics were assigned to a sibling: {docs}, {repr lean}"
+  let (docs, lean) ← documents extractDecls broken [("names", toJson #["proven"])]
+  let theoremDoc ← IO.ofExcept (docs.getObjVal? "Claims.proven")
+  let theoremMessages ← IO.ofExcept (theoremDoc.getObjValAs? Msgs "declaration_messages")
+  unless lean.errors.size == 1 && theoremMessages.errors == lean.errors do
+    throw <| IO.userError s!"the selected generated theorem lost its diagnostic: {theoremDoc}, {repr lean}"
+
+  let (docs, lean) ← documents extractDecls broken [("elaborate_proofs", toJson false)]
+  let theoremDoc ← IO.ofExcept (docs.getObjVal? "Claims.proven")
+  let valueDeps ← IO.ofExcept (theoremDoc.getObjValAs? (Array String) "local_value_dependencies")
+  unless lean.errors.isEmpty && valueDeps.isEmpty do
+    throw <| IO.userError s!"generated proof elaborated despite the requested proof policy: {theoremDoc}, {repr lean}"
+  let (docs, _) ← documents extractDecls source [("elaborate", toJson false)]
+  unless (docs.getObjVal? "Claims.unused").isOk && (docs.getObjVal? "Claims.proven").isOk == false do
+    throw <| IO.userError s!"parse-only extraction returned the wrong declarations: {docs}"
+
+  let hygienic := "import Init\nmacro \"emitClaim\" : command => " ++
+    "`(command| theorem generated : True := trivial)\nemitClaim\n"
+  let (docs, _) ← documents extractTheorems hygienic
+  let #[key] := (objEntries (← IO.ofExcept docs.getObj?)).map Prod.fst
+    | throw <| IO.userError s!"expected one generated declaration: {docs}"
+  for name in ["generated", key] do
+    let (selected, lean) ← documents extractTheorems hygienic [("names", toJson #[name])]
+    unless lean.isEmpty && (selected.getObjVal? key).isOk do
+      throw <| IO.userError s!"the generated declaration could not be selected by '{name}': {selected}, {repr lean}"
+  let repeated := hygienic ++ "emitClaim\ntheorem generated : True := trivial\n" ++
+    "theorem generated._generated_1 : True := trivial\n"
+  let (docs, lean) ← documents extractTheorems repeated
+  let keys := (objEntries (← IO.ofExcept docs.getObj?)).map Prod.fst
+  unless lean.isEmpty && keys.qsort == #["generated", "generated._generated_1",
+      "generated._generated_2", "generated._generated_3"] do
+    throw <| IO.userError s!"generated names collided with existing declarations: {keys}, {repr lean}"
+
+  let someProofs := SkipProofs.some fun _ decl => decl[1][1][0].getId == `proven
+  let selected : Selection := { names? := some #["proven", "trailing"] }
+  let raw := "import Init\nnamespace Claims\n" ++
+    "theorem proven : False := by exact True.intro\n" ++
+    "theorem trailing : True := trivial\nend Claims\n"
+  let policies : List (String × ProcessConfig) := [
+    (raw, { skipProofs := someProofs }), (broken, { skipExpandedProofs := someProofs })]
+  for (input, cfg) in policies do
+    let .ok doc ← (processDeclarations base cfg input selected 120).run
+      | throw <| IO.userError "could not combine the selected declarations with the requested proof policy"
+    unless !doc.processed.hasErrors && doc.declarations.map (·.directlyUsesSorry) == #[true, false] do
+      throw <| IO.userError "selection changed which of the requested proofs were skipped"
+  let missing : Selection := { names? := some #["missing"] }
+  let .error (.user "No declaration named 'missing' found") ←
+      (processDeclarations base {} source missing 120).run
+    | throw <| IO.userError "an invalid name was accepted by generated declaration selection"
+
+def extractionGeneratedDependencies (base : BaseEnv) : IO Unit := do
+  let source := r#"import Init
+open Lean
+macro "emitClaim " claim:ident : command => do
+  let a ← `(command| def witness : Nat := 2)
+  let b ← `(command| theorem $claim : witness = 2 := rfl)
+  return ⟨mkNullNode #[a, b]⟩
+emitClaim first
+emitClaim second
+def witness : Nat := 7
+"#
+  let result ← extractResult base extractDecls source []
+  let docs ← IO.ofExcept (result.getObjVal? "documents")
+  let selected ← extractResult base extractTheorems source [("names", toJson #["second"])]
+  let selectedDocs ← IO.ofExcept (selected.getObjVal? "documents")
+  for (documents, name, dependency) in [
+      (docs, "first", "witness._generated_1"), (docs, "second", "witness._generated_2"),
+      (selectedDocs, "second", "witness._generated_2")] do
+    let doc ← IO.ofExcept (documents.getObjVal? name)
+    for field in ["local_type_dependencies", "local_value_dependencies", "local_syntactic_dependencies"] do
+      let deps ← IO.ofExcept (doc.getObjValAs? (Array String) field)
+      unless deps == #[dependency] do
+        throw <| IO.userError s!"{name}: expected {dependency} in {field}, got {deps}"
+  for name in ["witness._generated_1", "witness._generated_2"] do
+    let doc ← IO.ofExcept (docs.getObjVal? name)
+    let deps ← IO.ofExcept (doc.getObjValAs? (Array String) "local_syntactic_dependencies")
+    unless deps.isEmpty do
+      throw <| IO.userError s!"the generated definition {name} inherited a sibling's syntax dependencies: {deps}"
+
 /-- Test the public hashes without relying on a compiler-specific hash value. -/
 def extractionTypeHashes (base : BaseEnv) : IO Unit := do
   let signature := "axiom sample.{u,v} (α : Type u) (β : Type v) (x : α) : x = x"
@@ -273,15 +406,10 @@ def extractAnonymousInstance (base : BaseEnv) : IO Unit := do
       | throw <| IO.userError "cancelled extraction selection did not return the requested deadline"
   let instanceName := "Samples.instInhabitedOptionNat"
   let sel : Selection := { names? := some #[instanceName], indices? := some #[1], theoremsOnly := false }
-  let .ok plan ← (prepareSelection base {} source sel 120 (allowReportedInstances := true)).run
-    | throw <| IO.userError "a generated instance name could not be deferred"
-  let processed ← process base plan.config source
-  let decls ← collectDecls processed
-  let .ok (some selected) ← (plan.resolve sel decls).run
+  let .ok doc ← (processDeclarations base {} source sel 120).run
     | throw <| IO.userError "the reported instance name could not be resolved"
-  let chosen := decls.filter (selected.includes ·.syn)
-  unless chosen.map (toString ·.userName) == #[instanceName, "chosen"] &&
-      !processed.hasErrors && chosen.all (!·.cmd.skipped) do
+  unless doc.declarations.map (toString ·.userName) == #[instanceName, "chosen"] &&
+      !doc.processed.hasErrors && doc.declarations.all (!·.cmd.skipped) do
     throw <| IO.userError "resolving an instance alias changed which theorem was checked"
 
   let collision := "import Init\nnamespace Other\n" ++

@@ -254,6 +254,61 @@
   },
   "additional_cases": [
     {
+      "tool": "extract_theorems",
+      "name": "extract a theorem emitted by a command macro",
+      "args": {
+        "content": "import Init\nopen Lean\nmacro \"makeClaim \" result:ident : command => do\n  let localValue := mkIdent `witness\n  let a ← `(command| def $localValue : Nat := 2)\n  let b ← `(command| theorem $result : $localValue = 2 := rfl)\n  return ⟨mkNullNode #[a, b]⟩\nnamespace Claims\ndef unused : Nat := 3\nmakeClaim proven\ntheorem trailing : True := trivial\nend Claims\n"
+      },
+      "expected": {
+        "documents": {
+          "Claims.proven": {
+            "kind": "theorem",
+            "signature": "theorem proven : witness = 2",
+            "line_pos": 10,
+            "end_line_pos": 10,
+            "is_sorry": false,
+            "local_type_dependencies": [
+              "Claims.witness"
+            ]
+          }
+        }
+      },
+      "document": "Claims.proven",
+      "consumer": "example : Claims.witness = 2 := Claims.proven"
+    },
+    {
+      "tool": "extract_decls",
+      "name": "resolve hygienic dependencies to the matching document keys",
+      "args": {
+        "content": "import Init\nopen Lean\nmacro \"emitClaim \" claim:ident : command => do\n  let a ← `(command| def witness : Nat := 2)\n  let b ← `(command| theorem $claim : witness = 2 := rfl)\n  return ⟨mkNullNode #[a, b]⟩\nemitClaim first\nemitClaim second\ndef witness : Nat := 7\n"
+      },
+      "expected": {
+        "documents": {
+          "first": {
+            "local_type_dependencies": ["witness._generated_1"],
+            "local_value_dependencies": ["witness._generated_1"],
+            "local_syntactic_dependencies": ["witness._generated_1"]
+          },
+          "second": {
+            "local_type_dependencies": ["witness._generated_2"],
+            "local_value_dependencies": ["witness._generated_2"],
+            "local_syntactic_dependencies": ["witness._generated_2"]
+          },
+          "witness": {
+            "kind": "def"
+          },
+          "witness._generated_1": {
+            "local_syntactic_dependencies": []
+          },
+          "witness._generated_2": {
+            "local_syntactic_dependencies": []
+          }
+        }
+      },
+      "document": "second",
+      "consumer": "example : True := by have h := second; exact trivial"
+    },
+    {
       "tool": "have2lemma",
       "name": "lift a proof with an included section variable",
       "args": {

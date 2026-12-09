@@ -198,6 +198,8 @@ structure Decl where
   env : Environment
   /-- Named declarations emitted together by this command, when it emits several. -/
   commandDeclarations : Array Name := #[]
+  /-- The declaration was recovered from command elaboration rather than the parsed source. -/
+  generated : Bool := false
 
 def Decl.withCommandDeclarations (decls : Array Decl) : Array Decl :=
   if decls.size ≤ 1 then decls
@@ -285,7 +287,11 @@ def resolveSelectionIndices (sel : Selection) (decls : Array (SynDecl × Name))
     for n in names do
       let target := n.toName
       let exact := findNamedDecls pool reportedNames (· == target)
-      let found := if exact.isEmpty then findNamedDecls pool reportedNames (nameEndsWith · target) else exact
+      -- The rendered keys of hygienic names can contain numeric Name components.
+      let exact := if exact.isEmpty then findNamedDecls pool reportedNames (fun name => name.toString == n) else exact
+      let found := if exact.isEmpty then
+        findNamedDecls pool reportedNames (fun name => nameEndsWith name.eraseMacroScopes target)
+        else exact
       if found.size != 1 && deferName target then continue
       if found.isEmpty then
         throw s!"No declaration named '{n}' found"
@@ -317,9 +323,6 @@ def scannedDecls (p : Processed) : Array (SynDecl × Name) := Id.run do
     for d in declsInCommand cmd.index cmd.stx do
       out := out.push (d, syntacticName fm cmd.currNamespace d)
   return out
-
-def scanDecls (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO (Array (SynDecl × Name)) :=
-  scannedDecls <$> process base { cfg with elaborate := false, skipProofs := .none } content
 
 structure PreparedSelection where
   config : ProcessConfig

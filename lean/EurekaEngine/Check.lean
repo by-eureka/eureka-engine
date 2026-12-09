@@ -136,6 +136,12 @@ private def couldBeReportedInstanceName : Name → Bool
 def Selection.requestsReportedInstances (sel : Selection) : Bool :=
   !sel.theoremsOnly && sel.names?.any (fun names => names.any (couldBeReportedInstanceName ·.toName))
 
+private def SkipProofs.withFilter (mode : SkipProofs) (skip : Name → Syntax → Bool) : SkipProofs :=
+  match mode with
+  | .none => .some skip
+  | .all => .all
+  | .some previous => .some fun ns decl => previous ns decl || skip ns decl
+
 private def prepareScannedSelection (cfg : ProcessConfig) (sel : Selection)
     (decls : Array (SynDecl × Name)) (allowReportedInstances : Bool) : EngineM PreparedSelection := do
   let pending := allowReportedInstances && sel.requestsReportedInstances && decls.any (·.1.isAnonymousInstance)
@@ -145,16 +151,9 @@ private def prepareScannedSelection (cfg : ProcessConfig) (sel : Selection)
     let skip (_ : Name) (decl : Syntax) :=
       decl.getPos?.any (!selected.includesStart ·)
     return {
-      config := { cfg with skipProofs := .some skip }
+      config := { cfg with skipProofs := cfg.skipProofs.withFilter skip }
       selected? := some selected
       scanned? := if pending then some decls else none }
-
-/-- Pre-scan the declarations to decide which theorem bodies to elaborate. Extraction can
-finish matching instance names after the same elaboration pass has generated them. -/
-def prepareSelection (base : BaseEnv) (cfg : ProcessConfig) (content : String) (sel : Selection)
-    (timeoutSeconds : Float) (allowReportedInstances : Bool := false) : EngineM PreparedSelection := do
-  if !sel.isActive then return { config := cfg }
-  prepareScannedSelection cfg sel (← tryLeanIO timeoutSeconds (scanDecls base cfg content)) allowReportedInstances
 
 /-- The messages common to every response. -/
 def baseResponse (p : Processed) (toolMsgs : Msgs) (timings : Array (String × Json)) : IO (Array (String × Json)) := do
@@ -194,12 +193,20 @@ where
       let stop ← body.getTailPos?
       return start.idx ≤ pos.idx && pos.idx ≤ stop.idx).getD false
 
-/-! ## check -/
+/-! ## Process a declaration selection -/
 
-private structure CheckedDocument where
+structure ProcessedDeclarations where
   processed : Processed
   declarations : Array Decl
   expandedSelection : Bool := false
+  generatedAliases : Std.HashMap Name Name := {}
+
+private def generatedAliases (decls : Array Decl) : Std.HashMap Name Name :=
+  decls.foldl (init := {}) fun aliases decl =>
+    match decl.name? with
+    | some name =>
+      if decl.generated && name.hasMacroScopes then aliases.insert name decl.userName else aliases
+    | none => aliases
 
 /-- A custom command can emit declarations absent from the parse-only scan. -/
 private partial def mayExpandToDeclaration (stx : Syntax) : Bool :=
@@ -218,7 +225,8 @@ private def declarationKeyAt (name : Name) (pos? : Option RawPos) : Name :=
   .num name (pos?.elim 0 fun pos => pos.idx + 1)
 
 private def declarationKey (decl : Decl) : Name :=
-  declarationKeyAt decl.userName (decl.syn.declId?.bind (·[0].getPos?))
+  let name := (decl.name?.map userFacingName).getD decl.userName
+  declarationKeyAt name (decl.syn.declId?.bind (·[0].getPos?))
 
 private def restrictExpandedSelection (p : Processed) (all selected : Array Decl) : Processed := Id.run do
   let keys := Std.HashSet.ofArray (selected.map declarationKey)
@@ -245,9 +253,9 @@ private def restrictExpandedSelection (p : Processed) (all selected : Array Decl
     return { c with messages }
   return { p with cmds }
 
-private def checkExpandedSelection (base : BaseEnv) (cfg : ProcessConfig) (content : String)
+private def processExpandedSelection (base : BaseEnv) (cfg : ProcessConfig) (content : String)
     (sel : Selection) (timeout : Float) (discovered : Processed) (decls : Array Decl) :
-    EngineM CheckedDocument := do
+    EngineM ProcessedDeclarations := do
   let selected ← match resolveElaboratedSelection discovered.inputCtx.fileMap sel decls with
     | .error error => userError error
     | .ok selected => pure selected
@@ -255,11 +263,14 @@ private def checkExpandedSelection (base : BaseEnv) (cfg : ProcessConfig) (conte
   let skip (ns : Name) (decl : Syntax) :=
     let id := decl[1][1][0]
     !keys.contains (declarationKeyAt (qualifyDeclName ns id.getId) id.getPos?)
-  let p ← runProcess base { cfg with skipExpandedProofs := .some skip } content timeout
-  let actual ← tryIO (collectElaboratedDecls p)
+  let p ← runProcess base { cfg with skipExpandedProofs := cfg.skipExpandedProofs.withFilter skip } content timeout
+  let actual ← stableGeneratedNames <$> tryIO (collectElaboratedDecls p)
   let byKey := actual.foldl (fun (found : Std.HashMap Name Decl) d =>
     found.insert (declarationKey d) d) {}
-  let checked := selected.map fun d => byKey.getD (declarationKey d) { d with name? := none }
+  let checked := selected.map fun d =>
+    match byKey[declarationKey d]? with
+    | some found => { found with userName := d.userName }
+    | none => { d with name? := none }
   let p := restrictExpandedSelection p actual checked
   if !p.hasErrors then
     let keysAfter := (resolveElaboratedSelection p.inputCtx.fileMap sel actual).map (·.map declarationKey)
@@ -268,28 +279,34 @@ private def checkExpandedSelection (base : BaseEnv) (cfg : ProcessConfig) (conte
   return {
     processed := { p with elabMs := discovered.elabMs + p.elabMs }
     declarations := checked
-    expandedSelection := true }
+    expandedSelection := true
+    generatedAliases := generatedAliases actual }
 
-private def checkDocument (base : BaseEnv) (cfg : ProcessConfig) (content : String) (sel : Selection)
-    (timeout : Float) : EngineM CheckedDocument := do
+/-- Process a file and return the declarations in its selection. Discovery resolves names
+and indices after command expansion. The final pass applies the requested proof policy. -/
+def processDeclarations (base : BaseEnv) (cfg : ProcessConfig) (content : String) (sel : Selection)
+    (timeout : Float) (allowReportedInstances : Bool := true) : EngineM ProcessedDeclarations := do
   if !sel.isActive then
     let p ← runProcess base cfg content timeout
-    return { processed := p, declarations := ← tryIO (collectElaboratedDecls p) }
-  let parsed ← runProcess base { cfg with elaborate := false } content timeout
+    let decls ← stableGeneratedNames <$> tryIO (collectElaboratedDecls p)
+    return { processed := p, declarations := decls, generatedAliases := generatedAliases decls }
+  let parsed ← runProcess base { cfg with elaborate := false, skipProofs := .none, skipExpandedProofs := .none }
+    content timeout
   let mut discoveryMs := 0
-  if parsed.cmds.any (fun c => !c.messages.isEmpty || mayExpandToDeclaration c.stx) then
+  if cfg.elaborate && parsed.cmds.any (fun c => !c.messages.isEmpty || mayExpandToDeclaration c.stx) then
     let discoveryCfg := { cfg with
       skipExpandedProofs := .all
       skipEvaluations := true
+      elaborateExamples := false
       mathlibOptions := false
       globalOptions := buildOptions cfg
       runEnvLinters := false }
     let discovered ← runProcess base discoveryCfg content timeout
-    let decls ← tryIO (collectElaboratedDecls discovered)
-    if decls.any (fun d => (declsInCommand d.cmd.index d.cmd.stx).isEmpty) then
-      return ← checkExpandedSelection base cfg content sel timeout discovered decls
+    let decls ← stableGeneratedNames <$> tryIO (collectElaboratedDecls discovered)
+    if decls.any (·.generated) then
+      return ← processExpandedSelection base cfg content sel timeout discovered decls
     discoveryMs := discovered.elabMs
-  let selection ← prepareScannedSelection cfg sel (scannedDecls parsed) true
+  let selection ← prepareScannedSelection cfg sel (scannedDecls parsed) allowReportedInstances
   let p ← runProcess base selection.config content timeout
   let reported ← if selection.scanned?.isSome then tryIO (collectDecls p) else pure #[]
   let only? ← selection.resolve sel reported
@@ -300,6 +317,8 @@ private def checkDocument (base : BaseEnv) (cfg : ProcessConfig) (content : Stri
     processed := { p with elabMs := discoveryMs + p.elabMs }
     declarations := decls.filter fun d => only?.all (·.includes d.syn) }
 
+/-! ## check -/
+
 def check (base : BaseEnv) (args : Json) (cancelTk? : Option IO.CancelToken) : EngineM Json := do
   let t0 ← tryIO nowMs
   let content ← Args.str args "content"
@@ -307,8 +326,8 @@ def check (base : BaseEnv) (args : Json) (cancelTk? : Option IO.CancelToken) : E
   let sel ← Selection.parse args
   let cfg := common.toConfig cancelTk?
   tryIO (trace "check: args parsed")
-  let { processed := p, declarations := decls, expandedSelection } ←
-    checkDocument base cfg content sel common.timeoutSeconds
+  let { processed := p, declarations := decls, expandedSelection, .. } ←
+    processDeclarations base cfg content sel common.timeoutSeconds
   tryIO (trace "check: decls collected")
   let reports ← tryIO (reportDecls p decls)
   tryIO (trace "check: decls reported")

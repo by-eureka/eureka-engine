@@ -82,25 +82,28 @@ def splitConsts (env : Environment) (e : Expr) : Array Name × Array Name := Id.
 first, then name resolution in the declaration's scope. -/
 def syntacticDeps (d : Decl) : Array Name × Array Name := Id.run do
   let env := d.cmd.envAfter
+  -- Expanded identifiers from several declarations can share the invocation's position.
+  let key (p : RawPos) (name : Name) := (p.idx, if d.generated then name else .anonymous)
   -- An empty entry records a local occurrence. An absent entry allows name lookup.
-  let mut byPos : Std.HashMap Nat (Array Name) := {}
+  let mut resolvedIdents : Std.HashMap (Nat × Name) (Array Name) := {}
   for (_, ti) in termInfos d.cmd do
     unless ti.stx.isIdent do continue
     let some p := ti.stx.getPos? | continue
-    let known := byPos[p.idx]?
+    let occurrence := key p ti.stx.getId
+    let known := resolvedIdents[occurrence]?
     let ref := ti.expr.getAppFn
     if ti.isBinder || ref.isFVar then
       if known.isNone then
-        byPos := byPos.insert p.idx #[]
+        resolvedIdents := resolvedIdents.insert occurrence #[]
     else if let .const c _ := ref then
       -- One tactic identifier can resolve in several goals.
-      byPos := byPos.insert p.idx (pushNew (known.getD #[]) c)
+      resolvedIdents := resolvedIdents.insert occurrence (pushNew (known.getD #[]) c)
   let mut loc := #[]
   let mut ext := #[]
   let idents := identsOf d.syn.core
   for (p, id) in idents do
     let constants : Array Name :=
-      match byPos.get? p.idx with
+      match resolvedIdents[key p id]? with
       | some resolved => resolved
       | none =>
         let candidates := resolveGlobalNameCompat env d.cmd.currNamespace d.cmd.openDecls id
@@ -309,14 +312,41 @@ def selfContained (p : Processed) (_decls : Array Decl) (d : Decl) (localDeps : 
     parts := parts.push (if h.isEmpty then "end" else "end " ++ nameInSource (Name.mkSimple h) tokens)
   return "\n\n".intercalate parts.toList
 
+private def signatureText (source : String) (decl : SynDecl) : String :=
+  match decl.body? with
+  | some body =>
+    match decl.core.getPos?, body.getPos? with
+    | some beginPos, some endPos => trim (sliceStr source beginPos endPos)
+    | _, _ => stxText source decl.core
+  | none => stxText source decl.core
+
+/-- Render the expanded declaration for inspection. Its replayable source still uses the
+original command and its scope, including the macro's hygiene. -/
+private def generatedDeclText (p : Processed) (d : Decl) : IO (String × String) := do
+  let expanded := d.syn.decl.rewriteBottomUp fun stx =>
+    match stx with
+    | .ident info raw name pre => .ident info raw name.eraseMacroScopes pre
+    | other => other
+  let rendered ← try
+    some <$> runMetaIn d.env p.opts (do return (← PrettyPrinter.ppCategory `command expanded).pretty)
+  catch _ =>
+    pure none
+  let some text := rendered | return (stxText p.content d.cmd.stx, "")
+  let signature := do
+    let parsed ← (Parser.runParserCategory d.env `command text).toOption
+    let decl ← (declsInCommand 0 parsed)[0]?
+    return signatureText text decl
+  return (text, signature.getD "")
+
 /-- Build the document of one declaration. -/
 def documentOf (p : Processed) (decls : Array Decl) (d : Decl) (o : ExtractOptions)
-    (restricted : Bool) (deprecatedMessages : Bool) (index? : Option ExtractionIndex := none) : IO Json := do
+    (restricted : Bool) (deprecatedMessages : Bool) (index? : Option ExtractionIndex := none)
+    (generatedAliases : Std.HashMap Name Name := {}) : IO Json := do
   let fm := p.inputCtx.fileMap
   let src := p.content
   let env := d.env
-  let lineStart := (fm.toPosition d.syn.startPos).line
-  let lineEnd := (fm.toPosition d.syn.endPos).line
+  let lineStart := (fm.toPosition (if d.generated then d.cmd.startPos else d.syn.startPos)).line
+  let lineEnd := (fm.toPosition (if d.generated then d.cmd.endPos else d.syn.endPos)).line
   let ci? := d.name?.bind env.find?
   let mut fields : Array (String × Json) := #[
     ("kind", d.syn.kind), ("index", d.cmd.index), ("line_pos", lineStart), ("end_line_pos", lineEnd)]
@@ -330,22 +360,17 @@ def documentOf (p : Processed) (decls : Array Decl) (d : Decl) (o : ExtractOptio
     | some v => splitConsts env v
     | none => (#[], #[])
   let (ls, es) := if o.elaborate then syntacticDeps d else syntacticDepsUnelaborated d
-  let isSorry := match d.name? with
-    | some n => bodyElaborated && constUsesSorry env n (d.cmd.newConsts ++ (if d.syn.kind == "example" then #[n] else #[]))
-    | none => false
+  let isSorry := bodyElaborated && d.directlyUsesSorry
+  let localNames (names : Array Name) := names.map fun name => generatedAliases.getD name name
   fields := fields ++ #[
-    ("is_sorry", isSorry),
-    ("local_type_dependencies", toJson lt), ("local_value_dependencies", toJson lv),
+    ("is_sorry", toJson isSorry),
+    ("local_type_dependencies", toJson (localNames lt)), ("local_value_dependencies", toJson (localNames lv)),
     ("external_type_dependencies", toJson et), ("external_value_dependencies", toJson ev),
-    ("local_syntactic_dependencies", toJson ls), ("external_syntactic_dependencies", toJson es)]
+    ("local_syntactic_dependencies", toJson (localNames ls)), ("external_syntactic_dependencies", toJson es)]
   let full := o.elaborate && !o.dependenciesOnly
-  let declText := stxText src d.syn.decl
-  let signature := match d.syn.body? with
-    | some body =>
-      match d.syn.core.getPos?, body.getPos? with
-      | some b, some e => trim (sliceStr src b e)
-      | _, _ => stxText src d.syn.core
-    | none => stxText src d.syn.core
+  let (declText, signature) ←
+    if full && d.generated then generatedDeclText p d
+    else pure (stxText src d.syn.decl, signatureText src d.syn)
   let (typeStr, typeHash, unfoldedHash, typeDepth, termDepth) ← match ci? with
     | some ci =>
       if full then
@@ -365,7 +390,8 @@ def documentOf (p : Processed) (decls : Array Decl) (d : Decl) (o : ExtractOptio
   let messages := (p.cmds[d.cmd.index]?.getD d.cmd).messages
   let declMsgs ← bucketMessages <| messages.filter fun m =>
     let pos := fm.ofPosition m.pos
-    d.syn.containsPos pos
+    d.syn.containsPos pos && (!d.generated || !decls.any fun peer =>
+      peer.cmd.index == d.cmd.index && peer.name? != d.name? && peer.syn.containsPos pos)
   let emptyMsgs : Msgs := {}
   let content :=
     if full && !restricted && o.elaborateProofs then
@@ -412,35 +438,25 @@ def extractImpl (base : BaseEnv) (args : Json) (cancelTk? : Option IO.CancelToke
     names? := names?, indices? := indices?, elaborateProofs := elaborateProofs,
     dependenciesOnly := dependenciesOnly, elaborate := elaborate, theoremsOnly := theoremsOnlyTool,
     ppOptions := common.ppOptions }
-  let cfg := { (common.toConfig cancelTk?) with elaborateExamples := true, elaborate }
+  let mut cfg := { (common.toConfig cancelTk?) with elaborateExamples := true, elaborate }
   let mut tool : Msgs := {}
   let sel : Selection := { names?, indices?, theoremsOnly := theoremsOnlyTool }
-  let prepared ← prepareSelection base cfg content sel common.timeoutSeconds
-    (allowReportedInstances := !theoremsOnlyTool)
-  let mut cfg := prepared.config
   if sel.isActive then
     tool := tool.warning "names/indices given: documents cover the selection and each document's `content` is empty"
   if !elaborateProofs then
-    cfg := { cfg with skipProofs := .all }
+    cfg := { cfg with skipProofs := .all, skipExpandedProofs := .all }
     tool := tool.warning "elaborate_proofs=false: theorem proofs were replaced by sorry; proof-dependent fields are empty or incomplete"
   if dependenciesOnly then
     tool := tool.warning "dependencies_only=true: only kinds, positions and dependency lists are populated"
   if !elaborate then
     tool := tool.warning "elaborate=false: the file was only parsed; only kinds, positions and syntactic dependencies are populated"
-  let p ← runProcess base cfg content common.timeoutSeconds
-  let decls ← tryIO (collectDecls p)
-  let only? ← prepared.resolve sel decls
-  let provisional? := prepared.scanned?.bind fun _ => prepared.selected?
-  let p := restrictToSelection p only? provisional?
-  let chosen := decls.filter fun d =>
-    (!theoremsOnlyTool || d.syn.isTheorem) && d.syn.kind != "unknown" &&
-    (match only? with
-    | some only => only.includes d.syn
-    | none => true)
-  let index? := if only?.isNone && elaborate && elaborateProofs && !dependenciesOnly then some (sourceDependencies p) else none
+  let { processed := p, declarations := decls, generatedAliases, .. } ←
+    processDeclarations base cfg content sel common.timeoutSeconds (allowReportedInstances := !theoremsOnlyTool)
+  let chosen := decls.filter fun d => d.selectable theoremsOnlyTool && d.syn.kind != "unknown"
+  let index? := if !sel.isActive && elaborate && elaborateProofs && !dependenciesOnly then some (sourceDependencies p) else none
   let mut docs : Array (String × Json) := #[]
   for d in chosen do
-    let doc ← tryIO (documentOf p decls d o only?.isSome theoremsOnlyTool index?)
+    let doc ← tryIO (documentOf p decls d o sel.isActive theoremsOnlyTool index? generatedAliases)
     docs := docs.push (toString d.userName, doc)
   let t1 ← tryIO nowMs
   let fields ← tryIO <| baseResponse p tool #[("parse_ms", p.elabMs), ("total_ms", t1 - t0)]

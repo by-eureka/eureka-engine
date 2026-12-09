@@ -445,6 +445,54 @@ class CompiledWorkerProtocol(unittest.TestCase):
                         self.assertEqual(result["failed_declarations"], [], result)
                         self.assertEqual((root / name).read_text(), "run\n")
 
+    def test_generated_declaration_names_round_trip_as_selectors(self):
+        source = (
+            'import Init\nmacro "emitClaim" : command => '
+            '`(command| theorem generated : True := trivial)\nemitClaim\n'
+        )
+        for ignore_imports in (True, False):
+            args = {"content": source, "ignore_imports": ignore_imports}
+            _, [first] = self.exchange([], [
+                {"id": "list", "tool": "extract_theorems", "args": args},
+            ], imports="import Init")
+            result = first["result"]
+            self.assertEqual(result["lean_messages"]["errors"], [], result)
+            key, = result["documents"]
+            requests = [
+                {"id": [tool, name], "tool": tool, "args": dict(args, names=[name])}
+                for tool in ("extract_theorems", "check")
+                for name in ("generated", key)
+            ]
+            _, replies = self.exchange([], requests, imports="import Init")
+            self.assertEqual([row["id"] for row in replies], [request["id"] for request in requests])
+            for row in replies:
+                tool, name = row["id"]
+                with self.subTest(tool=tool, name=name, ignore_imports=ignore_imports):
+                    result = row["result"]
+                    self.assertNotIn("user_error", result, result)
+                    self.assertEqual(result["lean_messages"]["errors"], [], result)
+                    if tool == "extract_theorems":
+                        self.assertEqual(list(result["documents"]), [key], result)
+                    else:
+                        self.assertIs(result["okay"], True, result)
+                        self.assertEqual(result["failed_declarations"], [], result)
+
+            repeated = source + (
+                "emitClaim\ntheorem generated : True := trivial\n"
+                "theorem generated._generated_1 : True := trivial\n"
+            )
+            args = dict(args, content=repeated)
+            _, [listed, selected] = self.exchange([], [
+                {"id": "all", "tool": "extract_theorems", "args": args},
+                {"id": "second", "tool": "extract_theorems", "args": dict(args, indices=[1])},
+            ], imports="import Init")
+            key = "generated._generated_3"
+            self.assertEqual(sorted(listed["result"]["documents"]), [
+                "generated", "generated._generated_1", "generated._generated_2", key,
+            ], listed)
+            self.assertEqual(list(selected["result"]["documents"]), [key], selected)
+            self.assertEqual(selected["result"]["documents"][key]["line_pos"], 4, selected)
+
     def test_disproof_keeps_generated_sibling_selection_separate(self):
         contract = ROOT / "tests/contracts/tool-results.json"
         case = next(row for row in json.loads(contract.read_text())["additional_cases"]

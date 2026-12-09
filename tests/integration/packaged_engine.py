@@ -168,6 +168,23 @@ class PackagedEngine(unittest.TestCase):
                     self.assertEqual(result["failed_declarations"], case["failed_declarations"], result)
                     self.assertEqual(not result["lean_messages"]["errors"], case["okay"], result)
 
+    def test_mathlib_extraction_replays_a_macro_generated_lemma(self):
+        catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        case = next(row for row in catalog["additional_cases"]
+                    if row["name"] == "extract a theorem emitted by a command macro")
+        source = (case["args"]["content"].replace("import Init", self.imports, 1)
+                  .replace("theorem $result", "lemma $result"))
+        result = self.run_tool("extract_theorems", content=source, ignore_imports=False)
+        self.assertEqual(result["lean_messages"]["errors"], [], result)
+        document = result["documents"][case["document"]]
+        self.assertEqual(document["kind"], "theorem", document)
+        self.assertIn("proven : witness = 2", document["signature"], document)
+        self.assertIn("makeClaim proven", document["content"], document)
+        self.assertNotIn("def unused", document["content"], document)
+        check = self.run_tool("check", content=document["content"] + "\n" + case["consumer"], ignore_imports=False)
+        self.assertIs(check["okay"], True, check)
+        self.assertEqual(check["failed_declarations"], [], check)
+
     def test_mathlib_disproof_selects_a_macro_generated_theorem(self):
         contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
         case = next(row for row in contract["additional_cases"]
