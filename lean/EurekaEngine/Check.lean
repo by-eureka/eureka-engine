@@ -209,7 +209,8 @@ private partial def mayExpandToDeclaration (stx : Syntax) : Bool :=
     (declsInCommand 0 stx).isEmpty &&
       ![``Parser.Command.namespace, ``Parser.Command.section, ``Parser.Command.end, ``Parser.Command.open,
         ``Parser.Command.set_option, ``Parser.Command.variable, ``Parser.Command.universe,
-        ``Parser.Command.include, ``Parser.Command.omit, ``Parser.Command.check].contains stx.getKind
+        ``Parser.Command.include, ``Parser.Command.omit, ``Parser.Command.check, ``Parser.Command.eval,
+        ``Parser.Command.evalBang].contains stx.getKind
 
 -- A macro can emit several names at one position. Conversely, duplicate names written
 -- at different positions must remain separate selections.
@@ -279,6 +280,7 @@ private def checkDocument (base : BaseEnv) (cfg : ProcessConfig) (content : Stri
   if parsed.cmds.any (fun c => !c.messages.isEmpty || mayExpandToDeclaration c.stx) then
     let discoveryCfg := { cfg with
       skipExpandedProofs := .all
+      skipEvaluations := true
       mathlibOptions := false
       globalOptions := buildOptions cfg
       runEnvLinters := false }

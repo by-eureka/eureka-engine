@@ -275,7 +275,6 @@ elab "emitDependent" : command => do
 theorem earlier : True := trivial
 emitDependent
 "#
-  let strictBase ← loadStrictHeaders base {} #[changing]
   let (okay, failed, tool, lean) ← run strictBase changing (("names", toJson #["earlier"]) :: strict)
   unless okay && failed.isEmpty && tool.isEmpty && lean.isEmpty do
     throw <| IO.userError "a stable named selection failed when a later generated name changed"

@@ -120,6 +120,8 @@ structure ProcessConfig where
   skipProofs : SkipProofs := .none
   /-- Replace theorem bodies at declaration elaboration, including after macro expansion. -/
   skipExpandedProofs : SkipProofs := .none
+  /-- Leave `#eval` and `#eval!` to the final elaboration pass when discovering declarations. -/
+  skipEvaluations : Bool := false
   /-- `false` parses declarations and tracks scope commands without elaborating the declarations. -/
   elaborate : Bool := true
   cancelTk? : Option IO.CancelToken := none
@@ -212,6 +214,12 @@ private partial def markSkippedProof (stx : Syntax) : Syntax :=
   | .node info kind args => .node info kind (args.map markSkippedProof)
   | _ => stx
 
+private def withCommandOverride (env : Environment) (kind : Name) (elaborate : Command.CommandElab) :
+    Environment :=
+  match (Command.commandElabAttribute.getEntries env kind).head? with
+  | none => env
+  | some entry => Command.commandElabAttribute.ext.addEntry env { entry with value := elaborate }
+
 /-- Insert elaborators in this request's environment, leaving the base environment available
 for later requests. The proof marker distinguishes a skipped body from a written sorry. -/
 private def withExpandedProofSkipping (env : Environment) (mode : SkipProofs) : Environment := Id.run do
@@ -230,16 +238,12 @@ private def withExpandedProofSkipping (env : Environment) (mode : SkipProofs) : 
         Meta.mkLabeledSorry type true true
       Term.termElabAttribute.ext.addEntry env { entry with key := skippedProofKind, value := elaborate }
   return [``Parser.Command.declaration, ``Parser.Command.mutual].foldl (fun env kind =>
-    match (Command.commandElabAttribute.getEntries env kind).head? with
-    | none => env
-    | some entry =>
-      let elaborate : Command.CommandElab := fun stx => do
-        let scope ← Command.getScope
-        let some revised := sorryTheoremProof (← getEnv) stx (skip scope.currNamespace) markSkippedProof
-          | throwUnsupportedSyntax
-        if kind == ``Parser.Command.mutual then Command.elabMutual revised
-        else Command.elabDeclaration revised
-      Command.commandElabAttribute.ext.addEntry env { entry with value := elaborate }) env
+    withCommandOverride env kind fun stx => do
+      let scope ← Command.getScope
+      let some revised := sorryTheoremProof (← getEnv) stx (skip scope.currNamespace) markSkippedProof
+        | throwUnsupportedSyntax
+      if kind == ``Parser.Command.mutual then Command.elabMutual revised
+      else Command.elabDeclaration revised) env
 
 /-- The `example` declaration node in a command, if any (through `in` wrappers). -/
 partial def exampleDecl? (stx : Syntax) : Option Syntax :=
@@ -377,6 +381,10 @@ def process (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO Proce
   -- Global extension entries reach the saved scope as well as the active one.
   let commandEnv := readerExtensions.foldl (fun env ext => ext.pushScope env) env0
   let commandEnv := withExpandedProofSkipping commandEnv cfg.skipExpandedProofs
+  let commandEnv := if cfg.skipEvaluations then
+    [``Parser.Command.eval, ``Parser.Command.evalBang].foldl
+      (fun env kind => withCommandOverride env kind (fun _ => pure ())) commandEnv
+    else commandEnv
   let mut st := Command.mkState commandEnv {} opts
   trace "process: state made"
   let mut ps := ps0
