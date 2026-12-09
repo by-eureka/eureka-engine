@@ -161,16 +161,17 @@ private def prepareScannedSelection (cfg : ProcessConfig) (sel : Selection)
       selected? := some selected
       scanned? := if pending then some decls else none }
 
-/-- The messages common to every response. -/
-def baseResponse (p : Processed) (toolMsgs : Msgs) (timings : Array (String × Json))
+/-- The common response fields, with elapsed time measured after formatting diagnostics. -/
+def baseResponse (p : Processed) (toolMsgs : Msgs) (started : Nat) (timings : Array (String × Json))
     (cancelTk? : Option IO.CancelToken) : IO (Array (String × Json)) := do
   let lean ← p.leanMessages cancelTk?
   let mut tool := toolMsgs
   if p.headerSubstituted then
     tool := tool.info "The imports did not match the environment's default header; the default header was substituted (ignore_imports=true)"
   let content := if p.content.endsWith "\n" then p.content else p.content ++ "\n"
-  return [("content", Json.str content), ("lean_messages", toJson lean), ("tool_messages", toJson tool),
-    ("timings", Json.mkObj timings.toList)].toArray
+  let fields := #[("content", Json.str content), ("lean_messages", toJson lean), ("tool_messages", toJson tool)]
+  let total := (← nowMs) - started
+  return fields.push ("timings", Json.mkObj (timings.push ("total_ms", toJson total)).toList)
 
 /-- Filter messages from skipped proofs and provisional proofs excluded by the final selection. -/
 def restrictToSelection (p : Processed) (only? : Option ResolvedSelection)
@@ -358,10 +359,9 @@ def check (base : BaseEnv) (args : Json) (cancelTk? : Option IO.CancelToken) : E
     tool := tool.info i
   let failed := reports.filter (·.failed) |>.map (toString ·.decl.userName)
   let failed := if usesOpenPrivate p then reports.map (toString ·.decl.userName) else failed
-  let t1 ← tryIO nowMs
   tryIO (trace "check: goal infos done")
   let fields ← tryLeanIO common.timeoutSeconds <|
-    baseResponse p tool #[("parse_ms", p.elabMs), ("total_ms", t1 - t0)] cancelTk?
+    baseResponse p tool t0 #[("parse_ms", p.elabMs)] cancelTk?
   tryIO (trace "check: base response built")
   return Json.mkObj <| fields.toList ++ [
     ("okay", Json.bool (!p.hasErrors)),

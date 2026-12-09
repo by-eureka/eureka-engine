@@ -86,6 +86,25 @@ def diagnosticDeadlines : IO Unit := do
     unless (← token.isSet) && !(← pendingRendered.get) do
       throw <| IO.userError "cancellation did not stop at the active diagnostic"
 
+def diagnosticTiming (base : BaseEnv) : IO Unit := do
+  let processed ← process base {} "import Init\n"
+  let renderedAt ← IO.mkRef 0
+  let message : Message := {
+    fileName := "-", pos := ⟨1, 0⟩, severity := .information
+    data := .ofLazy (fun _ => do
+      IO.sleep 20
+      renderedAt.set (← IO.monoMsNow)
+      return Dynamic.mk (m!"timed diagnostic" : MessageData)) (fun _ => false) }
+  let started ← nowMs
+  let fields ← baseResponse { processed with headerMessages := #[message] } {} started
+    #[("parse_ms", toJson processed.elabMs)] none
+  let timings ← IO.ofExcept ((Json.mkObj fields.toList).getObjVal? "timings")
+  let elapsed ← IO.ofExcept (timings.getObjValAs? Nat "total_ms")
+  let parseMs ← IO.ofExcept (timings.getObjValAs? Nat "parse_ms")
+  let finished ← renderedAt.get
+  unless finished > started && elapsed ≥ finished - started && parseMs == processed.elabMs do
+    throw <| IO.userError "the total omitted diagnostic formatting or changed the elaboration time"
+
 def scratchContexts (base : BaseEnv) : IO Unit := do
   let cfg : ProcessConfig := { globalOptions := setOption {} `maxRecDepth (.ofNat 333) }
   let source := "import Init\nnamespace Fixture\nopen Nat\nset_option maxRecDepth 777\ndef answer : Nat := 42\n"

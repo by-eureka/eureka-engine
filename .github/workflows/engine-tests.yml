@@ -104,7 +104,7 @@ jobs:
           PYTHON
       - name: Run the native Lean unit suite
         working-directory: lean
-        run: lake test
+        run: timeout --kill-after=15s 300s lake test
       - name: Measure native unit and compiled worker coverage
         id: native_coverage
         if: matrix.coverage != ''
