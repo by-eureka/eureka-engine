@@ -1021,7 +1021,7 @@ class PackagedEngine(unittest.TestCase):
         self.assertIs(repaired["okay"], True, repaired)
         self.assertEqual(repaired["repair_stats"]["insert_sorries"], 3)
         self.assertEqual(repaired["repair_stats"]["apply_terminal_tactics"], 3)
-        self.assertIn("skip; exact True.intro -- keep the inner proof note", repaired["content"])
+        self.assertIn("skip -- keep the inner proof note\n      exact True.intro", repaired["content"])
         consumer = "\nexample (x : ℤ) : (x + 1)^2 = x^2 + 2*x + 1 := (nested x).1.2\n"
         verified = self.run_tool("verify_proof", content=repaired["content"] + consumer,
                                  formal_statement=f"{self.imports}\n{statement} := sorry\n", ignore_imports=False)
