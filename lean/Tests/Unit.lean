@@ -196,22 +196,29 @@ private def runDisproofTests (env : Lean.Environment) : IO Unit := do
 
 def main (args : List String) : IO Unit := do
   if args.head? == some "--strict-request" then return ← Tests.strictPeer args
-  run_test Tests.arguments
-  run_test Tests.checkOptions
-  run_test Tests.deadlines
-  run_test Tests.warmDeadlines
-  run_test Tests.selection
-  run_test Tests.sourceEdits
+  let (engine, proofs) ← match args with
+    | [] => pure (true, true)
+    | ["--suite", "engine"] => pure (true, false)
+    | ["--suite", "proof-checks"] => pure (false, true)
+    | _ => throw <| IO.userError "expected --suite engine or --suite proof-checks"
+  if engine then
+    run_test Tests.arguments
+    run_test Tests.checkOptions
+    run_test Tests.deadlines
+    run_test Tests.warmDeadlines
+    run_test Tests.selection
+    run_test Tests.sourceEdits
   Lean.initSearchPath (← Lean.findSysroot)
   unsafe Lean.enableInitializersExecution
   let env ← EurekaEngine.importModulesCompat #[{ module := `Init }] {}
-  runTransformTests env
+  if engine then runTransformTests env
   let (header, _, _) ← Lean.Parser.parseHeader (Lean.Parser.mkInputContext "import Init\n" "-")
   let base : EurekaEngine.BaseEnv := { env, name := "core", headerText := "import Init", imports := Lean.Elab.headerToImports header }
-  runFrontendAndWorkerTests base
-  runVerificationTests env
-  runRepairTests env
-  runMergeTests env
-  runLemmaTests env
-  runExtractionTests base
-  runDisproofTests env
+  if engine then runFrontendAndWorkerTests base
+  if proofs then runVerificationTests env
+  if engine then
+    runRepairTests env
+    runMergeTests env
+    runLemmaTests env
+    runExtractionTests base
+  if proofs then runDisproofTests env
