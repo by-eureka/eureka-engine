@@ -212,6 +212,8 @@ private def generatedAliases (decls : Array Decl) : Std.HashMap Name Name :=
 private partial def mayExpandToDeclaration (stx : Syntax) : Bool :=
   if stx.isOfKind ``Parser.Command.in then
     mayExpandToDeclaration stx[0] || mayExpandToDeclaration stx[2]
+  else if stx.isOfKind ``Parser.Command.mutual then
+    stx[1].getArgs.any mayExpandToDeclaration
   else
     (declsInCommand 0 stx).isEmpty &&
       ![``Parser.Command.namespace, ``Parser.Command.section, ``Parser.Command.end, ``Parser.Command.open,

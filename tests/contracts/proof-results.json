@@ -1,5 +1,20 @@
 [
   {
+    "name": "unfinished generated theorem in a mixed mutual block fails verification",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "import Init\ntheorem Claims.middle : True := by sorry\n",
+      "content": "import Init\nmacro \"emitClaim \" claim:ident \" from \" proof:term : command =>\n  `(theorem $claim : True := $proof)\nnamespace Claims\nmutual\ntheorem first : True := trivial\nemitClaim middle from (by sorry)\ntheorem last : True := trivial\nend\nend Claims\n"
+    },
+    "okay": false,
+    "failed_declarations": [
+      "Claims.middle"
+    ],
+    "tool_errors": [
+      "Declaration 'Claims.middle' is incomplete (uses 'sorry' or has errors)"
+    ]
+  },
+  {
     "name": "reject the unpermitted hygienic proof from another invocation",
     "tool": "verify_proof",
     "args": {

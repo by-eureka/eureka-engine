@@ -113,7 +113,8 @@ class PackagedEngine(unittest.TestCase):
         for name in ("omitted macro-generated theorem fails verification",
                      "unfinished macro-generated proof fails verification",
                      "generated theorem verifies without the parser helper",
-                     "negation of a macro-generated theorem verifies"):
+                     "negation of a macro-generated theorem verifies",
+                     "unfinished generated theorem in a mixed mutual block fails verification"):
             with self.subTest(case=name):
                 case = cases[name]
                 args = dict(case["args"], ignore_imports=False)
