@@ -153,6 +153,25 @@ class PackagedEngine(unittest.TestCase):
                 result = self.run_tool("verify_proof", ignore_imports=ignore_imports, **args)
                 self.assertEqual({key: result[key] for key in case["expected"]}, case["expected"], result)
 
+    def test_mathlib_permits_one_named_hygienic_proof(self):
+        contract = ROOT / "tests/contracts"
+        tools = json.loads((contract / "tool-results.json").read_text())
+        proofs = json.loads((contract / "proof-results.json").read_text())
+        allowed = next(row for row in tools["additional_cases"]
+                       if row["name"] == "permit one hygienic proof by its public name")
+        rejected = next(row for row in proofs
+                        if row["name"] == "reject the unpermitted hygienic proof from another invocation")
+        expected_failure = {field: rejected[field] for field in ("okay", "failed_declarations")}
+        for case, expected in ((allowed, allowed["expected"]), (rejected, expected_failure)):
+            args = dict(case["args"])
+            for field in ("formal_statement", "content"):
+                args[field] = args[field].replace("import Init", self.imports, 1)
+            for ignore_imports in (True, False):
+                with self.subTest(case=case["name"], ignore_imports=ignore_imports):
+                    result = self.run_tool("verify_proof", ignore_imports=ignore_imports, **args)
+                    self.assertEqual({field: result[field] for field in expected}, expected, result)
+                    self.assertEqual(result["lean_messages"]["errors"], [])
+
     def test_mathlib_full_file_check_reports_macro_generated_declarations(self):
         contract = json.loads((ROOT / "tests/contracts/proof-results.json").read_text())
         cases = [case for case in contract if case["name"].startswith("full-file check reports")]

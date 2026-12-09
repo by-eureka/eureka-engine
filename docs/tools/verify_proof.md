@@ -119,7 +119,7 @@ See the corresponding [Github issue](https://github.com/AxiomMath/axiom-lean-eng
     Use this when your proof relies on helper lemmas you haven't proven yet.
     Theorems listed here won't trigger proof-related errors, so errors and disallowed axioms inside
     them go unnoticed. Their statements are still checked.
-    This includes theorems emitted by command macros.
+    This includes theorems emitted by command macros. For a hygienic theorem, use its document key from `extract_theorems`.
 
     ```python
     result = await axle.verify_proof(

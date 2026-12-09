@@ -300,6 +300,34 @@ private def matchingStatementAxioms (formal candidate : Array Required) : Array 
     guard (r.info.type == c.info.instantiateTypeLevelParams (r.info.levelParams.map Level.param))
     return c.name
 
+private def hygieneIndependentSyntax (stx : Syntax) : Syntax :=
+  stx.rewriteBottomUp fun
+    | .ident info raw name _ => .ident info raw name.eraseMacroScopes []
+    | .node info kind children => .node info kind.eraseMacroScopes children
+    | other => other
+
+private abbrev HygienicProofKey := Name × Option Syntax
+
+/-- Map public names to the source positions and syntax of the permitted expanded proofs. -/
+private def permittedHygienicProofs (decls : Array Decl) (names : Array Name) :
+    Array HygienicProofKey := Id.run do
+  let hygienic := decls.filter fun decl =>
+    decl.generated && decl.syn.isTheorem && decl.name?.any (·.hasMacroScopes)
+  let byPosition := hygienic.foldl (init := ({} : Std.HashMap Name (Array Syntax))) fun found decl =>
+    let key := declarationKey decl true
+    found.insert key ((found.getD key #[]).push decl.syn.decl)
+  return hygienic.filterMap fun decl => do
+    guard (names.any (nameEndsWith decl.userName))
+    let position := declarationKey decl true
+    let siblings := byPosition.getD position #[]
+    -- Scope numbers can change between passes. Prefer the source position and,
+    -- for declarations sharing it, the expanded syntax if that is distinct.
+    if siblings.size == 1 then return (position, none)
+    let shape := hygieneIndependentSyntax decl.syn.decl
+    if (siblings.filter (fun stx => hygieneIndependentSyntax stx == shape)).size == 1 then
+      return (position, some shape)
+    return (declarationKey decl, none)
+
 def verifyProof (base : BaseEnv) (args : Json) (cancelTk? : Option IO.CancelToken) : EngineM Json := do
   let t0 ← tryIO nowMs
   let formalText ← Args.str args "formal_statement"
@@ -322,21 +350,38 @@ def verifyProof (base : BaseEnv) (args : Json) (cancelTk? : Option IO.CancelToke
   let formal ← tryIO (requiredDecls pf formalDecls)
   -- Skip permitted candidate proofs at declaration elaboration, including in macro expansions.
   let permittedNames := permitted.map String.toName
+  let tc0 ← tryIO nowMs
+  let permittedKeys ← if permittedNames.isEmpty then pure (#[] : Array HygienicProofKey) else do
+    let parsed ← runProcess base { cfg with elaborate := false } content common.timeoutSeconds
+    if let some (_, discovered) ← discoverExpandedDeclarations base cfg parsed content common.timeoutSeconds then
+      pure (permittedHygienicProofs discovered permittedNames)
+    else pure #[]
   let cfgC :=
     if permitted.isEmpty then cfg
     else { cfg with skipExpandedProofs := .some fun ns decl =>
       let name := qualifyDeclName ns decl[1][1][0].getId
-      permittedNames.any (nameEndsWith name) }
-  let tc0 ← tryIO nowMs
+      if name.hasMacroScopes then
+        let position := expandedProofKey ns decl true
+        let exact := expandedProofKey ns decl
+        permittedKeys.any fun (key, shape?) =>
+          match shape? with
+          | some shape => position == key && hygieneIndependentSyntax decl == shape
+          | none => position == key || exact == key
+      else permittedNames.any (nameEndsWith name) }
   let pc ← runProcess base cfgC content common.timeoutSeconds
   let tc1 ← tryIO nowMs
   let candDecls ← tryIO (collectElaboratedDecls pc)
+  let reported := if permittedNames.isEmpty then candDecls else stableGeneratedNames candDecls
+  if !permittedNames.isEmpty && !pc.hasErrors then
+    let confirmed := permittedHygienicProofs reported permittedNames
+    if confirmed != permittedKeys then
+      userError "Permitted declarations changed during elaboration"
   let candidate ← tryIO (requiredDecls pc candDecls)
   let sorried := formal.filter (·.sorriedDef) |>.map (·.name)
   let td0 ← tryIO nowMs
   let assumptions := if allowStatementAxioms then matchingStatementAxioms formal candidate else #[]
   let patterns := if allowBvDecide then #["Lean.ofReduceBool", "*.bv_decide*", "*bvDecide*", "Std.Tactic.BVDecide.*"] else #[]
-  let reports ← tryIO (reportDecls pc candDecls patterns permittedNames assumptions)
+  let reports ← tryIO (reportDecls pc reported patterns permittedNames assumptions)
   -- A statement axiom may be omitted. If the candidate reuses its name for a
   -- definition or theorem, compare the declarations so it cannot specialize the assumption.
   let obligations := formal.filter fun r =>

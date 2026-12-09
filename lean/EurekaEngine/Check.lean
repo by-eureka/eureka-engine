@@ -219,17 +219,40 @@ private partial def mayExpandToDeclaration (stx : Syntax) : Bool :=
         ``Parser.Command.include, ``Parser.Command.omit, ``Parser.Command.check, ``Parser.Command.eval,
         ``Parser.Command.evalBang].contains stx.getKind
 
+/-- Discover command-generated declarations without running theorem proofs or evaluations. -/
+def discoverExpandedDeclarations (base : BaseEnv) (cfg : ProcessConfig) (parsed : Processed)
+    (content : String) (timeout : Float) : EngineM (Option (Processed × Array Decl)) := do
+  unless cfg.elaborate && parsed.cmds.any (fun c => !c.messages.isEmpty || mayExpandToDeclaration c.stx) do
+    return none
+  let discoveryCfg := { cfg with
+    skipExpandedProofs := .all
+    skipEvaluations := true
+    elaborateExamples := false
+    mathlibOptions := false
+    globalOptions := buildOptions cfg
+    runEnvLinters := false }
+  let discovered ← runProcess base discoveryCfg content timeout
+  let decls ← stableGeneratedNames <$> tryIO (collectElaboratedDecls discovered)
+  return some (discovered, decls)
+
 -- A macro can emit several names at one position. Conversely, duplicate names written
 -- at different positions must remain separate selections.
 private def declarationKeyAt (name : Name) (pos? : Option RawPos) : Name :=
   .num name (pos?.elim 0 fun pos => pos.idx + 1)
 
-private def declarationKey (decl : Decl) : Name :=
+def declarationKey (decl : Decl) (eraseMacroScopes := false) : Name :=
   let name := (decl.name?.map userFacingName).getD decl.userName
+  let name := if eraseMacroScopes then name.eraseMacroScopes else name
   declarationKeyAt name (decl.syn.declId?.bind (·[0].getPos?))
 
+/-- Key for a named theorem at the point when its expanded command is elaborated. -/
+def expandedProofKey (ns : Name) (decl : Syntax) (eraseMacroScopes := false) : Name :=
+  let id := decl[1][1][0]
+  let name := qualifyDeclName ns id.getId
+  declarationKeyAt (if eraseMacroScopes then name.eraseMacroScopes else name) id.getPos?
+
 private def restrictExpandedSelection (p : Processed) (all selected : Array Decl) : Processed := Id.run do
-  let keys := Std.HashSet.ofArray (selected.map declarationKey)
+  let keys := Std.HashSet.ofArray (selected.map (declarationKey ·))
   let byCommand := selected.foldl (fun (cmds : Std.HashMap Nat (Array Decl)) d =>
     cmds.insert d.cmd.index ((cmds.getD d.cmd.index #[]).push d)) {}
   let skippedCommands := all.foldl (fun (cmds : Std.HashSet Nat) d =>
@@ -259,10 +282,8 @@ private def processExpandedSelection (base : BaseEnv) (cfg : ProcessConfig) (con
   let selected ← match resolveElaboratedSelection discovered.inputCtx.fileMap sel decls with
     | .error error => userError error
     | .ok selected => pure selected
-  let keys := Std.HashSet.ofArray (selected.map declarationKey)
-  let skip (ns : Name) (decl : Syntax) :=
-    let id := decl[1][1][0]
-    !keys.contains (declarationKeyAt (qualifyDeclName ns id.getId) id.getPos?)
+  let keys := Std.HashSet.ofArray (selected.map (declarationKey ·))
+  let skip (ns : Name) (decl : Syntax) := !keys.contains (expandedProofKey ns decl)
   let p ← runProcess base { cfg with skipExpandedProofs := cfg.skipExpandedProofs.withFilter skip } content timeout
   let actual ← stableGeneratedNames <$> tryIO (collectElaboratedDecls p)
   let byKey := actual.foldl (fun (found : Std.HashMap Name Decl) d =>
@@ -273,8 +294,8 @@ private def processExpandedSelection (base : BaseEnv) (cfg : ProcessConfig) (con
     | none => { d with name? := none }
   let p := restrictExpandedSelection p actual checked
   if !p.hasErrors then
-    let keysAfter := (resolveElaboratedSelection p.inputCtx.fileMap sel actual).map (·.map declarationKey)
-    if keysAfter.toOption != some (selected.map declarationKey) then
+    let keysAfter := (resolveElaboratedSelection p.inputCtx.fileMap sel actual).map (·.map (declarationKey ·))
+    if keysAfter.toOption != some (selected.map (declarationKey ·)) then
       userError "The selected declarations changed during elaboration"
   return {
     processed := { p with elabMs := discovered.elabMs + p.elabMs }
@@ -293,16 +314,7 @@ def processDeclarations (base : BaseEnv) (cfg : ProcessConfig) (content : String
   let parsed ← runProcess base { cfg with elaborate := false, skipProofs := .none, skipExpandedProofs := .none }
     content timeout
   let mut discoveryMs := 0
-  if cfg.elaborate && parsed.cmds.any (fun c => !c.messages.isEmpty || mayExpandToDeclaration c.stx) then
-    let discoveryCfg := { cfg with
-      skipExpandedProofs := .all
-      skipEvaluations := true
-      elaborateExamples := false
-      mathlibOptions := false
-      globalOptions := buildOptions cfg
-      runEnvLinters := false }
-    let discovered ← runProcess base discoveryCfg content timeout
-    let decls ← stableGeneratedNames <$> tryIO (collectElaboratedDecls discovered)
+  if let some (discovered, decls) ← discoverExpandedDeclarations base cfg parsed content timeout then
     if decls.any (·.generated) then
       return ← processExpandedSelection base cfg content sel timeout discovered decls
     discoveryMs := discovered.elabMs

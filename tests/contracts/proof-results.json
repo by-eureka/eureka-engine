@@ -1,4 +1,22 @@
 [
+  {
+    "name": "reject the unpermitted hygienic proof from another invocation",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "import Init\ntheorem required : True := by sorry\n",
+      "permitted_sorries": [
+        "helperProof._generated_1"
+      ],
+      "content": "import Init\nopen Lean\nmacro \"emitHelper \" claim:ident \" := \" proof:term : command => do\n  let helper ← `(command| theorem helperProof : True := $proof)\n  let result ← `(command| theorem $claim : True := trivial)\n  return ⟨mkNullNode #[helper, result]⟩\ntheorem helperProof : True := trivial\nemitHelper first := sorry\nemitHelper second := sorry\ntheorem required : True := trivial\n"
+    },
+    "okay": false,
+    "failed_declarations": [
+      "helperProof._generated_2"
+    ],
+    "tool_errors": [
+      "Declaration 'helperProof._generated_2' is incomplete (uses 'sorry' or has errors)"
+    ]
+  },
   { "name": "complete proof", "tool": "check", "args": {"content": "theorem demo : 1 + 1 = 2 := by decide"}, "okay": true, "failed_declarations": [] },
   { "name": "null optional timeout", "tool": "check", "args": {"content": "theorem default_timeout_proof : True := by trivial", "timeout_seconds": null}, "okay": true, "failed_declarations": [] },
   { "name": "incomplete declaration", "tool": "check", "args": {"content": "theorem demo : 1 + 1 = 2 := by sorry"}, "okay": true, "failed_declarations": ["demo"] },

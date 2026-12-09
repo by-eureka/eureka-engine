@@ -532,6 +532,46 @@ def permittedMutualProofs (env : Environment) : IO Unit := do
   expectVerdict (← verifySources env formal (candidate.replace "(1 : Nat) = 1" "(2 : Nat) = 2") opts)
     false #["Tasks.pending"]
 
+def permittedHygienicProofs (env : Environment) : IO Unit := do
+  let formal := "theorem required : True := by sorry\n"
+  let candidate := r#"open Lean
+macro "emitHelper " claim:ident " := " proof:term : command => do
+  let helper ← `(command| theorem helperProof : True := $proof)
+  let result ← `(command| theorem $claim : True := trivial)
+  return ⟨mkNullNode #[helper, result]⟩
+theorem helperProof : True := trivial
+emitHelper first := sorry
+emitHelper second := trivial
+theorem required : True := trivial
+"#
+  let options := [("permitted_sorries", toJson #["helperProof._generated_1"])]
+  expectVerdict (← verifySources env formal candidate options) true #[]
+  let sibling := candidate.replace "second := trivial" "second := sorry"
+  expectVerdict (← verifySources env formal sibling options) false #["helperProof._generated_2"]
+  let written := candidate.replace "theorem helperProof : True := trivial"
+    "theorem helperProof : True := sorry"
+  expectVerdict (← verifySources env formal written options) false #["helperProof"]
+  let samePosition := r#"open Lean
+macro "emitPair" : command => do
+  let a ← withFreshMacroScope `(command| theorem helperProof : True := sorry)
+  let b ← withFreshMacroScope `(command| theorem helperProof : True := trivial)
+  return ⟨mkNullNode #[a, b]⟩
+theorem helperProof : True := trivial
+emitPair
+theorem required : True := trivial
+"#
+  expectVerdict (← verifySources env formal samePosition options) true #[]
+  let incomplete := samePosition.replace "True := trivial)\n  return" "True := by sorry)\n  return"
+  expectVerdict (← verifySources env formal incomplete options) false #["helperProof._generated_2"]
+  let invalidSignature := candidate.replace "helperProof : True := $proof" "helperProof : 1 := $proof"
+  let rejected ← verifySources env formal invalidSignature options
+  let lean ← IO.ofExcept (rejected.getObjValAs? Msgs "lean_messages")
+  unless !(← IO.ofExcept (rejected.getObjValAs? Bool "okay")) && !lean.errors.isEmpty do
+    throw <| IO.userError s!"a permitted generated proof lost its statement error: {rejected}"
+  let definition := "def helperValue : Nat := sorry\ntheorem required : True := trivial"
+  let options := [("permitted_sorries", toJson #["helperValue"])]
+  expectVerdict (← verifySources env formal definition options) false #["helperValue"]
+
 def permittedGeneratedProofs (env : Environment) : IO Unit := do
   let formal := r#"import Init
 namespace Tasks
