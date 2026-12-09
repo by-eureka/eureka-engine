@@ -336,22 +336,20 @@ private def pairDeclarations (formal candidate obligations : Array Required) :
   let candidateOrigins := groupInvocations candidate invocationOrigin
   let exact := obligations.map fun req =>
     (req, candidateDeclaration byName formalNames formalOrigins candidateOrigins req)
-  let missing := Std.HashSet.ofArray (exact.filterMap fun (req, cand?) =>
-    if cand?.isNone && hasHygienicBody req then some req.name else none)
-  if missing.isEmpty then return exact
+  if !obligations.any hasHygienicBody then return exact
   let formalGroups :=
     groupInvocations obligations (bodyInvocationOrigin (bodyInvocationShapes formal))
   let candidateGroups :=
     groupInvocations candidate (bodyInvocationOrigin (bodyInvocationShapes candidate))
   let mut aligned : Array (Option Required) := Array.replicate obligations.size none
   for (key, original) in formalGroups.toList do
-    if !original.any (fun (req, _) => missing.contains req.name) then continue
     let edited := candidateGroups.getD key []
     if original.length != edited.length then continue
     -- Both lists were collected in reverse declaration order.
     for ((_, i), (req, _)) in original.zip edited do
       aligned := aligned.set! i (some req)
-  -- Scope numbers can be reused by a different occurrence when an earlier body changes.
+  -- A scope number can belong to a different invocation after a move or a body edit,
+  -- even when every original kernel name is present in the candidate.
   let reserved := Std.HashSet.ofArray (aligned.filterMap (fun matched => matched.map (·.name)))
   return (exact.zip aligned).map fun ((req, cand?), matched?) =>
     (req, matched?.or (cand?.filter (fun cand => !reserved.contains cand.name)))
