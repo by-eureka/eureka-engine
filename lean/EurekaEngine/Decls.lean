@@ -424,6 +424,10 @@ def ppGoalOf (ctx : ContextInfo) (lctx : LocalContext) (type : Expr) (opts : Opt
     let m ← Meta.mkFreshExprMVar type
     return trim (← Meta.ppGoal m.mvarId!).pretty
 
+private def narrowerTactic (pos : RawPos) (candidate current : TacticInfo) : Bool :=
+  let width (t : TacticInfo) := (t.stx.getTailPos?.getD pos).idx - pos.idx
+  width candidate < width current
+
 /-- Innermost tactic info whose range starts at `pos`. -/
 def tacticAt? (cmd : CmdInfo) (pos : RawPos) (visible : ContextInfo → Bool := fun _ => true) :
     Option (ContextInfo × TacticInfo) := Id.run do
@@ -433,8 +437,7 @@ def tacticAt? (cmd : CmdInfo) (pos : RawPos) (visible : ContextInfo → Bool := 
       match best with
       | none => best := some (ctx, ti)
       | some (_, b) =>
-        let w (t : TacticInfo) := (t.stx.getTailPos?.getD pos).idx - pos.idx
-        if w ti < w b then best := some (ctx, ti)
+        if narrowerTactic pos ti b then best := some (ctx, ti)
   return best
 
 /-- Innermost tactic info whose range contains `pos`. -/
@@ -612,11 +615,6 @@ private structure SorryGoal where
   pos : RawPos
   render : IO String
 
-private def tacticSorryGoal (ctx : ContextInfo) (info : TacticInfo) : Option SorryGoal := do
-  guard <| info.stx.isOfKind ``Parser.Tactic.tacticSorry
-  let pos ← info.stx.getPos?
-  return { ctx, pos, render := ppGoals ctx info.goalsBefore }
-
 private def termSorryGoal (ctx : ContextInfo) (info : TermInfo) : Option SorryGoal := do
   guard <| info.stx.isOfKind ``Parser.Term.sorry
   let pos ← info.stx.getPos?
@@ -628,39 +626,57 @@ private def termSorryGoal (ctx : ContextInfo) (info : TermInfo) : Option SorryGo
 /-- `-:L:C: info: unsolved goals at sorry:\n…` for each sorry, and
 `-:L:C: info: unsolved goals at error:\n…` for each error. -/
 def goalInfos (p : Processed) (onlyCmds : Option (Std.HashSet Nat) := none)
-    (visible : RawPos → Bool := fun _ => true) (owners? : Option (Std.HashSet Name) := none) :
-    IO (Array String) := do
+    (visible : RawPos → Bool := fun _ => true) (owners? : Option (Std.HashSet Name) := none)
+    (cancelTk? : Option IO.CancelToken := none) : IO (Array String) := do
   let fm := p.inputCtx.fileMap
   let visibleContext (ctx : ContextInfo) := owners?.all fun owners => ctx.parentDecl?.all owners.contains
   let location (ctx : ContextInfo) (pos : RawPos) :=
     Name.num ((owners?.bind fun _ => ctx.parentDecl?).getD .anonymous) pos.idx
   let mut out := #[]
   for cmd in p.cmds do
+    checkCancellation cancelTk?
     if let some only := onlyCmds then
       if !only.contains cmd.index then continue
+    let errors := cmd.messages.filter fun m => m.severity == .error && visible (fm.ofPosition m.pos)
+    let errorPositions := Std.HashSet.ofArray (errors.map fun m => (fm.ofPosition m.pos).idx)
+    let mut errorTactics : Std.HashMap Nat (ContextInfo × TacticInfo) := {}
+    let mut tacticPositions : Std.HashSet Name := {}
+    let mut tacticSorries : Array SorryGoal := #[]
+    let mut termSorries : Array SorryGoal := #[]
+    for (ctx, info) in allInfos cmd do
+      checkCancellation cancelTk?
+      match info with
+      | .ofTacticInfo tactic =>
+        let some pos := tactic.stx.getPos? | continue
+        tacticPositions := tacticPositions.insert (location ctx pos)
+        if tactic.stx.isOfKind ``Parser.Tactic.tacticSorry then
+          tacticSorries := tacticSorries.push { ctx, pos, render := ppGoals ctx tactic.goalsBefore }
+        if errorPositions.contains pos.idx && visibleContext ctx &&
+            (errorTactics[pos.idx]?).all (fun (_, current) => narrowerTactic pos tactic current) then
+          errorTactics := errorTactics.insert pos.idx (ctx, tactic)
+      | .ofTermInfo term =>
+        if let some goal := termSorryGoal ctx term then
+          termSorries := termSorries.push goal
+      | _ => pure ()
     let mut seen : Std.HashSet Name := {}
-    let tacticSorries := (tacticInfos cmd).filterMap fun (ctx, info) => tacticSorryGoal ctx info
-    let termSorries := (termInfos cmd).filterMap fun (ctx, info) => do
-      let goal ← termSorryGoal ctx info
-      -- A term-level `sorry` nested in the `sorry` tactic shares its position.
-      let key := location ctx goal.pos
-      guard <| (tacticAt? cmd goal.pos (fun tac => location tac goal.pos == key)).isNone
-      return goal
-    for goal in tacticSorries ++ termSorries do
+    -- A term-level `sorry` nested in the `sorry` tactic shares its position.
+    let standaloneTermSorries :=
+      termSorries.filter fun goal => !tacticPositions.contains (location goal.ctx goal.pos)
+    for goal in tacticSorries ++ standaloneTermSorries do
+      checkCancellation cancelTk?
       let key := location goal.ctx goal.pos
       if !visible goal.pos || !visibleContext goal.ctx || seen.contains key then continue
       seen := seen.insert key
       let lc := fm.toPosition goal.pos
       out := out.push s!"-:{lc.line}:{lc.column}: info: unsolved goals at sorry:\n{← goal.render}"
-    for m in cmd.messages do
-      if m.severity != .error then continue
-      let pos := fm.ofPosition m.pos
-      if !visible pos then continue
-      let goals ← match tacticAt? cmd pos visibleContext with
+    for m in errors do
+      checkCancellation cancelTk?
+      let goals ← match errorTactics[(fm.ofPosition m.pos).idx]? with
         | some (ctx, ti) => ppGoals ctx ti.goalsBefore
         | none => pure ""
       let goals := if goals == "no goals" then "" else goals
       out := out.push s!"-:{m.pos.line}:{m.pos.column}: info: unsolved goals at error:\n{goals}"
+  checkCancellation cancelTk?
   return out
 
 end EurekaEngine

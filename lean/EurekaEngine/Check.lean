@@ -353,7 +353,7 @@ def check (base : BaseEnv) (args : Json) (cancelTk? : Option IO.CancelToken) : E
     d.syn.containsPos pos || (expandedSelection && d.cmd.startPos.idx ≤ pos.idx && pos.idx ≤ d.cmd.endPos.idx)
   let onlyCmds := if sel.isActive then some (Std.HashSet.ofArray (decls.map (·.cmd.index))) else none
   let owners? := if expandedSelection then some (Std.HashSet.ofArray (decls.filterMap (·.name?))) else none
-  for i in ← tryIO (goalInfos p onlyCmds visible owners?) do
+  for i in ← tryLeanIO common.timeoutSeconds (goalInfos p onlyCmds visible owners? cancelTk?) do
     tool := tool.info i
   let failed := reports.filter (·.failed) |>.map (toString ·.decl.userName)
   let failed := if usesOpenPrivate p then reports.map (toString ·.decl.userName) else failed

@@ -1452,6 +1452,24 @@ end Other"""
             self.assertIs(checked["okay"], False, checked)
             self.assertTrue(checked["lean_messages"]["errors"])
 
+    def test_check_reports_each_goal_in_a_wide_proof(self):
+        count = 1024
+        source = (
+            "import Init\nset_option maxHeartbeats 0\ntheorem wide : True := by\n"
+            + "  have h : True := sorry\n  clear h\n" * count
+            + "  sorry\n"
+        )
+        with core_gateway() as base:
+            result = self.run_tool(base, "check", source)
+        self.assertIs(result["okay"], True, result)
+        self.assertEqual(result["failed_declarations"], ["wide"])
+        goals = result["tool_messages"]["infos"]
+        self.assertEqual(len(goals), count + 1)
+        self.assertEqual(goals[0], f"-:{2 * count + 4}:2: info: unsolved goals at sorry:\n⊢ True")
+        self.assertEqual(goals[1:], [
+            f"-:{2 * index + 4}:19: info: unsolved goals at sorry:\n⊢ True" for index in range(count)
+        ])
+
     def test_selected_diagnostics_survive_custom_command_boundaries(self):
         cases = json.loads((ROOT / "tests/contracts/proof-results.json").read_text())
         case = next(row for row in cases if row["name"] == "selected mutual proof keeps its error after a custom command")

@@ -373,6 +373,18 @@ def checkDiagnostics (base : BaseEnv) : IO Unit := do
       tool.infos == #["-:3:26: info: unsolved goals at error:\n⊢ False"] do
     throw <| IO.userError s!"selected error lost its goal: {failed}, {repr tool}, {repr lean}"
 
+  let mixed := "import Init\ntheorem mixed : True := by\n  have h : True := sorry\n  clear h\n  sorry\n"
+  let processed ← process base {} mixed
+  unless (← goalInfos processed) == #[
+      "-:5:2: info: unsolved goals at sorry:\n⊢ True",
+      "-:3:19: info: unsolved goals at sorry:\n⊢ True"] do
+    throw <| IO.userError "reporting one proof duplicated or reordered its tactic and term goals"
+  let expired ← IO.CancelToken.new
+  expired.set
+  let .error (.runtime "lean worker timeout after 1.0s" (some "LeanTimeout")) ←
+    (tryLeanIO 1 (goalInfos processed (cancelTk? := some expired))).run
+    | throw <| IO.userError "goal rendering ignored an expired deadline after elaboration"
+
   let src := "import Init\nmutual\n  theorem pending : True := by exact Nat.zero\n" ++
     "  theorem neighbor : (1 : Nat) = 1 := rfl\nend\ntheorem selected : True := trivial"
   let (okay, failed, tool, lean) ← run src [("names", toJson #["selected"])]
