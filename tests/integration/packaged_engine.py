@@ -355,6 +355,23 @@ class PackagedEngine(unittest.TestCase):
                     self.assertTrue(verified["okay"], verified)
                     self.assertEqual(verified["failed_declarations"], [])
 
+    def test_mathlib_simplifies_a_written_macro_proof(self):
+        contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        case = next(row for row in contract["additional_cases"]
+                    if row["name"] == "simplify the selected written proof of a generated theorem")
+        args = dict(case["args"], content=case["args"]["content"].replace("import Init", self.imports, 1))
+        for ignore_imports in (True, False):
+            with self.subTest(ignore_imports=ignore_imports):
+                result = self.run_tool(case["tool"], ignore_imports=ignore_imports, **args)
+                self.assertEqual(result["lean_messages"]["errors"], [], result)
+                self.assertEqual(result["simplification_stats"]["remove_unused_haves"], 1)
+                self.assertIn("have spare : True := True.intro", result["content"])
+                self.assertIn(case["contains"], result["content"])
+                verified = self.run_tool("verify_proof", content=result["content"] + "\n" + case["consumer"],
+                                         formal_statement=args["content"], ignore_imports=ignore_imports)
+                self.assertTrue(verified["okay"], verified)
+                self.assertEqual(verified["failed_declarations"], [])
+
     def test_packaged_erasure_keeps_an_inferred_where_helper(self):
         source = (f"{self.imports}\nnamespace Erasure\n"
                   "def square (n : _) := helper (Int.ofNat n)\n"
