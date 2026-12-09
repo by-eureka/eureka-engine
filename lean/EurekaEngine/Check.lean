@@ -199,6 +199,14 @@ structure ProcessedDeclarations where
   processed : Processed
   declarations : Array Decl
   expandedSelection : Bool := false
+  generatedAliases : Std.HashMap Name Name := {}
+
+private def generatedAliases (decls : Array Decl) : Std.HashMap Name Name :=
+  decls.foldl (init := {}) fun aliases decl =>
+    match decl.name? with
+    | some name =>
+      if decl.generated && name.hasMacroScopes then aliases.insert name decl.userName else aliases
+    | none => aliases
 
 /-- A custom command can emit declarations absent from the parse-only scan. -/
 private partial def mayExpandToDeclaration (stx : Syntax) : Bool :=
@@ -271,7 +279,8 @@ private def processExpandedSelection (base : BaseEnv) (cfg : ProcessConfig) (con
   return {
     processed := { p with elabMs := discovered.elabMs + p.elabMs }
     declarations := checked
-    expandedSelection := true }
+    expandedSelection := true
+    generatedAliases := generatedAliases actual }
 
 /-- Process a file and return the declarations in its selection. Discovery resolves names
 and indices after command expansion. The final pass applies the requested proof policy. -/
@@ -279,7 +288,8 @@ def processDeclarations (base : BaseEnv) (cfg : ProcessConfig) (content : String
     (timeout : Float) (allowReportedInstances : Bool := true) : EngineM ProcessedDeclarations := do
   if !sel.isActive then
     let p ← runProcess base cfg content timeout
-    return { processed := p, declarations := ← stableGeneratedNames <$> tryIO (collectElaboratedDecls p) }
+    let decls ← stableGeneratedNames <$> tryIO (collectElaboratedDecls p)
+    return { processed := p, declarations := decls, generatedAliases := generatedAliases decls }
   let parsed ← runProcess base { cfg with elaborate := false, skipProofs := .none, skipExpandedProofs := .none }
     content timeout
   let mut discoveryMs := 0
@@ -316,7 +326,7 @@ def check (base : BaseEnv) (args : Json) (cancelTk? : Option IO.CancelToken) : E
   let sel ← Selection.parse args
   let cfg := common.toConfig cancelTk?
   tryIO (trace "check: args parsed")
-  let { processed := p, declarations := decls, expandedSelection } ←
+  let { processed := p, declarations := decls, expandedSelection, .. } ←
     processDeclarations base cfg content sel common.timeoutSeconds
   tryIO (trace "check: decls collected")
   let reports ← tryIO (reportDecls p decls)

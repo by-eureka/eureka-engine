@@ -277,6 +277,38 @@
       "consumer": "example : Claims.witness = 2 := Claims.proven"
     },
     {
+      "tool": "extract_decls",
+      "name": "resolve hygienic dependencies to the matching document keys",
+      "args": {
+        "content": "import Init\nopen Lean\nmacro \"emitClaim \" claim:ident : command => do\n  let a ← `(command| def witness : Nat := 2)\n  let b ← `(command| theorem $claim : witness = 2 := rfl)\n  return ⟨mkNullNode #[a, b]⟩\nemitClaim first\nemitClaim second\ndef witness : Nat := 7\n"
+      },
+      "expected": {
+        "documents": {
+          "first": {
+            "local_type_dependencies": ["witness._generated_1"],
+            "local_value_dependencies": ["witness._generated_1"],
+            "local_syntactic_dependencies": ["witness._generated_1"]
+          },
+          "second": {
+            "local_type_dependencies": ["witness._generated_2"],
+            "local_value_dependencies": ["witness._generated_2"],
+            "local_syntactic_dependencies": ["witness._generated_2"]
+          },
+          "witness": {
+            "kind": "def"
+          },
+          "witness._generated_1": {
+            "local_syntactic_dependencies": []
+          },
+          "witness._generated_2": {
+            "local_syntactic_dependencies": []
+          }
+        }
+      },
+      "document": "second",
+      "consumer": "example : True := by have h := second; exact trivial"
+    },
+    {
       "tool": "have2lemma",
       "name": "lift a proof with an included section variable",
       "args": {

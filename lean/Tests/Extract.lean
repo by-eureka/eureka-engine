@@ -318,6 +318,35 @@ end Claims
       (processDeclarations base {} source missing 120).run
     | throw <| IO.userError "an invalid name was accepted by generated declaration selection"
 
+def extractionGeneratedDependencies (base : BaseEnv) : IO Unit := do
+  let source := r#"import Init
+open Lean
+macro "emitClaim " claim:ident : command => do
+  let a ← `(command| def witness : Nat := 2)
+  let b ← `(command| theorem $claim : witness = 2 := rfl)
+  return ⟨mkNullNode #[a, b]⟩
+emitClaim first
+emitClaim second
+def witness : Nat := 7
+"#
+  let result ← extractResult base extractDecls source []
+  let docs ← IO.ofExcept (result.getObjVal? "documents")
+  let selected ← extractResult base extractTheorems source [("names", toJson #["second"])]
+  let selectedDocs ← IO.ofExcept (selected.getObjVal? "documents")
+  for (documents, name, dependency) in [
+      (docs, "first", "witness._generated_1"), (docs, "second", "witness._generated_2"),
+      (selectedDocs, "second", "witness._generated_2")] do
+    let doc ← IO.ofExcept (documents.getObjVal? name)
+    for field in ["local_type_dependencies", "local_value_dependencies", "local_syntactic_dependencies"] do
+      let deps ← IO.ofExcept (doc.getObjValAs? (Array String) field)
+      unless deps == #[dependency] do
+        throw <| IO.userError s!"{name}: expected {dependency} in {field}, got {deps}"
+  for name in ["witness._generated_1", "witness._generated_2"] do
+    let doc ← IO.ofExcept (docs.getObjVal? name)
+    let deps ← IO.ofExcept (doc.getObjValAs? (Array String) "local_syntactic_dependencies")
+    unless deps.isEmpty do
+      throw <| IO.userError s!"the generated definition {name} inherited a sibling's syntax dependencies: {deps}"
+
 /-- Test the public hashes without relying on a compiler-specific hash value. -/
 def extractionTypeHashes (base : BaseEnv) : IO Unit := do
   let signature := "axiom sample.{u,v} (α : Type u) (β : Type v) (x : α) : x = x"
