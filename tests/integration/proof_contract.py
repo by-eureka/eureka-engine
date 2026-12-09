@@ -1350,6 +1350,56 @@ end Other"""
                 self.assertTrue(message.endswith(f"diagnostic item {index}\n"), message)
             self.assertTrue((markers / "15").is_file())
 
+    def test_deadline_stops_lifting_pending_proof_sites(self):
+        count = 16
+        cases = (
+            ("have2lemma", "True.intro", {"include_have_body": True}, [f"claim.h{i}" for i in range(count)]),
+            ("sorry2lemma", "sorry", {"extract_errors": False},
+             ["claim.sorried"] + [f"claim.sorried_{i}" for i in range(1, count)]),
+        )
+        with core_gateway(imports="import Lean", reuse_worker=True) as base:
+            ready = "import Lean\ntheorem ready : True := trivial\n"
+            self.assertIs(self.run_tool(base, "check", ready)["okay"], True)
+            for tool, proof, options, names in cases:
+                with self.subTest(tool=tool), tempfile.TemporaryDirectory() as folder:
+                    markers = Path(folder)
+                    # The printer runs only when the worker lifts a site, after elaboration.
+                    source = (
+                        "import Lean\nopen Lean PrettyPrinter.Delaborator\n"
+                        "def LiftTarget (_ : Nat) : Prop := True\n"
+                        "@[delab app.LiftTarget] def traceLift : Delab := do\n"
+                        "  let some n := ← Meta.getNatValue? (← SubExpr.getExpr).appArg! | failure\n"
+                        f'  IO.FS.writeFile ({json.dumps(folder + "/")} ++ toString n) "started"\n'
+                        "  IO.sleep 125\n"
+                        "  let name := mkIdent `LiftTarget\n"
+                        "  let literal := Syntax.mkNumLit (toString n)\n"
+                        "  `($name:ident $literal:num)\n"
+                        "theorem claim : True := by\n"
+                        + "".join(f"  have h{i} : LiftTarget {i} := {proof}\n  clear h{i}\n" for i in range(count))
+                        + "  trivial\n"
+                    )
+                    options = dict(options, reparse=False, include_whole_context=False, reconstruct_callsite=True)
+                    expired = self.run_tool(base, tool, source, timeout_seconds=1, **options)
+                    self.assertEqual(expired.get("error_type"), "LeanTimeout", expired)
+                    self.assertEqual(expired.get("error"), "lean worker timeout after 1.0s", expired)
+                    self.assertNotIn("lemma_names", expired)
+                    self.assertNotIn("internal_error", expired)
+                    self.assertTrue((markers / "0").is_file(), "deadline fired before lifting began")
+                    self.assertFalse((markers / str(count - 1)).exists(), "the last site was lifted after cancellation")
+
+                    following = self.run_tool(base, "check", ready.replace("ready", f"recovered_{tool}"))
+                    self.assertIs(following["okay"], True, following)
+                    self.assertIs(following["info"]["cached_response"], False)
+                    for marker in markers.iterdir():
+                        marker.unlink()
+                    retried = self.run_tool(base, tool, source, timeout_seconds=20, **options)
+                    self.assertEqual(retried["lemma_names"], names, retried)
+                    self.assertIs(retried["info"]["cached_response"], False)
+                    self.assertEqual({marker.name for marker in markers.iterdir()}, {str(i) for i in range(count)})
+                    complete = retried["content"].replace(":= sorry\n", ":= True.intro\n")
+                    verified = self.run_tool(base, "verify_proof", complete, formal_statement=ready.replace("ready", "claim"))
+                    self.assertIs(verified["okay"], True, verified)
+
     def test_deadline_during_environment_linting(self):
         with tempfile.TemporaryDirectory() as folder, core_gateway(imports="import Lean") as base:
             started = Path(folder) / "lint-started"

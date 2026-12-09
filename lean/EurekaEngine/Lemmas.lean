@@ -392,6 +392,7 @@ private def LiftEdits.add (s : LiftEdits) (d : Decl) (edits : Array Edit) : Lift
 private def liftResponse (base : BaseEnv) (ta : TransformArgs) (cancelTk? : Option IO.CancelToken)
     (p : Processed) (decls : Array Decl) (changes : LiftEdits) (names : Array (String × Bool))
     (tool : Msgs) (t0 : Nat) : EngineM Json := do
+  tryLeanIO ta.common.timeoutSeconds (checkCancellation cancelTk?)
   let result (content : String) (names : Array String) (tool : Msgs) :=
     transformResponse base ta cancelTk? p content tool t0 #[("lemma_names", toJson names)]
   let edits := changes.regular ++ changes.generated
@@ -488,6 +489,7 @@ def have2lemma : Tool := fun base args cancelTk? => do
   let includeBody ← Args.bool args "include_have_body" false
   let ta := la.ta
   let cfg := ta.common.toConfig cancelTk?
+  let checkDeadline := tryLeanIO ta.common.timeoutSeconds (checkCancellation cancelTk?)
   let p ← runProcess base cfg ta.content ta.common.timeoutSeconds
   let decls ← stableGeneratedNames <$> tryIO (collectElaboratedDecls p)
   let chosen ← selectedDecls p ta.sel decls
@@ -497,6 +499,7 @@ def have2lemma : Tool := fun base args cancelTk? => do
   let mut lemmaNames : Array (String × Bool) := #[]
   let mut used : Std.HashSet Name := .ofList (decls.toList.map (·.userName))
   for d in chosen do
+    checkDeadline
     let some body := d.syn.body? | continue
     let scopes := proofScopes src body
     let terms := termInfosWithTacticContexts d.cmd
@@ -506,6 +509,7 @@ def have2lemma : Tool := fun base args cancelTk? => do
     let references := if includeBody then copiedReferenceEdits p d.cmd destination else #[]
     let mut liftedHaves : Array HaveSite := #[]
     for h in haveNodes body do
+      checkDeadline
       let some declNode := haveDeclNode? h | continue
       let hargs := declNode.getArgs
       let some i := hargs.findIdx? (fun a => a.isAtom && a.getAtomVal == ":=") | continue
@@ -530,6 +534,7 @@ def have2lemma : Tool := fun base args cancelTk? => do
       let mut proofs : Array HaveProof := #[]
       let mut calls : Array String := #[]
       for (ctx, ti, contexts) in bodies do
+        checkDeadline
         let (ctx, g, key, proof?) ← tryIO <| ctx.runMetaM ti.lctx do
           let ty ← match ti.expectedType? with
             | some t => pure t
@@ -571,6 +576,7 @@ def have2lemma : Tool := fun base args cancelTk? => do
     let mut texts := #[]
     let keyword := lemmaKeyword d.cmd.envBefore
     for h in liftedHaves.qsort (fun a b => a.stop < b.stop || (a.stop == b.stop && b.start < a.start)) do
+      checkDeadline
       let proof := if includeBody then
         let inside (e : Edit) := h.start ≤ e.start && e.stop ≤ h.stop
         let inner := calls.filter inside
@@ -620,7 +626,9 @@ private partial def reportedGoals (data : MessageData) (fallback : ContextInfo)
   | _ => goals
 
 /-- The sorries and unsolved goals inside a declaration's body. -/
-def collectSites (cmd : CmdInfo) (body : Syntax) (extractSorries extractErrors : Bool) : IO (Array Site) := do
+def collectSites (cmd : CmdInfo) (body : Syntax) (extractSorries extractErrors : Bool)
+    (cancelTk? : Option IO.CancelToken := none) : IO (Array Site) := do
+  checkCancellation cancelTk?
   let (some bb, some be) := (body.getPos?, body.getTailPos?) | return #[]
   let inBody (p : RawPos) : Bool := bb.idx ≤ p.idx && p.idx ≤ be.idx
   let mut sites : Array Site := #[]
@@ -628,6 +636,7 @@ def collectSites (cmd : CmdInfo) (body : Syntax) (extractSorries extractErrors :
   let infos := if extractSorries || extractErrors then termInfosWithTacticContexts cmd else #[]
   if extractSorries then
     for (ctx, ti) in tacticInfos cmd do
+      checkCancellation cancelTk?
       if !ti.stx.isOfKind ``Parser.Tactic.tacticSorry then continue
       let (some b, some e) := (ti.stx.getPos?, ti.stx.getTailPos?) | continue
       if !inBody b then continue
@@ -646,6 +655,7 @@ def collectSites (cmd : CmdInfo) (body : Syntax) (extractSorries extractErrors :
           kind := "sorried", isTerm := false }
     let mut seenTerms : Std.HashSet (Nat × Expr) := {}
     for (ctx, ti, tactics) in infos do
+      checkCancellation cancelTk?
       if !ti.stx.isOfKind ``Parser.Term.sorry then continue
       let (some b, some e) := (ti.stx.getPos?, ti.stx.getTailPos?) | continue
       if !inBody b then continue
@@ -671,6 +681,7 @@ def collectSites (cmd : CmdInfo) (body : Syntax) (extractSorries extractErrors :
     let tactics := tacticInfos cmd
     let mut recorded : Std.HashSet MVarId := {}
     for (ctx, ti) in tactics do
+      checkCancellation cancelTk?
       if !(ti.stx.isOfKind ``Parser.Term.byTactic) then continue
       let (some b, some e) := (ti.stx.getPos?, ti.stx.getTailPos?) | continue
       if !inBody b || ti.goalsAfter.isEmpty then continue
@@ -688,6 +699,7 @@ def collectSites (cmd : CmdInfo) (body : Syntax) (extractSorries extractErrors :
       let context := {context with ngen := {namePrefix := `_eureka_reported_goal}}
       let position := context.fileMap.ofPosition
       for message in cmd.messages do
+        checkCancellation cancelTk?
         if message.severity != .error || !message.data.hasTag (· == `Tactic.unsolvedGoals) then continue
         let b := position message.pos
         if !inBody b then continue
@@ -702,6 +714,7 @@ def collectSites (cmd : CmdInfo) (body : Syntax) (extractSorries extractErrors :
             kind := "unsolved", isTerm := false }
     -- Terms that failed to elaborate (Lean inserted a synthetic sorry with the expected type).
     for (ctx, ti, tactics) in infos do
+      checkCancellation cancelTk?
       if !ti.expr.isSyntheticSorry then continue
       let (some b, some e) := (ti.stx.getPos?, ti.stx.getTailPos?) | continue
       if !inBody b || byPos.contains b.idx || ti.stx.isOfKind ``Parser.Term.sorry then continue
@@ -712,6 +725,7 @@ def collectSites (cmd : CmdInfo) (body : Syntax) (extractSorries extractErrors :
         return (g, ← getMCtx)
       byPos := byPos.insert b.idx sites.size
       sites := sites.push { pos := b, endPos := e, goals := #[({ ctx with mctx }, g)], kind := "unsolved", isTerm := true }
+  checkCancellation cancelTk?
   return sites.qsort fun a b => a.pos.idx < b.pos.idx
 
 def sorry2lemma : Tool := fun base args cancelTk? => do
@@ -722,6 +736,7 @@ def sorry2lemma : Tool := fun base args cancelTk? => do
   let mergeDuplicates ← Args.bool args "merge_duplicates" false
   let ta := la.ta
   let cfg := ta.common.toConfig cancelTk?
+  let checkDeadline := tryLeanIO ta.common.timeoutSeconds (checkCancellation cancelTk?)
   let p ← runProcess base cfg ta.content ta.common.timeoutSeconds
   let decls ← stableGeneratedNames <$> tryIO (collectElaboratedDecls p)
   let chosen ← selectedDecls p ta.sel decls
@@ -731,9 +746,10 @@ def sorry2lemma : Tool := fun base args cancelTk? => do
   let mut lemmaNames : Array (String × Bool) := #[]
   let mut used : Std.HashSet Name := .ofList (decls.toList.map (·.userName))
   for d in chosen do
+    checkDeadline
     let some body := d.syn.body? | continue
     let scopes := proofScopes src body
-    let sites ← tryIO (collectSites d.cmd body extractSorries extractErrors)
+    let sites ← tryLeanIO ta.common.timeoutSeconds (collectSites d.cmd body extractSorries extractErrors cancelTk?)
     let mut texts : Array String := #[]
     let mut edits : Array Edit := #[]
     let keyword := lemmaKeyword d.cmd.envBefore
@@ -742,11 +758,13 @@ def sorry2lemma : Tool := fun base args cancelTk? => do
     let mut made : Array (Name × Expr × List String) := #[]
     let parentType? := d.name?.bind fun n => (d.env.find? n).map (·.type)
     for site in sites do
+      checkDeadline
       if d.generated && !unsharedWrittenProofRange decls d body site.pos.idx site.endPos.idx then
         tool := keepGeneratedSite tool d
         continue
       let mut calls : Array String := #[]
       for (ctx, g) in site.goals do
+        checkDeadline
         let full := newLemmaName d (Name.mkSimple site.kind) p.state.env used
         let written := declarationName d.cmd.currNamespace full
         let lifted ← tryIO <| liftGoal ctx g written la.includeWholeContext ta.common.ppOptions

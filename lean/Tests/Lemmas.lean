@@ -638,6 +638,25 @@ def lemmaLifting (env : Environment) : IO Unit := do
   let (holes, _) ← run sorry2lemma bad [("extract_sorries", toJson false)]
   unless holes == #["broken.unsolved"] do throw <| IO.userError s!"missing synthetic error site: {holes}"
 
+def liftingSiteCancellation (env : Environment) : IO Unit := do
+  let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{module := `Init}], env }
+  let p ← process base {} "import Init\ntheorem answer : True ∧ True := by\n  constructor\n  · sorry\n  · skip\n"
+  let some decl := (← collectElaboratedDecls p)[0]?
+    | throw <| IO.userError "missing declaration for the lifting fixture"
+  let some body := decl.syn.body?
+    | throw <| IO.userError "missing proof for the lifting fixture"
+  let token ← IO.CancelToken.new
+  let sites ← collectSites decl.cmd body true true (some token)
+  unless sites.map (·.kind) == #["sorried", "unsolved"] do
+    throw <| IO.userError "site collection missed the written hole or the open goal"
+  token.set
+  let .error (.runtime "lean worker timeout after 0.125s" (some "LeanTimeout")) ←
+    (tryLeanIO 0.125 (collectSites decl.cmd body true true (some token))).run
+    | throw <| IO.userError "cancelled lifting sites did not report a timeout"
+  let retry ← collectSites decl.cmd body true true
+  unless retry.map (·.pos) == sites.map (·.pos) do
+    throw <| IO.userError "cancellation changed the saved proof sites"
+
 def focusedUnsolvedGoals (env : Environment) : IO Unit := do
   let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{module := `Init}], env }
   let source := "import Init\ntheorem answer : True ∧ (0 : Nat) = 0 := by\n" ++
