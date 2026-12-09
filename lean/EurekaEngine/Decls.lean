@@ -638,8 +638,9 @@ def goalInfos (p : Processed) (onlyCmds : Option (Std.HashSet Nat) := none)
     if let some only := onlyCmds then
       if !only.contains cmd.index then continue
     let errors := cmd.messages.filter fun m => m.severity == .error && visible (fm.ofPosition m.pos)
-    let errorPositions := Std.HashSet.ofArray (errors.map fun m => (fm.ofPosition m.pos).idx)
-    let mut errorTactics : Std.HashMap Nat (ContextInfo × TacticInfo) := {}
+    let mut errorTactics : Std.HashMap Nat (Option (ContextInfo × TacticInfo)) := {}
+    for message in errors do
+      errorTactics := errorTactics.insert (fm.ofPosition message.pos).idx none
     let mut tacticPositions : Std.HashSet Name := {}
     let mut tacticSorries : Array SorryGoal := #[]
     let mut termSorries : Array SorryGoal := #[]
@@ -651,9 +652,9 @@ def goalInfos (p : Processed) (onlyCmds : Option (Std.HashSet Nat) := none)
         tacticPositions := tacticPositions.insert (location ctx pos)
         if tactic.stx.isOfKind ``Parser.Tactic.tacticSorry then
           tacticSorries := tacticSorries.push { ctx, pos, render := ppGoals ctx tactic.goalsBefore }
-        if errorPositions.contains pos.idx && visibleContext ctx &&
-            (errorTactics[pos.idx]?).all (fun (_, current) => narrowerTactic pos tactic current) then
-          errorTactics := errorTactics.insert pos.idx (ctx, tactic)
+        if let some current := errorTactics[pos.idx]? then
+          if visibleContext ctx && current.all (fun (_, previous) => narrowerTactic pos tactic previous) then
+            errorTactics := errorTactics.insert pos.idx (some (ctx, tactic))
       | .ofTermInfo term =>
         if let some goal := termSorryGoal ctx term then
           termSorries := termSorries.push goal
@@ -671,7 +672,7 @@ def goalInfos (p : Processed) (onlyCmds : Option (Std.HashSet Nat) := none)
       out := out.push s!"-:{lc.line}:{lc.column}: info: unsolved goals at sorry:\n{← goal.render}"
     for m in errors do
       checkCancellation cancelTk?
-      let goals ← match errorTactics[(fm.ofPosition m.pos).idx]? with
+      let goals ← match (errorTactics[(fm.ofPosition m.pos).idx]?).join with
         | some (ctx, ti) => ppGoals ctx ti.goalsBefore
         | none => pure ""
       let goals := if goals == "no goals" then "" else goals

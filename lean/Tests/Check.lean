@@ -379,11 +379,39 @@ def checkDiagnostics (base : BaseEnv) : IO Unit := do
       "-:5:2: info: unsolved goals at sorry:\n⊢ True",
       "-:3:19: info: unsolved goals at sorry:\n⊢ True"] do
     throw <| IO.userError "reporting one proof duplicated or reordered its tactic and term goals"
+  let some cmd := processed.cmds.find? (fun cmd => !cmd.trees.isEmpty)
+    | throw <| IO.userError "the mixed proof has no tactic information"
+  let pos := processed.inputCtx.fileMap.ofPosition ⟨5, 2⟩
+  let insideTerm := processed.inputCtx.fileMap.ofPosition ⟨3, 19⟩
+  let some (ctx, tactic) := tacticAt? cmd pos
+    | throw <| IO.userError "point lookup missed the written sorry tactic"
+  unless (← ppGoals ctx tactic.goalsBefore) == "⊢ True" &&
+      (tacticAt? cmd pos (fun _ => false)).isNone &&
+      (tacticAt? cmd insideTerm).isNone do
+    throw <| IO.userError "point lookup confused a skipped context or a term hole with a tactic"
+  let some (ctx, tactic) := tacticContaining? cmd insideTerm
+    | throw <| IO.userError "range lookup missed the tactic that contains a term hole"
+  unless stxText mixed tactic.stx == "have h : True := sorry" &&
+      (← ppGoals ctx tactic.goalsBefore) == "⊢ True" && (tacticContaining? cmd 0).isNone do
+    throw <| IO.userError "range lookup picked an outer tactic or a range before the proof"
+
+  let holeCount := 128
+  let wide := "import Init\ntheorem wide : True := by\n" ++
+    String.join (List.replicate holeCount "  have h : True := sorry\n  clear h\n") ++ "  trivial\n"
+  let processedWide ← process base {} wide
+  let expected := (Array.range holeCount).map fun i =>
+    s!"-:{i * 2 + 3}:19: info: unsolved goals at sorry:\n⊢ True"
+  unless !processedWide.hasErrors && (← goalInfos processedWide) == expected do
+    throw <| IO.userError "goal lookup lost term contexts in a wide proof tree"
+
   let expired ← IO.CancelToken.new
   expired.set
   let .error (.runtime "lean worker timeout after 1.0s" (some "LeanTimeout")) ←
     (tryLeanIO 1 (goalInfos processed (cancelTk? := some expired))).run
     | throw <| IO.userError "goal rendering ignored an expired deadline after elaboration"
+  let .error (.runtime "lean worker timeout after 1.0s" (some "LeanTimeout")) ←
+    (tryLeanIO 1 (goalInfos { processed with cmds := #[] } (cancelTk? := some expired))).run
+    | throw <| IO.userError "goal rendering ignored an expired deadline in an empty document"
 
   let src := "import Init\nmutual\n  theorem pending : True := by exact Nat.zero\n" ++
     "  theorem neighbor : (1 : Nat) = 1 := rfl\nend\ntheorem selected : True := trivial"
