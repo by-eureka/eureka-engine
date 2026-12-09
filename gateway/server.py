@@ -30,7 +30,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from . import config
 from .auth import Authenticator, Identity, Limiter
 from .cache import ResponseCache, cache_key
-from .comparator import ComparatorConfig, run_comparator
+from .comparator import ComparatorConfig, ComparatorResult, run_comparator
 from .config import ROOT, Settings
 from .docs import Docs
 from .pool import Outcome, Pool
@@ -164,8 +164,12 @@ class Gateway:
             messages.setdefault("warnings", []).append(f"Comparator did not run: {reason}")
             return result
         began = time.monotonic()
-        verdict = run_comparator(cfg, args.get("formal_statement", ""), args.get("content", ""),
-                                 list(formal.get("theorems", [])), list(formal.get("definitions", [])))
+        if formal.get("macro_scoped") is True and cfg.bundled:
+            verdict = ComparatorResult(False, "error", "Macro-scoped declarations require separate challenge and "
+                                       "solution names. The bundled Comparator supports one shared name list.")
+        else:
+            verdict = run_comparator(cfg, args.get("formal_statement", ""), args.get("content", ""),
+                                     list(formal.get("theorems", [])), list(formal.get("definitions", [])))
         result["comparator"] = {"okay": verdict.okay, "verdict": verdict.verdict, "report": verdict.report}
         result.setdefault("timings", {})["comparator_ms"] = int((time.monotonic() - began) * 1000)
         if not verdict.okay:

@@ -78,6 +78,9 @@ The worker reports the statement's theorems and definition holes privately to th
 The API returns `comparator: {okay, verdict, report}` and `timings.comparator_ms` when Comparator
 runs. A rejection or execution failure sets `okay: false` and adds a tool error. Requests in
 other Engine environments return an `unavailable` Comparator verdict.
+Macro-scoped theorem and definition obligations require separate names for the challenge and
+solution. The bundled Comparator reports an `error` verdict for these obligations before starting
+the comparison.
 
 `COMPARATOR_ROOT` defaults to `~/eureka`, and `COMPARATOR_TEMPLATE` and `COMPARATOR_PACKAGES`
 default to `examples/simple` and `pool-packages-tapis` under that root. Use
