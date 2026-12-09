@@ -49,16 +49,73 @@ def sourceEdits : IO Unit := do
   eqValue "generated lemma avoids existing names" (freshLemmaName #["h", "h_2", "h_1"] "h") "h_3"
   eqValue "free lemma name" (freshLemmaName #["h_1"] "h") "h"
 
+private def renameSource (base : BaseEnv) (body : String) (mapping : List (String × String)) :
+    IO (String × Array String) := do
+  let args := Json.mkObj [("content", "import Init\n" ++ body),
+    ("declarations", Json.mkObj (mapping.map fun (a, b) => (a, toJson b)))]
+  let .ok result ← (rename base args none).run | throw <| IO.userError "rename failed"
+  let source ← IO.ofExcept (result.getObjValAs? String "content")
+  let messages ← IO.ofExcept (result.getObjVal? "tool_messages")
+  let errors ← IO.ofExcept (messages.getObjValAs? (Array String) "errors")
+  return (source, errors)
+
+def generatedDeclarationRenames (env : Environment) : IO Unit := do
+  let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
+  let invocation := r#"macro "emitClaim " claim:ident : command =>
+  `(command| theorem $claim : True := trivial)
+namespace Claims
+emitClaim α
+theorem dependent : True := α
+end Claims
+"#
+  let (source, errors) ← renameSource base invocation [("Claims.α", "Claims.renamed")]
+  eqValue "macro argument rename errors" errors #[]
+  let expected := invocation.replace "emitClaim α" "emitClaim renamed"
+    |>.replace "dependent : True := α" "dependent : True := renamed"
+  eqValue "rename the macro argument and its use" source ("import Init\n" ++ expected)
+  let checked ← process base {} (source ++ "\nexample : True := Claims.renamed\n")
+  unless !checked.hasErrors && checked.state.env.contains `Claims.renamed &&
+      !checked.state.env.contains `Claims.α do
+    throw <| IO.userError s!"renamed generated declaration did not compile: {source}"
+  let shared := r#"open Lean
+macro "emitBoth " claim:ident : command => do
+  let left := mkIdent `First
+  let right := mkIdent `Second
+  let a ← `(command| namespace $left)
+  let b ← `(command| namespace $right)
+  let d ← `(command| theorem $claim : True := trivial)
+  let e₁ ← `(command| end $left)
+  let e₂ ← `(command| end $right)
+  return ⟨mkNullNode #[a, d, e₁, b, d, e₂]⟩
+emitBoth original
+theorem retrieveFirst : True := First.original
+theorem retrieveSecond : True := Second.original
+"#
+  let (unchanged, errors) ← renameSource base shared [("First.original", "First.renamed")]
+  eqValue "keep a shared macro argument for an individual rename" unchanged ("import Init\n" ++ shared)
+  eqValue "shared argument diagnostic" errors #["Declaration 'First.original' shares its written macro argument"]
+  let (source, errors) ← renameSource base shared [
+    ("First.original", "First.renamed"), ("Second.original", "Second.renamed")]
+  eqValue "compatible shared argument rename" errors #[]
+  let checked ← process base {} source
+  unless !checked.hasErrors && checked.state.env.contains `First.renamed &&
+      checked.state.env.contains `Second.renamed && !checked.state.env.contains `First.original &&
+      !checked.state.env.contains `Second.original do
+    throw <| IO.userError s!"the shared macro argument did not rename both declarations: {source}"
+  let fixed := r#"open Lean
+macro "emitFixed" : command => do
+  let name := mkIdent `fixedProof
+  `(command| theorem $name : True := trivial)
+emitFixed
+theorem usesFixed : True := fixedProof
+"#
+  let (unchanged, errors) ← renameSource base fixed [("fixedProof", "renamed")]
+  eqValue "keep a macro invocation with no written name" unchanged ("import Init\n" ++ fixed)
+  eqValue "unwritten declaration diagnostic" errors #["Declaration 'fixedProof' has no written macro argument"]
+
 def declarationRenames (env : Environment) : IO Unit := do
   let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
-  let run (body : String) (mapping : List (String × String)) := do
-    let args := Json.mkObj [("content", "import Init\n" ++ body),
-      ("declarations", Json.mkObj (mapping.map fun (a, b) => (a, toJson b)))]
-    let .ok r ← (rename base args none).run | throw <| IO.userError "rename failed"
-    let source ← IO.ofExcept (r.getObjValAs? String "content")
-    let messages ← IO.ofExcept (r.getObjVal? "tool_messages")
-    let errors ← IO.ofExcept (messages.getObjValAs? (Array String) "errors")
-    return (source, errors)
+  let run := renameSource base
   let original := "namespace P\ndef left := 7\ndef right := 3\n" ++
     "def read (right : Nat) := (left, right)\ndef pair := (left, right)\nend P"
   let (source, errors) ← run original [("P.left", "P.right"), ("P.right", "P.left")]

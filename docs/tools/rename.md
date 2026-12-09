@@ -1,6 +1,6 @@
 # rename
 
-Rename declarations and their references in Lean code. Uses of qualified export aliases follow the renamed declaration and keep any field projections. Names that match keywords or notation at the edit site are quoted. Hygienic term and tactic quotations retain their local bindings when captured declarations are renamed.
+Rename declarations and their references in Lean code. Rename can edit a declaration name written as an argument to a command macro. Declarations that share an argument require the same edit at that position. Uses of qualified export aliases follow the renamed declaration and keep any field projections. Names that match keywords or notation at the edit site are quoted. Hygienic term and tactic quotations retain their local bindings when captured declarations are renamed.
 
 ## HTTP API
 

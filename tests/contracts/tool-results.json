@@ -1522,6 +1522,18 @@
     },
     {
       "tool": "rename",
+      "name": "rename a declaration named by a command macro",
+      "args": {
+        "content": "import Init\nmacro \"emitClaim \" claim:ident : command =>\n  `(command| theorem $claim : True := trivial)\nnamespace Claims\nemitClaim α\ntheorem dependent : True := α\nend Claims\n",
+        "declarations": {
+          "Claims.α": "Claims.renamed"
+        }
+      },
+      "contains": "emitClaim renamed",
+      "consumer": "example : True := Claims.renamed\nexample : True := Claims.dependent"
+    },
+    {
+      "tool": "rename",
       "name": "rename a declaration referenced by exported aliases",
       "args": {
         "content": "import Init\nnamespace Values\ndef original : Nat × Nat := (7, 8)\nend Values\nnamespace Public\nexport Values (original)\nend Public\nnamespace Forwarded\nexport Public (original)\nend Forwarded\nnamespace original\nexport Values (original)\nend original\ndef readExport (Values : Nat) := Public.original.snd -- preserve this comment\ndef readForwarded := Forwarded.original.fst + original.original.snd\nopen Public renaming original -> chosen in\ndef readLocal := chosen.fst\n",
