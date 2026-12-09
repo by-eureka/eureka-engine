@@ -191,7 +191,7 @@ def disprove : Tool := fun base args cancelTk? => do
   let t1 ← tryIO nowMs
   let fields ← tryLeanIO common.timeoutSeconds do
     checkCancellation cancelTk?
-    baseResponse p tool #[("parse_ms", p.elabMs), ("total_ms", t1 - t0)]
+    baseResponse p tool #[("parse_ms", p.elabMs), ("total_ms", t1 - t0)] cancelTk?
   return Json.mkObj <| fields.toList ++ [
     ("results", Json.mkObj results.toList), ("disproof_outcomes", Json.mkObj outcomes.toList),
     ("negated", Json.mkObj negated.toList),

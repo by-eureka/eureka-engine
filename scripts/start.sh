@@ -7,6 +7,11 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p logs
 
+# Lock the PID file's lifecycle for this checkout. The launcher holds the
+# descriptor after Python acquires the lock and closes it in the daemon.
+exec 9>>logs/gateway.lock
+python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)'
+
 if [ -f gateway.env ]; then
     set -a; source gateway.env; set +a
 fi
@@ -19,9 +24,9 @@ fi
 # Docker workers need the docker group. A shell opened before joining it needs sg, which
 # must record the gateway's own PID so stop.sh can stop it.
 if [ "${WORKER_BACKEND:-docker}" != docker ] || id -nG | grep -qw docker; then
-    nohup python3 -u -m gateway.server > logs/gateway.log 2>&1 &
+    nohup python3 -u -m gateway.server > logs/gateway.log 2>&1 9>&- &
     echo $! > logs/gateway.pid
 else
-    sg docker -c 'nohup python3 -u -m gateway.server > logs/gateway.log 2>&1 & echo $! > logs/gateway.pid'
+    sg docker -c 'nohup python3 -u -m gateway.server > logs/gateway.log 2>&1 & echo $! > logs/gateway.pid' 9>&-
 fi
 echo "started gateway (pid $(cat logs/gateway.pid)); log in logs/gateway.log"

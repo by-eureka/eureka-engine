@@ -162,8 +162,9 @@ private def prepareScannedSelection (cfg : ProcessConfig) (sel : Selection)
       scanned? := if pending then some decls else none }
 
 /-- The messages common to every response. -/
-def baseResponse (p : Processed) (toolMsgs : Msgs) (timings : Array (String × Json)) : IO (Array (String × Json)) := do
-  let lean ← p.leanMessages
+def baseResponse (p : Processed) (toolMsgs : Msgs) (timings : Array (String × Json))
+    (cancelTk? : Option IO.CancelToken) : IO (Array (String × Json)) := do
+  let lean ← p.leanMessages cancelTk?
   let mut tool := toolMsgs
   if p.headerSubstituted then
     tool := tool.info "The imports did not match the environment's default header; the default header was substituted (ignore_imports=true)"
@@ -353,13 +354,14 @@ def check (base : BaseEnv) (args : Json) (cancelTk? : Option IO.CancelToken) : E
     d.syn.containsPos pos || (expandedSelection && d.cmd.startPos.idx ≤ pos.idx && pos.idx ≤ d.cmd.endPos.idx)
   let onlyCmds := if sel.isActive then some (Std.HashSet.ofArray (decls.map (·.cmd.index))) else none
   let owners? := if expandedSelection then some (Std.HashSet.ofArray (decls.filterMap (·.name?))) else none
-  for i in ← tryIO (goalInfos p onlyCmds visible owners?) do
+  for i in ← tryLeanIO common.timeoutSeconds (goalInfos p onlyCmds visible owners? cancelTk?) do
     tool := tool.info i
   let failed := reports.filter (·.failed) |>.map (toString ·.decl.userName)
   let failed := if usesOpenPrivate p then reports.map (toString ·.decl.userName) else failed
   let t1 ← tryIO nowMs
   tryIO (trace "check: goal infos done")
-  let fields ← tryIO <| baseResponse p tool #[("parse_ms", p.elabMs), ("total_ms", t1 - t0)]
+  let fields ← tryLeanIO common.timeoutSeconds <|
+    baseResponse p tool #[("parse_ms", p.elabMs), ("total_ms", t1 - t0)] cancelTk?
   tryIO (trace "check: base response built")
   return Json.mkObj <| fields.toList ++ [
     ("okay", Json.bool (!p.hasErrors)),

@@ -54,6 +54,14 @@ abbrev EngineM := ExceptT Fatal IO
 def userError (msg : String) : EngineM α := throw (.user msg)
 def internalError (msg : String) : EngineM α := throw (.internal msg)
 
+/-- The IO error marker used when a Lean request's cancel token fires. -/
+def timeoutMarker := "__eureka_timeout__"
+
+def checkCancellation (cancelTk? : Option IO.CancelToken) : IO Unit := do
+  if let some token := cancelTk? then
+    if ← token.isSet then
+      throw (IO.userError timeoutMarker)
+
 /-- Run an `IO` action, turning `IO` errors into internal errors. -/
 def tryIO (x : IO α) : EngineM α := do
   match ← (x.toBaseIO : BaseIO (Except IO.Error α)) with
@@ -221,15 +229,17 @@ def formatMessage (m : Message) : IO String := do
   let s := formatPosMessage "-" m.pos m.endPos (severityKind m.severity) str
   return if s.endsWith "\n" then s else s ++ "\n"
 
-/-- Sort messages into the three buckets. -/
-def bucketMessages (msgs : Array Message) : IO Msgs := do
+/-- Format messages in order, checking cancellation between lazy diagnostics. -/
+def bucketMessages (msgs : Array Message) (cancelTk? : Option IO.CancelToken := none) : IO Msgs := do
   let mut out : Msgs := {}
   for m in msgs do
+    checkCancellation cancelTk?
     let s ← formatMessage m
     out := match m.severity with
       | .error => out.error s
       | .warning => out.warning s
       | .information => out.info s
+  checkCancellation cancelTk?
   return out
 
 /-- Current wall-clock milliseconds. -/

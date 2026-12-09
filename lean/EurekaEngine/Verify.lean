@@ -410,7 +410,7 @@ def verifyProof (base : BaseEnv) (args : Json) (cancelTk? : Option IO.CancelToke
   let pf ← runProcess base cfg formalText common.timeoutSeconds
   let tf1 ← tryIO nowMs
   if pf.hasErrors then
-    let msgs ← tryIO (bucketMessages pf.allMessages)
+    let msgs ← tryLeanIO common.timeoutSeconds (bucketMessages pf.allMessages cancelTk?)
     userError s!"formal_statement does not compile: {msgs.errors.getD 0 ""}"
   let formalDecls ← tryIO (collectElaboratedDecls pf)
   let formal ← tryIO (requiredDecls pf formalDecls)
@@ -475,8 +475,10 @@ def verifyProof (base : BaseEnv) (args : Json) (cancelTk? : Option IO.CancelToke
     else pure none
   let td1 ← tryIO nowMs
   let t1 ← tryIO nowMs
-  let fields ← tryIO <| baseResponse pc outcome.toolMsgs #[
-    ("total_ms", t1 - t0), ("formal_statement_ms", tf1 - tf0), ("declarations_ms", td1 - td0), ("candidate_ms", tc1 - tc0)]
+  let fields ← tryLeanIO common.timeoutSeconds <|
+    baseResponse pc outcome.toolMsgs #[
+      ("total_ms", t1 - t0), ("formal_statement_ms", tf1 - tf0), ("declarations_ms", td1 - td0),
+      ("candidate_ms", tc1 - tc0)] cancelTk?
   -- Private field for the gateway's optional Comparator step: what the statement declares.
   let formalDefs := formal.filter (·.sorriedDef) |>.map (toString ·.decl.userName)
   let macroScoped := formal.any fun r => (r.decl.syn.isTheorem || r.sorriedDef) && r.decl.userName.hasMacroScopes
