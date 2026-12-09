@@ -20,7 +20,8 @@ class PackagedEngine(unittest.TestCase):
         environment = next(row for row in catalog["environments"] if row["name"] == cls.name)
         cls.imports = environment["imports"]
         cls.environment = dict(environment, image=image, warm=0)
-        cls.base = cls.enterClassContext(gateway_process(cls.environment, {"WORKER_BACKEND": "docker"}))
+        settings = {"WORKER_BACKEND": "docker", "RECYCLE_WORKERS": "never"}
+        cls.base = cls.enterClassContext(gateway_process(cls.environment, settings))
 
     def run_tool(self, tool, *, base=None, **args):
         body = dict(environment=self.name, **args)
@@ -48,15 +49,36 @@ class PackagedEngine(unittest.TestCase):
         self.assertEqual(states[first_line + 4], "no goals")
 
     def test_mathlib_verification_from_the_candidate_image(self):
-        with urlopen(self.base + "/v1/environments", timeout=10) as response:
-            self.assertEqual([row["name"] for row in json.load(response)], [self.name])
         declaration = self.imports + "\ntheorem square_shift (x : ℤ) : (x + 1)^2 = x^2 + 2*x + 1 := "
         formal = declaration + "by sorry"
-        for proof, okay, failed in [("by ring", True, []), ("by sorry", False, ["square_shift"])]:
-            with self.subTest(proof=proof):
-                result = self.run_tool("verify_proof", formal_statement=formal, content=declaration + proof)
-                self.assertIs(result.get("okay"), okay, result)
-                self.assertEqual(result["failed_declarations"], failed)
+        settings = {"WORKER_BACKEND": "docker", "RECYCLE_WORKERS": "always"}
+        with gateway_process(self.environment, settings) as base:
+            with urlopen(base + "/v1/environments", timeout=10) as response:
+                self.assertEqual([row["name"] for row in json.load(response)], [self.name])
+            for proof, okay, failed in [("by ring", True, []), ("by sorry", False, ["square_shift"])]:
+                with self.subTest(proof=proof):
+                    result = self.run_tool("verify_proof", base=base, formal_statement=formal,
+                                           content=declaration + proof)
+                    self.assertIs(result.get("okay"), okay, result)
+                    self.assertEqual(result["failed_declarations"], failed)
+
+    def test_reused_mathlib_worker_keeps_request_declarations_local(self):
+        cases = (
+            (True, self.imports, "Nat", "37"),
+            (False, "import Mathlib.Data.Nat.Basic", "Bool", "true"),
+            (True, self.imports, "String", '"second request"'),
+        )
+        for ignore_imports, imports, type_name, value in cases:
+            with self.subTest(ignore_imports=ignore_imports, type_name=type_name):
+                source = (f"{imports}\ndef eurekaWarmValue : {type_name} := {value}\n"
+                          f"theorem eurekaWarmProof : eurekaWarmValue = {value} := rfl\n")
+                result = self.run_tool("check", content=source, ignore_imports=ignore_imports)
+                self.assertIs(result["okay"], True, result)
+                self.assertEqual(result["lean_messages"]["errors"], [], result)
+                self.assertEqual(result["failed_declarations"], [], result)
+                with urlopen(self.base + "/v1/status", timeout=10) as response:
+                    pool = json.load(response)["environments"][self.name]
+                self.assertEqual(pool["warm"], 1, pool)
 
     @unittest.skipUnless(os.environ.get("COMPARATOR_TEMPLATE") and os.environ.get("COMPARATOR_PACKAGES"),
                          "the host Comparator template and packages are not configured")
