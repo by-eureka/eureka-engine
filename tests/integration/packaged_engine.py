@@ -5,6 +5,7 @@ import shlex
 import subprocess
 import unittest
 from urllib.request import Request, urlopen
+from uuid import uuid4
 
 from tests.integration.core_gateway import MODULE_HEADER, MODULE_PROBE, ROOT, gateway_process
 
@@ -20,7 +21,9 @@ class PackagedEngine(unittest.TestCase):
         environment = next(row for row in catalog["environments"] if row["name"] == cls.name)
         cls.imports = environment["imports"]
         cls.environment = dict(environment, image=image, warm=0)
-        settings = {"WORKER_BACKEND": "docker", "RECYCLE_WORKERS": "never"}
+        cls.worker_label = f"eureka-engine.packaged-test={uuid4().hex}"
+        settings = {"WORKER_BACKEND": "docker", "RECYCLE_WORKERS": "never",
+                    "WORKER_DOCKER_ARGS": f"--label {cls.worker_label}"}
         cls.base = cls.enterClassContext(gateway_process(cls.environment, settings))
 
     def run_tool(self, tool, *, base=None, **args):
@@ -79,6 +82,12 @@ class PackagedEngine(unittest.TestCase):
                 with urlopen(self.base + "/v1/status", timeout=10) as response:
                     pool = json.load(response)["environments"][self.name]
                 self.assertEqual(pool["warm"], 1, pool)
+        containers = subprocess.check_output(["docker", "ps", "-q", "--filter", f"label={self.worker_label}"],
+                                             text=True, timeout=10).splitlines()
+        self.assertEqual(len(containers), 1, containers)
+        labels = subprocess.check_output(["docker", "inspect", "--format", "{{json .Config.Labels}}", containers[0]],
+                                         text=True, timeout=10)
+        self.assertEqual(json.loads(labels).get("eureka-engine.checkout"), str(ROOT.resolve()))
 
     @unittest.skipUnless(os.environ.get("COMPARATOR_TEMPLATE") and os.environ.get("COMPARATOR_PACKAGES"),
                          "the host Comparator template and packages are not configured")
