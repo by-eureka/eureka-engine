@@ -139,8 +139,16 @@ def disprove : Tool := fun base args cancelTk? => do
   let cfg := { common.toConfig cancelTk? with captureReaderEnv := true }
   let p ← runProcess base cfg content common.timeoutSeconds
   let ppOpts := mergeOptions p.opts common.ppOptions
-  let decls ← tryIO (collectElaboratedDecls p)
-  let chosen ← selectedDecls p sel decls
+  let original ← tryIO (collectElaboratedDecls p)
+  let decls := stableGeneratedNames original
+  let names? := sel.names?.map fun names =>
+    -- Accept exact names recorded by earlier versions of this endpoint.
+    let aliases := (original.zip decls).foldl (init := ({} : Std.HashMap String String))
+      fun aliases (old, new) =>
+        if old.userName == new.userName then aliases
+        else aliases.insert old.userName.toString new.userName.toString
+    names.map fun name => aliases.getD name name
+  let chosen ← selectedDecls p { sel with names? } decls
   let readerEnv := p.readerEnv?.getD p.state.env
   let auditedImports? ← if chosen.isEmpty then pure none else
     tryLeanIO common.timeoutSeconds do

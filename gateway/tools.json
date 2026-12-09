@@ -2225,7 +2225,7 @@
  },
  "disprove": {
   "title": "Disprove",
-  "details": "Attempt to disprove theorems by proving their negations. Named theorems emitted by a command macro are included in elaboration order.",
+  "details": "Attempt to disprove theorems by proving their negations. Named theorems emitted by a command macro are included in elaboration order. Use the public names reported by `check` to select those theorems.",
   "description": "attempt to disprove theorems by proving the negation",
   "cli_output": {
    "mode": "json_stdout",

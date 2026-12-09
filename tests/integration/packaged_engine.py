@@ -233,6 +233,25 @@ class PackagedEngine(unittest.TestCase):
                 self.assertEqual(list(result["results"]), ["Trials.disputed"], result)
                 self.assertIn("Found a counter-example!", result["results"]["Trials.disputed"])
 
+    def test_mathlib_uses_the_public_name_for_hygienic_disproofs(self):
+        catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        case = next(row for row in catalog["additional_cases"]
+                    if row["name"] == "disproof uses the public name of a hygienic theorem")
+        args = case["args"]
+        source = args["content"].replace("import Init", self.imports, 1)
+        for ignore_imports in (True, False):
+            checked = self.run_tool("check", content=source, ignore_imports=ignore_imports)
+            self.assertEqual(checked["failed_declarations"], ["hidden", *args["names"]], checked)
+            for selection in ({"names": args["names"]}, {"indices": [-1]}):
+                with self.subTest(ignore_imports=ignore_imports, selection=selection):
+                    result = self.run_tool("disprove", content=source, ignore_imports=ignore_imports,
+                                           terminal_tactics=args["terminal_tactics"], **selection)
+                    self.assertEqual(result["lean_messages"]["errors"], [], result)
+                    self.assertEqual(result["disproved_theorems"], args["names"], result)
+                    self.assertEqual(result["negated"], case["expected"]["negated"], result)
+                    self.assertEqual(list(result["results"]), args["names"], result)
+                    self.assertEqual(list(result["disproof_outcomes"]), args["names"], result)
+
     def test_mathlib_verifier_preserves_public_module_exports(self):
         source = ("module\npublic import Mathlib.Tactic.Ring\n"
                   "public theorem square_shift (x : ℤ) : (x + 1)^2 = x^2 + 2*x + 1 := by ring\n")

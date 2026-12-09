@@ -375,4 +375,35 @@ claim disputed
   unless disproved == #["disputed"] do
     throw <| IO.userError s!"the command named refutation_lemma lost its theorem: {result}"
 
+def disproofHygienicDeclarations (env : Environment) : IO Unit := do
+  let base : BaseEnv :=
+    { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
+  let source := "import Init\nmacro \"emit_claim\" : command => `(theorem hidden : False := sorry)\n" ++
+    "emit_claim\nemit_claim\n"
+  let checkArgs := Json.mkObj [("content", toJson source)]
+  let .ok checked ← (EurekaEngine.check base checkArgs none).run
+    | throw <| IO.userError "could not check the generated declarations"
+  let names ← IO.ofExcept (checked.getObjValAs? (Array String) "failed_declarations")
+  unless names == #["hidden", "hidden._generated_1"] do
+    throw <| IO.userError s!"unexpected generated names in {checked}"
+  let last := names[1]!
+  let original ← collectElaboratedDecls (← process base {} source)
+  let some legacy := original[1]? | throw <| IO.userError "missing generated declaration"
+  unless legacy.userName.hasMacroScopes do throw <| IO.userError "invalid hygienic declaration fixture"
+  for (fields, selected) in [([], names), ([("names", toJson #[last])], #[last]),
+      ([("names", toJson #[legacy.userName.toString])], #[last]),
+      ([("indices", toJson (#[-1] : Array Int))], #[last])] do
+    let args := Json.mkObj <|
+      [("content", toJson source), ("terminal_tactics", toJson #["exact id"])] ++ fields
+    let .ok result ← (disprove base args none).run
+      | throw <| IO.userError s!"disproof did not accept the selection {fields}"
+    let names ← IO.ofExcept (result.getObjValAs? (Array String) "disproved_theorems")
+    let outcomes ← IO.ofExcept (result.getObjVal? "disproof_outcomes")
+    let negated ← IO.ofExcept (result.getObjVal? "negated")
+    let messages ← IO.ofExcept (result.getObjVal? "results")
+    let byName value := Json.mkObj (selected.toList.map fun name => (name, toJson value))
+    unless names == selected && outcomes == byName "negation_proved" && negated == byName "¬False" &&
+        messages == byName (DisproofOutcome.negationProved "exact id").describe.2 do
+      throw <| IO.userError s!"disproof returned inconsistent names: {result}"
+
 end Tests
