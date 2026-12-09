@@ -1363,6 +1363,48 @@
       }
     },
     {
+      "tool": "have2lemma",
+      "name": "lift a written have from a generated theorem",
+      "args": {
+        "content": "import Init\nnamespace MacroLift\nmacro \"claim \" name:ident arg:ident \" from \" proof:term : command =>\n  `(theorem $name ($arg : Nat) : $arg = $arg := $proof)\nclaim chosen n from by\n  have localProof : n = n := rfl\n  exact localProof\nclaim sibling n from (by rfl)\nend MacroLift\n",
+        "names": [
+          "MacroLift.chosen"
+        ],
+        "include_have_body": true,
+        "reconstruct_callsite": true
+      },
+      "expected": {
+        "lemma_names": [
+          "MacroLift.chosen.localProof"
+        ]
+      },
+      "contains": "have localProof : n = n := _root_.MacroLift.chosen.localProof n",
+      "consumer": "example (n : Nat) : n = n := MacroLift.chosen.localProof n"
+    },
+    {
+      "tool": "sorry2lemma",
+      "name": "lift a written placeholder from a generated theorem",
+      "args": {
+        "content": "import Init\nnamespace MacroLift\nmacro \"claim \" name:ident arg:ident \" from \" proof:term : command =>\n  `(theorem $name ($arg : Nat) : $arg = $arg := $proof)\nclaim chosen n from by\n  have localProof : n = n := sorry\n  exact localProof\nclaim sibling n from (by rfl)\nend MacroLift\n",
+        "indices": [
+          -2
+        ],
+        "extract_errors": false,
+        "reconstruct_callsite": true
+      },
+      "expected": {
+        "lemma_names": [
+          "MacroLift.chosen.sorried"
+        ]
+      },
+      "contains": "have localProof : n = n := (_root_.MacroLift.chosen.sorried n)",
+      "consumer": "example (n : Nat) : n = n := MacroLift.chosen.sorried n",
+      "unfinished": [
+        "MacroLift.chosen.sorried",
+        "MacroLift.chosen"
+      ]
+    },
+    {
       "tool": "have2sorry",
       "name": "erase a written have in a generated theorem",
       "args": {

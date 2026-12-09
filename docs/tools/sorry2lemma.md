@@ -222,6 +222,8 @@ cat theorem.lean | axle sorry2lemma - --environment lean-4.35.0 | axle check - -
 
 The `sorry2lemma` tool extracts `sorry` placeholders and unsolved goals at error locations into standalone lemmas. This is useful for breaking down incomplete proofs into subgoals that can be tackled independently.
 
+A proof written as a command macro argument can be lifted by the generated theorem's name or index. Goals generated inside the macro or shared by multiple declarations stay in place.
+
 ### `extract_sorries` and `extract_errors`
 
 You can control which types of goals are extracted:

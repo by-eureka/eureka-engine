@@ -223,6 +223,8 @@ cat theorem.lean | axle have2lemma - --environment lean-4.35.0 | axle check - --
 
 When a tactic runs the same `have` in different proof contexts, Engine can lift a lemma for each context. With `reconstruct_callsite=true`, the shared call tries each lemma in order until one matches.
 
+A proof written as a command macro argument can be lifted by the generated theorem's name or index. Goals generated inside the macro or shared by multiple declarations stay in place.
+
 ### Options
 
 There are three main options to discuss:
