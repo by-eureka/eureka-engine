@@ -405,7 +405,13 @@ private def liftResponse (base : BaseEnv) (ta : TransformArgs) (cancelTk? : Opti
       if changes.commands.contains cmd.index then editedPosition? ordered cmd.startPos.idx else none)
     let updated := Std.HashSet.ofArray (checked.cmds.filterMap fun cmd =>
       if positions.contains cmd.startPos.idx then some cmd.index else none)
-    if let some problem ← tryIO (generatedDeclarationChange p checked decls changes.commands false updated) then
+    let problem ← tryIO do
+      if let some problem ← generatedDeclarationChange p checked decls changes.commands false updated then
+        return some problem
+      -- The invocation may retain its signature while the inserted lemma fails to elaborate.
+      if ← preservesErrors p checked #[edits] then return none
+      return some "lifting introduced Lean errors"
+    if let some problem := problem then
       return ← result (applyEdits p.content changes.regular) (names.filterMap fun (n, generated) =>
         if generated then none else some n) (tool.warning s!"The generated proofs were kept because {problem}")
   result content (names.map Prod.fst) tool

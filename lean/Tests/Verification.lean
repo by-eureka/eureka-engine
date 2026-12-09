@@ -203,6 +203,43 @@ macro "emitHidden " proof:term : command =>
       (error.splitOn "does not match expected signature").length == 2) do
     throw <| IO.userError s!"the repaired invocations changed their theorem signatures: {rejected}"
 
+def verifyRepairedHygienicValues (env : Environment) : IO Unit := do
+  for kind in ["def", "opaque"] do
+    let header := "namespace GeneratedAnswer\nmacro \"emitAnswer \" value:term : command =>\n" ++
+      "  `(" ++ kind ++ " hidden : Nat := $value)\n"
+    let source (first second : String) :=
+      header ++ "emitAnswer " ++ first ++ "\nemitAnswer " ++ second ++ "\nend GeneratedAnswer\n"
+    let formal := source "(by sorry)" "(by sorry)"
+    let filled := source "0" "(by exact 1)"
+    expectVerdict (← verifySources env formal filled) true #[]
+
+    let pendingName := "GeneratedAnswer.hidden._generated_1"
+    let pending ← verifySources env formal (source "0" "(by sorry)")
+    expectVerdict pending false #[pendingName]
+    let pendingMessages ← IO.ofExcept (pending.getObjValAs? Msgs "tool_messages")
+    unless pendingMessages.errors ==
+        #[s!"Declaration '{pendingName}' is incomplete (uses 'sorry' or has errors)"] do
+      throw <| IO.userError s!"the remaining {kind} answer was not matched: {pending}"
+
+    let omitted ← verifySources env formal (header ++ "emitAnswer 0\nend GeneratedAnswer\n")
+    let omittedMessages ← IO.ofExcept (omitted.getObjValAs? Msgs "tool_messages")
+    unless !(← IO.ofExcept (omitted.getObjValAs? Bool "okay")) &&
+        omittedMessages.errors.any (·.startsWith "Missing required declaration 'GeneratedAnswer.hidden") do
+      throw <| IO.userError s!"one {kind} invocation satisfied two obligations: {omitted}"
+
+    let changed ← verifySources env (source "(by sorry)" "(by exact 1)") (source "0" "2")
+    let changedMessages ← IO.ofExcept (changed.getObjValAs? Msgs "tool_messages")
+    unless !(← IO.ofExcept (changed.getObjValAs? Bool "okay")) &&
+        changedMessages.errors.size == 1 && (changedMessages.errors[0]!.splitOn "expected value").length == 2 do
+      throw <| IO.userError s!"the fixed {kind} value was not compared: {changed}"
+
+    let changedType ← verifySources env formal (filled.replace "hidden : Nat" "hidden : Int")
+    let typeMessages ← IO.ofExcept (changedType.getObjValAs? Msgs "tool_messages")
+    expectVerdict changedType false #["GeneratedAnswer.hidden", pendingName]
+    unless typeMessages.errors.size == 2 && typeMessages.errors.all (fun error =>
+        (error.splitOn "does not match expected signature").length == 2) do
+      throw <| IO.userError s!"the generated {kind} changed its signature: {changedType}"
+
 def verifyHygienicDeclarations (env : Environment) : IO Unit := do
   let statement := r#"open Lean
 macro "emitClaim " claim:ident : command => do

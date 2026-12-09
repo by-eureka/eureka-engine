@@ -120,8 +120,10 @@ def _prepare_sources(root: Path, path: str, timeout: int, formal_statement: str,
 def run_comparator(cfg: ComparatorConfig, formal_statement: str, content: str,
                    theorem_names: list[str], definition_names: list[str]) -> ComparatorResult:
     """Judge `content` against `formal_statement` with Comparator, in a fresh template copy."""
-    if not theorem_names:
+    if not theorem_names and not cfg.bundled:
         return ComparatorResult(False, "error", "the formal statement declares no theorem")
+    if not theorem_names and not definition_names:
+        return ComparatorResult(False, "error", "the formal statement declares no theorem or definition hole")
     root = Path(tempfile.mkdtemp(prefix="comparator-", dir=os.environ.get("COMPARATOR_WORKDIR")))
     try:
         for name in ("lakefile.toml", "lake-manifest.json", "lean-toolchain", "Proofs.lean"):

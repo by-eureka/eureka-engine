@@ -69,11 +69,21 @@ class PackagedEngine(unittest.TestCase):
             **{key: os.environ[key] for key in ("XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS") if key in os.environ},
         }
         statement = self.imports + "\ntheorem checkedByComparator : True := "
+        definition = self.imports + "\ndef completedValue : Nat := "
+        definition_hole = definition + "sorry\n"
+        cases = (
+            ("complete theorem", statement + "sorry\n", statement + "trivial\n", "accepted"),
+            ("theorem with a placeholder", statement + "sorry\n", statement + "sorry\n", "rejected"),
+            ("complete definition", definition_hole, definition + "7\n", "accepted"),
+            ("definition with a changed type", definition_hole,
+             self.imports + "\ndef completedValue : Bool := true\n", "rejected"),
+            ("definition with a placeholder", definition_hole, definition_hole, "rejected"),
+        )
         with gateway_process(self.environment, settings) as base:
-            for proof, verdict in (("trivial", "accepted"), ("sorry", "rejected")):
-                with self.subTest(verdict=verdict):
-                    result = self.run_tool("verify_proof", base=base, formal_statement=statement + "sorry\n",
-                                           content=statement + proof + "\n", use_comparator=True)
+            for label, formal, candidate, verdict in cases:
+                with self.subTest(case=label):
+                    result = self.run_tool("verify_proof", base=base, formal_statement=formal,
+                                           content=candidate, use_comparator=True)
                     self.assertNotIn("_formal_declarations", result)
                     self.assertEqual(result["comparator"]["verdict"], verdict, result["comparator"]["report"])
                     self.assertIs(result["comparator"]["okay"], verdict == "accepted")
@@ -107,7 +117,7 @@ class PackagedEngine(unittest.TestCase):
         self.assertEqual(verified["failed_declarations"], [])
         self.assertEqual(verified["content"], source)
 
-    def test_mathlib_verifier_checks_macro_generated_theorems(self):
+    def test_mathlib_verifier_checks_macro_generated_declarations(self):
         rows = json.loads((ROOT / "tests/contracts/proof-results.json").read_text())
         cases = {row["name"]: row for row in rows}
         for name in ("omitted macro-generated theorem fails verification",
@@ -116,7 +126,8 @@ class PackagedEngine(unittest.TestCase):
                      "negation of a macro-generated theorem verifies",
                      "unfinished generated theorem in a mixed mutual block fails verification",
                      "verification reports stable selectors for unfinished generated proofs",
-                     "verification matches repeated generated theorems after written proof repairs"):
+                     "verification matches repeated generated theorems after written proof repairs",
+                     "verification matches repeated generated opaque definitions after filling their values"):
             with self.subTest(case=name):
                 case = cases[name]
                 args = dict(case["args"], ignore_imports=False)
