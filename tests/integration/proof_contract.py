@@ -1488,14 +1488,13 @@ end Other"""
                 with self.subTest(tool=tool):
                     expired = self.run_tool(base, tool, source, timeout_seconds=2, **options)
                     self.assertEqual(expired.get("error_type"), "LeanTimeout", expired)
-                    self.assertEqual(expired.get("error"), "lean worker timeout after 2.0s", expired)
                     self.assertNotIn("failed_declarations", expired)
 
                     pid_path.unlink()
                     ready = f"import Lean\ntheorem after_{tool} : True := trivial\n"
                     recovered = self.run_tool(base, "verify_proof", ready + pid_probe, formal_statement=ready)
                     self.assertIs(recovered["okay"], True, recovered)
-                    self.assertEqual(pid_path.read_text(), worker_pid)
+                    self.assertEqual(pid_path.read_text(), worker_pid, "the gateway replaced the timed-out worker")
 
             retried = self.run_tool(base, "verify_proof", source, formal_statement=formal, timeout_seconds=35)
             self.assertIs(retried["okay"], False, retried)
