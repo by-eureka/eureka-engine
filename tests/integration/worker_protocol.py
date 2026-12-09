@@ -421,6 +421,7 @@ class CompiledWorkerProtocol(unittest.TestCase):
                 self.assertEqual(result["failed_declarations"], case["failed_declarations"])
                 self.assertEqual(result["tool_messages"]["errors"], [])
                 definitions = result["_formal_declarations"]["definitions"]
+                self.assertIs(result["_formal_declarations"]["macro_scoped"], True)
                 self.assertEqual(len(definitions), 2)
                 self.assertTrue(all(name.startswith("GeneratedAnswer.hidden._@.") for name in definitions))
 
