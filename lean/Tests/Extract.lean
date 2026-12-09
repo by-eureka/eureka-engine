@@ -260,6 +260,21 @@ end Claims
       throw <| IO.userError s!"selection included the unselected proof or returned full content: {docs}, {repr lean}"
 
   let broken := source.replace "$localValue = 2 := rfl" "$localValue = 2 := by exact True.intro"
+  let (docs, lean) ← documents extractDecls broken
+  let theoremDoc ← IO.ofExcept (docs.getObjVal? "Claims.proven")
+  let definitionDoc ← IO.ofExcept (docs.getObjVal? "Claims.witness")
+  let theoremMessages ← IO.ofExcept (theoremDoc.getObjValAs? Msgs "declaration_messages")
+  let definitionMessages ← IO.ofExcept (definitionDoc.getObjValAs? Msgs "declaration_messages")
+  unless lean.errors.size == 1 && theoremMessages.errors.isEmpty && definitionMessages.errors.isEmpty &&
+      (← IO.ofExcept (theoremDoc.getObjValAs? Bool "is_sorry")) &&
+      !(← IO.ofExcept (definitionDoc.getObjValAs? Bool "is_sorry")) do
+    throw <| IO.userError s!"shared generated diagnostics were assigned to a sibling: {docs}, {repr lean}"
+  let (docs, lean) ← documents extractDecls broken [("names", toJson #["proven"])]
+  let theoremDoc ← IO.ofExcept (docs.getObjVal? "Claims.proven")
+  let theoremMessages ← IO.ofExcept (theoremDoc.getObjValAs? Msgs "declaration_messages")
+  unless lean.errors.size == 1 && theoremMessages.errors == lean.errors do
+    throw <| IO.userError s!"the selected generated theorem lost its diagnostic: {theoremDoc}, {repr lean}"
+
   let (docs, lean) ← documents extractDecls broken [("elaborate_proofs", toJson false)]
   let theoremDoc ← IO.ofExcept (docs.getObjVal? "Claims.proven")
   let valueDeps ← IO.ofExcept (theoremDoc.getObjValAs? (Array String) "local_value_dependencies")
