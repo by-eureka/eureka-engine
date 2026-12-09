@@ -267,6 +267,22 @@ class PackagedEngine(unittest.TestCase):
         self.assertIs(checked["okay"], True, checked)
         self.assertEqual(checked["failed_declarations"], [], checked)
 
+    def test_mathlib_erases_a_written_macro_proof(self):
+        contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        case = next(row for row in contract["additional_cases"]
+                    if row["name"] == "erase a proof written as a command macro argument")
+        args = dict(case["args"], content=case["args"]["content"].replace("import Init", self.imports, 1))
+        for ignore_imports in (True, False):
+            with self.subTest(ignore_imports=ignore_imports):
+                result = self.run_tool("theorem2sorry", ignore_imports=ignore_imports, **args)
+                self.assertEqual(result["tool_messages"]["errors"], [])
+                self.assertEqual(result["tool_messages"]["warnings"], [])
+                self.assertIn(case["contains"], result["content"])
+                check = self.run_tool("check", content=result["content"] + "\n" + case["consumer"],
+                                      ignore_imports=ignore_imports)
+                self.assertIs(check["okay"], True, check)
+                self.assertEqual(check["failed_declarations"], case["unfinished"])
+
     def test_packaged_erasure_keeps_an_inferred_where_helper(self):
         source = (f"{self.imports}\nnamespace Erasure\n"
                   "def square (n : _) := helper (Int.ofNat n)\n"

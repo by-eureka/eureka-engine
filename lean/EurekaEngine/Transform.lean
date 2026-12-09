@@ -452,33 +452,107 @@ private def inferredErasureEdits (src : String) (d : Decl) (edit : Edit)
         | .error reason => return .error reason
   return .ok (edits.push bodyEdit)
 
+/-- A proof expression that the macro took directly from its invocation. -/
+private def writtenMacroProof (d : Decl) : Option Edit := do
+  guard d.generated
+  let body ← d.syn.body?
+  guard (body.isOfKind ``Parser.Command.declValSimple)
+  let proof := body[1]
+  let .original .. := proof.getHeadInfo | none
+  let some (.original ..) := proof.getTailInfo? | none
+  let start ← proof.getPos?
+  let stop ← proof.getTailPos?
+  guard (d.cmd.startPos.idx ≤ start.idx && start.idx < stop.idx && stop.idx ≤ d.cmd.endPos.idx)
+  return ⟨start.idx, stop.idx, "sorry"⟩
+
+private partial def usesWrittenRange (edit : Edit) (stx : Syntax) : Bool :=
+  let overlaps (info : SourceInfo) :=
+    match info with
+    | .original .. =>
+      match info.getPos?, info.getTailPos? with
+      | some start, some stop => start.idx < edit.stop && edit.start < stop.idx
+      | _, _ => false
+    | _ => false
+  match stx with
+  | .node info _ children => overlaps info || children.any (usesWrittenRange edit)
+  | .atom info _ | .ident info .. => overlaps info
+  | .missing => false
+
+private def generatedErasureEdit (d : Decl) : Option Edit := do
+  guard (d.syn.isTheorem && !omittedResult d && (bodyLevelParams d).isEmpty)
+  let sig ← d.syn.sig?
+  let edit ← writtenMacroProof d
+  guard (sig[0].getArgs.all (fun binder => (inferredHaveBinderNames binder).isEmpty) &&
+    (haveHoles #[] sig).isEmpty && (d.syn.body?.bind attachedWhere?).isNone && !usesWrittenRange edit sig)
+  return edit
+
+/-- Compare the declarations emitted by every changed macro invocation. -/
+private def generatedErasureChange (before after : Processed) (decls : Array Decl)
+    (commands : Std.HashSet Nat) : IO (Option String) := do
+  let original ← requiredDecls before (decls.filter fun d => commands.contains d.cmd.index)
+  let updated ← stableGeneratedNames <$> collectElaboratedDecls after
+  let actual ← requiredDecls after (updated.filter fun d => commands.contains d.cmd.index)
+  if original.map (·.decl.userName) != actual.map (·.decl.userName) then
+    return some "an invocation produced different declarations"
+  for (expected, candidate) in original.zip actual do
+    if candidate.decl.cmd.messages.any (·.severity == .error) then
+      return some s!"the invocation for '{expected.decl.userName}' did not elaborate"
+    let errors ← compareDecl after.state.env after.opts true #[] expected (some candidate) false
+    if let some error := errors[0]? then return some error
+  return none
+
 def theorem2sorry : Tool := fun base args cancelTk? => do
   let t0 ← tryIO nowMs
   let ta ← TransformArgs.parse args
   let cfg := ta.common.toConfig cancelTk?
   let signatureNeedsTypes (d : Decl) :=
     omittedResult d || (d.syn.body?.bind attachedWhere?).isSome || mayCaptureSectionVars d
-  let elaborateOriginal : EngineM (Processed × Array Decl) := do
-    let typed ← runProcess base cfg ta.content ta.common.timeoutSeconds
-    let decls ← tryIO (collectDecls typed)
-    return (typed, ← selectedDecls typed ta.sel decls)
-  let (p, chosen) ← if !ta.sel.theoremsOnly then elaborateOriginal else do
+  let elaborateOriginal (skipEvaluations := false) : EngineM (Processed × Array Decl × Array Decl) := do
+    let typed ← runProcess base { cfg with skipEvaluations } ta.content ta.common.timeoutSeconds
+    let decls ← stableGeneratedNames <$> tryIO (collectElaboratedDecls typed)
+    return (typed, decls, ← selectedDecls typed ta.sel decls)
+  let (p, decls, chosen) ← if !ta.sel.theoremsOnly then elaborateOriginal else do
     let (parsed, decls, typed) ← parseForTransform base cfg ta
-    if typed then pure (parsed, ← selectedDecls parsed ta.sel decls) else do
-      let firstLevelCommand := parsed.cmds.find? (introducesUniverseParams ·.stx)
-      let needsOriginal (d : Decl) :=
-        signatureNeedsTypes d || !(declaredLevelParams d).isEmpty ||
-          firstLevelCommand.any (fun cmd => cmd.index ≤ d.cmd.index)
-      -- Elaborating the source can make additional scoped names available for selection.
-      match ← tryIO (selectedDecls parsed ta.sel decls).run with
-      | .ok chosen => if chosen.any needsOriginal then elaborateOriginal else pure (parsed, chosen)
-      | .error err =>
-        if firstLevelCommand.isSome || decls.any needsOriginal then elaborateOriginal else throw err
+    if typed then
+      let decls ← stableGeneratedNames <$> tryIO (collectElaboratedDecls parsed)
+      pure (parsed, decls, ← selectedDecls parsed ta.sel decls)
+    else do
+      let expanded ← discoverExpandedDeclarations base cfg parsed ta.content ta.common.timeoutSeconds
+      if expanded.any (fun (_, declarations) => declarations.any (·.generated)) then
+        elaborateOriginal true
+      else do
+        let firstLevelCommand := parsed.cmds.find? (introducesUniverseParams ·.stx)
+        let needsOriginal (d : Decl) :=
+          signatureNeedsTypes d || !(declaredLevelParams d).isEmpty ||
+            firstLevelCommand.any (fun cmd => cmd.index ≤ d.cmd.index)
+        -- Elaborating the source can make additional scoped names available for selection.
+        match ← tryIO (selectedDecls parsed ta.sel decls).run with
+        | .ok chosen => if chosen.any needsOriginal then elaborateOriginal else pure (parsed, decls, chosen)
+        | .error err =>
+          if firstLevelCommand.isSome || decls.any needsOriginal then elaborateOriginal else throw err
   let mut edits : Array Edit := #[]
+  let mut generatedEdits : Array Edit := #[]
+  let mut generatedCommands : Std.HashSet Nat := {}
   let mut tool : Msgs := {}
+  let eligible := chosen.filterMap fun d => (generatedErasureEdit d).map fun edit => (d.userName, edit)
   for d in chosen do
     if d.syn.kind == "axiom" || d.syn.kind == "inductive" || d.syn.kind == "structure" ||
        d.syn.kind == "class" || d.syn.kind == "class inductive" then continue
+    if d.generated then
+      let some (_, edit) := eligible.find? (fun entry => entry.1 == d.userName)
+        | tool := tool.warning s!"The body of '{d.userName}' was kept because its proof or signature cannot be edited at the invocation"
+          continue
+      let shared := decls.any fun peer =>
+        peer.cmd.index == d.cmd.index && usesWrittenRange edit peer.syn.decl &&
+          !eligible.any (fun (name, other) =>
+            name == peer.userName && other.start == edit.start && other.stop == edit.stop)
+      if shared then
+        tool := tool.warning s!"The body of '{d.userName}' was kept because its macro argument supplies another proof"
+        continue
+      if !generatedEdits.any (fun e => e.start == edit.start && e.stop == edit.stop) then
+        generatedEdits := generatedEdits.push edit
+      generatedCommands := generatedCommands.insert d.cmd.index
+      continue
     let some e := sorryBodyEdit p.content d | continue
     if signatureNeedsTypes d || !(bodyLevelParams d).isEmpty then
       let changes ← tryIO (inferredErasureEdits p.content d e ta.common.ppOptions)
@@ -487,7 +561,18 @@ def theorem2sorry : Tool := fun base args cancelTk? => do
       | .error reason => tool := tool.warning s!"The body of '{d.userName}' was kept because {reason}"
     else
       edits := edits.push e
-  transformResponse base ta cancelTk? p (applyEdits p.content edits) tool t0
+  if ta.reparse && !generatedEdits.isEmpty then
+    let proposed := applyEdits p.content (edits ++ generatedEdits)
+    let checking := { cfg with
+      skipEvaluations := true
+      mathlibOptions := false
+      runEnvLinters := false
+      globalOptions := buildOptions cfg }
+    let checked ← runProcess base checking proposed ta.common.timeoutSeconds
+    if let some change ← tryIO (generatedErasureChange p checked decls generatedCommands) then
+      tool := tool.warning s!"The generated proofs were kept because {change}"
+      generatedEdits := #[]
+  transformResponse base ta cancelTk? p (applyEdits p.content (edits ++ generatedEdits)) tool t0
 
 /-! ## rename -/
 

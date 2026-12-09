@@ -53,6 +53,72 @@ def sourceTransforms (env : Environment) : IO Unit := do
     let actual ← output (← transform base have2sorry src)
     unless actual == expected do throw <| IO.userError actual
 
+def eraseGeneratedProofArguments (env : Environment) : IO Unit := do
+  let base ← initBase env
+  let source := r#"import Init
+macro "emitClaim " claim:ident " := " proof:term : command =>
+  `(command| theorem $claim : True := $proof)
+namespace Claims
+emitClaim exampleClaim := True.intro
+theorem nearby : True := exampleClaim
+end Claims
+"#
+  let selectors : List (List (String × Json)) := [
+    [("names", toJson #["Claims.exampleClaim"])],
+    [("indices", toJson (#[-2] : Array Int))],
+    [("names", toJson #["exampleClaim"]), ("reparse", toJson false)]]
+  for args in selectors do
+    let result ← output (← transform base theorem2sorry source args)
+    unless result == source.replace "emitClaim exampleClaim := True.intro" "emitClaim exampleClaim := sorry" do
+      throw <| IO.userError s!"the transformation did not preserve the macro invocation: {result}"
+    let compiled ← process base {} result
+    let some proved := (compiled.state.env.find? `Claims.exampleClaim).bind constValue?
+      | throw <| IO.userError result
+    unless !compiled.hasErrors && proved.hasSorry do
+      throw <| IO.userError s!"the rewritten macro proof did not elaborate as a sorry: {result}"
+  let shared := r#"import Init
+open Lean
+macro "emitPair " a:ident b:ident " := " proof:term : command => do
+  let first ← `(command| theorem $a : True := $proof)
+  let second ← `(command| theorem $b : True := $proof)
+  return ⟨mkNullNode #[first, second]⟩
+emitPair first second := True.intro
+"#
+  let one ← transform base theorem2sorry shared [("names", toJson #["first"])]
+  let messages ← IO.ofExcept (one.getObjValAs? Msgs "tool_messages")
+  unless (← output one) == shared && messages.warnings.size == 1 do
+    throw <| IO.userError s!"erasing one proof changed its shared argument: {one}"
+  let both ← output (← transform base theorem2sorry shared [("names", toJson #["first", "second"])])
+  unless both == shared.replace "emitPair first second := True.intro" "emitPair first second := sorry" do
+    throw <| IO.userError s!"erasing both proofs did not change their shared argument: {both}"
+  let wrapped := shared.replace "theorem $b : True := $proof" "theorem $b : True := by exact $proof"
+  let one ← transform base theorem2sorry wrapped [("names", toJson #["first"])]
+  let messages ← IO.ofExcept (one.getObjValAs? Msgs "tool_messages")
+  unless (← output one) == wrapped && messages.warnings.size == 1 do
+    throw <| IO.userError s!"erasing a proof changed a sibling that uses its argument inside a tactic: {one}"
+  let fixed := r#"import Init
+macro "emitFixed " claim:ident : command =>
+  `(command| theorem $claim : True := trivial)
+emitFixed fixedProof
+"#
+  let fixedResult ← transform base theorem2sorry fixed [("names", toJson #["fixedProof"])]
+  let messages ← IO.ofExcept (fixedResult.getObjValAs? Msgs "tool_messages")
+  unless (← output fixedResult) == fixed && messages.warnings.size == 1 do
+    throw <| IO.userError s!"erasing a generated proof edited a macro with a fixed proof: {fixedResult}"
+  let dependent := r#"import Init
+open Lean
+macro "emitKind " claim:ident " := " proof:term : command => do
+  if proof.raw.isIdent then
+    `(command| theorem $claim : True := $proof)
+  else
+    `(command| theorem $claim : False := $proof)
+emitKind chosen := True.intro
+"#
+  let result ← transform base theorem2sorry dependent [("names", toJson #["chosen"])]
+  let warnings ← IO.ofExcept (result.getObjValAs? Msgs "tool_messages")
+  unless (← output result) == dependent && !warnings.warnings.isEmpty do
+    throw <| IO.userError s!"erasing a proof changed the generated statement: {result}"
+
 def eraseDeclarationSignatures (env : Environment) : IO Unit := do
   let base ← initBase env
   let source := "import Init\nnamespace Erasure\n" ++

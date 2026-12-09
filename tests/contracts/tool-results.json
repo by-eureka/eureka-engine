@@ -560,6 +560,22 @@
     },
     {
       "tool": "theorem2sorry",
+      "name": "erase a proof written as a command macro argument",
+      "args": {
+        "content": "import Init\nmacro \"emitClaim \" claim:ident \" := \" proof:term : command =>\n  `(command| theorem $claim : True := $proof)\nnamespace Claims\nemitClaim exampleClaim := True.intro\ntheorem nearby : True := exampleClaim\nend Claims\n",
+        "indices": [
+          -2
+        ]
+      },
+      "contains": "emitClaim exampleClaim := sorry",
+      "consumer": "example : True := Claims.exampleClaim\nexample : True := Claims.nearby",
+      "unfinished": [
+        "Claims.exampleClaim",
+        "Claims.nearby"
+      ]
+    },
+    {
+      "tool": "theorem2sorry",
       "name": "erase a body while preserving inferred where helpers",
       "args": {
         "content": "import Init\nnamespace Erasure\ndef task (n : _) := identity (Nat.succ n)\nwhere identity value := value\nend Erasure\n",

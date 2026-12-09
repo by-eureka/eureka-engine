@@ -14,6 +14,7 @@ import Tests.Worker
 
 private def runTransformTests (env : Lean.Environment) : IO Unit := do
   Tests.sourceTransforms env
+  Tests.eraseGeneratedProofArguments env
   Tests.eraseDeclarationSignatures env
   Tests.eraseSectionParameters env
   Tests.eraseUniverseBodyReferences env
