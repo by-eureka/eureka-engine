@@ -808,6 +808,59 @@ def simplifyLinterHintTrivia (env : Environment) : IO Unit := do
         (← passCount repeated "simplification_stats" "apply_linter_hints") == 0 do
       throw <| IO.userError "simp argument simplification was not idempotent"
 
+def kernelTacticRepairs (env : Environment) : IO Unit := do
+  let base := repairBase env
+  let pass := "replace_unsafe_tactics"
+  let repair (source : String) (names : Array String) :=
+    runProofTool repairProofs base source [("repairs", toJson #[pass]), ("names", toJson names)]
+  let unavailable := "opaque locked : Nat := 4\n" ++
+    "theorem requiresEvaluation : locked = 4 := by native_decide\n"
+  let source := "import Init\nnamespace Ω\n" ++ unavailable ++
+    "macro \"claim \" name:ident \" from \" proof:term : command =>\n" ++
+    "  `(theorem $name : 2 + 2 = 4 := $proof)\n" ++
+    "claim reducible from (by native_decide)\nend Ω\n"
+  let expected := source.replace "claim reducible from (by native_decide)" "claim reducible from (by decide +kernel)"
+  let result ← repair source #["Ω.requiresEvaluation", "Ω.reducible"]
+  let diagnostic := "replace_unsafe_tactics: native_decide at line 4 in 'Ω.requiresEvaluation' could not be replaced by decide +kernel"
+  let messages ← IO.ofExcept (result.getObjValAs? Msgs "tool_messages")
+  let lean ← IO.ofExcept (result.getObjValAs? Msgs "lean_messages")
+  unless (← IO.ofExcept (result.getObjValAs? String "content")) == expected &&
+      !(← IO.ofExcept (result.getObjValAs? Bool "okay")) &&
+      (← passCount result "repair_stats" pass) == 1 && messages.errors == #[diagnostic] && lean.errors.isEmpty do
+    throw <| IO.userError s!"a refused kernel replacement changed the proof or prevented a later repair: {result}"
+  let repairedProof := expected.replace unavailable ""
+  let verified ← runProofTool verifyProof base (repairedProof ++ "example : 2 + 2 = 4 := Ω.reducible\n")
+    [("formal_statement", toJson "import Init\nnamespace Ω\ntheorem reducible : 2 + 2 = 4 := sorry\nend Ω\n")]
+  unless (← IO.ofExcept (verified.getObjValAs? Bool "okay")) do
+    throw <| IO.userError s!"the rewritten theorem failed kernel verification: {verified}"
+
+  let shared := "import Init\nmacro \"pair \" left:ident right:ident \" from \" proof:term : command =>\n" ++
+    "  `(section\n    theorem $left : 2 + 2 = 4 := $proof\n    theorem $right : 2 + 2 = 4 := $proof\n  end)\n" ++
+    "pair chosen neighbor from (by native_decide)\n"
+  let result ← repair shared #["chosen"]
+  let messages ← IO.ofExcept (result.getObjValAs? Msgs "tool_messages")
+  unless (← IO.ofExcept (result.getObjValAs? String "content")) == shared &&
+      !(← IO.ofExcept (result.getObjValAs? Bool "okay")) && (← passCount result "repair_stats" pass) == 0 &&
+      messages.errors.size == 1 && hasText messages.errors[0]! "'chosen' could not be replaced" do
+    throw <| IO.userError s!"changed a proof shared with an unselected declaration: {result}"
+  let repaired ← repair shared #["chosen", "neighbor"]
+  unless (← IO.ofExcept (repaired.getObjValAs? String "content")) == shared.replace "native_decide" "decide +kernel" &&
+      (← IO.ofExcept (repaired.getObjValAs? Bool "okay")) && (← passCount repaired "repair_stats" pass) == 1 do
+    throw <| IO.userError s!"the jointly selected proof should be repaired exactly once: {repaired}"
+
+  let sensitive := "import Init\npartial def usesNative : Lean.Syntax → Bool\n" ++
+    "  | .node _ kind children => kind.toString.endsWith \"nativeDecide\" || children.any usesNative\n" ++
+    "  | _ => false\nmacro \"vary \" name:ident \" from \" proof:term : command => do\n" ++
+    "  if usesNative proof.raw then\n    `(theorem $name : 2 + 2 = 4 := $proof)\n" ++
+    "  else\n    `(theorem $name : 1 + 1 = 2 := $proof)\nvary claim from (by native_decide)\n"
+  let alternative := sensitive.replace "(by native_decide)" "(by decide +kernel)"
+  unless !(← process base {} alternative).hasErrors do
+    throw <| IO.userError "the changed statement must still compile"
+  let guarded ← repair sensitive #["claim"]
+  unless (← IO.ofExcept (guarded.getObjValAs? String "content")) == sensitive &&
+      !(← IO.ofExcept (guarded.getObjValAs? Bool "okay")) && (← passCount guarded "repair_stats" pass) == 0 do
+    throw <| IO.userError s!"a kernel tactic repair changed the emitted statement: {guarded}"
+
 def scopedProofRepairs (env : Environment) : IO Unit := do
   let base := repairBase env
   let header := "import Init\nset_option autoImplicit false\n"

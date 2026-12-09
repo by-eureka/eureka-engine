@@ -27,12 +27,14 @@ import time
 import uuid
 from collections import deque
 from dataclasses import dataclass
+from pathlib import Path
 
 from .config import Environment, Settings
 
 log = logging.getLogger("pool")
 MAX_LINE = 64 * 1024 * 1024  # responses can be tens of MB; larger ones are treated as invalid
-WORKER_LABEL = "eureka-engine.worker=1"  # marks our containers, so scripts/stop.sh kills only those
+WORKER_LABEL = "eureka-engine.worker=1"
+WORKER_CHECKOUT_LABEL = f"eureka-engine.checkout={Path(__file__).resolve().parents[1]}"
 
 
 class WorkerStartError(Exception):
@@ -77,7 +79,7 @@ class Worker:
                 "--cpus", s.worker_cpus, "--pids-limit", s.worker_pids_limit,
                 "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
                 "--user", s.worker_user, "--name", self.name, "--label", WORKER_LABEL,
-                *s.worker_docker_args, self.env.image]
+                *s.worker_docker_args, "--label", WORKER_CHECKOUT_LABEL, self.env.image]
 
     def start(self, timeout: float) -> None:
         """Run the process and wait for its ready line."""

@@ -3,6 +3,7 @@ from contextlib import contextmanager
 import io
 import json
 import os
+from pathlib import Path
 import queue
 import subprocess
 import unittest
@@ -140,7 +141,10 @@ class WorkerProcess(unittest.TestCase):
         self.settings.worker_docker_args = ["--label", "fixture=pool"]
         cmd = self.worker.command()
         self.assertEqual(cmd[:2], ["docker", "run"])
-        self.assertEqual(cmd[-3:], ["--label", "fixture=pool", self.env.image])
+        root = Path(__file__).resolve().parents[2]
+        labels = [value for flag, value in zip(cmd, cmd[1:]) if flag == "--label"]
+        self.assertEqual(labels, ["eureka-engine.worker=1", "fixture=pool", f"eureka-engine.checkout={root}"])
+        self.assertEqual(cmd[-1], self.env.image)
         for flag, value in [("--name", self.worker.name), ("--memory", self.settings.worker_memory),
                             ("--cpus", self.settings.worker_cpus), ("--user", self.settings.worker_user)]:
             self.assertEqual(cmd[cmd.index(flag) + 1], value)

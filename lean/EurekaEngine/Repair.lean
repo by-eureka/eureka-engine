@@ -599,17 +599,19 @@ def runRepairs (base : BaseEnv) (cfg : ProcessConfig) (s0 : RepairState)
         let mut next := 0
         repeat
           let some d := s.selectedAt slot | break
-          if d.generated then break
-          let some (_, b, e) := nextRepairSite? d.syn.core next (fun n => n.getKind.toString.endsWith "nativeDecide") | break
+          let some (site, b, e) := nextRepairSite? d.syn.core next
+            (fun n => n.getKind.toString.endsWith "nativeDecide") | break
           let edit : Edit := { start := b.idx, stop := e.idx, text := "decide +kernel" }
-          match ← tryEdit s base cfg d edit (fun before after => after.errors ≤ before.errors && after.sorries ≤ before.sorries) with
-          | some s' =>
-            s := s'.bump pass
-            next := b.idx + edit.text.utf8ByteSize
-          | none =>
-            let line := ((fm s).toPosition b).line
-            s := { s with tool := s.tool.error s!"replace_unsafe_tactics: native_decide at line {line} in '{d.userName}' could not be replaced by decide +kernel" }
-            next := e.idx
+          let trial ← if d.generated && !generatedRepairSite s d site then pure none
+            else tryEdit s base cfg d edit (fun before after => after.errors ≤ before.errors && after.sorries ≤ before.sorries)
+          if let some improved := trial then
+            if !d.generated || (← preservesRepair s improved d #[edit]) then
+              s := improved.bump pass
+              next := b.idx + edit.text.utf8ByteSize
+              continue
+          let line := ((fm s).toPosition b).line
+          s := { s with tool := s.tool.error s!"replace_unsafe_tactics: native_decide at line {line} in '{d.userName}' could not be replaced by decide +kernel" }
+          next := e.idx
     | _ => pure ()
   return s
 
