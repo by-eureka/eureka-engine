@@ -371,21 +371,27 @@ private partial def delimitsTermHole (stx hole : Syntax) : Bool :=
   (stx.isOfKind ``Parser.Term.anonymousCtor && stx[1].getArgs.contains hole) ||
   stx.getArgs.any (delimitsTermHole · hole)
 
+private def preservesRepair (s improved : RepairState) (d : Decl) (edits : Array Edit)
+    (allowTargetSorries := false) : IO Bool := do
+  unless ← preservesErrors s.p improved.p #[edits] do return false
+  if !d.generated then return true
+  let some changed := editedDecl? improved d edits | return false
+  let commands := Std.HashSet.ofArray #[d.cmd.index]
+  let updated := Std.HashSet.ofArray #[changed.cmd.index]
+  if (← generatedDeclarationChange s.p improved.p s.decls commands false updated).isSome then return false
+  for peer in s.decls do
+    if peer.cmd.index != d.cmd.index || (allowTargetSorries && peer.name? == d.name?) then continue
+    let some after := editedDecl? improved peer edits | return false
+    if (declHealth improved.p after).sorries > (declHealth s.p peer).sorries then return false
+  return true
+
 private def firstTerminalEdit (s : RepairState) (base : BaseEnv) (cfg : ProcessConfig) (d : Decl)
     (tactics : Array String) (makeEdit : String → Option Edit)
     (better : DeclHealth → DeclHealth → Bool) : IO (Option (RepairState × Edit)) := do
   let attempt (tac : String) : IO (Option (RepairState × Edit)) := do
     let some edit := makeEdit tac | return none
     let some improved ← tryEdit s base cfg d edit better | return none
-    unless ← preservesErrors s.p improved.p #[#[edit]] do return none
-    if d.generated then
-      let commands := ({} : Std.HashSet Nat).insert d.cmd.index
-      if (← generatedDeclarationChange s.p improved.p s.decls commands (rejectErrors := false)).isSome then
-        return none
-      for peer in s.decls do
-        if peer.cmd.index != d.cmd.index then continue
-        let some after := editedDecl? improved peer #[edit] | return none
-        if (declHealth improved.p after).sorries > (declHealth s.p peer).sorries then return none
+    unless ← preservesRepair s improved d #[edit] do return none
     return some (improved.bump "apply_terminal_tactics", edit)
   if let some result ← tactics.findSomeM? attempt then return some result
   if tactics.size < 2 then return none
@@ -463,6 +469,52 @@ private def terminalRepairs (base : BaseEnv) (cfg : ProcessConfig) (s0 : RepairS
     | none => s := unclosed s d b
   return s
 
+private def extraneousTacticEdits (s : RepairState) (d : Decl) : IO (Array Edit) := do
+  let stx := if d.generated then d.syn.core else d.cmd.stx
+  let mut edits := #[]
+  for m in d.cmd.messages do
+    if m.severity != .error then continue
+    let text ← m.data.toString
+    if !(text.startsWith "No goals to be solved" || text.startsWith "no goals to be proved" || text.startsWith "no goals") then continue
+    let pos := s.p.inputCtx.fileMap.ofPosition m.pos
+    if !d.syn.containsPos pos then continue
+    let some seq := innermostAt stx pos (fun n => isTacticSeq n && (seqTactics n).any (·.getPos? == some pos)) | continue
+    let some t := (seqTactics seq).find? (·.getPos? == some pos) | continue
+    let some edit := truncateSeqEdit s.content seq t | continue
+    if d.generated && !d.syn.body?.any (fun body =>
+      unsharedWrittenProofRange s.decls d body edit.start edit.stop) then continue
+    edits := edits.push edit
+  return edits
+
+private def sorryInsertions (s : RepairState) (decls : Array Decl) : IO (Array Edit × Nat) := do
+  let mut insertions : Std.HashMap Nat String := {}
+  let mut count := 0
+  for d in decls do
+    let blocks := (← openGoalBlocks s.p d).qsort fun a b =>
+      (a.1.getPos?.getD 0).idx > (b.1.getPos?.getD 0).idx
+    for (node, goals) in blocks do
+      let tac := if goals > 1 then "all_goals sorry" else "sorry"
+      let some edit := appendTacticEdit s.content node tac | continue
+      if d.generated then
+        let some (start, stop) := invocationRange d.cmd node | continue
+        unless start ≤ edit.start && edit.stop ≤ stop && d.syn.body?.any (fun body =>
+          unsharedWrittenProofRange s.decls d body start stop) do continue
+      -- Co-located insertions run from the innermost block outwards.
+      let text := insertions.getD edit.start "" ++ edit.text
+      insertions := insertions.insert edit.start text
+      count := count + 1
+  return (insertions.toArray.map fun (pos, text) => ⟨pos, pos, text⟩, count)
+
+private def applyGeneratedProofRepair (s : RepairState) (base : BaseEnv) (cfg : ProcessConfig)
+    (d : Decl) (edits : Array Edit) (pass : String) (count : Nat)
+    (allowTargetSorries := false) : IO RepairState := do
+  if edits.isEmpty then return s
+  let trial ← s.apply base cfg edits
+  let some changed := editedDecl? trial d edits | return s
+  unless (declHealth trial.p changed).errors < (declHealth s.p d).errors &&
+    (← preservesRepair s trial d edits allowTargetSorries) do return s
+  return (List.range count).foldl (fun state _ => state.bump pass) trial
+
 def runRepairs (base : BaseEnv) (cfg : ProcessConfig) (s0 : RepairState)
     (passes : Array String) (terminalTactics : Array String)
     (selectedOptionsOnly : Bool := false) : IO RepairState := do
@@ -522,34 +574,24 @@ def runRepairs (base : BaseEnv) (cfg : ProcessConfig) (s0 : RepairState)
         if let some s' ← tryEdit s base cfg d edit (fun before after => after.errors == 0 || after.firstError > before.firstError) then
           s := s'.bump pass
     | "insert_sorries" =>
-      let mut insertions : Std.HashMap Nat String := {}
-      for d in s.selectedWritten do
-        let blocks := (← openGoalBlocks s.p d).qsort fun a b =>
-          (a.1.getPos?.getD 0).idx > (b.1.getPos?.getD 0).idx
-        for (node, goals) in blocks do
-          let tac := if goals > 1 then "all_goals sorry" else "sorry"
-          if let some e := appendTacticEdit s.content node tac then
-            -- Co-located insertions run from the innermost block outwards.
-            let text := insertions.getD e.start "" ++ e.text
-            insertions := insertions.insert e.start text
-            s := s.bump pass
-      let edits := insertions.toArray.map fun (pos, text) => { start := pos, stop := pos, text }
+      let (edits, count) ← sorryInsertions s s.selectedWritten
+      for _ in [:count] do s := s.bump pass
       s ← s.apply base cfg edits
+      for slot in [:s.selectedLocations.size] do
+        let some d := s.selectedAt slot | continue
+        if !d.generated then continue
+        let (edits, count) ← sorryInsertions s #[d]
+        s ← applyGeneratedProofRepair s base cfg d edits pass count (allowTargetSorries := true)
     | "remove_extraneous_tactics" =>
       let mut edits : Array Edit := #[]
-      for d in s.selectedWritten do
-        for m in d.cmd.messages do
-          if m.severity != .error then continue
-          let text ← m.data.toString
-          if !(text.startsWith "No goals to be solved" || text.startsWith "no goals to be proved" || text.startsWith "no goals") then continue
-          let pos := (fm s).ofPosition m.pos
-          if !d.syn.containsPos pos then continue
-          -- The sequence holding the tactic at the error.
-          let some seq := innermostAt d.cmd.stx pos (fun n => isTacticSeq n && (seqTactics n).any (·.getPos? == some pos)) | continue
-          let some t := (seqTactics seq).find? (·.getPos? == some pos) | continue
-          if let some e := truncateSeqEdit s.content seq t then edits := edits.push e
+      for d in s.selectedWritten do edits := edits ++ (← extraneousTacticEdits s d)
       for _ in edits do s := s.bump pass
       s ← s.apply base cfg edits
+      for slot in [:s.selectedLocations.size] do
+        let some d := s.selectedAt slot | continue
+        if !d.generated then continue
+        let generatedEdits := orderedEdits (← extraneousTacticEdits s d)
+        s ← applyGeneratedProofRepair s base cfg d generatedEdits pass generatedEdits.size
     | "apply_terminal_tactics" =>
       for slot in [:s.selectedLocations.size] do s ← terminalRepairs base cfg s slot terminalTactics
     | "replace_unsafe_tactics" =>
