@@ -129,6 +129,42 @@ def verifyGeneratedDeclarations (env : Environment) : IO Unit := do
   expectVerdict refuted false #["refutable"]
   expectVerdict (← IO.ofExcept (refuted.getObjVal? "negation")) true #[]
 
+def verifyStableGeneratedDiagnostics (env : Environment) : IO Unit := do
+  let source := r#"namespace VerifyFixture
+macro "emitHidden " proof:term : command =>
+  `(theorem hidden : True := $proof)
+theorem hidden : True := trivial
+emitHidden (by sorry)
+emitHidden (by sorry)
+end VerifyFixture
+"#
+  let names := #["VerifyFixture.hidden._generated_1", "VerifyFixture.hidden._generated_2"]
+  let incomplete ← verifySources env source source
+  expectVerdict incomplete false names
+  let incompleteMessages ← IO.ofExcept (incomplete.getObjValAs? Msgs "tool_messages")
+  unless incompleteMessages.errors == names.map (fun name =>
+      s!"Declaration '{name}' is incomplete (uses 'sorry' or has errors)") do
+    throw <| IO.userError s!"incomplete proofs did not use their public names: {incomplete}"
+  let manifest ← IO.ofExcept (incomplete.getObjVal? "_formal_declarations")
+  let kernelNames ← IO.ofExcept (manifest.getObjValAs? (Array String) "theorems")
+  unless kernelNames.size == 3 && kernelNames[0]? == some "VerifyFixture.hidden" &&
+      (kernelNames.extract 1 3).all (·.startsWith "VerifyFixture.hidden._@.") do
+    throw <| IO.userError s!"verification lost the Comparator's kernel names: {manifest}"
+
+  let written := "theorem VerifyFixture.hidden : True := trivial\n"
+  let missing ← verifySources env source written [("verify_negation", toJson true)]
+  expectVerdict missing false names
+  let missingMessages ← IO.ofExcept (missing.getObjValAs? Msgs "tool_messages")
+  unless missingMessages.errors == names.map (fun name => s!"Missing required declaration '{name}'") do
+    throw <| IO.userError s!"missing proofs did not use their public names: {missing}"
+  let negation ← IO.ofExcept (missing.getObjVal? "negation")
+  expectVerdict negation false (#["VerifyFixture.hidden"] ++ names)
+
+  let permitted ← verifySources env written source [("permitted_sorries", toJson #[names[0]!])]
+  expectVerdict permitted false #["VerifyFixture.hidden._generated_2"]
+  let complete := source.replace "(by sorry)" "trivial"
+  expectVerdict (← verifySources env complete complete) true #[]
+
 def verifyHygienicDeclarations (env : Environment) : IO Unit := do
   let statement := r#"open Lean
 macro "emitClaim " claim:ident : command => do

@@ -201,13 +201,6 @@ structure ProcessedDeclarations where
   expandedSelection : Bool := false
   generatedAliases : Std.HashMap Name Name := {}
 
-private def generatedAliases (decls : Array Decl) : Std.HashMap Name Name :=
-  decls.foldl (init := {}) fun aliases decl =>
-    match decl.name? with
-    | some name =>
-      if decl.generated && name.hasMacroScopes then aliases.insert name decl.userName else aliases
-    | none => aliases
-
 /-- A custom command can emit declarations absent from the parse-only scan. -/
 private partial def mayExpandToDeclaration (stx : Syntax) : Bool :=
   if stx.isOfKind ``Parser.Command.in then

@@ -1,5 +1,22 @@
 [
   {
+    "name": "verification reports stable selectors for unfinished generated proofs",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "import Init\nnamespace VerifyFixture\nmacro \"emitHidden \" proof:term : command =>\n  `(theorem hidden : True := $proof)\ntheorem hidden : True := trivial\nemitHidden (by sorry)\nemitHidden (by sorry)\nend VerifyFixture\n",
+      "content": "import Init\nnamespace VerifyFixture\nmacro \"emitHidden \" proof:term : command =>\n  `(theorem hidden : True := $proof)\ntheorem hidden : True := trivial\nemitHidden (by sorry)\nemitHidden (by sorry)\nend VerifyFixture\n"
+    },
+    "okay": false,
+    "failed_declarations": [
+      "VerifyFixture.hidden._generated_1",
+      "VerifyFixture.hidden._generated_2"
+    ],
+    "tool_errors": [
+      "Declaration 'VerifyFixture.hidden._generated_1' is incomplete (uses 'sorry' or has errors)",
+      "Declaration 'VerifyFixture.hidden._generated_2' is incomplete (uses 'sorry' or has errors)"
+    ]
+  },
+  {
     "name": "unfinished generated theorem in a mixed mutual block fails verification",
     "tool": "verify_proof",
     "args": {

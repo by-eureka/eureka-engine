@@ -114,16 +114,20 @@ class PackagedEngine(unittest.TestCase):
                      "unfinished macro-generated proof fails verification",
                      "generated theorem verifies without the parser helper",
                      "negation of a macro-generated theorem verifies",
-                     "unfinished generated theorem in a mixed mutual block fails verification"):
+                     "unfinished generated theorem in a mixed mutual block fails verification",
+                     "verification reports stable selectors for unfinished generated proofs"):
             with self.subTest(case=name):
                 case = cases[name]
                 args = dict(case["args"], ignore_imports=False)
                 for field in ("formal_statement", "content"):
                     args[field] = args[field].replace("import Init", self.imports, 1)
                 result = self.run_tool("verify_proof", **args)
+                self.assertIn("lean_messages", result, result)
                 self.assertEqual(result["lean_messages"]["errors"], [], result)
                 self.assertIs(result["okay"], case["okay"], result)
                 self.assertEqual(result["failed_declarations"], case["failed_declarations"])
+                if "tool_errors" in case:
+                    self.assertEqual(result["tool_messages"]["errors"], case["tool_errors"])
                 if "negation" in case:
                     self.assertEqual(result["negation"], case["negation"])
 
