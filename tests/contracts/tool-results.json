@@ -859,7 +859,7 @@
         "terminal_tactics": ["exact True.intro", "rfl"]
       },
       "expected": {"okay": true, "repair_stats": {"insert_sorries": 3, "apply_terminal_tactics": 3}},
-      "contains": "skip; exact True.intro -- keep the inner proof note",
+      "contains": "skip -- keep the inner proof note\n      exact True.intro",
       "formal_statement": "import Init\ntheorem nesting (n : Nat) : (True ∧ n = n) ∧ n + 0 = n := sorry\n",
       "consumer": "example (n : Nat) : n = n := (nesting n).1.2\nexample (n : Nat) : n + 0 = n := (nesting n).2"
     },
