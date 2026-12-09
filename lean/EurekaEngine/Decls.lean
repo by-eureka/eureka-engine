@@ -207,6 +207,15 @@ def Decl.withCommandDeclarations (decls : Array Decl) : Array Decl :=
     let names := decls.filterMap (·.name?)
     decls.map fun d => { d with commandDeclarations := names }
 
+/-- Only consider positions written in the macro invocation. -/
+def invocationRange (cmd : CmdInfo) (stx : Syntax) : Option (Nat × Nat) := do
+  let .original .. := stx.getHeadInfo | none
+  let some (.original ..) := stx.getTailInfo? | none
+  let start ← stx.getPos?
+  let stop ← stx.getTailPos?
+  guard (cmd.startPos.idx ≤ start.idx && start.idx < stop.idx && stop.idx ≤ cmd.endPos.idx)
+  return (start.idx, stop.idx)
+
 /-- All declarations of a processed file, with resolved names, in source order. -/
 def collectDecls (p : Processed) : IO (Array Decl) := do
   let fm := p.inputCtx.fileMap

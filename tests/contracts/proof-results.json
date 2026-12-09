@@ -1,5 +1,15 @@
 [
   {
+    "name": "verification matches repeated generated theorems after written proof repairs",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "import Init\nnamespace GeneratedRepair\nmacro \"emitHidden \" proof:term : command =>\n  `(theorem hidden : True := $proof)\nemitHidden (by sorry)\nemitHidden (by sorry)\nend GeneratedRepair\n",
+      "content": "import Init\nnamespace GeneratedRepair\nmacro \"emitHidden \" proof:term : command =>\n  `(theorem hidden : True := $proof)\nemitHidden True.intro\nemitHidden (by trivial)\nend GeneratedRepair\n"
+    },
+    "okay": true,
+    "failed_declarations": []
+  },
+  {
     "name": "verification reports stable selectors for unfinished generated proofs",
     "tool": "verify_proof",
     "args": {

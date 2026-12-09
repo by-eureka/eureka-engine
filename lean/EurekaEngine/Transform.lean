@@ -262,15 +262,6 @@ def generatedDeclarationChange (before after : Processed) (decls : Array Decl)
     if let some error := errors[0]? then return some error
   return none
 
-/-- Only consider positions written in the macro invocation. -/
-def invocationRange (cmd : CmdInfo) (stx : Syntax) : Option (Nat × Nat) := do
-  let .original .. := stx.getHeadInfo | none
-  let some (.original ..) := stx.getTailInfo? | none
-  let start ← stx.getPos?
-  let stop ← stx.getTailPos?
-  guard (cmd.startPos.idx ≤ start.idx && start.idx < stop.idx && stop.idx ≤ cmd.endPos.idx)
-  return (start.idx, stop.idx)
-
 private partial def containsWrittenRange (cmd : CmdInfo) (start stop : Nat) (stx : Syntax) : Bool :=
   ((invocationRange cmd stx).any fun (b, e) => b ≤ start && stop ≤ e) ||
     stx.getArgs.any (containsWrittenRange cmd start stop)
