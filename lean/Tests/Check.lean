@@ -66,6 +66,26 @@ def frontendDeadlines (base : BaseEnv) : IO Unit := do
     (runProcess base { cfg with elaborateExamples := true } exampleSource 1).run
     | throw <| IO.userError "the example's second elaboration lost its cancellation"
 
+def diagnosticDeadlines : IO Unit := do
+  for withPending in [false, true] do
+    let token ← IO.CancelToken.new
+    let pendingRendered ← IO.mkRef false
+    let first : Message := {
+      fileName := "-", pos := ⟨1, 0⟩, severity := .information
+      data := .ofLazy (fun _ => do
+        token.set
+        return Dynamic.mk (m!"cancel during formatting" : MessageData)) (fun _ => false) }
+    let pending : Message := { first with
+      data := .ofLazy (fun _ => do
+        pendingRendered.set true
+        return Dynamic.mk (m!"should remain pending" : MessageData)) (fun _ => false) }
+    let messages := if withPending then #[first, pending] else #[first]
+    let .error (.runtime "lean worker timeout after 1.0s" (some "LeanTimeout")) ←
+      (tryLeanIO 1 (bucketMessages messages (some token))).run
+      | throw <| IO.userError "diagnostic formatting did not report cancellation"
+    unless (← token.isSet) && !(← pendingRendered.get) do
+      throw <| IO.userError "cancellation did not stop at the active diagnostic"
+
 def scratchContexts (base : BaseEnv) : IO Unit := do
   let cfg : ProcessConfig := { globalOptions := setOption {} `maxRecDepth (.ofNat 333) }
   let source := "import Init\nnamespace Fixture\nopen Nat\nset_option maxRecDepth 777\ndef answer : Nat := 42\n"

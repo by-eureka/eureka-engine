@@ -314,14 +314,6 @@ private def prepare (base : BaseEnv) (cfg : ProcessConfig) (content : String) :
   let (env, msgs') ← processHeader header opts msgs ictx
   return (content, ictx, header, ps, allMessages msgs', env, false)
 
-/-- Thrown when the request's cancel token fired during elaboration. -/
-def timeoutMarker := "__eureka_timeout__"
-
-def checkCancellation (cancelTk? : Option IO.CancelToken) : IO Unit := do
-  if let some token := cancelTk? then
-    if ← token.isSet then
-      throw (IO.userError timeoutMarker)
-
 private def runElabCommand (ctx : Command.Context) (state : Command.State)
     (action : Command.CommandElabM α) : IO (Except Exception (α × Command.State)) := do
   checkCancellation ctx.cancelTk?
@@ -479,6 +471,7 @@ def process (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO Proce
   if cfg.elaborate && (cfg.runEnvLinters || cfg.mathlibOptions) then
     let (msgs, _) ← runExtraCommand st "#lint" cfg.cancelTk?
     for m in msgs do
+      checkCancellation cfg.cancelTk?
       let s ← m.data.toString
       lintMsgs := lintMsgs.push (if s.endsWith "\n" then s else s ++ "\n")
   checkCancellation cfg.cancelTk?
@@ -499,8 +492,8 @@ def Processed.allMessages (p : Processed) : Array Message :=
   p.headerMessages ++ p.cmds.flatMap (·.messages)
 
 /-- Lean messages in the API's buckets, plus linter output. -/
-def Processed.leanMessages (p : Processed) : IO Msgs := do
-  let mut m ← bucketMessages p.allMessages
+def Processed.leanMessages (p : Processed) (cancelTk? : Option IO.CancelToken := none) : IO Msgs := do
+  let mut m ← bucketMessages p.allMessages cancelTk?
   for s in p.envLinterMessages do
     -- `#lint` findings carry no useful position in our scratch context; report them plain.
     m := m.warning s

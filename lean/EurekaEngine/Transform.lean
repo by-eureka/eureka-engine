@@ -59,7 +59,7 @@ def transformResponse (base : BaseEnv) (ta : TransformArgs) (cancelTk? : Option 
     if ta.reparse then do
       -- Re-elaborate the transformed output for fresh messages.
       let p' ← process base (ta.common.toConfig cancelTk?) newContent
-      p'.leanMessages
+      p'.leanMessages cancelTk?
     else pure ({} : Msgs)
   let mut tool := tool
   if original.headerSubstituted then
@@ -1549,7 +1549,7 @@ def normalize : Tool := fun base args cancelTk? => do
   if rollback then
     stats := {}
   let result := if rollback then p0 else current
-  let lean ← tryIO result.leanMessages
+  let lean ← tryLeanIO common.timeoutSeconds (result.leanMessages cancelTk?)
   if p0.headerSubstituted then
     tool := tool.info "The imports did not match the environment's default header; the default header was substituted (ignore_imports=true)"
   let t1 ← tryIO nowMs

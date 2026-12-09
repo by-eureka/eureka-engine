@@ -1313,6 +1313,39 @@ end Other"""
             self.assertIs(cached["info"]["cached_response"], True, cached)
             self.assertFalse(started.exists(), "cache hit rendered the diagnostic again")
 
+    def test_response_deadline_skips_pending_diagnostics(self):
+        with tempfile.TemporaryDirectory() as folder, core_gateway(imports="import Lean", reuse_worker=True) as base:
+            markers = Path(folder)
+            ready = "import Lean\ntheorem ready : True := trivial\n"
+            self.assertIs(self.run_tool(base, "check", ready)["okay"], True)
+            source = (
+                "import Lean\nopen Lean Elab Command\n"
+                'elab "#diagnostic_batch" : command => do\n'
+                "  for i in [0:16] do\n"
+                "    logInfo <| .ofLazy (fun _ => do\n"
+                f'      discard <| (IO.FS.writeFile ({json.dumps(folder + "/")} ++ toString i) "started").toBaseIO\n'
+                "      IO.sleep 125\n"
+                '      return Dynamic.mk (m!"diagnostic item {i}" : MessageData)) (fun _ => false)\n'
+                "#diagnostic_batch\ntheorem answer : True := trivial\n"
+            )
+            expired = self.run_tool(base, "check", source, timeout_seconds=1)
+            self.assertEqual(expired.get("error_type"), "LeanTimeout", expired)
+            self.assertEqual(expired.get("error"), "lean worker timeout after 1.0s", expired)
+            self.assertNotIn("internal_error", expired)
+            self.assertTrue((markers / "0").is_file(), "request timed out before rendering diagnostics")
+            self.assertFalse((markers / "15").exists(), "the final diagnostic rendered after cancellation")
+
+            following = self.run_tool(base, "check", ready.replace("ready", "recovered"))
+            self.assertIs(following["okay"], True, following)
+            retried = self.run_tool(base, "check", source, timeout_seconds=10)
+            self.assertIs(retried["okay"], True, retried)
+            self.assertIs(retried["info"]["cached_response"], False, retried)
+            messages = [message for message in retried["lean_messages"]["infos"] if "diagnostic item " in message]
+            self.assertEqual(len(messages), 16, messages)
+            for index, message in enumerate(messages):
+                self.assertTrue(message.endswith(f"diagnostic item {index}\n"), message)
+            self.assertTrue((markers / "15").is_file())
+
     def test_deadline_during_environment_linting(self):
         with tempfile.TemporaryDirectory() as folder, core_gateway(imports="import Lean") as base:
             started = Path(folder) / "lint-started"

@@ -3,6 +3,11 @@
 # (the gateway kills its own on a clean shutdown; this covers a crash or SIGKILL).
 # Use the same resolved checkout path as gateway/pool.py's ownership label.
 cd "$(dirname "$0")/.." || exit
+mkdir -p logs || exit
+
+# Synchronize PID handling and cleanup with start.sh in this checkout.
+exec 9>>logs/gateway.lock || exit
+python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)' || exit
 
 if [ -f logs/gateway.pid ] && kill "$(cat logs/gateway.pid)" 2>/dev/null; then
     pid=$(cat logs/gateway.pid)
