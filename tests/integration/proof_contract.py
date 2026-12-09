@@ -1443,6 +1443,35 @@ end Other"""
                         f"Definition '{name}' does not match expected signature: expected value 10, got 900"
                     ])
 
+    def test_reordered_generated_structures_keep_field_signatures(self):
+        rows = json.loads((ROOT / "tests/contracts/proof-results.json").read_text())
+        cases = {row["name"]: row for row in rows}
+        names = (
+            "verification accepts reordered macro-generated structures and their proofs",
+            "verification rejects a changed field in reordered macro-generated structures",
+        )
+        with core_gateway(reuse_worker=True) as base:
+            for name in names:
+                case = cases[name]
+                for ignore_imports in (True, False):
+                    with self.subTest(case=name, ignore_imports=ignore_imports):
+                        args = dict(case["args"], ignore_imports=ignore_imports)
+                        result = self.run_tool(base, "verify_proof", args.pop("content"), **args)
+                        self.assertEqual(result["lean_messages"]["errors"], [])
+                        self.assertIs(result["okay"], case["okay"], result)
+                        self.assertEqual(result["failed_declarations"], case["failed_declarations"])
+                        errors = result["tool_messages"]["errors"]
+                        if case["okay"]:
+                            self.assertEqual(errors, [])
+                        else:
+                            self.assertEqual(len(errors), 2, errors)
+                            self.assertIn(
+                                "Definition 'Boxes.Box._generated_2.mk' does not match expected signature: "
+                                "expected type Fin 2", errors[0],
+                            )
+                            self.assertIn(", got Fin 9", errors[0])
+                            self.assertTrue(errors[1].startswith("Theorem 'Boxes.claim1'"), errors)
+
     def test_wide_generated_verification_preserves_invocation_order(self):
         count = 320
         header = (
