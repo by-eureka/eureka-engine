@@ -259,7 +259,7 @@
     "name": "names",
     "type": "list",
     "description": "Theorem names to process",
-    "details": "Optional list of theorem names to process. If not specified, all theorems are processed.\nPerforms a best-effort name resolution (e.g. `bar` resolves to `Foo.bar`) when no declaration\nmatches the given name. When multiple declarations match, returns an error message listing the candidates.\nWhen `theorems_only` is `false`, these select over all declarations (not just theorems). Use the name returned by `extract_decls` to select an anonymous instance.",
+    "details": "Optional list of theorem names to process. If not specified, all theorems are processed.\nPerforms a best-effort name resolution (e.g. `bar` resolves to `Foo.bar`) when no declaration\nmatches the given name. When multiple declarations match, returns an error message listing the candidates.\nThis includes named declarations emitted by Lean command macros.\nWhen `theorems_only` is `false`, these select over all declarations (not just theorems). Use the name returned by `extract_decls` to select an anonymous instance.",
     "required": false,
     "placeholder": "foo, bar"
    },
@@ -267,7 +267,7 @@
     "name": "indices",
     "type": "list",
     "description": "Theorem indices to process",
-    "details": "Optional list of theorem indices to process (0-based). Supports negative indices:\n`-1` is the last theorem, `-2` is second-to-last, etc.\nIf not specified, all theorems are processed.\nWhen `theorems_only` is `false`, these select over all declarations (not just theorems).",
+    "details": "Optional list of theorem indices to process (0-based). Supports negative indices:\n`-1` is the last theorem, `-2` is second-to-last, etc.\nDeclarations emitted by command macros count at the point of expansion, in the order Lean elaborates them.\nIf not specified, all theorems are processed.\nWhen `theorems_only` is `false`, these select over all declarations (not just theorems).",
     "required": false,
     "placeholder": "0, 1, -1",
     "cli_list_type": "int"
