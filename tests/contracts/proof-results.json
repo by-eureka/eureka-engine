@@ -10,6 +10,16 @@
     "failed_declarations": []
   },
   {
+    "name": "verification matches repeated generated opaque definitions after filling their values",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "import Init\nnamespace GeneratedAnswer\nmacro \"emitAnswer \" value:term : command =>\n  `(opaque hidden : Nat := $value)\nemitAnswer (by sorry)\nemitAnswer (by sorry)\nend GeneratedAnswer\n",
+      "content": "import Init\nnamespace GeneratedAnswer\nmacro \"emitAnswer \" value:term : command =>\n  `(opaque hidden : Nat := $value)\nemitAnswer 0\nemitAnswer (by exact 1)\nend GeneratedAnswer\n"
+    },
+    "okay": true,
+    "failed_declarations": []
+  },
+  {
     "name": "verification reports stable selectors for unfinished generated proofs",
     "tool": "verify_proof",
     "args": {

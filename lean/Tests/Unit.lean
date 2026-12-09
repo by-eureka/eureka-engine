@@ -59,6 +59,7 @@ private def runVerificationTests (env : Lean.Environment) : IO Unit := do
   Tests.verifyGeneratedDeclarations env
   Tests.verifyStableGeneratedDiagnostics env
   Tests.verifyRepairedHygienicProofs env
+  Tests.verifyRepairedHygienicValues env
   Tests.verifyHygienicDeclarations env
   Tests.verifyHygienicTypes env
   Tests.compareDeclarations env
