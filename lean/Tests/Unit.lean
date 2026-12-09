@@ -39,6 +39,7 @@ private def runFrontendAndWorkerTests (base : EurekaEngine.BaseEnv) : IO Unit :=
   Tests.frontendDeadlines base
   Tests.checkDiagnostics base
   Tests.checkGeneratedDeclarations base
+  Tests.checkGeneratedMutualDeclarations base
   Tests.checkGeneratedSelection base
   Tests.declarationAttribution base
   Tests.scratchContexts base
@@ -55,6 +56,7 @@ private def runFrontendAndWorkerTests (base : EurekaEngine.BaseEnv) : IO Unit :=
 private def runVerificationTests (env : Lean.Environment) : IO Unit := do
   Tests.verification env
   Tests.verifyGeneratedDeclarations env
+  Tests.verifyStableGeneratedDiagnostics env
   Tests.verifyHygienicDeclarations env
   Tests.verifyHygienicTypes env
   Tests.compareDeclarations env
@@ -88,6 +90,8 @@ private def runRepairTests (env : Lean.Environment) : IO Unit := do
   Tests.repairSelection env
   Tests.terminalRepairBoundaries env
   Tests.terminalRepairMacroProofs env
+  Tests.insertWrittenMacroPlaceholders env
+  Tests.removeExtraneousMacroTactics env
   Tests.terminalRepairMixedGoals env
   Tests.nestedOpenGoalRepairs env
   Tests.terminalRepairElaboratedHoles env

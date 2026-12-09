@@ -143,6 +143,51 @@ end Claims
           tool.infos.any (fun info => (info.splitOn "⊢ True").length > 1) do
         throw <| IO.userError s!"macro validation lost warnings or goals: {repr tool}"
 
+def checkGeneratedMutualDeclarations (base : BaseEnv) : IO Unit := do
+  let source := r#"import Init
+macro "emitClaim " claim:ident " from " proof:term : command =>
+  `(theorem $claim : True := $proof)
+macro "forwardClaim " claim:ident " from " proof:term : command =>
+  `(emitClaim $claim from $proof)
+namespace Claims
+mutual
+theorem first : True := trivial
+emitClaim earlier from trivial
+forwardClaim middle from (by sorry)
+theorem last : True := trivial
+end
+end Claims
+"#
+  let allNames := #[`Claims.first, `Claims.earlier, `Claims.middle, `Claims.last]
+  let .ok classified ← (processDeclarations base {} source {} 120).run
+    | throw <| IO.userError "could not elaborate the mixed mutual block"
+  let expectedNames := allNames.filter classified.processed.state.env.contains
+  let some middleIndex := expectedNames.toList.idxOf? `Claims.middle
+    | throw <| IO.userError "Lean did not elaborate the generated theorem in the fixture"
+  unless classified.declarations.map (·.userName) == expectedNames &&
+      classified.declarations.map (·.generated) ==
+        expectedNames.map (fun name => name == `Claims.earlier || name == `Claims.middle) &&
+      (expectedNames.size ≤ 1 ||
+        classified.declarations.all (fun member => member.commandDeclarations == expectedNames)) do
+    throw <| IO.userError "mixed mutual declarations lost their source order or group"
+
+  let broken := source.replace "by sorry" "by exact Nat.zero"
+  let middle := [("names", toJson #["Claims.middle"])]
+  let last := [("indices", toJson (#[-1] : Array Int))]
+  let cases := [(source, [], true, #["Claims.middle"]),
+    (source, middle, true, #["Claims.middle"]),
+    (source, [("indices", toJson #[middleIndex])], true, #["Claims.middle"]),
+    (broken, middle, false, #["Claims.middle"]),
+    (broken ++ "theorem trailing : True := trivial\n", last, true, #[])]
+  for (content, selection, okay, expected) in cases do
+    let args := Json.mkObj (("content", toJson content) :: selection)
+    let .ok row ← (check base args none).run
+      | throw <| IO.userError s!"invalid selection in mixed mutual block: {args}"
+    let failed ← IO.ofExcept (row.getObjValAs? (Array String) "failed_declarations")
+    let actual ← IO.ofExcept (row.getObjValAs? Bool "okay")
+    unless actual == okay && failed == expected do
+      throw <| IO.userError s!"mixed mutual check lost the selected verdict: {row}"
+
 def checkGeneratedSelection (base : BaseEnv) : IO Unit := do
   let source := r#"import Init
 open Lean

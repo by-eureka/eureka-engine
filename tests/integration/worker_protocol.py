@@ -313,10 +313,11 @@ class CompiledWorkerProtocol(unittest.TestCase):
         contract = Path(__file__).resolve().parents[1] / "contracts/proof-results.json"
         cases = {row["name"]: row for row in json.loads(contract.read_text())}
         expected = {
-            "omitted macro-generated theorem fails verification": "Tasks.Trial.result",
-            "unfinished macro-generated proof fails verification": "result",
-            "generated theorem verifies without the parser helper": "present",
-            "negation of a macro-generated theorem verifies": "refutable",
+            "omitted macro-generated theorem fails verification": ["Tasks.Trial.result"],
+            "unfinished macro-generated proof fails verification": ["result"],
+            "generated theorem verifies without the parser helper": ["present"],
+            "negation of a macro-generated theorem verifies": ["refutable"],
+            "unfinished generated theorem in a mixed mutual block fails verification": ["Claims.middle"],
         }
         for ignore_imports in (True, False):
             requests = [
@@ -332,8 +333,31 @@ class CompiledWorkerProtocol(unittest.TestCase):
                     self.assertIs(result["okay"], cases[name]["okay"], result)
                     self.assertEqual(result["failed_declarations"], cases[name]["failed_declarations"])
                     self.assertEqual(result["_formal_declarations"], {
-                        "theorems": [expected[name]], "definitions": [],
+                        "theorems": expected[name], "definitions": [],
                     })
+
+    def test_reuses_verification_failure_names_on_a_fresh_worker(self):
+        contract = ROOT / "tests/contracts/proof-results.json"
+        cases = json.loads(contract.read_text())
+        case = next(row for row in cases if row["name"] ==
+                    "verification reports stable selectors for unfinished generated proofs")
+        for ignore_imports in (True, False):
+            with self.subTest(ignore_imports=ignore_imports):
+                args = dict(case["args"], ignore_imports=ignore_imports)
+                verify = {"id": "verify", "tool": "verify_proof", "args": args}
+                _, [reply] = self.exchange([], [verify], imports="import Init")
+                result = reply["result"]
+                self.assertIs(result["okay"], False, result)
+                self.assertEqual(result["failed_declarations"], case["failed_declarations"])
+                self.assertEqual(result["tool_messages"]["errors"], case["tool_errors"])
+
+                failed = result["failed_declarations"][-1]
+                check = {"id": "check", "tool": "check", "args": {
+                    "content": args["content"], "names": [failed], "ignore_imports": ignore_imports,
+                }}
+                _, [reply] = self.exchange([], [check], imports="import Init")
+                self.assertIs(reply["result"]["okay"], True, reply)
+                self.assertEqual(reply["result"]["failed_declarations"], [failed])
 
     def test_verifier_skips_permitted_macro_generated_proofs(self):
         contract = ROOT / "tests/contracts/tool-results.json"

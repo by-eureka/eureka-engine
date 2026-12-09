@@ -113,16 +113,21 @@ class PackagedEngine(unittest.TestCase):
         for name in ("omitted macro-generated theorem fails verification",
                      "unfinished macro-generated proof fails verification",
                      "generated theorem verifies without the parser helper",
-                     "negation of a macro-generated theorem verifies"):
+                     "negation of a macro-generated theorem verifies",
+                     "unfinished generated theorem in a mixed mutual block fails verification",
+                     "verification reports stable selectors for unfinished generated proofs"):
             with self.subTest(case=name):
                 case = cases[name]
                 args = dict(case["args"], ignore_imports=False)
                 for field in ("formal_statement", "content"):
                     args[field] = args[field].replace("import Init", self.imports, 1)
                 result = self.run_tool("verify_proof", **args)
+                self.assertIn("lean_messages", result, result)
                 self.assertEqual(result["lean_messages"]["errors"], [], result)
                 self.assertIs(result["okay"], case["okay"], result)
                 self.assertEqual(result["failed_declarations"], case["failed_declarations"])
+                if "tool_errors" in case:
+                    self.assertEqual(result["tool_messages"]["errors"], case["tool_errors"])
                 if "negation" in case:
                     self.assertEqual(result["negation"], case["negation"])
 
@@ -369,6 +374,50 @@ class PackagedEngine(unittest.TestCase):
                 self.assertIn(case["contains"], result["content"])
                 verified = self.run_tool("verify_proof", content=result["content"] + "\n" + case["consumer"],
                                          formal_statement=args["content"], ignore_imports=ignore_imports)
+                self.assertTrue(verified["okay"], verified)
+                self.assertEqual(verified["failed_declarations"], [])
+
+    def test_mathlib_repairs_extra_tactics_written_in_a_macro(self):
+        contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        case = next(row for row in contract["additional_cases"]
+                    if row["name"] == "remove an extra tactic from a generated theorem's written proof")
+        args = dict(case["args"], content=case["args"]["content"].replace("import Init", self.imports, 1))
+        statement = case["formal_statement"].replace("import Init", self.imports, 1)
+        for ignore_imports in (True, False):
+            with self.subTest(ignore_imports=ignore_imports):
+                result = self.run_tool(case["tool"], ignore_imports=ignore_imports, **args)
+                self.assertTrue(result["okay"], result)
+                self.assertEqual(result["repair_stats"]["remove_extraneous_tactics"], 1)
+                self.assertIn(case["contains"], result["content"])
+                verified = self.run_tool("verify_proof", content=result["content"] + "\n" + case["consumer"],
+                                         formal_statement=statement, ignore_imports=ignore_imports)
+                self.assertTrue(verified["okay"], verified)
+                self.assertEqual(verified["failed_declarations"], [])
+
+    def test_mathlib_completes_a_placeholder_inserted_in_a_macro(self):
+        contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        case = next(row for row in contract["additional_cases"]
+                    if row["name"] == "insert and complete a placeholder in a generated theorem's written proof")
+        args = dict(case["args"], content=case["args"]["content"].replace("import Init", self.imports, 1))
+        statement = case["formal_statement"].replace("import Init", self.imports, 1)
+        insertion = dict(args, repairs=["insert_sorries"])
+        for ignore_imports in (True, False):
+            with self.subTest(ignore_imports=ignore_imports):
+                staged = self.run_tool(case["tool"], ignore_imports=ignore_imports, **insertion)
+                self.assertTrue(staged["okay"], staged)
+                self.assertEqual(staged["repair_stats"]["insert_sorries"], 1)
+                self.assertIn(case["contains"].replace("skip; trivial", "skip; sorry"), staged["content"])
+                rejected = self.run_tool("verify_proof", content=staged["content"], formal_statement=statement,
+                                         ignore_imports=ignore_imports)
+                self.assertFalse(rejected["okay"], rejected)
+                self.assertEqual(rejected["failed_declarations"], args["names"])
+                finished = self.run_tool("repair_proofs", content=staged["content"], names=args["names"],
+                                         repairs=["apply_terminal_tactics"], terminal_tactics=["trivial"],
+                                         ignore_imports=ignore_imports)
+                self.assertEqual(finished["repair_stats"]["apply_terminal_tactics"], 1, finished)
+                self.assertIn(case["contains"], finished["content"])
+                verified = self.run_tool("verify_proof", content=finished["content"] + "\n" + case["consumer"],
+                                         formal_statement=statement, ignore_imports=ignore_imports)
                 self.assertTrue(verified["okay"], verified)
                 self.assertEqual(verified["failed_declarations"], [])
 

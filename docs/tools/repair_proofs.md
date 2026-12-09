@@ -30,7 +30,7 @@ curl --fail-with-body -sS "$AXLE_API_URL/api/v1/repair_proofs" \
 
 ## Example Response
 
-The first `rfl` closes the goal. Engine removes the remaining tactics and returns `okay: true`. The applied repair appears in `repair_stats.remove_extraneous_tactics`.
+The first `rfl` closes the goal. Engine removes the remaining tactics and returns `okay: true`. The applied repair appears in `repair_stats.remove_extraneous_tactics`. Select the generated theorem by name or index when the proof is written as a command macro argument. Arguments shared by multiple declarations stay in place.
 
 ??? "View JSON fields from this run"
     ```json
@@ -203,7 +203,7 @@ The first `rfl` closes the goal. Engine removes the remaining tactics and return
 
 ??? "`insert_sorries`"
     When a proof runs out of tactics with goals still open, this repair appends a `sorry` so the
-    file compiles. `all_goals sorry` is used when more than one goal is left.
+    file compiles. `all_goals sorry` is used when more than one goal is left. A theorem emitted by a command macro can be selected when its tactic block is written in the invocation. Proof arguments shared by declarations stay in place.
 
     **Before:**
     ```lean
