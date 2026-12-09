@@ -327,6 +327,34 @@ class PackagedEngine(unittest.TestCase):
                 self.assertTrue(verdict["okay"], verdict)
                 self.assertEqual(verdict["failed_declarations"], [])
 
+    def test_mathlib_lifts_written_macro_proof_goals(self):
+        contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        for name in ("lift a written have from a generated theorem",
+                     "lift a written placeholder from a generated theorem"):
+            case = next(row for row in contract["additional_cases"] if row["name"] == name)
+            args = dict(case["args"], content=case["args"]["content"].replace("import Init", self.imports, 1))
+            for ignore_imports in (True, False):
+                with self.subTest(name=name, ignore_imports=ignore_imports):
+                    result = self.run_tool(case["tool"], ignore_imports=ignore_imports, **args)
+                    self.assertEqual(result["lean_messages"]["errors"], [], result)
+                    self.assertEqual(result["tool_messages"]["warnings"], [], result)
+                    self.assertEqual(result["lemma_names"], case["expected"]["lemma_names"])
+                    self.assertIn(case["contains"], result["content"])
+                    candidate = result["content"] + "\n" + case["consumer"]
+                    checked = self.run_tool("check", content=candidate, ignore_imports=ignore_imports)
+                    self.assertTrue(checked["okay"], checked)
+                    self.assertEqual(checked["failed_declarations"], case.get("unfinished", []))
+                    if case.get("unfinished"):
+                        repaired = self.run_tool("repair_proofs", content=candidate,
+                                                 names=result["lemma_names"], repairs=["apply_terminal_tactics"],
+                                                 terminal_tactics=["rfl"], ignore_imports=ignore_imports)
+                        self.assertEqual(repaired["repair_stats"]["apply_terminal_tactics"], 1, repaired)
+                        candidate = repaired["content"]
+                    verified = self.run_tool("verify_proof", content=candidate,
+                                             formal_statement=args["content"], ignore_imports=ignore_imports)
+                    self.assertTrue(verified["okay"], verified)
+                    self.assertEqual(verified["failed_declarations"], [])
+
     def test_packaged_erasure_keeps_an_inferred_where_helper(self):
         source = (f"{self.imports}\nnamespace Erasure\n"
                   "def square (n : _) := helper (Int.ofNat n)\n"

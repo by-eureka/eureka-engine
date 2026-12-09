@@ -30,6 +30,74 @@ def coreLemmaLifting (env : Environment) : IO Unit := do
     unless lifted.hasSorry == !finished do
       throw <| IO.userError s!"the lifted declaration has the wrong proof status: {output}"
 
+def generatedLemmaLifting (env : Environment) : IO Unit := do
+  let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{module := `Init}], env }
+  let header := "import Init\nnamespace MacroLift\n" ++
+    "macro \"claim \" name:ident arg:ident \" from \" proof:term : command =>\n" ++
+    "  `(theorem $name ($arg : Nat) : $arg = $arg := $proof)\n"
+  let sibling := "claim sibling n from (by rfl)\nend MacroLift\n"
+  let run (tool : Tool) (source : String) (selection : List (String × Json)) := do
+    let args := Json.mkObj ([("content", toJson source), ("reconstruct_callsite", toJson true),
+      ("include_have_body", toJson true)] ++ selection)
+    let .ok row ← (tool base args none).run | throw <| IO.userError s!"generated lifting failed: {source}"
+    let names ← IO.ofExcept (row.getObjValAs? (Array String) "lemma_names")
+    let output ← IO.ofExcept (row.getObjValAs? String "content")
+    let messages ← IO.ofExcept (row.getObjValAs? Msgs "tool_messages")
+    return (names, output, messages)
+  for (tool, value, suffix) in [(have2lemma, "rfl", "localProof"), (sorry2lemma, "sorry", "sorried")] do
+    let source := header ++ s!"claim chosen n from by\n  have localProof : n = n := {value}\n  exact localProof\n" ++ sibling
+    for selection in [[], [("names", toJson #["MacroLift.chosen"])], [("indices", toJson #[(-2 : Int)])]] do
+      let (names, output, messages) ← run tool source selection
+      let name := s!"MacroLift.chosen.{suffix}"
+      let complete := output.replace ":= sorry" ":= by rfl"
+      let p ← process base {} (complete ++ s!"example (n : Nat) : n = n := {name} n\n")
+      let some parent := (p.state.env.find? `MacroLift.chosen).bind constValue? | throw <| IO.userError output
+      unless names == #[name] && output.startsWith header && output.endsWith sibling && messages.warnings.isEmpty &&
+          !p.hasErrors && !parent.hasSorry && parent.getUsedConstants.contains name.toName do
+        throw <| IO.userError s!"generated lifting did not preserve the invocation and its sibling: {output}"
+
+    let shared := "import Init\nmacro \"both \" a:ident b:ident \" from \" p:term : command =>\n" ++
+      "  `(section\n    theorem $a : True := $p\n    theorem $b : True := by exact $p\n  end)\n" ++
+      s!"both first second from (by have localProof : True := {value.replace "rfl" "trivial"}; exact localProof)\n"
+    let (names, output, messages) ← run tool shared [("names", toJson #["first"])]
+    unless names.isEmpty && output == shared && messages.warnings.any (·.endsWith "shared by another declaration") do
+      throw <| IO.userError s!"generated lifting altered a shared macro argument: {output}"
+
+  let hygienic := "import Init\nmacro \"hidden_claim \" p:term : command =>\n" ++
+    "  `(theorem hidden : True := $p)\n"
+  let first := "hidden_claim (by have localProof : True := True.intro; exact localProof)\n"
+  let second := "hidden_claim (by have localProof : True := trivial; exact localProof)\n"
+  let hidden := "hidden._generated_1.localProof"
+  let (names, output, messages) ← run have2lemma (hygienic ++ first ++ second)
+    [("names", toJson #["hidden._generated_1"])]
+  let p ← process base {} (output ++ s!"example : True := {hidden}\n")
+  unless names == #[hidden] && output.startsWith (hygienic ++ first) && !p.hasErrors && messages.warnings.isEmpty do
+    throw <| IO.userError s!"generated lifting did not retain the stable hygienic name: {output}"
+
+  let synthetic := "import Init\nmacro \"fixed_claim \" n:ident : command =>\n" ++
+    "  `(theorem $n : True := by\n    have localProof : True := sorry\n    exact localProof)\nfixed_claim chosen\n"
+  for tool in [have2lemma, sorry2lemma] do
+    let (names, output, _) ← run tool synthetic [("names", toJson #["chosen"])]
+    unless names.isEmpty && output == synthetic do
+      throw <| IO.userError s!"generated lifting moved proof syntax from the macro definition: {output}"
+
+  let openGoal := header ++ "claim chosen n from (by skip)\n" ++ sibling
+  let (names, output, _) ← run sorry2lemma openGoal [("indices", toJson #[(-2 : Int)])]
+  let completed := output.replace "(by skip)" "(by rfl)" |>.replace ":= sorry" ":= by rfl"
+  let p ← process base {} (completed ++ "example (n : Nat) : n = n := MacroLift.chosen.unsolved n\n")
+  unless names == #["MacroLift.chosen.unsolved"] && output.endsWith ("claim chosen n from (by skip)\n" ++ sibling) && !p.hasErrors do
+    throw <| IO.userError s!"generated lifting did not extract the written open goal: {output}"
+
+  let changing := "import Init\nmacro \"changes \" n:ident \" from \" p:term : command => do\n" ++
+    "  if p.raw.getKind == `Lean.Parser.Term.sorry then\n    `(theorem $n : True := $p)\n" ++
+    "  else\n    `(theorem $n : True ∧ True := ⟨trivial, trivial⟩)\n"
+  let ordinary := "theorem plain : True := by\n  have usual : True := sorry\n  exact usual\n"
+  let source := changing ++ "changes chosen from sorry\n" ++ ordinary
+  let (names, output, messages) ← run sorry2lemma source []
+  unless names == #["plain.sorried"] && output.startsWith (changing ++ "changes chosen from sorry\n") &&
+      messages.warnings.any (fun w => (w.splitOn "does not match expected signature").length == 2) do
+    throw <| IO.userError s!"generated lifting changed the theorem's statement: {output}"
+
 def liftedImplicitArguments (env : Environment) : IO Unit := do
   let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
   for (binders, proof, arguments) in [

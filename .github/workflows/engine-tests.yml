@@ -137,7 +137,7 @@ jobs:
             $repair.lines.percent >= 50.75 and $repair.branches.percent >= 47 and
             $transform.lines.percent >= 53 and $transform.branches.percent >= 48.75 and
             $dispatch.lines.percent >= 85 and $dispatch.branches.percent >= 58 and
-            $lemmas.lines.percent >= 50.1 and $lemmas.branches.percent >= 44 and
+            $lemmas.lines.percent >= 52.5 and $lemmas.branches.percent >= 46.75 and
             $extract.lines.percent >= 66.5 and $extract.branches.percent >= 59 and
             $merge.lines.percent >= 60.5 and $merge.branches.percent >= 56 and
             $disprove.lines.percent >= 51.25 and $disprove.branches.percent >= 47.25 and

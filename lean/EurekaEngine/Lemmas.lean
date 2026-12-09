@@ -12,6 +12,7 @@ import EurekaEngine.Util
 import EurekaEngine.Frontend
 import EurekaEngine.Decls
 import EurekaEngine.Check
+import EurekaEngine.ElaboratedDecls
 import EurekaEngine.Transform
 
 open Lean Elab Meta
@@ -373,6 +374,55 @@ def LiftArgs.parse (args : Json) : EngineM LiftArgs := do
     includeWholeContext := ← Args.bool args "include_whole_context" true
     reconstructCallsite := ← Args.bool args "reconstruct_callsite" false }
 
+/-- A goal in a generated declaration must come from the proof written at the
+invocation, rather than from the macro definition or another declaration. -/
+private partial def containsWrittenProofRange (cmd : CmdInfo) (start stop : Nat) (stx : Syntax) : Bool :=
+  ((invocationRange cmd stx).any fun (b, e) => b ≤ start && stop ≤ e) ||
+    stx.getArgs.any (containsWrittenProofRange cmd start stop)
+
+private def canLiftGeneratedSite (decls : Array Decl) (d : Decl) (body : Syntax) (start stop : Nat) : Bool :=
+  let range : Edit := ⟨start, stop, ""⟩
+  start < stop && containsWrittenProofRange d.cmd start stop body &&
+    !d.syn.sig?.any (usesWrittenRange range) &&
+    !decls.any (fun peer => peer.cmd.index == d.cmd.index && peer.name? != d.name? &&
+      usesWrittenRange range peer.syn.decl)
+
+private def keepGeneratedSite (tool : Msgs) (d : Decl) : Msgs :=
+  tool.warning s!"A proof goal in '{d.userName}' was kept because its source is generated or shared by another declaration"
+
+private structure LiftEdits where
+  regular : Array Edit := #[]
+  generated : Array Edit := #[]
+  commands : Std.HashSet Nat := {}
+
+private def LiftEdits.add (s : LiftEdits) (d : Decl) (edits : Array Edit) : LiftEdits :=
+  if edits.isEmpty then s
+  else if d.generated then
+    { s with generated := s.generated ++ edits, commands := s.commands.insert d.cmd.index }
+  else { s with regular := s.regular ++ edits }
+
+private def liftResponse (base : BaseEnv) (ta : TransformArgs) (cancelTk? : Option IO.CancelToken)
+    (p : Processed) (decls : Array Decl) (changes : LiftEdits) (names : Array (String × Bool))
+    (tool : Msgs) (t0 : Nat) : EngineM Json := do
+  let result (content : String) (names : Array String) (tool : Msgs) :=
+    transformResponse base ta cancelTk? p content tool t0 #[("lemma_names", toJson names)]
+  let edits := changes.regular ++ changes.generated
+  let content := applyEdits p.content edits
+  if ta.reparse && !changes.generated.isEmpty then
+    let cfg := ta.common.toConfig cancelTk?
+    let checking := { cfg with skipEvaluations := true, runEnvLinters := false }
+    let checked ← runProcess base checking content ta.common.timeoutSeconds
+    -- The new definitions are inserted before the invocation, changing its command index.
+    let ordered := orderedEdits edits
+    let positions := Std.HashSet.ofArray (p.cmds.filterMap fun cmd =>
+      if changes.commands.contains cmd.index then editedPosition? ordered cmd.startPos.idx else none)
+    let updated := Std.HashSet.ofArray (checked.cmds.filterMap fun cmd =>
+      if positions.contains cmd.startPos.idx then some cmd.index else none)
+    if let some problem ← tryIO (generatedDeclarationChange p checked decls changes.commands false updated) then
+      return ← result (applyEdits p.content changes.regular) (names.filterMap fun (n, generated) =>
+        if generated then none else some n) (tool.warning s!"The generated proofs were kept because {problem}")
+  result content (names.map Prod.fst) tool
+
 /-! ## have2lemma -/
 
 /-- The name bound by a `have`, if it has one. -/
@@ -445,12 +495,12 @@ def have2lemma : Tool := fun base args cancelTk? => do
   let ta := la.ta
   let cfg := ta.common.toConfig cancelTk?
   let p ← runProcess base cfg ta.content ta.common.timeoutSeconds
-  let decls ← tryIO (collectDecls p)
+  let decls ← stableGeneratedNames <$> tryIO (collectElaboratedDecls p)
   let chosen ← selectedDecls p ta.sel decls
   let src := p.content
-  let mut edits : Array Edit := #[]
+  let mut changes : LiftEdits := {}
   let mut tool : Msgs := {}
-  let mut lemmaNames : Array String := #[]
+  let mut lemmaNames : Array (String × Bool) := #[]
   let mut used : Std.HashSet Name := .ofList (decls.toList.map (·.userName))
   for d in chosen do
     let some body := d.syn.body? | continue
@@ -467,6 +517,9 @@ def have2lemma : Tool := fun base args cancelTk? => do
       let some i := hargs.findIdx? (fun a => a.isAtom && a.getAtomVal == ":=") | continue
       let bodyStx := hargs[i + 1]!
       let (some bb, some be) := (bodyStx.getPos?, bodyStx.getTailPos?) | continue
+      if d.generated && !canLiftGeneratedSite decls d body bb.idx be.idx then
+        tool := keepGeneratedSite tool d
+        continue
       let bodies := haveBodyInfos terms tactics bb be
       if bodies.isEmpty then
         tool := tool.warning s!"could not find the elaborated body of the have at line {(p.inputCtx.fileMap.toPosition (h.getPos?.getD 0)).line}"
@@ -503,7 +556,7 @@ def have2lemma : Tool := fun base args cancelTk? => do
         | .error e => tool := tool.warning e
         | .ok l =>
           used := used.insert full
-          lemmaNames := lemmaNames.push full.toString
+          lemmaNames := lemmaNames.push (full.toString, d.generated)
           proofs := proofs.push ⟨l.signature, l.bodyBinders, l.tacticLevels⟩
           if !la.reconstructCallsite then continue
           let ref := callName ctx.env d.cmd.currNamespace full l
@@ -544,9 +597,9 @@ def have2lemma : Tool := fun base args cancelTk? => do
           "universe " ++ " ".intercalate p.tacticLevels ++ " in\n" ++ declaration
         texts := texts.push (withProofScopes scopes h.pos declaration)
       if let some call := h.call? then calls := calls.push {start := h.start, stop := h.stop, text := call}
-    edits := edits ++ calls
-    if !texts.isEmpty then edits := edits.push (insertBefore src d texts)
-  transformResponse base ta cancelTk? p (applyEdits src edits) tool t0 #[("lemma_names", toJson lemmaNames)]
+    if !texts.isEmpty then calls := calls.push (insertBefore src d texts)
+    changes := changes.add d calls
+  liftResponse base ta cancelTk? p decls changes lemmaNames tool t0
 
 /-! ## sorry2lemma -/
 
@@ -679,24 +732,28 @@ def sorry2lemma : Tool := fun base args cancelTk? => do
   let ta := la.ta
   let cfg := ta.common.toConfig cancelTk?
   let p ← runProcess base cfg ta.content ta.common.timeoutSeconds
-  let decls ← tryIO (collectDecls p)
+  let decls ← stableGeneratedNames <$> tryIO (collectElaboratedDecls p)
   let chosen ← selectedDecls p ta.sel decls
   let src := p.content
-  let mut edits : Array Edit := #[]
+  let mut changes : LiftEdits := {}
   let mut tool : Msgs := {}
-  let mut lemmaNames : Array String := #[]
+  let mut lemmaNames : Array (String × Bool) := #[]
   let mut used : Std.HashSet Name := .ofList (decls.toList.map (·.userName))
   for d in chosen do
     let some body := d.syn.body? | continue
     let scopes := proofScopes src body
     let sites ← tryIO (collectSites d.cmd body extractSorries extractErrors)
     let mut texts : Array String := #[]
+    let mut edits : Array Edit := #[]
     let keyword := lemmaKeyword d.cmd.envBefore
     let declLevels := declaredUniverses d
     -- Keep the emitted type and universe arguments for reuse.
     let mut made : Array (Name × Expr × List String) := #[]
     let parentType? := d.name?.bind fun n => (d.env.find? n).map (·.type)
     for site in sites do
+      if d.generated && !canLiftGeneratedSite decls d body site.pos.idx site.endPos.idx then
+        tool := keepGeneratedSite tool d
+        continue
       let mut calls : Array String := #[]
       for (ctx, g) in site.goals do
         let full := newLemmaName d (Name.mkSimple site.kind) p.state.env used
@@ -722,7 +779,7 @@ def sorry2lemma : Tool := fun base args cancelTk? => do
               used := used.insert full
               made := made.push (full, l.type, l.levelArgs)
               texts := texts.push (withProofScopes scopes site.pos s!"{keyword} {l.signature} := sorry")
-              lemmaNames := lemmaNames.push full.toString
+              lemmaNames := lemmaNames.push (full.toString, d.generated)
               pure (full, l.levelArgs)
           if !la.reconstructCallsite || site.kind != "sorried" then continue
           let ref := callName ctx.env d.cmd.currNamespace called l
@@ -745,6 +802,7 @@ def sorry2lemma : Tool := fun base args cancelTk? => do
             if site.isTerm then s!"(by {alternatives})" else s!"({alternatives})"
         edits := edits.push { start := site.pos.idx, stop := site.endPos.idx, text }
     if !texts.isEmpty then edits := edits.push (insertBefore src d texts)
-  transformResponse base ta cancelTk? p (applyEdits src edits) tool t0 #[("lemma_names", toJson lemmaNames)]
+    changes := changes.add d edits
+  liftResponse base ta cancelTk? p decls changes lemmaNames tool t0
 
 end EurekaEngine

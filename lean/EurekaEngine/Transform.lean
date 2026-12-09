@@ -248,10 +248,11 @@ partial def usesWrittenRange (edit : Edit) (stx : Syntax) : Bool :=
 
 /-- Compare the declarations emitted by every changed macro invocation. -/
 def generatedDeclarationChange (before after : Processed) (decls : Array Decl)
-    (commands : Std.HashSet Nat) (rejectErrors := true) : IO (Option String) := do
+    (commands : Std.HashSet Nat) (rejectErrors := true)
+    (updatedCommands := commands) : IO (Option String) := do
   let original ← requiredDecls before (decls.filter fun d => commands.contains d.cmd.index)
   let updated ← stableGeneratedNames <$> collectElaboratedDecls after
-  let actual ← requiredDecls after (updated.filter fun d => commands.contains d.cmd.index)
+  let actual ← requiredDecls after (updated.filter fun d => updatedCommands.contains d.cmd.index)
   if original.map (·.decl.userName) != actual.map (·.decl.userName) then
     return some "an invocation produced different declarations"
   for (expected, candidate) in original.zip actual do
