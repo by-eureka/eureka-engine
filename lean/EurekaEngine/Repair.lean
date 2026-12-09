@@ -630,7 +630,7 @@ def repairProofs : Tool := fun base args cancelTk? => do
   let chosen ← selectedDecls p sel decls
   let s0 := ({ content := p.content, p, decls, includeGenerated := true } : RepairState).select chosen
   let s ← tryLeanIO common.timeoutSeconds (runRepairs base cfg s0 passes terminal sel.isActive)
-  let lean ← tryIO s.p.leanMessages
+  let lean ← tryLeanIO common.timeoutSeconds (s.p.leanMessages cancelTk?)
   let mut tool := s.tool
   if p.headerSubstituted then
     tool := tool.info "The imports did not match the environment's default header; the default header was substituted (ignore_imports=true)"
@@ -900,7 +900,7 @@ def simplifyTheorems : Tool := fun base args cancelTk? => do
             s := s'.bump "apply_linter_hints"
             break
     if s.content == beforeRound then break
-  let lean ← tryIO s.p.leanMessages
+  let lean ← tryLeanIO common.timeoutSeconds (s.p.leanMessages cancelTk?)
   let mut tool : Msgs := {}
   tool := tool.info s!"simplify_theorems completed in {iterations} iterations"
   if p.headerSubstituted then
