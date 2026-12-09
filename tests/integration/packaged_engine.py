@@ -115,7 +115,8 @@ class PackagedEngine(unittest.TestCase):
                      "generated theorem verifies without the parser helper",
                      "negation of a macro-generated theorem verifies",
                      "unfinished generated theorem in a mixed mutual block fails verification",
-                     "verification reports stable selectors for unfinished generated proofs"):
+                     "verification reports stable selectors for unfinished generated proofs",
+                     "verification matches repeated generated theorems after written proof repairs"):
             with self.subTest(case=name):
                 case = cases[name]
                 args = dict(case["args"], ignore_imports=False)

@@ -165,6 +165,44 @@ end VerifyFixture
   let complete := source.replace "(by sorry)" "trivial"
   expectVerdict (← verifySources env complete complete) true #[]
 
+def verifyRepairedHygienicProofs (env : Environment) : IO Unit := do
+  let header := r#"namespace GeneratedRepair
+macro "emitHidden " proof:term : command =>
+  `(theorem hidden : True := $proof)
+"#
+  let footer := "end GeneratedRepair\n"
+  let formal := header ++ "emitHidden (by sorry)\nemitHidden (by sorry)\n" ++ footer
+  let completed := header ++ "emitHidden True.intro\nemitHidden (by trivial)\n" ++ footer
+  expectVerdict (← verifySources env formal completed) true #[]
+
+  let previouslyCompleted := header ++ "emitHidden (by sorry)\nemitHidden True.intro\n" ++ footer
+  let repeatedProof := header ++ "emitHidden True.intro\nemitHidden True.intro\n" ++ footer
+  expectVerdict (← verifySources env previouslyCompleted repeatedProof) true #[]
+
+  let partlyRepaired := header ++ "emitHidden True.intro\nemitHidden (by sorry)\n" ++ footer
+  let pending ← verifySources env formal partlyRepaired
+  expectVerdict pending false #["GeneratedRepair.hidden._generated_1"]
+  let pendingMessages ← IO.ofExcept (pending.getObjValAs? Msgs "tool_messages")
+  unless pendingMessages.errors ==
+      #["Declaration 'GeneratedRepair.hidden._generated_1' is incomplete (uses 'sorry' or has errors)"] do
+    throw <| IO.userError s!"the remaining proof was not matched to its original invocation: {pending}"
+
+  let missing := header ++ "emitHidden True.intro\n" ++ footer
+  let rejected ← verifySources env formal missing
+  unless !(← IO.ofExcept (rejected.getObjValAs? Bool "okay")) &&
+      (← IO.ofExcept (rejected.getObjValAs? Msgs "tool_messages")).errors.any
+        (·.startsWith "Missing required declaration 'GeneratedRepair.hidden") do
+    throw <| IO.userError s!"one invocation supplied two obligations: {rejected}"
+
+  let changed := header.replace "theorem hidden : True" "theorem hidden : (0 : Nat) = 0" ++
+    "emitHidden rfl\nemitHidden (by rfl)\n" ++ footer
+  let rejected ← verifySources env formal changed
+  let errors ← IO.ofExcept (rejected.getObjValAs? Msgs "tool_messages")
+  expectVerdict rejected false #["GeneratedRepair.hidden", "GeneratedRepair.hidden._generated_1"]
+  unless errors.errors.size == 2 && errors.errors.all (fun error =>
+      (error.splitOn "does not match expected signature").length == 2) do
+    throw <| IO.userError s!"the repaired invocations changed their theorem signatures: {rejected}"
+
 def verifyHygienicDeclarations (env : Environment) : IO Unit := do
   let statement := r#"open Lean
 macro "emitClaim " claim:ident : command => do
