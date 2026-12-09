@@ -196,6 +196,61 @@ def mergeDecisions (env : Environment) : IO Unit := do
   unless !checked.hasErrors do
     throw <| IO.userError s!"merge changed a macro capture: {source}\n{(← checked.leanMessages).errors}"
 
+def mergeGeneratedProofs (env : Environment) : IO Unit := do
+  let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
+  let mergeSource (documents : Array String) (alternates := false) : IO String := do
+    let args := Json.mkObj [("documents", toJson documents), ("include_alts_as_comments", toJson alternates)]
+    let .ok result ← (merge base args none).run
+      | throw <| IO.userError "could not merge generated proofs"
+    let actual ← IO.ofExcept (result.getObjValAs? String "content")
+    let messages ← IO.ofExcept (result.getObjValAs? Msgs "lean_messages")
+    unless messages.errors.isEmpty do
+      throw <| IO.userError s!"merged generated declarations did not compile: {result}"
+    return actual
+
+  let macroSource := "import Init\nmacro \"prove_for \" n:ident \" from \" p:term : command =>\n" ++
+    "  `(theorem $n : True := $p)\n"
+  let openProof := macroSource ++ "prove_for target from sorry\n"
+  let complete := macroSource ++ "prove_for target from True.intro\n"
+  for docs in #[#[openProof, complete], #[complete, openProof]] do
+    let rendered ← mergeSource docs
+    let replay ← process base {} (rendered ++ "example : True := target\n")
+    let some answer := replay.state.env.find? `target | throw <| IO.userError "target was lost"
+    unless !replay.hasErrors && !(constValue? answer).any Expr.hasSorry &&
+        (rendered.splitOn "prove_for target").length == 2 do
+      throw <| IO.userError s!"the completed invocation was not retained exactly once: {rendered}"
+  let withAlternates ← mergeSource #[openProof, complete] true
+  unless (withAlternates.splitOn "-- alternative\nprove_for target from sorry").length == 2 do
+    throw <| IO.userError s!"the unused invocation was not saved as an alternate: {withAlternates}"
+
+  let pair := "import Init\nmacro \"pair_for \" a:ident b:ident \" from \" p:term \" and \" q:term : command =>\n" ++
+    "  `(section\n    theorem $a : True := $p\n    theorem $b : 0 = 0 := $q\n  end)\n"
+  let first := pair ++ "pair_for left right from sorry and rfl\n"
+  let second := pair ++ "pair_for left right from True.intro and rfl\n"
+  for docs in #[#[first, second], #[second, first]] do
+    let rendered ← mergeSource docs
+    let checked ← process base {} (rendered ++ "example : True ∧ 0 = 0 := ⟨left, right⟩\n")
+    let names := #[`left, `right]
+    if checked.hasErrors || names.any (fun name =>
+      ((checked.state.env.find? name).bind constValue?).all Expr.hasSorry) ||
+      (rendered.splitOn "pair_for left right").length != 2 then
+      throw <| IO.userError s!"a shared invocation was split or lost its proof: {rendered}"
+
+  let mixed := pair ++ "pair_for left right from True.intro and sorry\n"
+  let arguments := Json.mkObj [("documents", toJson #[first, mixed])]
+  let .error (.user reason) ← (merge base arguments none).run
+    | throw <| IO.userError "a generated invocation was partially merged"
+  unless (reason.splitOn "Cannot merge part of the command macro invocation").length > 1 do
+    throw <| IO.userError reason
+
+  let definition := "import Init\nmacro \"value_for \" n:ident \" is \" v:term : command =>\n" ++
+    "  `(def $n : Nat := $v)\n"
+  let both ← mergeSource #[definition ++ "value_for val is 1\n",
+    definition ++ "value_for val is 2\ndef reader := val\n"]
+  let checked ← process base {} (both ++ "example : val = 1 ∧ reader = 2 := ⟨rfl, rfl⟩\n")
+  unless !checked.hasErrors && (both.splitOn "value_for val_1 is 2").length == 2 do
+    throw <| IO.userError s!"a conflicting generated name did not survive renaming: {both}"
+
 /-- The selected proof can move between source frames, while its local names,
 the order of compile-time checks, and the exported declarations remain observable. -/
 def mergeScopes (env : Environment) : IO Unit := do

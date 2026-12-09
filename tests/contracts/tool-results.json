@@ -254,6 +254,18 @@
   },
   "additional_cases": [
     {
+      "tool": "merge",
+      "name": "merge complete proofs from the same command macro",
+      "args": {
+        "documents": [
+          "import Init\nnamespace GeneratedMerge\nmacro \"pair_for \" a:ident b:ident \" from \" p:term \" and \" q:term : command =>\n  `(section\n    theorem $a : True := $p\n    theorem $b : 0 = 0 := $q\n  end)\npair_for left right from sorry and rfl\nend GeneratedMerge\n",
+          "import Init\nnamespace GeneratedMerge\nmacro \"pair_for \" a:ident b:ident \" from \" p:term \" and \" q:term : command =>\n  `(section\n    theorem $a : True := $p\n    theorem $b : 0 = 0 := $q\n  end)\npair_for left right from True.intro and rfl\nend GeneratedMerge\n"
+        ]
+      },
+      "contains": "pair_for left right from True.intro and rfl",
+      "consumer": "example : True ∧ 0 = 0 := ⟨GeneratedMerge.left, GeneratedMerge.right⟩"
+    },
+    {
       "tool": "verify_proof",
       "name": "permit one hygienic proof by its public name",
       "args": {

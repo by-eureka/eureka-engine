@@ -649,6 +649,24 @@ class PackagedEngine(unittest.TestCase):
         self.assertIs(checked["okay"], True, checked)
         self.assertEqual(checked["failed_declarations"], [])
 
+    def test_mathlib_merge_keeps_generated_proofs_together(self):
+        contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        case = next(row for row in contract["additional_cases"]
+                    if row["name"] == "merge complete proofs from the same command macro")
+        documents = [text.replace("import Init", self.imports, 1) for text in case["args"]["documents"]]
+        for ignore_imports in (True, False):
+            with self.subTest(ignore_imports=ignore_imports):
+                result = self.run_tool("merge", documents=documents, ignore_imports=ignore_imports)
+                self.assertEqual(result["lean_messages"]["errors"], [], result)
+                self.assertEqual(result["tool_messages"]["errors"], [], result)
+                self.assertEqual(result["content"].count("pair_for left right from "), 1)
+                self.assertIn(case["contains"], result["content"])
+                candidate = result["content"] + "\n" + case["consumer"]
+                verdict = self.run_tool("verify_proof", content=candidate, formal_statement=documents[0],
+                                        ignore_imports=ignore_imports)
+                self.assertIs(verdict["okay"], True, verdict)
+                self.assertEqual(verdict["failed_declarations"], [])
+
     def test_mathlib_merge_uses_a_proof_with_a_renamed_universe(self):
         signature = ("{{α : Type {level}}} [CommRing α] (x : α) : "
                      "(x + 1)^2 = x^2 + 2 * x + 1")

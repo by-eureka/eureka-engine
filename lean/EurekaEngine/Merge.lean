@@ -9,6 +9,7 @@ import EurekaEngine.Compat
 import EurekaEngine.Util
 import EurekaEngine.Frontend
 import EurekaEngine.Decls
+import EurekaEngine.ElaboratedDecls
 import EurekaEngine.Check
 import EurekaEngine.Transform
 
@@ -38,6 +39,7 @@ structure MergeDecl where
   pos : Nat
   /-- A mutual block is emitted as one command, including all its members. -/
   mutualBlock : Bool := false
+  generated : Bool := false
   syntax? : Option SynDecl := none
   privateDecl : Bool := false
   protectedDecl : Bool := false
@@ -74,11 +76,13 @@ private def compatibleDecls (useDefEq : Bool) (a b : MergeDecl) : Bool :=
 
 /-- Declarations of a processed document with the data the merge needs. -/
 def mergeDecls (doc : Nat) (p : Processed) : IO (Array MergeDecl) := do
-  let decls ← collectDecls p
+  let decls ← collectElaboratedDecls p
   let fm := p.inputCtx.fileMap
   let mut out := #[]
   for d in decls do
     let some n := d.name? | continue
+    -- Hygienic names are fresh in each replayed invocation.
+    if d.generated && d.userName.hasMacroScopes then continue
     if d.syn.kind == "example" || d.syn.kind == "unknown" then continue
     let some ci := d.env.find? n | continue
     -- Complete on its own: no error inside it and no sorry in its own proof.
@@ -91,7 +95,7 @@ def mergeDecls (doc : Nat) (p : Processed) : IO (Array MergeDecl) := do
       type := ci.type, value? := constValue? ci, levelParams := ci.levelParams, env := d.env
       text := stxText p.content d.cmd.stx, clean, deps, pos := d.cmd.startPos.idx
       mutualBlock := (innerCommand d.cmd.stx).isOfKind ``Parser.Command.mutual
-      syntax? := some d.syn, privateDecl := isPrivateName n
+      generated := d.generated, syntax? := some d.syn, privateDecl := isPrivateName n
       protectedDecl := isProtected p.state.env n }
   return out
 
@@ -99,7 +103,9 @@ def mergeDecls (doc : Nat) (p : Processed) : IO (Array MergeDecl) := do
 private def renameEdits (p : Processed) (mapping : Array (Name × Name))
     (added : Std.HashSet Name := {}) : IO (Array Edit) := do
   if mapping.isEmpty && added.isEmpty then return #[]
-  constantRenameEdits p (← collectDecls p) mapping added
+  let all ← collectElaboratedDecls p
+  let editable := all.filter fun d => !d.generated || (generatedNameSpan p d).isSome
+  constantRenameEdits p editable mapping added
 
 /-- Apply a renaming map to a document (constant references and declaration names). -/
 def renameDocument (p : Processed) (mapping : Array (Name × Name)) : IO String := do
@@ -457,6 +463,21 @@ private def signatureDeps (decl : MergeDecl) (mapping : Array (Name × Name)) : 
     let name := userFacingName name
     (renamedConst mapping name).getD name
 
+private def generatedGroups (decls : Array MergeDecl) : Std.HashMap Nat (Array MergeDecl) :=
+  decls.foldl (init := {}) fun groups d =>
+    if d.generated then groups.insert d.pos ((groups.getD d.pos #[]).push d) else groups
+
+private def exactGeneratedGroup (before after : Array MergeDecl)
+    (mapping : Array (Name × Name)) : Bool :=
+  before.size == after.size && after.all fun d =>
+    let adjusted := { d with type := renamedExpr mapping d.type, value? := d.value?.map (renamedExpr mapping) }
+    before.any fun e =>
+      e.name == d.name && e.levelParams == d.levelParams &&
+        compatibleDecls false e adjusted
+
+private def keepsGeneratedProofs (candidate original : Array MergeDecl) : Bool :=
+  original.all fun d => !d.clean || candidate.any (fun proof => proof.name == d.name && proof.clean)
+
 def merge : Tool := fun base args cancelTk? => do
   let t0 ← tryIO nowMs
   let some documents ← Args.strList? args "documents" | Args.invalid "documents" "List[String]"
@@ -482,14 +503,36 @@ def merge : Tool := fun base args cancelTk? => do
     for d in ds do usedNames := usedNames.insert d.name
     originals := originals.push ds
     processed := processed.push p
+  let groupsByDoc := originals.map generatedGroups
   let mut seen : Array MergeDecl := #[]
   let mut docMaps : Array (Array (Name × Name)) := #[]
   let mut repeatedBlocks : Std.HashSet (Nat × Nat) := {}
+  let mut groupAlternates : Std.HashMap (Nat × Nat) (Array String) := {}
   for i in [:originals.size] do
     let some ds := originals[i]? | continue
     let mut mapping : Array (Name × Name) := #[]
     for d in ds do
       if repeatedBlocks.contains (i, d.pos) then continue
+      let generatedGroup := groupsByDoc[i]!.getD d.pos #[]
+      if generatedGroup.size > 1 then
+        let contenders := seen.filter fun previous => previous.doc != i && previous.name == d.name &&
+          previous.generated && !repeatedBlocks.contains (previous.doc, previous.pos)
+        for previous in contenders do
+          let previousGroup := seen.filter fun e => e.doc == previous.doc && e.pos == previous.pos
+          if !exactGeneratedGroup previousGroup generatedGroup mapping then continue
+          let active := (i, d.pos)
+          let old := (previous.doc, previous.pos)
+          if keepsGeneratedProofs previousGroup generatedGroup then
+            repeatedBlocks := repeatedBlocks.insert active
+            groupAlternates := groupAlternates.insert old
+              (groupAlternates.getD old #[] ++ (groupAlternates.getD active #[]).push d.text)
+            break
+          if keepsGeneratedProofs generatedGroup previousGroup then
+            repeatedBlocks := repeatedBlocks.insert old
+            seen := seen.filter fun e => e.doc != previous.doc || e.pos != previous.pos
+            groupAlternates := groupAlternates.insert active
+              (groupAlternates.getD active #[] ++ (groupAlternates.getD old #[]).push previous.text)
+        if repeatedBlocks.contains (i, d.pos) then continue
       let d := { d with type := renamedExpr mapping d.type, value? := d.value?.map (renamedExpr mapping) }
       let sameName := seen.filter (·.name == d.name)
       if d.mutualBlock then
@@ -520,7 +563,9 @@ def merge : Tool := fun base args cancelTk? => do
           seen := seen.push d
       else
         -- Same statement under another name: alias to the first name.
-        match seen.find? fun s => !d.mutualBlock && !s.mutualBlock && s.isTheorem && d.isTheorem && sameType useDefEq s d with
+        match seen.find? fun s =>
+            !d.generated && !s.generated && !d.mutualBlock && !s.mutualBlock &&
+              s.isTheorem && d.isTheorem && sameType useDefEq s d with
         | some s =>
           mapping := mapping.push (d.name, s.name)
           tool := tool.info s!"merging `{d.name}` into `{s.name}` (document {i + 1})"
@@ -543,6 +588,10 @@ def merge : Tool := fun base args cancelTk? => do
       names.insert decl.name
     let added := finalNames.fold (init := ({} : Std.HashSet Name)) fun added name =>
       if sourceNames.contains name || p.state.env.contains name then added else added.insert name
+    unless mapping.isEmpty do
+      let declarations ← tryIO (collectElaboratedDecls p)
+      if let some (_, message) := (generatedRenameProblems p declarations (renamedConst mapping))[0]? then
+        userError message
     let edits ← tryIO (renameEdits p mapping added)
     docEdits := docEdits.push edits
     for d in sourceDecls do
@@ -565,6 +614,18 @@ def merge : Tool := fun base args cancelTk? => do
             merged := merged.set! j { m with alts := m.alts.push d.text }
         | none => pure ()
       | none => merged := merged.push d
+  for (groups, doc) in groupsByDoc.zipIdx do
+    for (pos, group) in groups.toArray do
+      let some member := group[0]? | continue
+      let kept := merged.filter (fun d => d.doc == doc && d.pos == pos)
+      if !kept.isEmpty && kept.size != group.size then
+        userError s!"Cannot merge part of the command macro invocation for '{member.name}'."
+      if let some first := kept.find? (!·.clean) <|> kept[0]? then
+        let alternatives := groupAlternates.getD (doc, pos) #[]
+        unless alternatives.isEmpty do
+          merged := merged.map fun d =>
+            if d.doc == doc && d.pos == pos && d.name == first.name then {d with alts := d.alts ++ alternatives}
+            else d
   let mut sourceMaps := docMaps
   let mut proofMaps := documents.map fun _ => (#[] : Array (Name × Name))
   let mut visibilityEdits := documents.map fun _ => (#[] : Array Edit)
@@ -578,7 +639,7 @@ def merge : Tool := fun base args cancelTk? => do
     let type := renamedExpr docMaps[first.doc]! first.type
     if first.levelParams == proof.levelParams &&
         type == renamedExpr docMaps[proof.doc]! proof.type then continue
-    let some visibility := proof.syntax?.bind makeProofPrivate
+    let some visibility := if proof.generated then none else proof.syntax?.bind makeProofPrivate
       | userError s!"cannot preserve the challenge signature of '{first.name}'"
     let helper := freshHelperName (proof.name.appendAfter "_merge_proof") usedNames processed
     usedNames := usedNames.insert helper
@@ -664,19 +725,19 @@ def merge : Tool := fun base args cancelTk? => do
       let p' ← process base cfg out
       let messages ← p'.leanMessages
       let mut changed := #[]
-      if (header.combinesImports || !preserved.isEmpty) && !p'.hasErrors then
+      if (header.combinesImports || !preserved.isEmpty || merged.any (·.generated)) && !p'.hasErrors then
         let actual := (← mergeDecls 0 p').foldl
           (fun entries decl => entries.insert decl.name decl) ({} : Std.HashMap Name MergeDecl)
-        if header.combinesImports then
-          for entry in merged do
-            checkCancellation cancelTk?
-            unless entry.clean do continue
-            let mapping := sourceMaps[entry.doc]!
-            let expected := { entry with
-              type := renamedExpr mapping entry.type, value? := entry.value?.map (renamedExpr mapping) }
-            unless (actual[entry.name]?).any (fun candidate =>
-                candidate.clean && compatibleDecls true candidate expected) do
-              changed := changed.push s!"Combined imports changed the elaboration of `{entry.name}`."
+        for entry in merged do
+          checkCancellation cancelTk?
+          unless entry.clean && (entry.generated || header.combinesImports) do continue
+          let mapping := sourceMaps[entry.doc]!
+          let expected := { entry with
+            type := renamedExpr mapping entry.type, value? := entry.value?.map (renamedExpr mapping) }
+          unless (actual[entry.name]?).any (fun candidate =>
+              candidate.clean && compatibleDecls true candidate expected) do
+            let source := if header.combinesImports then "Combined imports" else "Merged command macros"
+            changed := changed.push s!"{source} changed the elaboration of `{entry.name}`."
         for signature in preserved do
           unless (actual[signature.name]?).any (fun candidate =>
               candidate.clean && candidate.levelParams == signature.levelParams &&
