@@ -92,8 +92,10 @@ def measure(destination, lcov=None, *, protocol_report=None, protocol_lcov=None,
         binary = build / "unit-tests"
         subprocess.run([clang, profile_flag, *worker, *unit, "-o", binary, *links], check=True)
         env = {**os.environ, "LEAN_SYSROOT": str(prefix)}
-        subprocess.run([binary], env={**env, "LLVM_PROFILE_FILE": str(build / unit_profile)}, check=True)
-        # Include Main in the inventory even though the unit suite never starts it.
+        unit_env = {**env, "LLVM_PROFILE_FILE": str(build / unit_profile)}
+        for suite in ("engine", "proof-checks"):
+            subprocess.run([binary, "--suite", suite], env=unit_env, check=True)
+        # Merge both unit groups and include Main, which neither group starts.
         totals = save_report(cov, profdata, build, "unit", binary, ["-object", entry], generated, destination, lcov)
         if protocol_report or http_report:
             executable = build / "engine-worker"
