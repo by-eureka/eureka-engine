@@ -865,6 +865,19 @@
     },
     {
       "tool": "repair_proofs",
+      "name": "replace native_decide in a written macro proof",
+      "args": {
+        "content": "import Init\nnamespace KernelRepair\nmacro \"claim \" name:ident \" from \" proof:term : command =>\n  `(theorem $name : 2 + 2 = 4 := $proof)\nclaim answer from (by native_decide)\nend KernelRepair\n",
+        "names": ["KernelRepair.answer"],
+        "repairs": ["replace_unsafe_tactics"]
+      },
+      "formal_statement": "import Init\nnamespace KernelRepair\ntheorem answer : 2 + 2 = 4 := sorry\nend KernelRepair\n",
+      "expected": {"okay": true, "repair_stats": {"replace_unsafe_tactics": 1}},
+      "contains": "claim answer from (by decide +kernel)",
+      "consumer": "example : 2 + 2 = 4 := KernelRepair.answer"
+    },
+    {
+      "tool": "repair_proofs",
       "name": "repair a definition with an unresolved decidability instance",
       "args": {
         "content": "import Init\ndef answer : Nat := if (by sorry) then 2 else sorry\n",
