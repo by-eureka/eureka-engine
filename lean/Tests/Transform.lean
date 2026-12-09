@@ -693,6 +693,21 @@ def normalizationDiagnosticFailsafe (env : Environment) : IO Unit := do
       !(← preservesErrors before after #[edits]) do
     throw <| IO.userError "an identical error at a replacement site matched a removed diagnostic"
 
+  let prepend := "-- a new α comment\n"
+  let firstStage : Array Edit := #[{start := 0, stop := 0, text := prepend}]
+  let headerEnd := prepend.utf8ByteSize + header.utf8ByteSize
+  let secondStage : Array Edit := #[{start := headerEnd, stop := headerEnd, text := "-- another β comment\n"}]
+  let shifted ← process base {} (applyEdits (applyEdits before.content firstStage) secondStage)
+  let repeatCheckDiagnostic (p : Processed) : Processed :=
+    { p with cmds := p.cmds.map fun cmd => { cmd with messages := cmd.messages ++ cmd.messages } }
+  let repeatedBefore := repeatCheckDiagnostic before
+  let repeatedAfter := repeatCheckDiagnostic shifted
+  let stages := #[firstStage, secondStage]
+  unless (← preservesErrors repeatedBefore repeatedAfter stages) &&
+      (← preservesErrors repeatedBefore shifted stages) &&
+      !(← preservesErrors before repeatedAfter stages) do
+    throw <| IO.userError "identical diagnostics at a shifted byte position did not retain their count"
+
 def commandLocalOpens (env : Environment) : IO Unit := do
   let base ← initBase env
   let header := "import Init\n"

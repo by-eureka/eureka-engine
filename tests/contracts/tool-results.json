@@ -1403,6 +1403,22 @@
       "consumer": "example (n : Nat) : n = n := MacroLift.chosen.localProof n"
     },
     {
+      "tool": "have2lemma",
+      "name": "keep a macro proof that depends on an earlier declaration from the same invocation",
+      "args": {
+        "content": "import Init\nmacro \"emitClaims \" first:ident second:ident \" from \" proof:term : command =>\n  `(section\n    theorem $first : True := True.intro\n    theorem $second : True := $proof\n  end)\nemitClaims earlier later from (by\n  have linked : True := earlier\n  exact linked)\ntheorem plain : True := by\n  have usual : True := True.intro\n  exact usual\n",
+        "include_have_body": true,
+        "reconstruct_callsite": true
+      },
+      "expected": {
+        "lemma_names": [
+          "plain.usual"
+        ]
+      },
+      "contains": "emitClaims earlier later from (by\n  have linked : True := earlier\n  exact linked)",
+      "consumer": "example : True ∧ True := ⟨later, plain.usual⟩"
+    },
+    {
       "tool": "sorry2lemma",
       "name": "lift a written placeholder from a generated theorem",
       "args": {

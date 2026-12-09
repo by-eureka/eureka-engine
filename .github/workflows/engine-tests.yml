@@ -142,7 +142,7 @@ jobs:
             $extract.lines.percent >= 66.5 and $extract.branches.percent >= 59 and
             $merge.lines.percent >= 60.5 and $merge.branches.percent >= 56 and
             $disprove.lines.percent >= 51.25 and $disprove.branches.percent >= 47.25 and
-            $frontend.lines.percent >= 50 and $frontend.branches.percent >= 42 and
+            $frontend.lines.percent >= 57.5 and $frontend.branches.percent >= 51.5 and
             $decls.lines.percent >= 62 and $decls.branches.percent >= 56 and
             $elaborated.lines.percent >= 61.5 and $elaborated.branches.percent >= 57.5 and
             $compat.lines.percent >= 55 and $compat.branches.percent >= 66 and
