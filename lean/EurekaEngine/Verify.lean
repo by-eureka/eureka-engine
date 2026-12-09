@@ -330,7 +330,9 @@ private def addGeneratedNames (names : Std.HashMap Name Name) (req cand : Requir
 def verifyAgainst (pc : Processed) (declarations : Array (Required × Option Required))
     (candDecls : Array Decl) (opts : Options) (useDefEq : Bool) (sorried : Array Name)
     (reports : Array DeclReport) (displayName : Required → Option Required → Name)
-    (negate : Bool) (derived : NameSet := {}) : IO VerifyOutcome := do
+    (negate : Bool) (derived : NameSet := {})
+    (cancelTk? : Option IO.CancelToken := none) : IO VerifyOutcome := do
+  checkCancellation cancelTk?
   let envC := pc.state.env
   let generatedNames := declarations.foldl (init := ({} : Std.HashMap Name Name)) fun names (req, cand?) =>
     match cand? with
@@ -339,12 +341,14 @@ def verifyAgainst (pc : Processed) (declarations : Array (Required × Option Req
   let mut tool : Msgs := {}
   let mut failed : Array Name := #[]
   for (req, cand?) in declarations do
+    checkCancellation cancelTk?
     let name := displayName req cand?
     let displayed := { req with decl := { req.decl with userName := name } }
     let errs ← compareDecl envC opts useDefEq sorried displayed cand? negate derived generatedNames
     for e in errs do
       tool := tool.error e
     if !errs.isEmpty then failed := failed.push name
+  checkCancellation cancelTk?
   -- Every declaration of the candidate must be complete.
   for w in validationMessages reports do
     tool := tool.error w
@@ -461,7 +465,8 @@ def verifyProof (base : BaseEnv) (args : Json) (cancelTk? : Option IO.CancelToke
     match cand? with
     | some cand => candidateAliases.getD cand.name name
     | none => name
-  let outcome ← tryIO <| verifyAgainst pc paired reported pc.opts useDefEq sorried reports displayName false
+  let outcome ← tryLeanIO common.timeoutSeconds <|
+    verifyAgainst pc paired reported pc.opts useDefEq sorried reports displayName false (cancelTk? := cancelTk?)
   let formalTheorems := formal.filter (·.decl.syn.isTheorem) |>.map (toString ·.decl.userName)
   let negation? ←
     if verifyNegation then
@@ -470,7 +475,8 @@ def verifyProof (base : BaseEnv) (args : Json) (cancelTk? : Option IO.CancelToke
         pure (some { okay := false, toolMsgs := tool, failed := #[] })
       else
         let derived := derivedAnswerDefs pf.state.env sorried
-        let neg ← tryIO <| verifyAgainst pc paired reported pc.opts useDefEq sorried reports displayName true derived
+        let neg ← tryLeanIO common.timeoutSeconds <|
+          verifyAgainst pc paired reported pc.opts useDefEq sorried reports displayName true derived cancelTk?
         pure (some neg)
     else pure none
   let td1 ← tryIO nowMs
