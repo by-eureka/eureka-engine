@@ -106,6 +106,7 @@ private def runRepairTests (env : Lean.Environment) : IO Unit := do
   Tests.simplifySelectedProofs env
   Tests.simplifyGeneratedProofs env
   Tests.simplifyLinterHintTrivia env
+  Tests.kernelTacticRepairs env
   Tests.scopedProofRepairs env
 
 private def runMergeTests (env : Lean.Environment) : IO Unit := do

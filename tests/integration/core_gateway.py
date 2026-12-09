@@ -19,19 +19,26 @@ MODULE_HEADER = "module"
 MODULE_PROBE = "theorem ready : True := trivial\n"
 
 
+def worker_binary():
+    """Select the same compiled worker for the protocol and HTTP fixtures."""
+    return Path(os.environ.get("EUREKA_TEST_WORKER", ROOT / "lean/.lake/build/bin/engine-worker")).resolve()
+
+
 @contextmanager
 def core_gateway(*, supabase_url=None, publishable_key=None, service_key_file=None, worker_prefix=(),
                  imports="import Init", lean_path=None, anon_rate_limit=None, reuse_worker=False,
                  timeout_grace=None):
-    worker = ROOT / "lean/.lake/build/bin/engine-worker"
+    worker = worker_binary()
     if not worker.is_file():
-        raise RuntimeError("Build the Engine worker first: (cd lean && lake build)")
+        raise RuntimeError(f"Engine worker missing at {worker}. Build with: (cd lean && lake build)")
     toolchain = os.environ.get("ELAN_TOOLCHAIN") or (ROOT / "lean/lean-toolchain").read_text().strip()
     row = {"name": ENVIRONMENT, "lean_toolchain": toolchain, "imports": imports,
            "description": "Core proof contract", "warm": 0}
     sysroot = subprocess.check_output(["lean", "--print-prefix"], cwd=ROOT / "lean", text=True).strip()
     settings = dict(WORKER_BACKEND="subprocess", LEAN_SYSROOT=sysroot, ENGINE_IMPORTS=imports,
                     WORKER_COMMAND=shlex.join([*worker_prefix, str(worker), "--name", "{env}"]))
+    if profile := os.environ.get("LLVM_PROFILE_FILE"):
+        settings["LLVM_PROFILE_FILE"] = profile
     if anon_rate_limit is not None:
         settings["ANON_RATE_LIMIT"] = str(anon_rate_limit)
     if reuse_worker:

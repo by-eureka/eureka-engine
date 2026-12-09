@@ -96,11 +96,15 @@ backend runs
 ```
 docker run --rm -i --init --network none --read-only --tmpfs /tmp:size=1g --memory 16g --memory-swap 16g
            --cpus 2 --pids-limit 512 --cap-drop ALL --security-opt no-new-privileges --user 1000:1000
-           --name eureka-<env>-<shortid> --label eureka-engine.worker=1 <image>
+           --name eureka-<env>-<shortid> --label eureka-engine.worker=1
+           --label "eureka-engine.checkout=<resolved checkout path>" <image>
 ```
 
 and the image's entrypoint is the worker; the subprocess backend runs `WORKER_COMMAND` with
 `EUREKA_ENVIRONMENT` set.
+
+`scripts/stop.sh` uses the checkout label to clean up workers left by that checkout. A clean
+gateway shutdown still reaps its own workers started before this label was introduced.
 
 1. The worker loads the header configured by `ENGINE_IMPORTS` or `--imports`, then prints `{"event": "ready", "environment": "...", "imports": [...], "import_ms": N}`. The header accepts Lean imports, `module`, `prelude`, and comments. Lean applies the configured module mode and import visibility when the worker reuses this environment. An invalid header or a missing module writes a diagnostic to stderr and exits before the worker reads any requests.
    Nothing is sent before that line; `WORKER_START_TIMEOUT` bounds the wait.
