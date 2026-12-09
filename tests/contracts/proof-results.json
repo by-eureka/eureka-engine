@@ -82,6 +82,19 @@
     "tool_errors": ["Declaration 'result' is incomplete (uses 'sorry' or has errors)"]
   },
   {
+    "name": "verification skips a permitted macro-generated proof",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "import Init\nnamespace Tasks\ntheorem pending : True := sorry\ntheorem finished : True := sorry\nend Tasks\n",
+      "content": "import Init\nopen Lean\nmacro \"emitProofPair\" : command => do\n  let pending := mkIdent `pending\n  let finished := mkIdent `finished\n  let a ← `(command| theorem $pending : True := by exact Nat.zero)\n  let b ← `(command| theorem $finished : True := $pending)\n  return ⟨mkNullNode #[a, b]⟩\nnamespace Tasks\nemitProofPair\nend Tasks\n",
+      "permitted_sorries": [
+        "Tasks.pending"
+      ]
+    },
+    "okay": true,
+    "failed_declarations": []
+  },
+  {
     "name": "generated theorem verifies without the parser helper",
     "tool": "verify_proof",
     "args": {

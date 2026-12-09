@@ -335,6 +335,29 @@ class CompiledWorkerProtocol(unittest.TestCase):
                         "theorems": [expected[name]], "definitions": [],
                     })
 
+    def test_verifier_skips_permitted_macro_generated_proofs(self):
+        contract = ROOT / "tests/contracts/proof-results.json"
+        case = next(row for row in json.loads(contract.read_text())
+                    if row["name"] == "verification skips a permitted macro-generated proof")
+        for ignore_imports in (True, False):
+            permitted = dict(case["args"], ignore_imports=ignore_imports)
+            requests = [
+                {"id": "permitted", "tool": "verify_proof", "args": permitted},
+                {"id": "unpermitted", "tool": "verify_proof", "args": dict(permitted, permitted_sorries=[])},
+            ]
+            _, replies = self.exchange([], requests, imports="import Init")
+            self.assertEqual([row["id"] for row in replies], ["permitted", "unpermitted"])
+            with self.subTest(ignore_imports=ignore_imports):
+                accepted, rejected = [row["result"] for row in replies]
+                self.assertIs(accepted["okay"], True, accepted)
+                self.assertEqual(accepted["failed_declarations"], [], accepted)
+                self.assertEqual(accepted["lean_messages"]["errors"], [], accepted)
+                self.assertEqual(accepted["content"], permitted["content"])
+                self.assertIs(rejected["okay"], False, rejected)
+                self.assertEqual(rejected["failed_declarations"], ["Tasks.pending", "Tasks.finished"], rejected)
+                self.assertEqual(len(rejected["lean_messages"]["errors"]), 1, rejected)
+                self.assertIn("Nat.zero", rejected["lean_messages"]["errors"][0], rejected)
+
     def test_full_file_check_reports_macro_generated_declarations(self):
         contract = ROOT / "tests/contracts/proof-results.json"
         cases = [case for case in json.loads(contract.read_text()) if case["name"].startswith("full-file check reports")]

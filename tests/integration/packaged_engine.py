@@ -112,6 +112,7 @@ class PackagedEngine(unittest.TestCase):
         cases = {row["name"]: row for row in rows}
         for name in ("omitted macro-generated theorem fails verification",
                      "unfinished macro-generated proof fails verification",
+                     "verification skips a permitted macro-generated proof",
                      "generated theorem verifies without the parser helper",
                      "negation of a macro-generated theorem verifies"):
             with self.subTest(case=name):

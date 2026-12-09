@@ -69,6 +69,7 @@ private def runVerificationTests (env : Lean.Environment) : IO Unit := do
   Tests.verifyNegationWithAnswerAliases env
   Tests.verifyNegationWithUnquantifiedAnswers env
   Tests.permittedMutualProofs env
+  Tests.permittedGeneratedProofs env
 
 private def runRepairTests (env : Lean.Environment) : IO Unit := do
   Tests.repairEdits env
