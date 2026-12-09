@@ -451,7 +451,8 @@ def verifyProof (base : BaseEnv) (args : Json) (cancelTk? : Option IO.CancelToke
   let td0 ← tryIO nowMs
   let assumptions := if allowStatementAxioms then matchingStatementAxioms formal candidate else #[]
   let patterns := if allowBvDecide then #["Lean.ofReduceBool", "*.bv_decide*", "*bvDecide*", "Std.Tactic.BVDecide.*"] else #[]
-  let reports ← tryIO (reportDecls pc reported patterns permittedNames assumptions)
+  let reports ← tryLeanIO common.timeoutSeconds <|
+    reportDecls pc reported patterns permittedNames assumptions cancelTk?
   -- A statement axiom may be omitted. If the candidate reuses its name for a
   -- definition or theorem, compare the declarations so it cannot specialize the assumption.
   let obligations := formal.filter fun r =>

@@ -492,9 +492,8 @@ def Decl.directlyUsesSorry (d : Decl) (includeSynthetic : Bool := true) : Bool :
         n != peer && n.isPrefixOf peer && peer.isPrefixOf c
     constUsesSorry d.env n constants includeSynthetic
 
-/-- Collect axioms from local declarations and an imported proof environment. -/
-partial def collectAxiomsExceptWithImports (env importEnv : Environment) (n : Name)
-    (stopAt : Array Name) : Array Name := Id.run do
+@[specialize] private def traverseAxioms [Monad m] (env importEnv : Environment) (n : Name)
+    (stopAt : Array Name) (poll : m Unit) : m (Array Name) := do
   let collectImported (c : Name) : Array Name :=
     let _ : MonadEnv (StateM Environment) := { getEnv := get, modifyEnv := modify }
     StateT.run' (m := Id) (Lean.collectAxioms c) importEnv
@@ -502,6 +501,7 @@ partial def collectAxiomsExceptWithImports (env importEnv : Environment) (n : Na
   let mut axioms : Array Name := #[]
   let mut stack : List Name := [n]
   while !stack.isEmpty do
+    poll
     match stack with
     | [] => break
     | c :: rest =>
@@ -526,11 +526,22 @@ partial def collectAxiomsExceptWithImports (env importEnv : Environment) (n : Na
         if let some v := constValue? ci then
           stack := v.getUsedConstants.toList ++ stack
       | none => pure ()
+  poll
   return axioms
+
+/-- Collect axioms from local declarations and an imported proof environment. -/
+def collectAxiomsExceptWithImports (env importEnv : Environment) (n : Name)
+    (stopAt : Array Name) : Array Name :=
+  Id.run (traverseAxioms env importEnv n stopAt (pure ()))
 
 /-- Axioms used by a constant, not descending into the constants in `stopAt` (permitted sorries). -/
 def collectAxiomsExcept (env : Environment) (n : Name) (stopAt : Array Name) : Array Name :=
   collectAxiomsExceptWithImports env env n stopAt
+
+/-- Walk the same proof dependencies while honoring a worker deadline. -/
+def auditAxioms (env importEnv : Environment) (n : Name) (stopAt : Array Name)
+    (cancelTk? : Option IO.CancelToken) : IO (Array Name) :=
+  traverseAxioms env importEnv n stopAt (checkCancellation cancelTk?)
 
 /-- Load proof bodies for module imports from before Lean exported axiom dependencies. -/
 def legacyAxiomImports? (p : Processed) : IO (Option Environment) := do
@@ -554,7 +565,9 @@ standard set (glob patterns ending in `*` allowed); `skipNames` are not checked 
 axioms (permitted sorries). A declaration "has errors" when elaboration did not produce its
 constant, or the kernel rejected it (Lean then adds it as an axiom of itself). -/
 def reportDecls (p : Processed) (decls : Array Decl) (extraAllowedAxioms : Array String := #[])
-    (skipNames : Array Name := #[]) (allowedNames : Array Name := #[]) : IO (Array DeclReport) := do
+    (skipNames : Array Name := #[]) (allowedNames : Array Name := #[])
+    (cancelTk? : Option IO.CancelToken := none) : IO (Array DeclReport) := do
+  checkCancellation cancelTk?
   let auditedImports? ← if decls.isEmpty then pure none else legacyAxiomImports? p
   let mut out := #[]
   let isPermitted (d : Decl) :=
@@ -563,6 +576,7 @@ def reportDecls (p : Processed) (decls : Array Decl) (extraAllowedAxioms : Array
   let stopAt := decls.filterMap fun d' =>
     if isPermitted d' then d'.name? else none
   for d in decls do
+    checkCancellation cancelTk?
     if d.syn.kind == "example" then continue
     let env := d.env
     let permitted := isPermitted d
@@ -571,10 +585,8 @@ def reportDecls (p : Processed) (decls : Array Decl) (extraAllowedAxioms : Array
       -- The declaration produced no constant: it did not compile.
       out := out.push { decl := d, hasErrors := true, usesSorry := false, badAxioms := #[], isUnsafe := false }
     | some n =>
-      let axioms := if permitted then #[] else
-        match auditedImports? with
-        | some imported => collectAxiomsExceptWithImports env imported n stopAt
-        | none => collectAxiomsExcept env n stopAt
+      let axioms ← if permitted then pure #[] else
+        auditAxioms env (auditedImports?.getD env) n stopAt cancelTk?
       -- A non-axiom that is its own axiom was rejected by the kernel and added as an axiom.
       let isAxiomDecl := match env.find? n with
         | some (.axiomInfo _) => true
@@ -587,6 +599,7 @@ def reportDecls (p : Processed) (decls : Array Decl) (extraAllowedAxioms : Array
         | some ci => ci.isUnsafe
         | none => false
       out := out.push { decl := d, hasErrors, usesSorry, badAxioms, isUnsafe }
+  checkCancellation cancelTk?
   return out
 
 /-- Does the file use the banned `open private` command? -/

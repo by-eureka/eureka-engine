@@ -77,8 +77,9 @@ private def runTacticOnWithImports (p : Processed) (auditedImports? : Option Env
           return .failed "proof is incomplete"
         -- A tactic can use assumptions or placeholders through earlier declarations.
         for c in proof.getUsedConstants do
+          checkCancellation cancelTk?
           let axioms ← match auditedImports? with
-            | some imported => pure (collectAxiomsExceptWithImports (← getEnv) imported c #[])
+            | some imported => auditAxioms (← getEnv) imported c #[] cancelTk?
             | none => Lean.collectAxioms c
           if axioms.contains ``sorryAx then
             return .failed "proof is incomplete"

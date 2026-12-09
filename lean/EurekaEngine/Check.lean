@@ -344,7 +344,7 @@ def check (base : BaseEnv) (args : Json) (cancelTk? : Option IO.CancelToken) : E
   let { processed := p, declarations := decls, expandedSelection, .. } ←
     processDeclarations base cfg content sel common.timeoutSeconds
   tryIO (trace "check: decls collected")
-  let reports ← tryIO (reportDecls p decls)
+  let reports ← tryLeanIO common.timeoutSeconds (reportDecls p decls (cancelTk? := cancelTk?))
   tryIO (trace "check: decls reported")
   let mut tool : Msgs := {}
   for w in validationMessages reports do
