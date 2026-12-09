@@ -1305,6 +1305,53 @@
     },
     {
       "tool": "have2lemma",
+      "name": "reconstruct lifted calls under an anonymous match pattern",
+      "args": {
+        "content": "import Init\ntheorem matched (n : Nat) : True :=\n  match n with\n  | 0 =>\n    have h : True := trivial\n    h\n  | _ + 1 =>\n    have h : True := trivial\n    h\n",
+        "include_have_body": true,
+        "include_whole_context": true,
+        "reconstruct_callsite": true
+      },
+      "expected": {
+        "lemma_names": ["matched.h", "matched.h_1"]
+      },
+      "contains": "by expose_names; exact matched.h_1",
+      "formal_statement": "import Init\ntheorem matched (n : Nat) : True := sorry\n",
+      "consumer": "example (n : Nat) : True := matched n"
+    },
+    {
+      "tool": "have2lemma",
+      "name": "copy a macro tactic that renames an unnamed hypothesis",
+      "args": {
+        "content": "import Init\nopen Lean\nmacro \"captureOuter \" proof:ident : tactic => do\n  let binder ← `(binderIdent| $proof:ident)\n  `(tactic| rename_i $binder _)\ntheorem answer (P Q : Prop) : P → Q → P := by\n  intro\n  intro\n  have h : P := by\n    captureOuter hp\n    exact hp\n  exact h\n",
+        "include_have_body": true,
+        "include_whole_context": false,
+        "reconstruct_callsite": true
+      },
+      "expected": {
+        "lemma_names": ["answer.h"]
+      },
+      "contains": "captureOuter hp",
+      "formal_statement": "import Init\ntheorem answer (P Q : Prop) : P → Q → P := sorry\n",
+      "consumer": "example (P Q : Prop) : P → Q → P := answer P Q"
+    },
+    {
+      "tool": "sorry2lemma",
+      "name": "pass an unnamed hypothesis to a lifted obligation",
+      "args": {
+        "content": "import Init\ntheorem answer (P : Prop) : P → P := by\n  intro\n  sorry\n",
+        "reconstruct_callsite": true,
+        "extract_errors": false
+      },
+      "expected": {
+        "lemma_names": ["answer.sorried"]
+      },
+      "contains": "by expose_names; exact answer.sorried",
+      "consumer": "example (P : Prop) (h : P) : P := answer.sorried P h",
+      "unfinished": ["answer.sorried", "answer"]
+    },
+    {
+      "tool": "have2lemma",
       "name": "integer numerals in a lifted proof",
       "args": {
         "content": "import Init\ntheorem answer : (3 : Int) + 4 = 7 := by\n  have h : (3 : Int) + 4 = 7 := by decide\n  exact h",

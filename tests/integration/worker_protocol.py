@@ -126,6 +126,34 @@ class CompiledWorkerProtocol(unittest.TestCase):
         self.assertLess(elapsed, baseline_seconds * 0.75 + 0.15,
                         f"the worker kept collecting proof states after the {deadline:.3f}s deadline")
 
+    def test_warm_worker_stops_extracting_declaration_documents_at_the_deadline(self):
+        count = 900
+        # Each replayable document keeps the active options, making extraction
+        # substantially more expensive than elaborating these simple theorems.
+        source = "import Init\n" + "set_option maxHeartbeats 200000\n" * count
+        source += "".join(f"theorem claim{i} : True := trivial\n" for i in range(count))
+        flags = ["--imports", "import Init"]
+        request = {"id": "extract", "tool": "extract_theorems",
+                   "args": {"content": source, "timeout_seconds": 20}}
+        _, [baseline] = self.exchange(flags, [request])
+        self.assertEqual(len(baseline["result"]["documents"]), count)
+        timings = baseline["result"]["timings"]
+        extraction_ms = timings["total_ms"] - timings["parse_ms"]
+        deadline_ms = timings["parse_ms"] + extraction_ms / 5
+        request["args"]["timeout_seconds"] = deadline_ms / 1000
+        followup = {"id": "next", "tool": "check",
+                    "args": {"content": "import Init\ntheorem ready : True := trivial\n"}}
+        started = time.monotonic()
+        ready, [timed, checked] = self.exchange(flags, [request, followup])
+        elapsed_ms = (time.monotonic() - started) * 1000 - ready["import_ms"]
+        self.assertEqual(timed["id"], "extract")
+        self.assertEqual(timed["result"]["error_type"], "LeanTimeout")
+        self.assertNotIn("documents", timed["result"])
+        self.assertEqual(checked["id"], "next")
+        self.assertIs(checked["result"]["okay"], True, checked)
+        self.assertLess(elapsed_ms, deadline_ms + extraction_ms / 2 + 80,
+                        f"the worker kept extracting after the {deadline_ms:.0f}ms deadline")
+
     def test_worker_validates_deadlines_in_both_import_modes(self):
         invalid = "invalid args: timeout_seconds: must be positive and fit in an unsigned 32-bit millisecond deadline"
         cases = [

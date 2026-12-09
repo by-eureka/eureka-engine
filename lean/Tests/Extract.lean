@@ -33,7 +33,13 @@ def extraction (env : Environment) : IO Unit := do
   let original ← process base {} ("def extra := 7\n" ++ source.replace "import Init\n" "")
   let declarations ← collectDecls original
   let some pair := declarations.find? (·.userName == `A.pair) | throw <| IO.userError "missing pair"
-  let withExtra := selfContained original declarations pair #[`extra]
+  let token ← IO.CancelToken.new
+  token.set
+  let .error (.runtime "lean worker timeout after 0.125s" (some "LeanTimeout")) ←
+    (tryLeanIO 0.125 (sourceDependencies original (some token))).run
+    | throw <| IO.userError "an interrupted dependency index returned a result"
+  let index ← sourceDependencies original
+  let withExtra := selfContained original pair #[`extra] index
   unless (withExtra.splitOn "def extra").length == 2 do throw <| IO.userError "missing the requested local dependency"
   let opts : ExtractOptions := {
     names? := none, indices? := none, elaborateProofs := true, dependenciesOnly := false
