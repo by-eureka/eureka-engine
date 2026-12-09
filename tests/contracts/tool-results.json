@@ -1320,6 +1320,22 @@
       "consumer": "example (n : Nat) : True := matched n"
     },
     {
+      "tool": "have2lemma",
+      "name": "copy a macro tactic that renames an unnamed hypothesis",
+      "args": {
+        "content": "import Init\nopen Lean\nmacro \"captureOuter \" proof:ident : tactic => do\n  let binder ← `(binderIdent| $proof:ident)\n  `(tactic| rename_i $binder _)\ntheorem answer (P Q : Prop) : P → Q → P := by\n  intro\n  intro\n  have h : P := by\n    captureOuter hp\n    exact hp\n  exact h\n",
+        "include_have_body": true,
+        "include_whole_context": false,
+        "reconstruct_callsite": true
+      },
+      "expected": {
+        "lemma_names": ["answer.h"]
+      },
+      "contains": "captureOuter hp",
+      "formal_statement": "import Init\ntheorem answer (P Q : Prop) : P → Q → P := sorry\n",
+      "consumer": "example (P Q : Prop) : P → Q → P := answer P Q"
+    },
+    {
       "tool": "sorry2lemma",
       "name": "pass an unnamed hypothesis to a lifted obligation",
       "args": {

@@ -617,6 +617,13 @@ def lemmaLifting (env : Environment) : IO Unit := do
     let p ← process base {} src
     unless names == #["identityClaim.h"] && !p.hasErrors && hasDep p `identityClaim `identityClaim.h do
       throw <| IO.userError s!"could not pass the unnamed hypothesis to the lifted proof: {src}"
+    let renamedProof := "theorem firstHypothesis (P Q : Prop) : P → Q → P := by\n" ++
+      "  intro\n  intro\n  have h : P := by\n    rename_i hp _\n    exact hp\n  exact h"
+    let (names, src) ← run have2lemma renamedProof [("include_have_body", toJson true),
+      ("include_whole_context", toJson whole), ("reconstruct_callsite", toJson true)]
+    let p ← process base {} src
+    unless names == #["firstHypothesis.h"] && !p.hasErrors && hasDep p `firstHypothesis `firstHypothesis.h do
+      throw <| IO.userError s!"copied rename_i did not see both unnamed hypotheses: {src}"
   for reconstruct in [false, true] do
     let unnamed := prelude ++ "theorem p (a : Prop) : a → a := by\n  intro\n  sorry"
     let args := Json.mkObj [("content", toJson unnamed), ("reconstruct_callsite", toJson reconstruct)]

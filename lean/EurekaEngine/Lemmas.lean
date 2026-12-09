@@ -99,7 +99,7 @@ For a copied `have`, `sourceLevels` supplies the universes used during elaborati
 def liftGoal (ctx : ContextInfo) (g : MVarId) (name : Name) (wholeContext : Bool) (ppOpts : Options)
     (scopeLevels : List Name := []) (proof? : Option Expr := none) (declLevels : List Name := [])
     (sourceLocals : Array FVarId := #[]) (sourceLevels : Array Name := #[])
-    (destination? : Option Name := none) :
+    (destination? : Option Name := none) (preserveUnnamed : Bool := false) :
     IO (Except String Lifted) := do
   let destination := destination?.getD ctx.currNamespace
   let newNamespaces := (enteredNamespaces ctx.currNamespace destination).filter ctx.env.isNamespace
@@ -119,6 +119,11 @@ def liftGoal (ctx : ContextInfo) (g : MVarId) (name : Name) (wholeContext : Bool
       let proofFVars := (proof?.map fun proof => (collectFVars {} proof).fvarIds).getD #[]
       -- Elaborating the copied tactic can need a local that its proof term omits.
       let proofFVars := proofFVars ++ sourceLocals.filter (original.contains ·)
+      -- rename_i counts unnamed declarations even when they are skipped with `_`.
+      let proofFVars := if preserveUnnamed then proofFVars ++ original.getFVarIds.filter (fun id =>
+          let d := original.get! id
+          d.userName.hasMacroScopes && !d.isImplementationDetail)
+        else proofFVars
       -- Recursive calls are auxiliary locals until the enclosing declaration
       -- is defined. A standalone copy cannot use them.
       let recursiveNames := original.auxDeclToFullName.toList
@@ -192,6 +197,7 @@ def liftGoal (ctx : ContextInfo) (g : MVarId) (name : Name) (wholeContext : Bool
           (named.get! id).userName.hasMacroScopes || isShadowed original exposed id
         let callArgs := arguments.map fun id => renderName (exposed.get! id).userName
         let hasShadow := reverted.any (isShadowed original exposed)
+        let introduceUnnamed := preserveUnnamed && reverted.any fun id => (original.get! id).userName.hasMacroScopes
         -- Reverted lets become part of the new signature. Keep their type and
         -- proof fields, and annotate coercions that could otherwise be inferred away.
         let signatureOptions (opts : Options) :=
@@ -213,9 +219,9 @@ def liftGoal (ctx : ContextInfo) (g : MVarId) (name : Name) (wholeContext : Bool
               let ls ← levels.mapM fun n => `(level| $(mkIdent n):ident)
               `($id.{$ls,*})
             delabLiftedBinders fun groups type => do
-              if hasShadow && !groups.isEmpty then
-                -- Introduce these binders inside the copied proof, where tactics
-                -- such as rename_i must see the original shadowing.
+              if (hasShadow || introduceUnnamed) && !groups.isEmpty then
+                -- Introduce these binders inside the copied proof so rename_i sees
+                -- the same unnamed and shadowed declarations.
                 let ty ← `(∀ $groups*, $type)
                 let stx ← `(PrettyPrinter.Delaborator.declSigWithId| $head:term : $ty)
                 return (stx, reverted.size)
@@ -234,7 +240,8 @@ def liftGoal (ctx : ContextInfo) (g : MVarId) (name : Name) (wholeContext : Bool
             pure (sig, remaining)
         let bodyBinders := (reverted.extract (reverted.size - remaining) reverted.size).map fun id =>
           let d := original.get! id
-          if d.userName.hasMacroScopes then renderName (lctx.get! id).userName
+          if d.userName.hasMacroScopes then
+            if preserveUnnamed then "_" else renderName (lctx.get! id).userName
           -- Cleanup may remove the newer namesake. Introduce the hidden
           -- argument anonymously so rename_i can still name it.
           else if isShadowed original exposed id &&
@@ -516,6 +523,8 @@ def have2lemma : Tool := fun base args cancelTk? => do
       let (sourceLocals, sourceLevels) := if includeBody && (keepLocals || keepLevels) then
           haveSourceRefs terms bb be keepLocals keepLevels
         else (#[], #[])
+      let preserveUnnamed := includeBody && tactics.any fun (_, ti) =>
+        ti.stx.isOfKind ``Parser.Tactic.renameI && ti.stx.getPos?.any (bb ≤ ·) && ti.stx.getTailPos?.any (· ≤ be)
       let bound := (haveBoundName? declNode).getD `this
       let mut seen : Std.HashSet (Array (FVarId × Expr × Option Expr) × Expr) := {}
       let mut proofs : Array HaveProof := #[]
@@ -537,7 +546,7 @@ def have2lemma : Tool := fun base args cancelTk? => do
         let full := newLemmaName d bound p.state.env used
         let written := declarationName d.cmd.currNamespace full
         let lifted ← tryIO <| liftGoal ctx g written la.includeWholeContext ta.common.ppOptions d.cmd.levelNames
-          proof? declLevels sourceLocals sourceLevels (some destination)
+          proof? declLevels sourceLocals sourceLevels (some destination) (preserveUnnamed := preserveUnnamed)
         match lifted with
         | .error e => tool := tool.warning e
         | .ok l =>

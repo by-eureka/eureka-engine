@@ -2778,6 +2778,7 @@ end Other"""
         cases = {case["name"]: case for case in catalog["additional_cases"]}
         with core_gateway() as base:
             for name in ("reconstruct lifted calls under an anonymous match pattern",
+                         "copy a macro tactic that renames an unnamed hypothesis",
                          "pass an unnamed hypothesis to a lifted obligation"):
                 case = cases[name]
                 for ignore_imports in (True, False):
