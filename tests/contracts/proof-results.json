@@ -5,6 +5,46 @@
   { "name": "type error", "tool": "check", "args": {"content": "theorem demo : 1 + 1 = 3 := by decide"}, "okay": false },
   { "name": "declaration collides with an import", "tool": "check", "args": {"content": "import Init\ntheorem Nat.add_comm : False := by decide"}, "okay": false, "failed_declarations": ["Nat.add_comm"] },
   {
+    "name": "selected check includes macro-generated theorems in index order",
+    "tool": "check",
+    "args": {
+      "content": "import Init\nopen Lean\nmacro \"emitClaims\" : command => do\n  let good := mkIdent `good\n  let broken := mkIdent `broken\n  let pending := mkIdent `pending\n  let a ← `(command| theorem $good : True := trivial)\n  let b ← `(command| theorem $broken : False := by exact True.intro)\n  let c ← `(command| theorem $pending : False := by sorry)\n  return ⟨mkNullNode #[a, b, c]⟩\nnamespace Claims\ndef count : Nat := 0\nemitClaims\ntheorem later : False := by exact True.intro\nend Claims\n",
+      "indices": [
+        0
+      ]
+    },
+    "okay": true,
+    "failed_declarations": []
+  },
+  {
+    "name": "selected check reports only the named macro-generated proof error",
+    "tool": "check",
+    "args": {
+      "content": "import Init\nopen Lean\nmacro \"emitClaims\" : command => do\n  let good := mkIdent `good\n  let broken := mkIdent `broken\n  let pending := mkIdent `pending\n  let a ← `(command| theorem $good : True := trivial)\n  let b ← `(command| theorem $broken : False := by exact True.intro)\n  let c ← `(command| theorem $pending : False := by sorry)\n  return ⟨mkNullNode #[a, b, c]⟩\nnamespace Claims\ndef count : Nat := 0\nemitClaims\ntheorem later : False := by exact True.intro\nend Claims\n",
+      "names": [
+        "Claims.broken"
+      ]
+    },
+    "okay": false,
+    "failed_declarations": [
+      "Claims.broken"
+    ]
+  },
+  {
+    "name": "selected check preserves an authored sorry in a generated proof",
+    "tool": "check",
+    "args": {
+      "content": "import Init\nopen Lean\nmacro \"emitClaims\" : command => do\n  let good := mkIdent `good\n  let broken := mkIdent `broken\n  let pending := mkIdent `pending\n  let a ← `(command| theorem $good : True := trivial)\n  let b ← `(command| theorem $broken : False := by exact True.intro)\n  let c ← `(command| theorem $pending : False := by sorry)\n  return ⟨mkNullNode #[a, b, c]⟩\nnamespace Claims\ndef count : Nat := 0\nemitClaims\ntheorem later : False := by exact True.intro\nend Claims\n",
+      "indices": [
+        -2
+      ]
+    },
+    "okay": true,
+    "failed_declarations": [
+      "Claims.pending"
+    ]
+  },
+  {
     "name": "selected mutual proof keeps its error after a custom command",
     "tool": "check",
     "args": {

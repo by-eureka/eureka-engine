@@ -299,15 +299,17 @@ def resolveSelection (sel : Selection) (decls : Array (SynDecl × Name))
   let starts := (indices.map fun i => decls[i]!.1.startPos.idx).qsort
   return { declarationStarts := starts }
 
-/-- Parse-only pass listing declarations with their syntactic names. -/
-def scanDecls (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO (Array (SynDecl × Name)) := do
-  let p ← process base { cfg with elaborate := false, skipProofs := .none } content
+/-- List declarations from the parse-only pass with their syntactic names. -/
+def scannedDecls (p : Processed) : Array (SynDecl × Name) := Id.run do
   let fm := p.inputCtx.fileMap
   let mut out := #[]
   for cmd in p.cmds do
     for d in declsInCommand cmd.index cmd.stx do
       out := out.push (d, syntacticName fm cmd.currNamespace d)
   return out
+
+def scanDecls (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO (Array (SynDecl × Name)) :=
+  scannedDecls <$> process base { cfg with elaborate := false, skipProofs := .none } content
 
 structure PreparedSelection where
   config : ProcessConfig
@@ -321,6 +323,16 @@ def SynDecl.isAnonymousInstance (decl : SynDecl) : Bool :=
 def reportedInstanceNames (decls : Array Decl) : Std.HashMap Nat Name :=
   decls.foldl (init := {}) fun names decl =>
     if decl.syn.isAnonymousInstance then names.insert decl.syn.startPos.idx decl.userName else names
+
+def resolveElaboratedSelection (fm : FileMap) (sel : Selection) (decls : Array Decl) :
+    Except String (Array Decl) := do
+  let entries := decls.map fun d =>
+    let name := if d.name?.isSome && d.syn.shortName?.isSome then d.userName
+      else syntacticName fm d.cmd.currNamespace d.syn
+    (d.syn, name)
+  let selected ← resolveSelectionIndices sel entries (reportedInstanceNames decls)
+  return decls.zipIdx.filterMap fun (d, i) =>
+    if selected.binSearchContains i (· < ·) then some d else none
 
 def PreparedSelection.resolve (prepared : PreparedSelection) (sel : Selection) (decls : Array Decl) :
     EngineM (Option ResolvedSelection) := do
@@ -401,10 +413,11 @@ def ppGoalOf (ctx : ContextInfo) (lctx : LocalContext) (type : Expr) (opts : Opt
     return trim (← Meta.ppGoal m.mvarId!).pretty
 
 /-- Innermost tactic info whose range starts at `pos`. -/
-def tacticAt? (cmd : CmdInfo) (pos : RawPos) : Option (ContextInfo × TacticInfo) := Id.run do
+def tacticAt? (cmd : CmdInfo) (pos : RawPos) (visible : ContextInfo → Bool := fun _ => true) :
+    Option (ContextInfo × TacticInfo) := Id.run do
   let mut best : Option (ContextInfo × TacticInfo) := none
   for (ctx, ti) in tacticInfos cmd do
-    if ti.stx.getPos? == some pos then
+    if ti.stx.getPos? == some pos && visible ctx then
       match best with
       | none => best := some (ctx, ti)
       | some (_, b) =>
@@ -571,19 +584,24 @@ def validationMessages (reports : Array DeclReport) : Array String := Id.run do
 /-- `-:L:C: info: unsolved goals at sorry:\n…` for each sorry, and
 `-:L:C: info: unsolved goals at error:\n…` for each error. -/
 def goalInfos (p : Processed) (onlyCmds : Option (Std.HashSet Nat) := none)
-    (visible : RawPos → Bool := fun _ => true) : IO (Array String) := do
+    (visible : RawPos → Bool := fun _ => true) (owners? : Option (Std.HashSet Name) := none) :
+    IO (Array String) := do
   let fm := p.inputCtx.fileMap
+  let visibleContext (ctx : ContextInfo) := owners?.all fun owners => ctx.parentDecl?.all owners.contains
+  let location (ctx : ContextInfo) (pos : RawPos) :=
+    (pos.idx, owners?.bind fun _ => ctx.parentDecl?)
   let mut out := #[]
   for cmd in p.cmds do
     if let some only := onlyCmds then
       if !only.contains cmd.index then continue
-    let mut seen : Std.HashSet Nat := {}
+    let mut seen : Std.HashSet (Nat × Option Name) := {}
     -- Tactic sorries first (the `sorry` tactic expands to `exact sorry`, whose term we skip).
     for (ctx, ti) in tacticInfos cmd do
       if ti.stx.isOfKind ``Parser.Tactic.tacticSorry then
         let some pos := ti.stx.getPos? | continue
-        if !visible pos || seen.contains pos.idx then continue
-        seen := seen.insert pos.idx
+        let key := location ctx pos
+        if !visible pos || !visibleContext ctx || seen.contains key then continue
+        seen := seen.insert key
         let goals ← ppGoals ctx ti.goalsBefore
         let lc := fm.toPosition pos
         out := out.push s!"-:{lc.line}:{lc.column}: info: unsolved goals at sorry:\n{goals}"
@@ -591,8 +609,10 @@ def goalInfos (p : Processed) (onlyCmds : Option (Std.HashSet Nat) := none)
       if ti.stx.isOfKind ``Parser.Term.sorry then
         let some pos := ti.stx.getPos? | continue
         -- A term-level `sorry` nested in the `sorry` tactic shares its position.
-        if !visible pos || seen.contains pos.idx || (tacticAt? cmd pos).isSome then continue
-        seen := seen.insert pos.idx
+        let key := location ctx pos
+        if !visible pos || !visibleContext ctx || seen.contains key ||
+            (tacticAt? cmd pos (fun tac => location tac pos == key)).isSome then continue
+        seen := seen.insert key
         let goals ← match ti.expectedType? with
           | some ty => ppGoalOf ctx ti.lctx ty
           | none => pure ""
@@ -602,7 +622,7 @@ def goalInfos (p : Processed) (onlyCmds : Option (Std.HashSet Nat) := none)
       if m.severity != .error then continue
       let pos := fm.ofPosition m.pos
       if !visible pos then continue
-      let goals ← match tacticAt? cmd pos with
+      let goals ← match tacticAt? cmd pos visibleContext with
         | some (ctx, ti) => ppGoals ctx ti.goalsBefore
         | none => pure ""
       let goals := if goals == "no goals" then "" else goals

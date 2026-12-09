@@ -36,6 +36,7 @@ private def runFrontendAndWorkerTests (base : EurekaEngine.BaseEnv) : IO Unit :=
   Tests.frontendDeadlines base
   Tests.checkDiagnostics base
   Tests.checkGeneratedDeclarations base
+  Tests.checkGeneratedSelection base
   Tests.declarationAttribution base
   Tests.scratchContexts base
   Tests.importHandling base

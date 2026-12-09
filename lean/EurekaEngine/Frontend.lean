@@ -118,6 +118,8 @@ structure ProcessConfig where
   runEnvLinters : Bool := false
   globalOptions : Options := {}
   skipProofs : SkipProofs := .none
+  /-- Replace theorem bodies at declaration elaboration, including after macro expansion. -/
+  skipExpandedProofs : SkipProofs := .none
   /-- `false` parses declarations and tracks scope commands without elaborating the declarations. -/
   elaborate : Bool := true
   cancelTk? : Option IO.CancelToken := none
@@ -155,7 +157,8 @@ partial def theoremCommand? (stx : Syntax) : Option Syntax :=
   else none
 where
   isLemmaCommand (stx : Syntax) : Bool :=
-    stx.getKind.toString.endsWith "lemma" && stx.getNumArgs == 2 && stx[1].getNumArgs ≥ 4
+    stx.getKind.toString.endsWith "lemma" && stx.getNumArgs == 2 &&
+      stx[1].getNumArgs ≥ 4 && stx[1][0].getAtomVal == "lemma"
 
 /-- Give every position in `stx` the synthetic range `[b, e)`. -/
 partial def setSyntheticRange (stx : Syntax) (b e : RawPos) : Syntax :=
@@ -176,16 +179,16 @@ def parseSorryDeclVal (env : Environment) : Option Syntax :=
 
 /-- Replace the proof of the theorem command `stx` by `sorry`. -/
 partial def sorryTheoremProof (env : Environment) (stx : Syntax)
-    (skip : Syntax → Bool := fun _ => true) : Option Syntax :=
+    (skip : Syntax → Bool := fun _ => true) (mark : Syntax → Syntax := id) : Option Syntax :=
   if stx.isOfKind ``Parser.Command.in then
-    (sorryTheoremProof env stx[2] skip).map (stx.setArg 2 ·)
+    (sorryTheoremProof env stx[2] skip mark).map (stx.setArg 2 ·)
   else if stx.isOfKind ``Parser.Command.mutual then
     match stx[1] with
     | .node info kind decls => Id.run do
       let mut updated := decls
       let mut changed := false
       for i in [:decls.size] do
-        if let some decl := sorryTheoremProof env decls[i]! skip then
+        if let some decl := sorryTheoremProof env decls[i]! skip mark then
           updated := updated.set! i decl
           changed := true
       return if changed then some (stx.setArg 1 (.node info kind updated)) else none
@@ -198,8 +201,45 @@ partial def sorryTheoremProof (env : Environment) (stx : Syntax)
     let body := core[bodyIdx]
     let b := body.getPos?.getD (stx.getPos?.getD 0)
     let e := body.getTailPos?.getD b
-    (parseSorryDeclVal env).map fun val => stx.setArg 1 (core.setArg bodyIdx (setSyntheticRange val b e))
+    (parseSorryDeclVal env).map fun val => stx.setArg 1 (core.setArg bodyIdx (mark (setSyntheticRange val b e)))
   else none
+
+private def skippedProofKind : Name := `EurekaEngine.skippedProof
+
+private partial def markSkippedProof (stx : Syntax) : Syntax :=
+  if stx.isOfKind ``Parser.Term.sorry then stx.setKind skippedProofKind
+  else match stx with
+  | .node info kind args => .node info kind (args.map markSkippedProof)
+  | _ => stx
+
+/-- Insert elaborators in this request's environment, leaving the base environment available
+for later requests. The proof marker distinguishes a skipped body from a written sorry. -/
+private def withExpandedProofSkipping (env : Environment) (mode : SkipProofs) : Environment := Id.run do
+  let skip? : Option (Name → Syntax → Bool) := match mode with
+    | .none => none
+    | .all => some (fun _ _ => true)
+    | .some skip => some skip
+  let some skip := skip? | return env
+  let env := match (Term.termElabAttribute.getEntries env ``Parser.Term.sorry).head? with
+    | none => env
+    | some entry =>
+      let elaborate : Term.TermElab := fun _ expected? => do
+        let type ← match expected? with
+          | some type => pure type
+          | none => Meta.mkFreshTypeMVar
+        Meta.mkLabeledSorry type true true
+      Term.termElabAttribute.ext.addEntry env { entry with key := skippedProofKind, value := elaborate }
+  return [``Parser.Command.declaration, ``Parser.Command.mutual].foldl (fun env kind =>
+    match (Command.commandElabAttribute.getEntries env kind).head? with
+    | none => env
+    | some entry =>
+      let elaborate : Command.CommandElab := fun stx => do
+        let scope ← Command.getScope
+        let some revised := sorryTheoremProof (← getEnv) stx (skip scope.currNamespace) markSkippedProof
+          | throwUnsupportedSyntax
+        if kind == ``Parser.Command.mutual then Command.elabMutual revised
+        else Command.elabDeclaration revised
+      Command.commandElabAttribute.ext.addEntry env { entry with value := elaborate }) env
 
 /-- The `example` declaration node in a command, if any (through `in` wrappers). -/
 partial def exampleDecl? (stx : Syntax) : Option Syntax :=
@@ -336,6 +376,7 @@ def process (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO Proce
   let readerExtensions ← if cfg.captureReaderEnv then scopedEnvExtensionsRef.get else pure #[]
   -- Global extension entries reach the saved scope as well as the active one.
   let commandEnv := readerExtensions.foldl (fun env ext => ext.pushScope env) env0
+  let commandEnv := withExpandedProofSkipping commandEnv cfg.skipExpandedProofs
   let mut st := Command.mkState commandEnv {} opts
   trace "process: state made"
   let mut ps := ps0

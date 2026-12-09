@@ -138,6 +138,21 @@ class PackagedEngine(unittest.TestCase):
                 self.assertEqual(result["failed_declarations"], case["failed_declarations"], result)
                 self.assertEqual(not result["lean_messages"]["errors"], case["okay"], result)
 
+    def test_mathlib_check_selects_macro_generated_lemmas(self):
+        contract = json.loads((ROOT / "tests/contracts/proof-results.json").read_text())
+        cases = [case for case in contract if case["name"].startswith("selected check ")]
+        self.assertEqual(len(cases), 3)
+        for case in cases:
+            for ignore_imports in (True, False):
+                with self.subTest(case=case["name"], ignore_imports=ignore_imports):
+                    args = dict(case["args"], ignore_imports=ignore_imports)
+                    args["content"] = (args["content"].replace("import Init", self.imports, 1)
+                                       .replace("theorem $", "lemma $"))
+                    result = self.run_tool("check", **args)
+                    self.assertIs(result["okay"], case["okay"], result)
+                    self.assertEqual(result["failed_declarations"], case["failed_declarations"], result)
+                    self.assertEqual(not result["lean_messages"]["errors"], case["okay"], result)
+
     def test_mathlib_disproof_selects_a_macro_generated_theorem(self):
         contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
         case = next(row for row in contract["additional_cases"]
