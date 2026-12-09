@@ -266,7 +266,8 @@ private def addGeneratedNames (names : Std.HashMap Name Name) (req cand : Requir
 /-- Run the comparison of every statement declaration plus the candidate validation. -/
 def verifyAgainst (pc : Processed) (declarations : Array (Required × Option Required))
     (candDecls : Array Decl) (opts : Options) (useDefEq : Bool) (sorried : Array Name)
-    (reports : Array DeclReport) (negate : Bool) (derived : NameSet := {}) : IO VerifyOutcome := do
+    (reports : Array DeclReport) (displayName : Required → Option Required → Name)
+    (negate : Bool) (derived : NameSet := {}) : IO VerifyOutcome := do
   let envC := pc.state.env
   let generatedNames := declarations.foldl (init := ({} : Std.HashMap Name Name)) fun names (req, cand?) =>
     match cand? with
@@ -275,10 +276,12 @@ def verifyAgainst (pc : Processed) (declarations : Array (Required × Option Req
   let mut tool : Msgs := {}
   let mut failed : Array Name := #[]
   for (req, cand?) in declarations do
-    let errs ← compareDecl envC opts useDefEq sorried req cand? negate derived generatedNames
+    let name := displayName req cand?
+    let displayed := { req with decl := { req.decl with userName := name } }
+    let errs ← compareDecl envC opts useDefEq sorried displayed cand? negate derived generatedNames
     for e in errs do
       tool := tool.error e
-    if !errs.isEmpty then failed := failed.push req.decl.userName
+    if !errs.isEmpty then failed := failed.push name
   -- Every declaration of the candidate must be complete.
   for w in validationMessages reports do
     tool := tool.error w
@@ -371,7 +374,7 @@ def verifyProof (base : BaseEnv) (args : Json) (cancelTk? : Option IO.CancelToke
   let pc ← runProcess base cfgC content common.timeoutSeconds
   let tc1 ← tryIO nowMs
   let candDecls ← tryIO (collectElaboratedDecls pc)
-  let reported := if permittedNames.isEmpty then candDecls else stableGeneratedNames candDecls
+  let reported := stableGeneratedNames candDecls
   if !permittedNames.isEmpty && !pc.hasErrors then
     let confirmed := permittedHygienicProofs reported permittedNames
     if confirmed != permittedKeys then
@@ -388,7 +391,14 @@ def verifyProof (base : BaseEnv) (args : Json) (cancelTk? : Option IO.CancelToke
     r.decl.syn.kind != "axiom" || candidate.any fun c =>
       c.decl.userName == r.decl.userName && c.decl.syn.kind != "axiom"
   let paired := obligations.map fun req => (req, candidateDeclaration formal candidate req)
-  let outcome ← tryIO <| verifyAgainst pc paired candDecls pc.opts useDefEq sorried reports false
+  let formalAliases := generatedAliases (stableGeneratedNames formalDecls)
+  let candidateAliases := generatedAliases reported
+  let displayName (req : Required) (cand? : Option Required) :=
+    let name := formalAliases.getD req.name req.decl.userName
+    match cand? with
+    | some cand => candidateAliases.getD cand.name name
+    | none => name
+  let outcome ← tryIO <| verifyAgainst pc paired reported pc.opts useDefEq sorried reports displayName false
   let formalTheorems := formal.filter (·.decl.syn.isTheorem) |>.map (toString ·.decl.userName)
   let negation? ←
     if verifyNegation then
@@ -397,7 +407,7 @@ def verifyProof (base : BaseEnv) (args : Json) (cancelTk? : Option IO.CancelToke
         pure (some { okay := false, toolMsgs := tool, failed := #[] })
       else
         let derived := derivedAnswerDefs pf.state.env sorried
-        let neg ← tryIO <| verifyAgainst pc paired candDecls pc.opts useDefEq sorried reports true derived
+        let neg ← tryIO <| verifyAgainst pc paired reported pc.opts useDefEq sorried reports displayName true derived
         pure (some neg)
     else pure none
   let td1 ← tryIO nowMs

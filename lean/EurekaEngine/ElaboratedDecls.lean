@@ -106,6 +106,14 @@ def stableGeneratedNames (decls : Array Decl) : Array Decl := Id.run do
     out := out.push { d with userName := name }
   return out
 
+/-- The public names of scoped generated constants after `stableGeneratedNames`. -/
+def generatedAliases (decls : Array Decl) : Std.HashMap Name Name :=
+  decls.foldl (init := {}) fun aliases decl =>
+    match decl.name? with
+    | some name =>
+      if decl.generated && name.hasMacroScopes then aliases.insert name decl.userName else aliases
+    | none => aliases
+
 def resolveElaboratedSelection (fm : FileMap) (sel : Selection) (decls : Array Decl) :
     Except String (Array Decl) := do
   let entries := decls.map fun d =>
