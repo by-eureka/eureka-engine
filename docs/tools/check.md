@@ -112,7 +112,7 @@ For interactive compilation feedback without an API, try the [Lean 4 Web Playgro
     If the tool allows declaration selection and a `names`/`indices` selection is given, elaboration is skipped for the proofs of unselected declarations, so this field reflects only the selected declarations and is otherwise incomplete.
 
 ??? "`failed_declarations` · list · Declaration names that failed validation"
-    List of declaration names that have compilation or validation errors. These are declarations that do not compile, use `sorry`, use disallowed axioms, etc. A name that conflicts with an imported or earlier declaration is reported here. Use the location in `lean_messages.errors` to find the rejected declaration. A file-level validation finding (e.g. use of `open private`) marks every declaration in the file as failed.
+    List of declaration names that have compilation or validation errors. A full-file check includes named declarations emitted by command macros. These are declarations that do not compile, use `sorry`, use disallowed axioms, etc. A name that conflicts with an imported or earlier declaration is reported here. Use the location in `lean_messages.errors` to find the rejected declaration. A file-level validation finding (e.g. use of `open private`) marks every declaration in the file as failed.
 
     If the tool allows declaration selection and a `names`/`indices` selection is given, elaboration is skipped for the proofs of unselected declarations, so this field reflects only the selected declarations and is otherwise incomplete.
 

@@ -145,5 +145,29 @@
         "infos": []
       }
     }
+  },
+  {
+    "name": "full-file check reports unfinished macro-generated theorems",
+    "tool": "check",
+    "args": {
+      "content": "import Init\nopen Lean\nmacro (name := claim_lemma) \"claims \" first:ident second:ident \" with \" witness:term : command => do\n  let support ← `(command| syntax \"checkClaimWord\" : term)\n  let pending ← `(command| theorem $first : True := $witness)\n  let complete ← `(command| theorem $second : True := trivial)\n  return ⟨mkNullNode #[support, pending, complete]⟩\nnamespace Claims\nclaims pending complete with (by sorry)\ntheorem inherited : True := pending\nend Claims\n"
+    },
+    "okay": true,
+    "failed_declarations": [
+      "Claims.pending",
+      "Claims.inherited"
+    ]
+  },
+  {
+    "name": "full-file check reports errors in a macro-generated proof",
+    "tool": "check",
+    "args": {
+      "content": "import Init\nopen Lean\nmacro (name := claim_lemma) \"claims \" first:ident second:ident \" with \" witness:term : command => do\n  let support ← `(command| syntax \"checkClaimWord\" : term)\n  let pending ← `(command| theorem $first : True := $witness)\n  let complete ← `(command| theorem $second : True := trivial)\n  return ⟨mkNullNode #[support, pending, complete]⟩\nnamespace Claims\nclaims pending complete with (by exact Nat.zero)\ntheorem inherited : True := pending\nend Claims\n"
+    },
+    "okay": false,
+    "failed_declarations": [
+      "Claims.pending",
+      "Claims.inherited"
+    ]
   }
 ]

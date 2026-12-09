@@ -335,6 +335,24 @@ class CompiledWorkerProtocol(unittest.TestCase):
                         "theorems": [expected[name]], "definitions": [],
                     })
 
+    def test_full_file_check_reports_macro_generated_declarations(self):
+        contract = ROOT / "tests/contracts/proof-results.json"
+        cases = [case for case in json.loads(contract.read_text()) if case["name"].startswith("full-file check reports")]
+        self.assertEqual(len(cases), 2)
+        for ignore_imports in (True, False):
+            requests = [
+                {"id": case["name"], "tool": "check", "args": dict(case["args"], ignore_imports=ignore_imports)}
+                for case in cases
+            ]
+            _, replies = self.exchange([], requests, imports="import Init")
+            self.assertEqual([reply["id"] for reply in replies], [case["name"] for case in cases])
+            for case, reply in zip(cases, replies, strict=True):
+                with self.subTest(case=case["name"], ignore_imports=ignore_imports):
+                    result = reply["result"]
+                    self.assertIs(result["okay"], case["okay"], result)
+                    self.assertEqual(result["failed_declarations"], case["failed_declarations"], result)
+                    self.assertEqual(not result["lean_messages"]["errors"], case["okay"], result)
+
     def test_disproof_keeps_generated_sibling_selection_separate(self):
         contract = ROOT / "tests/contracts/tool-results.json"
         case = next(row for row in json.loads(contract.read_text())["additional_cases"]

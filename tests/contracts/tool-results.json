@@ -211,7 +211,7 @@
         ]
       },
       "contains": "lemma answer.sorried_1",
-      "unfinished": ["Demo.answer"],
+      "unfinished": ["Demo.answer.sorried_1", "Demo.answer"],
       "consumer": "example (n : Nat) : Demo.Values.next n = n + 1 := @Demo.answer.sorried_1 n\nexample : ¬False := Demo.answer.sorried"
     },
     "disprove": {

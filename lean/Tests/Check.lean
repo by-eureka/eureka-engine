@@ -113,6 +113,36 @@ def scratchContexts (base : BaseEnv) : IO Unit := do
       (tryLeanIO 1 action).run
       | throw <| IO.userError "a scratch command lost its timeout result"
 
+def checkGeneratedDeclarations (base : BaseEnv) : IO Unit := do
+  let source := r#"import Init
+open Lean
+macro (name := claim_lemma) "claims " first:ident second:ident " with " witness:term : command => do
+  let support ← `(command| syntax "checkClaimWord" : term)
+  let pending ← `(command| theorem $first : True := $witness)
+  let complete ← `(command| theorem $second : True := trivial)
+  return ⟨mkNullNode #[support, pending, complete]⟩
+namespace Claims
+claims pending complete with (by sorry)
+theorem inherited : True := pending
+end Claims
+"#
+  let cases := [(source, true), (source.replace "with (by sorry)" "with (by exact Nat.zero)", false)]
+  for (content, okay) in cases do
+    let args := Json.mkObj [("content", toJson content)]
+    let .ok row ← (check base args none).run
+      | throw <| IO.userError "full-file macro validation did not finish"
+    let actual ← IO.ofExcept (row.getObjValAs? Bool "okay")
+    let failed ← IO.ofExcept (row.getObjValAs? (Array String) "failed_declarations")
+    let tool ← IO.ofExcept (row.getObjValAs? Msgs "tool_messages")
+    let lean ← IO.ofExcept (row.getObjValAs? Msgs "lean_messages")
+    unless actual == okay && lean.errors.isEmpty == okay && failed == #["Claims.pending", "Claims.inherited"] do
+      throw <| IO.userError s!"macro validation returned {row}"
+    if okay then
+      unless tool.warnings == #["Declaration 'Claims.pending' is incomplete (uses 'sorry' or has errors)",
+          "Declaration 'Claims.inherited' is incomplete (uses 'sorry' or has errors)"] &&
+          tool.infos.any (fun info => (info.splitOn "⊢ True").length > 1) do
+        throw <| IO.userError s!"macro validation lost warnings or goals: {repr tool}"
+
 def checkDiagnostics (base : BaseEnv) : IO Unit := do
   let run (src : String) (options : List (String × Json) := []) := do
     let args := Json.mkObj (("content", toJson src) :: options)
