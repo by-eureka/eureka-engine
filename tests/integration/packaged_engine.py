@@ -112,7 +112,6 @@ class PackagedEngine(unittest.TestCase):
         cases = {row["name"]: row for row in rows}
         for name in ("omitted macro-generated theorem fails verification",
                      "unfinished macro-generated proof fails verification",
-                     "verification skips a permitted macro-generated proof",
                      "generated theorem verifies without the parser helper",
                      "negation of a macro-generated theorem verifies"):
             with self.subTest(case=name):
@@ -126,6 +125,21 @@ class PackagedEngine(unittest.TestCase):
                 self.assertEqual(result["failed_declarations"], case["failed_declarations"])
                 if "negation" in case:
                     self.assertEqual(result["negation"], case["negation"])
+
+    def test_mathlib_verifier_skips_permitted_macro_generated_lemmas(self):
+        contract = ROOT / "tests/contracts/tool-results.json"
+        cases = json.loads(contract.read_text())["additional_cases"]
+        case = next(row for row in cases if row["name"] == "verification skips a permitted macro-generated proof")
+        for ignore_imports in (True, False):
+            with self.subTest(ignore_imports=ignore_imports):
+                args = dict(case["args"], ignore_imports=ignore_imports)
+                for field in ("formal_statement", "content"):
+                    args[field] = args[field].replace("import Init", self.imports, 1)
+                args["content"] = args["content"].replace("theorem $", "lemma $")
+                result = self.run_tool("verify_proof", **args)
+                self.assertIs(result["okay"], True, result)
+                self.assertEqual(result["failed_declarations"], [], result)
+                self.assertEqual(result["lean_messages"]["errors"], [], result)
 
     def test_mathlib_full_file_check_reports_macro_generated_declarations(self):
         contract = json.loads((ROOT / "tests/contracts/proof-results.json").read_text())

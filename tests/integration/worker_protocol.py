@@ -336,8 +336,9 @@ class CompiledWorkerProtocol(unittest.TestCase):
                     })
 
     def test_verifier_skips_permitted_macro_generated_proofs(self):
-        contract = ROOT / "tests/contracts/proof-results.json"
-        case = next(row for row in json.loads(contract.read_text())
+        contract = ROOT / "tests/contracts/tool-results.json"
+        cases = json.loads(contract.read_text())["additional_cases"]
+        case = next(row for row in cases
                     if row["name"] == "verification skips a permitted macro-generated proof")
         for ignore_imports in (True, False):
             permitted = dict(case["args"], ignore_imports=ignore_imports)

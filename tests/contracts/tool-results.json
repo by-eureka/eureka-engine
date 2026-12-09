@@ -1104,6 +1104,21 @@
       }
     },
     {
+      "tool": "verify_proof",
+      "name": "verification skips a permitted macro-generated proof",
+      "args": {
+        "formal_statement": "import Init\nnamespace Tasks\ntheorem pending : True := sorry\ntheorem finished : True := sorry\nend Tasks\n",
+        "content": "import Init\nopen Lean\nmacro \"emitProofPair\" : command => do\n  let pending := mkIdent `pending\n  let finished := mkIdent `finished\n  let a ← `(command| theorem $pending : True := by exact Nat.zero)\n  let b ← `(command| theorem $finished : True := $pending)\n  return ⟨mkNullNode #[a, b]⟩\nnamespace Tasks\nemitProofPair\nend Tasks\n",
+        "permitted_sorries": [
+          "Tasks.pending"
+        ]
+      },
+      "expected": {
+        "okay": true,
+        "failed_declarations": []
+      }
+    },
+    {
       "tool": "have2lemma",
       "name": "integer numerals in a lifted proof",
       "args": {
