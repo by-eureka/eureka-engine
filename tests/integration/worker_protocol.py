@@ -97,6 +97,34 @@ class CompiledWorkerProtocol(unittest.TestCase):
         self.assertEqual(results[5]["failed_declarations"], [])
         self.assertEqual(results[6]["content"], source.replace("trivial", "sorry"))
 
+    def test_worker_validates_deadlines_in_both_import_modes(self):
+        invalid = "invalid args: timeout_seconds: must be positive and fit in an unsigned 32-bit millisecond deadline"
+        cases = [
+            ("0", {"user_error": invalid}),
+            ("-2", {"user_error": invalid}),
+            ("4294967.296", {"user_error": invalid}),
+            ("1e999", {"user_error": invalid}),
+            ('"fast"', {"user_error": "invalid args: timeout_seconds: Float expected"}),
+            ("0.0001", {"error_type": "LeanTimeout"}),
+            ("4294967.295", {"okay": True}),
+            ("null", {"okay": True}),
+            ("2", {"okay": True}),
+        ]
+        source = json.dumps("import Init\ntheorem readyAgain : True := trivial\n")
+        requests = []
+        for ignore_imports in (True, False):
+            for timeout, _ in cases:
+                # Keep the large numeric exponent as JSON instead of serializing an infinite Python float.
+                requests.append(
+                    f'{{"id":{len(requests)},"tool":"check","args":{{"content":{source},'
+                    f'"ignore_imports":{json.dumps(ignore_imports)},"timeout_seconds":{timeout}}}}}'
+                )
+        _, replies = self.exchange(["--imports", "import Init"], requests)
+        self.assertEqual([reply["id"] for reply in replies], list(range(len(requests))))
+        for reply, (timeout, expected) in zip(replies, cases * 2, strict=True):
+            with self.subTest(request_id=reply["id"], timeout=timeout):
+                self.assertEqual({key: reply["result"].get(key) for key in expected}, expected, reply)
+
     def test_strict_merge_replays_the_combined_header_in_the_isolated_worker(self):
         left = "import Lean.Environment\ndef mergedEnvironment := Lean.Environment\n"
         right = "import Lean.Parser\ndef mergedParser := Lean.Parser.Parser\n"

@@ -67,9 +67,11 @@ private def handleWithWatchdog (watchdog : Deadline.Watchdog) (base : BaseEnv) (
     | .ok (.str t) => t
     | _ => ""
   let args := (req.getObjVal? "args").toOption.getD (Json.mkObj [])
-  let timeout := match args.getObjVal? "timeout_seconds" with
-    | .ok (.num n) => n.toFloat
-    | _ => 120.0
+  let timeout ← match requestTimeout args with
+    | .ok seconds => pure seconds
+    | .error error =>
+      respond out id error.toJson
+      return
   let strict := (args.getObjValAs? Bool "ignore_imports").toOption == some false
   if strict then
     if let some run := runStrict? then
