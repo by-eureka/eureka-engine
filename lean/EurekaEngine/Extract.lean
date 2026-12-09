@@ -463,8 +463,7 @@ def extractImpl (base : BaseEnv) (args : Json) (cancelTk? : Option IO.CancelToke
       let doc ← documentOf p decls d o sel.isActive theoremsOnlyTool index? generatedAliases cancelTk?
       docs := docs.push (toString d.userName, doc)
     checkCancellation cancelTk?
-    let t1 ← nowMs
-    let fields ← baseResponse p tool #[("parse_ms", p.elabMs), ("total_ms", t1 - t0)] cancelTk?
+    let fields ← baseResponse p tool t0 #[("parse_ms", p.elabMs)] cancelTk?
     return Json.mkObj <| fields.toList ++ [("documents", Json.mkObj docs.toList)]
 
 def extractDecls : Tool := fun base args tk => extractImpl base args tk false
@@ -525,8 +524,7 @@ def extractProofStates : Tool := fun base args cancelTk? => do
       total := total + text.length
       states := states.push (Json.mkObj [("line", line), ("proof_state", text)])
     checkCancellation cancelTk?
-    let t1 ← nowMs
-    let fields ← baseResponse p tool #[("parse_ms", p.elabMs), ("total_ms", t1 - t0)] cancelTk?
+    let fields ← baseResponse p tool t0 #[("parse_ms", p.elabMs)] cancelTk?
     return Json.mkObj <| fields.toList ++ [("proof_states", Json.arr states), ("truncated", truncated)]
 
 end EurekaEngine

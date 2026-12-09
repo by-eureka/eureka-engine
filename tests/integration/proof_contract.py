@@ -1306,11 +1306,15 @@ end Other"""
             self.assertIs(retried["okay"], True, retried)
             self.assertIs(retried["info"]["cached_response"], False, retried)
             self.assertTrue(any("delayed diagnostic" in msg for msg in retried["lean_messages"]["infos"]), retried)
+            timings = retried["timings"]
+            self.assertGreaterEqual(timings["total_ms"] - timings["parse_ms"], 1400, timings)
 
             started.unlink()
             cached = self.run_tool(base, "check", source, timeout_seconds=1)
             self.assertIs(cached["okay"], True, cached)
             self.assertIs(cached["info"]["cached_response"], True, cached)
+            self.assertEqual(cached["info"]["execution_time_ms"], 0, cached)
+            self.assertEqual(cached["timings"], timings, cached)
             self.assertFalse(started.exists(), "cache hit rendered the diagnostic again")
 
     def test_response_deadline_skips_pending_diagnostics(self):

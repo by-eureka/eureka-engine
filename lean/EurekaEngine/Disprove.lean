@@ -188,10 +188,9 @@ def disprove : Tool := fun base args cancelTk? => do
     results := results.push (toString d.userName, Json.str message)
     outcomes := outcomes.push (toString d.userName, Json.str kind)
     if kind != "inconclusive" then disproved := disproved.push (toString d.userName)
-  let t1 ← tryIO nowMs
   let fields ← tryLeanIO common.timeoutSeconds do
     checkCancellation cancelTk?
-    baseResponse p tool #[("parse_ms", p.elabMs), ("total_ms", t1 - t0)] cancelTk?
+    baseResponse p tool t0 #[("parse_ms", p.elabMs)] cancelTk?
   return Json.mkObj <| fields.toList ++ [
     ("results", Json.mkObj results.toList), ("disproof_outcomes", Json.mkObj outcomes.toList),
     ("negated", Json.mkObj negated.toList),

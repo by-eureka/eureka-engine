@@ -474,10 +474,9 @@ def verifyProof (base : BaseEnv) (args : Json) (cancelTk? : Option IO.CancelToke
         pure (some neg)
     else pure none
   let td1 ← tryIO nowMs
-  let t1 ← tryIO nowMs
   let fields ← tryLeanIO common.timeoutSeconds <|
-    baseResponse pc outcome.toolMsgs #[
-      ("total_ms", t1 - t0), ("formal_statement_ms", tf1 - tf0), ("declarations_ms", td1 - td0),
+    baseResponse pc outcome.toolMsgs t0 #[
+      ("formal_statement_ms", tf1 - tf0), ("declarations_ms", td1 - td0),
       ("candidate_ms", tc1 - tc0)] cancelTk?
   -- Private field for the gateway's optional Comparator step: what the statement declares.
   let formalDefs := formal.filter (·.sorriedDef) |>.map (toString ·.decl.userName)

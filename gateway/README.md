@@ -58,12 +58,16 @@ wording: `{"user_error": "invalid args: content: String expected"}`,
 `{"user_error": "Unknown environment: X. Available environments: a, b"}`. Everything else is left
 to the worker. Successful responses are cached by sha256 of the tool and the canonical JSON of the
 arguments (without `timeout_seconds`); a hit is served with `info.cached_response = true`, a new
-`request_id` and zero timings. Fatal results are never cached.
+`request_id` and zero queue and execution times. The worker timings in the cached response describe
+the original execution. Fatal results are never cached.
 
 `info`: `request_id`, `environment`, `total_request_time_ms`, `queue_time_ms`,
 `execution_time_ms`, `cached_response`, `_executor_commit_sha` (the repo's HEAD, or null),
 `_executor_docker_image_id` (the environment's local image id, or null), `environment_pool_size`
 (the configured warm count).
+
+The worker's `timings.total_ms` includes formatting Lean diagnostics. The gateway reports queue,
+execution and request times separately in `info`.
 
 ## Comparator verification (extension)
 
