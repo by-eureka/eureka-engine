@@ -1,6 +1,6 @@
 # merge
 
-Combine multiple Lean files into a single file. Merged duplicates retain their `simp` registrations in their source scopes. Explicit `simp` arguments and standalone `attribute [simp]` declarations keep their original rewrite statements when merging convertible theorems.
+Combine multiple Lean files into a single file. Merged duplicates retain their `simp` registrations in their source scopes. Explicit `simp` arguments and standalone `attribute [simp]` declarations keep their original rewrite statements when merging convertible theorems. Declarations emitted by one command macro invocation stay together. Matching invocations merge when one retains all completed proofs.
 
 ## HTTP API
 

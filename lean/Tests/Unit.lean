@@ -106,6 +106,7 @@ private def runMergeTests (env : Lean.Environment) : IO Unit := do
   Tests.mergeChallengeSignatures env
   Tests.mergeAlternateComments env
   Tests.mergeDecisions env
+  Tests.mergeGeneratedProofs env
   Tests.mergeScopes env
   Tests.mergeSimpRegistrations env
   Tests.mergeSimpPatterns env

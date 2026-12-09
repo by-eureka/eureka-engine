@@ -1062,7 +1062,7 @@ private def generatedNamePosition (decl : Decl) : Option (Nat × Nat) := do
   return (first.idx, last.idx)
 
 /-- The written identifier a command macro passes through to its generated declaration. -/
-private def generatedNameSpan (p : Processed) (decl : Decl) : Option (Nat × Nat) := do
+def generatedNameSpan (p : Processed) (decl : Decl) : Option (Nat × Nat) := do
   let name ← decl.name?
   let (first, last) ← generatedNamePosition decl
   let id := (← decl.syn.declId?)[0]
@@ -1079,6 +1079,32 @@ private def generatedRenameSpelling (decl : Decl) (name destination : Name) : Na
     let full := bare != written || name.getPrefix != destination.getPrefix
     let renamed := rewrittenName bare name destination full
     if full then `_root_ ++ renamed else renamed
+
+/-- Validate generated name edits before changing the original invocation. -/
+def generatedRenameProblems (p : Processed) (all : Array Decl) (destination : Name → Option Name) :
+    Array (Name × String) := Id.run do
+  let byPosition := all.foldl (init := ({} : Std.HashMap (Nat × Nat) (Array Decl))) fun found decl =>
+    match generatedNamePosition decl with
+    | some position => found.insert position ((found.getD position #[]).push decl)
+    | none => found
+  let mut problems : Array (Name × String) := #[]
+  for decl in all do
+    unless decl.generated do continue
+    let some name := decl.name?.map userFacingName | continue
+    let some dest := destination name | continue
+    if name == dest then continue
+    let some position := generatedNameSpan p decl
+      | problems := problems.push (name, s!"Declaration '{name}' has no written macro argument")
+        continue
+    let spelling := generatedRenameSpelling decl name dest
+    let conflicts := (byPosition.getD position #[]).any fun peer =>
+      match peer.name?.map userFacingName, generatedNameSpan p peer with
+      | some original, some _ =>
+        generatedRenameSpelling peer original ((destination original).getD original) != spelling
+      | _, _ => true
+    if conflicts then
+      problems := problems.push (name, s!"Declaration '{name}' shares its written macro argument")
+  return problems
 
 def rename : Tool := fun base args cancelTk? => do
   let t0 ← tryIO nowMs
@@ -1099,28 +1125,9 @@ def rename : Tool := fun base args cancelTk? => do
   -- imported declaration can share a suffix with one of the requested names.
   let destination (name : Name) :=
     renamedConst mapping name <|> mapping.findSome? fun (old, new) => renameSuffix name old new
-  let byPosition := all.foldl (init := ({} : Std.HashMap (Nat × Nat) (Array Decl))) fun found decl =>
-    match generatedNamePosition decl with
-    | some position => found.insert position ((found.getD position #[]).push decl)
-    | none => found
-  let mut blocked : Std.HashSet Name := {}
-  for decl in all do
-    unless decl.generated do continue
-    let some name := decl.name?.map userFacingName | continue
-    let some dest := destination name | continue
-    if name == dest then continue
-    let some position := generatedNameSpan p decl
-      | tool := tool.error s!"Declaration '{name}' has no written macro argument"
-        continue
-    let spelling := generatedRenameSpelling decl name dest
-    let conflicts := (byPosition.getD position #[]).any fun peer =>
-      match peer.name?.map userFacingName, generatedNameSpan p peer with
-      | some original, some _ =>
-        generatedRenameSpelling peer original ((destination original).getD original) != spelling
-      | _, _ => true
-    if conflicts then
-      blocked := blocked.insert name
-      tool := tool.error s!"Declaration '{name}' shares its written macro argument"
+  let problems := generatedRenameProblems p all destination
+  let blocked := Std.HashSet.ofArray (problems.map Prod.fst)
+  for (_, message) in problems do tool := tool.error message
   let resolved := decls.filterMap fun decl => do
     let name ← decl.name?.map userFacingName
     guard (!blocked.contains name)
