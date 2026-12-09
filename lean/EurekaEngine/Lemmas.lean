@@ -374,19 +374,6 @@ def LiftArgs.parse (args : Json) : EngineM LiftArgs := do
     includeWholeContext := ← Args.bool args "include_whole_context" true
     reconstructCallsite := ← Args.bool args "reconstruct_callsite" false }
 
-/-- A goal in a generated declaration must come from the proof written at the
-invocation, rather than from the macro definition or another declaration. -/
-private partial def containsWrittenProofRange (cmd : CmdInfo) (start stop : Nat) (stx : Syntax) : Bool :=
-  ((invocationRange cmd stx).any fun (b, e) => b ≤ start && stop ≤ e) ||
-    stx.getArgs.any (containsWrittenProofRange cmd start stop)
-
-private def canLiftGeneratedSite (decls : Array Decl) (d : Decl) (body : Syntax) (start stop : Nat) : Bool :=
-  let range : Edit := ⟨start, stop, ""⟩
-  start < stop && containsWrittenProofRange d.cmd start stop body &&
-    !d.syn.sig?.any (usesWrittenRange range) &&
-    !decls.any (fun peer => peer.cmd.index == d.cmd.index && peer.name? != d.name? &&
-      usesWrittenRange range peer.syn.decl)
-
 private def keepGeneratedSite (tool : Msgs) (d : Decl) : Msgs :=
   tool.warning s!"A proof goal in '{d.userName}' was kept because its source is generated or shared by another declaration"
 
@@ -517,7 +504,7 @@ def have2lemma : Tool := fun base args cancelTk? => do
       let some i := hargs.findIdx? (fun a => a.isAtom && a.getAtomVal == ":=") | continue
       let bodyStx := hargs[i + 1]!
       let (some bb, some be) := (bodyStx.getPos?, bodyStx.getTailPos?) | continue
-      if d.generated && !canLiftGeneratedSite decls d body bb.idx be.idx then
+      if d.generated && !unsharedWrittenProofRange decls d body bb.idx be.idx then
         tool := keepGeneratedSite tool d
         continue
       let bodies := haveBodyInfos terms tactics bb be
@@ -751,7 +738,7 @@ def sorry2lemma : Tool := fun base args cancelTk? => do
     let mut made : Array (Name × Expr × List String) := #[]
     let parentType? := d.name?.bind fun n => (d.env.find? n).map (·.type)
     for site in sites do
-      if d.generated && !canLiftGeneratedSite decls d body site.pos.idx site.endPos.idx then
+      if d.generated && !unsharedWrittenProofRange decls d body site.pos.idx site.endPos.idx then
         tool := keepGeneratedSite tool d
         continue
       let mut calls : Array String := #[]

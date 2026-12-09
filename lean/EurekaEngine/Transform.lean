@@ -271,6 +271,18 @@ def invocationRange (cmd : CmdInfo) (stx : Syntax) : Option (Nat × Nat) := do
   guard (cmd.startPos.idx ≤ start.idx && start.idx < stop.idx && stop.idx ≤ cmd.endPos.idx)
   return (start.idx, stop.idx)
 
+private partial def containsWrittenRange (cmd : CmdInfo) (start stop : Nat) (stx : Syntax) : Bool :=
+  ((invocationRange cmd stx).any fun (b, e) => b ≤ start && stop ≤ e) ||
+    stx.getArgs.any (containsWrittenRange cmd start stop)
+
+/-- Require a range inside the invocation's written proof that only supplies this declaration's proof. -/
+def unsharedWrittenProofRange (decls : Array Decl) (d : Decl) (body : Syntax) (start stop : Nat) : Bool :=
+  let range : Edit := ⟨start, stop, ""⟩
+  start < stop && containsWrittenRange d.cmd start stop body &&
+    !d.syn.sig?.any (usesWrittenRange range) &&
+    !decls.any (fun peer => peer.cmd.index == d.cmd.index && peer.name? != d.name? &&
+      usesWrittenRange range peer.syn.decl)
+
 private def writtenHaveSite (d : Decl) (stx : Syntax) : Option (Nat × Nat) :=
   (haveDeclNode? stx).bind (invocationRange d.cmd)
 

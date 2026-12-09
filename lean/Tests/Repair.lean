@@ -618,6 +618,60 @@ def simplifySelectedProofs (env : Environment) : IO Unit := do
         (← passCount result "simplification_stats" "apply_linter_hints") == (if emitsHints then 2 else 0) do
       throw <| IO.userError s!"unexpected simplification of the nested proof: {result}"
 
+def simplifyGeneratedProofs (env : Environment) : IO Unit := do
+  let base := repairBase env
+  let run (content : String) (pass : String) (selection : List (String × Json)) := do
+    let r ← runProofTool simplifyTheorems base content (("simplifications", toJson #[pass]) :: selection)
+    let output ← IO.ofExcept (r.getObjValAs? String "content")
+    return (output, ← passCount r "simplification_stats" pass)
+  let header := "import Init\nnamespace MacroSimplify\n" ++
+    "macro \"proof_for \" n:ident \" from \" p:term : command =>\n" ++
+    "  `(theorem $n : True := $p)\n"
+  let first := "proof_for first from by\n  have spare : True := True.intro\n  exact True.intro\n"
+  let second := "proof_for second from by\n  have unused : True := trivial\n  exact True.intro\n"
+  let source := header ++ first ++ second ++ "end MacroSimplify\n"
+  let simplifyFirst := first.replace "  have spare : True := True.intro\n" ""
+  let simplifySecond := second.replace "  have unused : True := trivial\n" ""
+  let consumer := "example : True ∧ True := ⟨MacroSimplify.first, MacroSimplify.second⟩\n"
+  for (selection, expected, count) in [
+      ([], header ++ simplifyFirst ++ simplifySecond, 2),
+      ([("names", toJson #["MacroSimplify.second"])], header ++ first ++ simplifySecond, 1),
+      ([("indices", toJson #[(-1 : Int)])], header ++ first ++ simplifySecond, 1)] do
+    let (output, actual) ← run source "remove_unused_haves" selection
+    let (again, repeated) ← run output "remove_unused_haves" selection
+    unless output == expected ++ "end MacroSimplify\n" && actual == count && output == again && repeated == 0 &&
+        !(← process base {} (output ++ consumer)).hasErrors do
+      throw <| IO.userError s!"generated simplification missed its selection or changed a sibling: {output}"
+
+  let pair := "import Init\nmacro \"pair \" n:ident m:ident \" from \" p:term \" and \" q:term : command =>\n" ++
+    "  `(section\n    theorem $n : True := $p\n    theorem $m : True := $q\n  end)\n"
+  let left := "(by skip; exact True.intro)"
+  let right := "(by skip; trivial)"
+  let source := pair ++ s!"pair first second from {left} and {right}\n"
+  let (output, count) ← run source "remove_unused_tactics" [("indices", toJson #[(-1 : Int)])]
+  unless output == pair ++ s!"pair first second from {left} and (by trivial)\n" && count == 1 &&
+      !(← process base {} (output ++ "example : True ∧ True := ⟨first, second⟩\n")).hasErrors do
+    throw <| IO.userError s!"generated simplification did not distinguish two arguments: {output}"
+
+  let shared := "import Init\nmacro \"pair \" n:ident m:ident \" from \" p:term : command =>\n" ++
+    "  `(section\n    theorem $n : True := $p\n    theorem $m : True := $p\n  end)\n"
+  let source := shared ++ s!"pair first second from {left}\n"
+  let (output, count) ← run source "remove_unused_tactics" [("names", toJson #["first"])]
+  unless output == source && count == 0 && !(← process base {} output).hasErrors do
+    throw <| IO.userError s!"generated simplification changed a shared argument: {output}"
+
+  let sensitive := "import Init\npartial def containsHave : Lean.Syntax → Bool\n" ++
+    "  | .atom _ \"have\" => true\n  | .node _ _ children => children.any containsHave\n  | _ => false\n" ++
+    "macro \"context_proof \" n:ident m:ident \" from \" p:term : command => do\n" ++
+    "  if containsHave p.raw then\n" ++
+    "    `(theorem $n : True := $p)\n  else\n" ++
+    "    `(section\n      theorem $n : True := $p\n      theorem $m : True := trivial\n    end)\n" ++
+    "context_proof answer extra from (by have spare : True := trivial; exact True.intro)\n"
+  let (output, count) ← run sensitive "remove_unused_haves" []
+  let checked ← process base {} output
+  unless output == sensitive && count == 0 && !checked.hasErrors && !checked.state.env.contains `extra do
+    throw <| IO.userError s!"a simplification changed the declarations emitted by a macro: {output}\n{(← checked.leanMessages).errors}"
+
 def simplifyLinterHintTrivia (env : Environment) : IO Unit := do
   unless (← getOptionDecls).contains `linter.unusedSimpArgs do return
   let base := repairBase env

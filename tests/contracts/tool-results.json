@@ -542,6 +542,27 @@
     },
     {
       "tool": "simplify_theorems",
+      "name": "simplify the selected written proof of a generated theorem",
+      "args": {
+        "content": "import Init\nnamespace MacroSimplify\nmacro \"proof_for \" n:ident \" from \" p:term : command =>\n  `(theorem $n : True := $p)\nproof_for first from by\n  have spare : True := True.intro\n  exact True.intro\nproof_for second from by\n  have unused : True := trivial\n  exact True.intro\nend MacroSimplify\n",
+        "indices": [
+          -1
+        ],
+        "simplifications": [
+          "remove_unused_haves"
+        ]
+      },
+      "expected": {
+        "simplification_stats": {
+          "remove_unused_haves": 1
+        }
+      },
+      "contains": "proof_for second from by\n  exact True.intro",
+      "formal_statement": "import Init\nnamespace MacroSimplify\nmacro \"proof_for \" n:ident \" from \" p:term : command =>\n  `(theorem $n : True := $p)\nproof_for first from by\n  have spare : True := True.intro\n  exact True.intro\nproof_for second from by\n  have unused : True := trivial\n  exact True.intro\nend MacroSimplify\n",
+      "consumer": "example : True ∧ True := ⟨MacroSimplify.first, MacroSimplify.second⟩"
+    },
+    {
+      "tool": "simplify_theorems",
       "name": "keep comments while applying simp hints",
       "args": {
         "content": "import Init\ntheorem hintProof (n : Nat) : n + 0 = n := by\n  simp only [Nat.mul_one /- keep α, -/\n    , Nat.add_zero]\n",

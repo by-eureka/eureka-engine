@@ -678,17 +678,25 @@ def deleteSimpArgEdit (src : String) (stx : Syntax) (pos : RawPos) : Option Edit
 declaration and its consumers with the same kernel comparison used by verify_proof. -/
 private def trySimplification (s : RepairState) (base : BaseEnv) (cfg : ProcessConfig)
     (d : Decl) (edits : Array Edit) : IO (Option RepairState) := do
+  if d.generated then
+    let some body := d.syn.body? | return none
+    unless edits.all (fun e => unsharedWrittenProofRange s.decls d body e.start e.stop) do return none
   let trial ← s.apply base cfg edits
   let some changed := editedDecl? trial d edits | return none
   let health := declHealth trial.p changed
   if health.errors > 0 || health.sorries > (declHealth s.p d).sorries then return none
   if !(← preservesErrors s.p trial.p #[edits]) then return none
+  if d.generated then
+    let before := Std.HashSet.ofArray #[d.cmd.index]
+    let after := Std.HashSet.ofArray #[changed.cmd.index]
+    if (← generatedDeclarationChange s.p trial.p s.decls before false after).isSome then return none
   let affected := s.decls.filter (fun old => old.cmd.index ≥ d.cmd.index)
   let candidates ← requiredDecls trial.p (trial.decls.filter (fun newDecl => newDecl.cmd.index ≥ changed.cmd.index))
+  let key (item : Required) := if item.decl.generated then item.decl.userName else item.name
   let mut byName : Std.HashMap Name Required := {}
-  for cand in candidates do byName := byName.insert cand.name cand
+  for cand in candidates do byName := byName.insert (key cand) cand
   for req in ← requiredDecls s.p affected do
-    let some cand := byName.get? req.name | return none
+    let some cand := byName.get? (key req) | return none
     -- Even an incomplete definition must retain the value it currently computes.
     let errors ← compareDecl cand.decl.env trial.p.opts true #[] { req with sorriedDef := false } (some cand) false
     if !errors.isEmpty then return none
@@ -754,9 +762,15 @@ def simplifyTheorems : Tool := fun base args cancelTk? => do
     if !simplifications.contains r then userError s!"invalid args: simplifications: unknown simplification '{r}'"
   let cfg := common.toConfig cancelTk?
   let p ← runProcess base cfg content common.timeoutSeconds
-  let decls ← tryIO (collectDecls p)
+  let decls ← stableGeneratedNames <$> tryIO (collectElaboratedDecls p)
   let chosen ← selectedDecls p sel decls
-  let mut s := ({ content := p.content, p, decls, stats := simplifications.map (·, 0) } : RepairState).select chosen
+  let state : RepairState := {
+    content := p.content
+    p := p
+    decls := decls
+    includeGenerated := true
+    stats := simplifications.map (·, 0) }
+  let mut s := state.select chosen
   let mut iterations := 0
   while iterations < 10 do
     let beforeRound := s.content
