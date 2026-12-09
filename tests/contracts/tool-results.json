@@ -1095,6 +1095,33 @@
     },
     {
       "tool": "disprove",
+      "name": "disproof uses the public name of a hygienic theorem",
+      "args": {
+        "content": "import Init\nmacro \"emit_claim\" : command => `(theorem hidden : False := sorry)\nemit_claim\nemit_claim\n",
+        "names": [
+          "hidden._generated_1"
+        ],
+        "terminal_tactics": [
+          "exact id"
+        ]
+      },
+      "expected": {
+        "disproved_theorems": [
+          "hidden._generated_1"
+        ],
+        "disproof_outcomes": {
+          "hidden._generated_1": "negation_proved"
+        },
+        "results": {
+          "hidden._generated_1": "Disprove: goal is false! Proof of negation by exact id."
+        },
+        "negated": {
+          "hidden._generated_1": "¬False"
+        }
+      }
+    },
+    {
+      "tool": "disprove",
       "name": "disproof selects one theorem emitted by a command macro",
       "args": {
         "content": "import Init\nnamespace Evidence\nscoped syntax \"refute_here\" : tactic\nmacro_rules | `(tactic| refute_here) => `(tactic| exact id)\nend Evidence\nopen Lean\nmacro (name := verdict_macro) \"claims \" first:ident second:ident value:ident : command => do\n  let support ← `(command| syntax \"claimSupportWord\" : term)\n  let scopedClaim ← `(command| open scoped Evidence in theorem $first : False := sorry)\n  let otherClaim ← `(command| theorem $second : False := sorry)\n  let definition ← `(command| def $value : Nat := 42)\n  return ⟨mkNullNode #[support, scopedClaim, otherClaim, definition]⟩\nnamespace Trials\nclaims disputed sibling dataValue\nend Trials\ntheorem outside : False := sorry\n",

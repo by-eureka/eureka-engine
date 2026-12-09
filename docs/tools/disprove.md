@@ -1,6 +1,6 @@
 # disprove
 
-Attempt to disprove theorems by proving their negations. Named theorems emitted by a command macro are included in elaboration order.
+Attempt to disprove theorems by proving their negations. Named theorems emitted by a command macro are included in elaboration order. Use the public names reported by `check` to select those theorems.
 
 ## HTTP API
 
