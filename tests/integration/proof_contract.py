@@ -59,6 +59,69 @@ class ProviderContract(unittest.TestCase):
             self.assertEqual(response.status, 200)
             return json.load(response)
 
+    def test_verification_includes_generated_members_of_a_mixed_mutual_block(self):
+        cases = json.loads((ROOT / "tests/contracts/proof-results.json").read_text())
+        case = next(row for row in cases if row["name"] ==
+                    "unfinished generated theorem in a mixed mutual block fails verification")
+        statement = case["args"]["content"]
+        completed = statement.replace("(by sorry)", "trivial")
+        omitted = statement.replace("emitClaim middle from (by sorry)\n", "")
+        with core_gateway() as base:
+            for ignore_imports in (True, False):
+                with self.subTest(ignore_imports=ignore_imports):
+                    options = {"ignore_imports": ignore_imports}
+                    extracted = self.run_tool(base, "extract_theorems", completed, **options)
+                    middle = extracted["documents"]["Claims.middle"]
+                    self.assertEqual(middle["signature"], "theorem middle : True")
+                    self.assert_importable(middle["content"], "#check Claims.middle\n", "ExtractedMutualMember")
+                    index = 1 if "Claims.first" in extracted["documents"] else 0
+                    for selection in ({"names": ["Claims.middle"]}, {"indices": [index]}):
+                        checked = self.run_tool(base, "check", statement, **options, **selection)
+                        self.assertEqual(checked["failed_declarations"], ["Claims.middle"], checked)
+
+                    for candidate, okay, errors in (
+                        (case["args"]["content"], case["okay"], case["tool_errors"]),
+                        (omitted, False, ["Missing required declaration 'Claims.middle'"]),
+                        (completed, True, []),
+                    ):
+                        verdict = self.run_tool(base, "verify_proof", candidate, formal_statement=statement, **options)
+                        self.assertIs(verdict["okay"], okay, verdict)
+                        self.assertEqual(verdict["lean_messages"]["errors"], [])
+                        self.assertEqual(verdict["tool_messages"]["errors"], errors)
+                        self.assertEqual(verdict["failed_declarations"], [] if okay else ["Claims.middle"])
+
+    def test_selects_a_mutual_member_generated_by_an_imported_macro(self):
+        header = "import MutualMacro"
+        statement = (
+            f"{header}\nmutual\n"
+            "theorem first : True := trivial\n"
+            "emitImportedClaim middle\n"
+            "theorem last : True := trivial\n"
+            "end\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            env = {**os.environ, "LEAN_PATH": tmp}
+            env.setdefault("ELAN_TOOLCHAIN", (ROOT / "lean/lean-toolchain").read_text().strip())
+            (folder / "MutualMacro.lean").write_text(
+                'import Lean\nmacro "emitImportedClaim " claim:ident : command =>\n'
+                '  `(theorem $claim : True := by sorry)\n',
+                encoding="utf-8",
+            )
+            built = subprocess.run(
+                ["lean", "-o", "MutualMacro.olean", "MutualMacro.lean"],
+                cwd=folder,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+            with core_gateway(imports=header, lean_path=folder) as base:
+                checked = self.run_tool(base, "check", statement, names=["middle"])
+                self.assertIs(checked["okay"], True, checked)
+                self.assertEqual(checked["failed_declarations"], ["middle"], checked)
+
     def test_rejected_declarations_keep_source_without_inheriting_proof_metadata(self):
         imported = "import Init\ntheorem Nat.add_comm : False := by decide\n"
         repeated = ("import Init\nprivate theorem claim : True := trivial\n"

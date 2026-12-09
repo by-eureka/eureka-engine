@@ -29,6 +29,34 @@ private partial def elaboratedCommands (t : InfoTree) (found : Array (Name × Sy
     | _ => pure ()
     return children.foldl (fun acc child => elaboratedCommands child acc ctx?) found
 
+private def generatedDecl (cmd : CmdInfo) (syn : SynDecl) (name : Name) : Decl :=
+  { syn := { syn with cmd := cmd.stx }, cmd, name? := some name
+    userName := userFacingName name, env := cmd.envAfter, generated := true }
+
+/-- Use the members Lean elaborated, in their command order. Older Lean versions may omit
+written members when expanding one of their siblings. Reuse the parsed declarations that
+survive the expansion to keep their original source positions and visibility. -/
+private def expandedMutualDecls (cmd : CmdInfo) (written : Array Decl)
+    (commands : Array (Name × Syntax)) : Option (Array Decl) :=
+  -- Expand nested macros before accepting an intermediate version of the block.
+  commands.reverse.findSome? fun (scope, stx) => do
+    let original := innerCommand cmd.stx
+    let expanded := innerCommand stx
+    guard (expanded.isOfKind ``Parser.Command.mutual && expanded.getPos? == original.getPos?)
+    let mut found := #[]
+    let mut seenNames : Std.HashSet Name := {}
+    for syn in declsInCommand cmd.index expanded do
+      if let some d := written.find? (fun d =>
+          d.syn.startPos == syn.startPos && d.syn.shortName? == syn.shortName?) then
+        if let some name := d.name? then seenNames := seenNames.insert name
+        found := found.push d
+      else if let some name := resolveWrittenDecl? cmd syn scope then
+        unless seenNames.contains name do
+          seenNames := seenNames.insert name
+          found := found.push (generatedDecl cmd syn name)
+    guard (found.any (·.generated))
+    return Decl.withCommandDeclarations found
+
 /-- Collect written declarations and named declarations emitted by command macros.
 Several generated declarations can share one source span. -/
 def collectElaboratedDecls (p : Processed) : IO (Array Decl) := do
@@ -36,21 +64,23 @@ def collectElaboratedDecls (p : Processed) : IO (Array Decl) := do
     atCommand.insert d.cmd.index ((atCommand.getD d.cmd.index #[]).push d)
   let mut out := #[]
   for cmd in p.cmds do
-    if let some ds := written[cmd.index]? then
+    let ds := written[cmd.index]?.getD #[]
+    if (!ds.isEmpty && !(innerCommand cmd.stx).isOfKind ``Parser.Command.mutual) ||
+        cmd.newConsts.isEmpty || declaresCompilerSupport cmd.stx then
       out := out ++ ds
       continue
-    if cmd.newConsts.isEmpty || declaresCompilerSupport cmd.stx then continue
+    let commands := cmd.trees.foldl (fun acc tree => elaboratedCommands tree acc) #[]
+    if !ds.isEmpty then
+      out := out ++ (expandedMutualDecls cmd ds commands).getD ds
+      continue
     let mut seen : Std.HashSet Name := {}
     let mut generated := #[]
-    let commands := cmd.trees.foldl (fun acc tree => elaboratedCommands tree acc) #[]
     for (scope, stx) in commands do
       for syn in declsInCommand cmd.index stx do
         let some n := resolveWrittenDecl? cmd syn scope | continue
         if seen.contains n then continue
         seen := seen.insert n
-        generated := generated.push {
-          syn := { syn with cmd := cmd.stx }, cmd, name? := some n
-          userName := userFacingName n, env := cmd.envAfter, generated := true }
+        generated := generated.push (generatedDecl cmd syn n)
     out := out ++ Decl.withCommandDeclarations generated
   return out
 

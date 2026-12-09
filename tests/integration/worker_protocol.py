@@ -313,10 +313,11 @@ class CompiledWorkerProtocol(unittest.TestCase):
         contract = Path(__file__).resolve().parents[1] / "contracts/proof-results.json"
         cases = {row["name"]: row for row in json.loads(contract.read_text())}
         expected = {
-            "omitted macro-generated theorem fails verification": "Tasks.Trial.result",
-            "unfinished macro-generated proof fails verification": "result",
-            "generated theorem verifies without the parser helper": "present",
-            "negation of a macro-generated theorem verifies": "refutable",
+            "omitted macro-generated theorem fails verification": ["Tasks.Trial.result"],
+            "unfinished macro-generated proof fails verification": ["result"],
+            "generated theorem verifies without the parser helper": ["present"],
+            "negation of a macro-generated theorem verifies": ["refutable"],
+            "unfinished generated theorem in a mixed mutual block fails verification": ["Claims.middle"],
         }
         for ignore_imports in (True, False):
             requests = [
@@ -332,7 +333,7 @@ class CompiledWorkerProtocol(unittest.TestCase):
                     self.assertIs(result["okay"], cases[name]["okay"], result)
                     self.assertEqual(result["failed_declarations"], cases[name]["failed_declarations"])
                     self.assertEqual(result["_formal_declarations"], {
-                        "theorems": [expected[name]], "definitions": [],
+                        "theorems": expected[name], "definitions": [],
                     })
 
     def test_verifier_skips_permitted_macro_generated_proofs(self):
