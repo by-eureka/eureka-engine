@@ -618,6 +618,109 @@ def simplifySelectedProofs (env : Environment) : IO Unit := do
         (← passCount result "simplification_stats" "apply_linter_hints") == (if emitsHints then 2 else 0) do
       throw <| IO.userError s!"unexpected simplification of the nested proof: {result}"
 
+def insertWrittenMacroPlaceholders (env : Environment) : IO Unit := do
+  let base := repairBase env
+  let pass := "insert_sorries"
+  let run (source : String) (selection : List (String × Json)) :=
+    runProofTool repairProofs base source (("repairs", toJson #[pass]) :: selection)
+  let content (row : Json) := IO.ofExcept (row.getObjValAs? String "content")
+  let macroHeader := "import Init\nmacro \"prove \" n:ident \" from \" p:term : command =>\n" ++
+    "  `(theorem $n : True := $p)\n"
+  let sibling := "prove spare from (by trivial)\n"
+  let source := macroHeader ++ "prove chosen from (by skip)\n" ++ sibling
+  let expected := macroHeader ++ "prove chosen from (by skip; sorry)\n" ++ sibling
+  for selection in [[], [("names", toJson #["chosen"])], [("indices", toJson #[(-2 : Int)])]] do
+    let row ← run source selection
+    let output ← content row
+    let checked ← runProofTool check base output []
+    unless output == expected && (← passCount row "repair_stats" pass) == 1 &&
+        (← IO.ofExcept (checked.getObjValAs? Bool "okay")) &&
+        (← IO.ofExcept (checked.getObjValAs? (Array String) "failed_declarations")) == #["chosen"] do
+      throw <| IO.userError s!"no placeholder was inserted in the chosen macro proof: {row}"
+    let again ← run output selection
+    unless (← content again) == output && (← passCount again "repair_stats" pass) == 0 do
+      throw <| IO.userError s!"a second insertion changed the macro proof: {again}"
+    let finished ← runProofTool repairProofs base output [("repairs", toJson #["apply_terminal_tactics"]),
+      ("terminal_tactics", toJson #["trivial"])]
+    let verified ← runProofTool verifyProof base ((← content finished) ++ "example : True ∧ True := ⟨chosen, spare⟩\n")
+      [("formal_statement", toJson expected)]
+    unless (← IO.ofExcept (verified.getObjValAs? Bool "okay")) do
+      throw <| IO.userError s!"the generated placeholder could not be completed: {verified}"
+
+  let pair := "import Init\nmacro \"pair \" n:ident m:ident \" from \" p:term : command =>\n" ++
+    "  `(section\n    theorem $n : True := $p\n    theorem $m : True := $p\n  end)\n"
+  let shared := pair ++ "pair chosen spare from (by skip)\n"
+  let kept ← run shared [("names", toJson #["chosen"])]
+  unless (← content kept) == shared && (← passCount kept "repair_stats" pass) == 0 do
+    throw <| IO.userError s!"the repair added a placeholder to a shared macro argument: {kept}"
+
+  let multiple := macroHeader.replace "$n : True" "$n : True ∧ True" ++ "prove chosen from (by constructor)\n"
+  let staged ← run multiple []
+  let output ← content staged
+  unless hasText output "(by constructor; all_goals sorry)" &&
+      (← IO.ofExcept (staged.getObjValAs? Bool "okay")) && (← passCount staged "repair_stats" pass) == 1 do
+    throw <| IO.userError s!"the repair lost one of the open goals in the macro proof: {staged}"
+
+  let changing := "import Init\npartial def containsSorry : Lean.Syntax → Bool\n" ++
+    "  | .atom _ \"sorry\" => true\n  | .node _ _ children => children.any containsSorry\n  | _ => false\n" ++
+    "macro \"changes \" n:ident \" from \" p:term : command => do\n" ++
+    "  if containsSorry p.raw then\n    `(theorem $n : True ∧ True := ⟨trivial, trivial⟩)\n" ++
+    "  else\n    `(theorem $n : True := $p)\nchanges chosen from (by skip)\n"
+  let rejected ← run changing []
+  unless (← content rejected) == changing && (← passCount rejected "repair_stats" pass) == 0 do
+    throw <| IO.userError s!"the repair changed the theorem's signature: {rejected}"
+
+def removeExtraneousMacroTactics (env : Environment) : IO Unit := do
+  let base := repairBase env
+  let pass := "remove_extraneous_tactics"
+  let run (source : String) (selection : List (String × Json)) := do
+    let row ← runProofTool repairProofs base source (("repairs", toJson #[pass]) :: selection)
+    let output ← IO.ofExcept (row.getObjValAs? String "content")
+    let okay ← IO.ofExcept (row.getObjValAs? Bool "okay")
+    return (output, okay, ← passCount row "repair_stats" pass)
+  let macroHeader := "import Init\nmacro \"prove \" n:ident \" from \" p:term : command =>\n" ++
+    "  `(theorem $n : True := $p)\n"
+  let selected := "prove chosen from (by trivial; exact True.intro)\n"
+  let sibling := "prove spare from (by trivial)\n"
+  let source := macroHeader ++ selected ++ sibling
+  let corrected := macroHeader ++ "prove chosen from (by trivial)\n" ++ sibling
+  for selection in [[], [("names", toJson #["chosen"])], [("indices", toJson #[(-2 : Int)])]] do
+    let (output, okay, count) ← run source selection
+    let checked ← process base {} (output ++ "example : True ∧ True := ⟨chosen, spare⟩\n")
+    unless output == corrected && okay && count == 1 && !checked.hasErrors do
+      throw <| IO.userError s!"the generated tactic repair missed its target: {output}"
+    let (again, okay, count) ← run output selection
+    unless again == output && okay && count == 0 do
+      throw <| IO.userError s!"the generated tactic repair was not idempotent: {again}"
+
+  let pair := "import Init\nmacro \"pair \" n:ident m:ident \" from \" p:term \" and \" q:term : command =>\n" ++
+    "  `(section\n    theorem $n : True := $p\n    theorem $m : True := $q\n  end)\n"
+  let bad := "(by trivial; exact True.intro)"
+  let both := pair ++ s!"pair first second from {bad} and {bad}\n"
+  let (output, okay, count) ← run both [("indices", toJson #[(-1 : Int)])]
+  unless output == pair ++ s!"pair first second from {bad} and (by trivial)\n" && !okay && count == 1 do
+    throw <| IO.userError s!"the repair touched another proof in the same invocation: {output}"
+  let (output, okay, count) ← run output [("names", toJson #["first"])]
+  unless output == pair ++ "pair first second from (by trivial) and (by trivial)\n" && okay && count == 1 do
+    throw <| IO.userError s!"the remaining macro proof could not be repaired: {output}"
+
+  let shared := "import Init\nmacro \"pair \" n:ident m:ident \" from \" p:term : command =>\n" ++
+    "  `(section\n    theorem $n : True := $p\n    theorem $m : True := $p\n  end)\n" ++
+    s!"pair first second from {bad}\n"
+  let (output, okay, count) ← run shared [("names", toJson #["first"])]
+  unless output == shared && !okay && count == 0 do
+    throw <| IO.userError s!"the repair changed a shared macro argument: {output}"
+
+  let changing := "import Init\npartial def containsExact : Lean.Syntax → Bool\n" ++
+    "  | .atom _ \"exact\" => true\n  | .node _ _ children => children.any containsExact\n  | _ => false\n" ++
+    "macro \"changes \" n:ident \" from \" p:term : command => do\n" ++
+    "  if containsExact p.raw then\n    `(theorem $n : True := $p)\n" ++
+    "  else\n    `(theorem $n : True ∧ True := ⟨trivial, trivial⟩)\n" ++
+    s!"changes chosen from {bad}\n"
+  let (output, okay, count) ← run changing []
+  unless output == changing && !okay && count == 0 do
+    throw <| IO.userError s!"the repair changed a generated theorem's statement: {output}"
+
 def simplifyGeneratedProofs (env : Environment) : IO Unit := do
   let base := repairBase env
   let run (content : String) (pass : String) (selection : List (String × Json)) := do

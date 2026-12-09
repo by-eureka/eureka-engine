@@ -88,6 +88,8 @@ private def runRepairTests (env : Lean.Environment) : IO Unit := do
   Tests.repairSelection env
   Tests.terminalRepairBoundaries env
   Tests.terminalRepairMacroProofs env
+  Tests.insertWrittenMacroPlaceholders env
+  Tests.removeExtraneousMacroTactics env
   Tests.terminalRepairMixedGoals env
   Tests.nestedOpenGoalRepairs env
   Tests.terminalRepairElaboratedHoles env

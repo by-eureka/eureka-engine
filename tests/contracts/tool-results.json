@@ -1426,6 +1426,55 @@
       ]
     },
     {
+      "tool": "repair_proofs",
+      "name": "insert and complete a placeholder in a generated theorem's written proof",
+      "args": {
+        "content": "import Init\nmacro \"prove \" name:ident \" from \" p:term : command =>\n  `(theorem $name : True := $p)\nprove chosen from (by skip)\nprove spare from (by trivial)\n",
+        "names": [
+          "chosen"
+        ],
+        "repairs": [
+          "insert_sorries",
+          "apply_terminal_tactics"
+        ],
+        "terminal_tactics": [
+          "trivial"
+        ]
+      },
+      "expected": {
+        "okay": true,
+        "repair_stats": {
+          "insert_sorries": 1,
+          "apply_terminal_tactics": 1
+        }
+      },
+      "contains": "prove chosen from (by skip; trivial)\nprove spare from (by trivial)",
+      "formal_statement": "import Init\nmacro \"prove \" name:ident \" from \" p:term : command =>\n  `(theorem $name : True := $p)\nprove chosen from sorry\nprove spare from (by trivial)\n",
+      "consumer": "example : True ∧ True := ⟨chosen, spare⟩"
+    },
+    {
+      "tool": "repair_proofs",
+      "name": "remove an extra tactic from a generated theorem's written proof",
+      "args": {
+        "content": "import Init\nmacro \"prove \" name:ident \" from \" p:term : command =>\n  `(theorem $name : True := $p)\nprove chosen from (by trivial; exact True.intro)\nprove spare from (by trivial)\n",
+        "indices": [
+          -2
+        ],
+        "repairs": [
+          "remove_extraneous_tactics"
+        ]
+      },
+      "expected": {
+        "okay": true,
+        "repair_stats": {
+          "remove_extraneous_tactics": 1
+        }
+      },
+      "contains": "prove chosen from (by trivial)\nprove spare from (by trivial)",
+      "formal_statement": "import Init\nmacro \"prove \" name:ident \" from \" p:term : command =>\n  `(theorem $name : True := $p)\nprove chosen from (by trivial)\nprove spare from (by trivial)\n",
+      "consumer": "example : True ∧ True := ⟨chosen, spare⟩"
+    },
+    {
       "tool": "have2sorry",
       "name": "erase a written have in a generated theorem",
       "args": {
