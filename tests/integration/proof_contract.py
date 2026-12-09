@@ -1410,6 +1410,70 @@ end Other"""
                     verified = self.run_tool(base, "verify_proof", complete, formal_statement=ready.replace("ready", "claim"))
                     self.assertIs(verified["okay"], True, verified)
 
+    def test_reordered_generated_values_match_their_original_invocations(self):
+        count = 48
+        header = (
+            "import Init\nnamespace Groups\n"
+            'macro "answer " label:ident " withValue " value:term : command =>\n'
+            "  `(opaque hidden : Nat := $value)\n"
+        )
+        footer = "end Groups\n"
+        formal = header + "".join(
+            f"answer key{i} withValue (by exact {i})\n" for i in range(count)
+        ) + footer
+        reordered = header + "".join(
+            f"answer key{i} withValue {i}\n" for i in reversed(range(count))
+        ) + footer
+        altered = reordered.replace("answer key10 withValue 10\n", "answer key10 withValue 900\n")
+        with core_gateway(reuse_worker=True) as base:
+            for ignore_imports in (True, False):
+                with self.subTest(ignore_imports=ignore_imports):
+                    options = {"formal_statement": formal, "ignore_imports": ignore_imports}
+                    accepted = self.run_tool(base, "verify_proof", reordered, **options)
+                    self.assertIs(accepted["okay"], True, accepted)
+                    self.assertEqual(accepted["failed_declarations"], [])
+                    self.assertEqual(accepted["lean_messages"]["errors"], [])
+
+                    rejected = self.run_tool(base, "verify_proof", altered, **options)
+                    self.assertIs(rejected["okay"], False, rejected)
+                    self.assertEqual(rejected["lean_messages"]["errors"], [])
+                    name = f"Groups.hidden._generated_{count - 11}"
+                    self.assertEqual(rejected["failed_declarations"], [name])
+                    self.assertEqual(rejected["tool_messages"]["errors"], [
+                        f"Definition '{name}' does not match expected signature: expected value 10, got 900"
+                    ])
+
+    def test_wide_generated_verification_preserves_invocation_order(self):
+        count = 320
+        header = (
+            "import Init\nnamespace Groups\n"
+            'macro "answer " label:ident " withValue " value:term : command =>\n'
+            "  `(opaque hidden : Nat := $value)\n"
+        )
+        footer = "end Groups\n"
+        formal = header + "".join(
+            f"answer alpha withValue (by exact {i})\nanswer beta withValue (by exact {i + count})\n"
+            for i in range(count)
+        ) + footer
+        groups = header + "".join(f"answer beta withValue {i + count}\n" for i in range(count))
+        groups += "".join(f"answer alpha withValue {i}\n" for i in range(count - 1))
+        with core_gateway(reuse_worker=True) as base:
+            correct = groups + f"answer alpha withValue {count - 1}\n" + footer
+            accepted = self.run_tool(base, "verify_proof", correct, formal_statement=formal, timeout_seconds=30)
+            self.assertIs(accepted["okay"], True, accepted)
+            self.assertEqual(accepted["failed_declarations"], [])
+            self.assertEqual(accepted["lean_messages"]["errors"], [])
+
+            altered = groups + f"answer alpha withValue {count}\n" + footer
+            rejected = self.run_tool(base, "verify_proof", altered, formal_statement=formal, timeout_seconds=30)
+            self.assertIs(rejected["okay"], False, rejected)
+            self.assertEqual(rejected["lean_messages"]["errors"], [])
+            name = f"Groups.hidden._generated_{2 * count - 1}"
+            self.assertEqual(rejected["failed_declarations"], [name])
+            self.assertEqual(rejected["tool_messages"]["errors"], [
+                f"Definition '{name}' does not match expected signature: expected value {count - 1}, got {count}"
+            ])
+
     def test_verification_deadline_stops_comparing_declarations(self):
         count = 16
         with tempfile.TemporaryDirectory() as folder, core_gateway(imports="import Lean", reuse_worker=True) as base:

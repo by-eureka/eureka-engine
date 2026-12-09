@@ -1,5 +1,30 @@
 [
   {
+    "name": "verification keeps repaired macro invocations with distinct identifier spellings",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "import Init\nnamespace Groups\nmacro \"answer \" label:ident \" withValue \" value:term : command =>\n  `(opaque hidden : Nat := $value)\nanswer α withValue (by sorry)\nanswer «α» withValue (by exact 4)\nanswer α withValue (by exact 8)\nend Groups\n",
+      "content": "import Init\nnamespace Groups\nmacro \"answer \" label:ident \" withValue \" value:term : command =>\n  `(opaque hidden : Nat := $value)\nanswer «α» withValue 4\nanswer α withValue 1\nanswer α withValue 8\nend Groups\n"
+    },
+    "okay": true,
+    "failed_declarations": []
+  },
+  {
+    "name": "verification rejects a changed fixed value in a reordered generated group",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "import Init\nnamespace Groups\nmacro \"answer \" label:ident \" withValue \" value:term : command =>\n  `(opaque hidden : Nat := $value)\nanswer α withValue (by sorry)\nanswer «α» withValue (by exact 4)\nanswer α withValue (by exact 8)\nend Groups\n",
+      "content": "import Init\nnamespace Groups\nmacro \"answer \" label:ident \" withValue \" value:term : command =>\n  `(opaque hidden : Nat := $value)\nanswer «α» withValue 4\nanswer α withValue 1\nanswer α withValue 2\nend Groups\n"
+    },
+    "okay": false,
+    "failed_declarations": [
+      "Groups.hidden._generated_2"
+    ],
+    "tool_errors": [
+      "Definition 'Groups.hidden._generated_2' does not match expected signature: expected value 8, got 2"
+    ]
+  },
+  {
     "name": "verification matches repeated generated theorems after written proof repairs",
     "tool": "verify_proof",
     "args": {
