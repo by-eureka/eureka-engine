@@ -271,11 +271,11 @@ def verifyProof (base : BaseEnv) (args : Json) (cancelTk? : Option IO.CancelToke
     userError s!"formal_statement does not compile: {msgs.errors.getD 0 ""}"
   let formalDecls ← tryIO (collectElaboratedDecls pf)
   let formal ← tryIO (requiredDecls pf formalDecls)
-  -- The candidate; the proofs of permitted sorries are not elaborated.
+  -- Skip permitted candidate proofs at declaration elaboration, including in macro expansions.
   let permittedNames := permitted.map String.toName
   let cfgC :=
     if permitted.isEmpty then cfg
-    else { cfg with skipProofs := .some fun ns decl =>
+    else { cfg with skipExpandedProofs := .some fun ns decl =>
       let name := qualifyDeclName ns decl[1][1][0].getId
       permittedNames.any (nameEndsWith name) }
   let tc0 ← tryIO nowMs

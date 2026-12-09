@@ -455,6 +455,52 @@ def permittedMutualProofs (env : Environment) : IO Unit := do
   expectVerdict (← verifySources env formal (candidate.replace "(1 : Nat) = 1" "(2 : Nat) = 2") opts)
     false #["Tasks.pending"]
 
+def permittedGeneratedProofs (env : Environment) : IO Unit := do
+  let formal := r#"import Init
+namespace Tasks
+theorem pending : True := sorry
+theorem finished : True := sorry
+end Tasks
+"#
+  let candidate := r#"import Init
+open Lean
+macro "emitProofPair" : command => do
+  let pending := mkIdent `pending
+  let finished := mkIdent `finished
+  let a ← `(command| theorem $pending : True := by exact Nat.zero)
+  let b ← `(command| theorem $finished : True := $pending)
+  return ⟨mkNullNode #[a, b]⟩
+namespace Tasks
+emitProofPair
+end Tasks
+"#
+  for name in ["pending", "Tasks.pending"] do
+    let accepted ← verifySources env formal candidate [("permitted_sorries", toJson #[name])]
+    expectVerdict accepted true #[]
+    let lean ← IO.ofExcept (accepted.getObjValAs? Msgs "lean_messages")
+    unless lean.errors.isEmpty do
+      throw <| IO.userError s!"a permitted generated proof emitted a Lean error: {repr lean}"
+  let options := [("permitted_sorries", toJson #["Tasks.pending"])]
+  let broken := candidate.replace "$finished : True := $pending" "$finished : True := by exact Nat.succ"
+  let rejected ← verifySources env formal broken options
+  expectVerdict rejected false #["Tasks.finished"]
+  let lean ← IO.ofExcept (rejected.getObjValAs? Msgs "lean_messages")
+  unless lean.errors.size == 1 && lean.errors.any (fun e => (e.splitOn "Nat.succ").length > 1) do
+    throw <| IO.userError s!"the unpermitted sibling lost its proof error: {repr lean}"
+  let changed := candidate.replace "$pending : True" "$pending : False"
+    |>.replace "$finished : True := $pending" "$finished : True := trivial"
+  let rejected ← verifySources env formal changed options
+  expectVerdict rejected false #["Tasks.pending"]
+  let lean ← IO.ofExcept (rejected.getObjValAs? Msgs "lean_messages")
+  unless lean.errors.isEmpty do
+    throw <| IO.userError s!"comparison returned a proof error for a permitted statement: {repr lean}"
+  let malformed := changed.replace "$pending : False" "$pending : MissingGeneratedStatementType"
+  let rejected ← verifySources env formal malformed options
+  let lean ← IO.ofExcept (rejected.getObjValAs? Msgs "lean_messages")
+  unless !(← IO.ofExcept (rejected.getObjValAs? Bool "okay")) &&
+      lean.errors.any (fun e => (e.splitOn "MissingGeneratedStatementType").length > 1) do
+    throw <| IO.userError s!"the permitted statement's type error was lost: {rejected}"
+
 def verifyStatementAxioms (env : Environment) : IO Unit := do
   let allow := [("allow_statement_axioms", toJson true)]
   let formal := "abbrev Label := True\naxiom premise : Label\ntheorem claim : True := sorry"
