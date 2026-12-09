@@ -109,6 +109,28 @@ def verifyComparisonCancellation (env : Environment) : IO Unit := do
   unless result.okay && result.failed.isEmpty do
     throw <| IO.userError "cancellation affected the next comparison"
 
+def declarationAuditCancellation (env : Environment) : IO Unit := do
+  let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
+  let source := "axiom assumption : True\ntheorem first : True := assumption\ntheorem second : True := first\n"
+  let p ← process base {} source
+  let decls ← collectElaboratedDecls p
+  let token ← IO.CancelToken.new
+  token.set
+  let expectTimeout (action : IO Unit) := do
+    let .error (.runtime "lean worker timeout after 0.125s" (some "LeanTimeout")) ←
+      (tryLeanIO 0.125 action).run
+      | throw <| IO.userError "an expired axiom audit returned a result"
+  expectTimeout (discard <| reportDecls p decls (cancelTk? := some token))
+  expectTimeout (discard <| reportDecls p #[] (cancelTk? := some token))
+  expectTimeout (discard <| auditAxioms p.state.env p.state.env `second #[] (some token))
+  let active ← IO.CancelToken.new
+  let expected := collectAxiomsExcept p.state.env `second #[]
+  let axioms ← auditAxioms p.state.env p.state.env `second #[] (some active)
+  let reports ← reportDecls p decls (cancelTk? := some active)
+  let failed := reports.filter (·.failed) |>.map (·.decl.userName)
+  unless axioms == expected && axioms == #[`assumption] && failed == #[`first, `second] do
+    throw <| IO.userError s!"the retry changed the axiom audit: {axioms}, {failed}"
+
 def verifyGeneratedDeclarations (env : Environment) : IO Unit := do
   let header := "macro (name := active_claim_macro) \"claim \" n:ident \" : \" t:term \" := \" p:term : command =>\n" ++
     "  `(command| theorem $n : $t := $p)\n"

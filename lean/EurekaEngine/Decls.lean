@@ -492,45 +492,66 @@ def Decl.directlyUsesSorry (d : Decl) (includeSynthetic : Bool := true) : Bool :
         n != peer && n.isPrefixOf peer && peer.isPrefixOf c
     constUsesSorry d.env n constants includeSynthetic
 
-/-- Collect axioms from local declarations and an imported proof environment. -/
-partial def collectAxiomsExceptWithImports (env importEnv : Environment) (n : Name)
-    (stopAt : Array Name) : Array Name := Id.run do
-  let collectImported (c : Name) : Array Name :=
+private structure AxiomTraversal where
+  pending : List Name
+  visited : Std.HashSet Name := {}
+  axioms : Array Name := #[]
+
+private def visitAxiomDependency (env importEnv : Environment) (root : Name)
+    (stopAt : Array Name) (name : Name) (state : AxiomTraversal) : AxiomTraversal := Id.run do
+  let mut state := state
+  if state.visited.contains name then return state
+  state := { state with visited := state.visited.insert name }
+  if name != root && stopAt.contains name then return state
+  -- Lean can expose only the type of an imported theorem. Its module records the real axioms.
+  if env.header.isModule && isImportedConstant env name then
     let _ : MonadEnv (StateM Environment) := { getEnv := get, modifyEnv := modify }
-    StateT.run' (m := Id) (Lean.collectAxioms c) importEnv
-  let mut visited : Std.HashSet Name := {}
-  let mut axioms : Array Name := #[]
-  let mut stack : List Name := [n]
-  while !stack.isEmpty do
-    match stack with
-    | [] => break
-    | c :: rest =>
-      stack := rest
-      if visited.contains c then continue
-      visited := visited.insert c
-      if c != n && stopAt.contains c then continue
-      -- Lean can expose only the type of an imported theorem. Its module records the real axioms.
-      if env.header.isModule && isImportedConstant env c then
-        for axiomName in collectImported c do
-          if !axioms.contains axiomName then axioms := axioms.push axiomName
-        continue
-      match env.find? c with
-      | some (.axiomInfo info) =>
-        if !axioms.contains c then axioms := axioms.push c
-        -- An assumption used in a proof can itself depend on another assumption.
-        if c != n then stack := info.type.getUsedConstants.toList ++ stack
-      | some ci =>
-        stack := ci.type.getUsedConstants.toList ++ stack
-        if let .inductInfo info := ci then
-          if isLocalConstant env c then stack := info.ctors ++ stack
-        if let some v := constValue? ci then
-          stack := v.getUsedConstants.toList ++ stack
-      | none => pure ()
-  return axioms
+    let imported : Array Name := StateT.run' (m := Id) (Lean.collectAxioms name) importEnv
+    for axiomName in imported do
+      if !state.axioms.contains axiomName then
+        state := { state with axioms := state.axioms.push axiomName }
+    return state
+  match env.find? name with
+  | some (.axiomInfo info) =>
+    if !state.axioms.contains name then state := { state with axioms := state.axioms.push name }
+    -- An assumption used in a proof can itself depend on another assumption.
+    if name != root then state := { state with pending := info.type.getUsedConstants.toList ++ state.pending }
+  | some info =>
+    let mut pending := info.type.getUsedConstants.toList ++ state.pending
+    if let .inductInfo inductiveInfo := info then
+      if isLocalConstant env name then pending := inductiveInfo.ctors ++ pending
+    if let some value := constValue? info then pending := value.getUsedConstants.toList ++ pending
+    state := { state with pending }
+  | none => pure ()
+  return state
+
+private def AxiomTraversal.step (state : AxiomTraversal) (env importEnv : Environment)
+    (root : Name) (stopAt : Array Name) : AxiomTraversal :=
+  match state.pending with
+  | [] => state
+  | name :: rest => visitAxiomDependency env importEnv root stopAt name { state with pending := rest }
+
+/-- Collect axioms from local declarations and an imported proof environment. -/
+def collectAxiomsExceptWithImports (env importEnv : Environment) (root : Name)
+    (stopAt : Array Name) : Array Name := Id.run do
+  let mut state : AxiomTraversal := { pending := [root] }
+  while !state.pending.isEmpty do
+    state := state.step env importEnv root stopAt
+  return state.axioms
 
 /-- Axioms used by a constant, not descending into the constants in `stopAt` (permitted sorries). -/
 def collectAxiomsExcept (env : Environment) (n : Name) (stopAt : Array Name) : Array Name :=
   collectAxiomsExceptWithImports env env n stopAt
+
+/-- Walk the same proof dependencies while honoring a worker deadline. -/
+def auditAxioms (env importEnv : Environment) (root : Name) (stopAt : Array Name)
+    (cancelTk? : Option IO.CancelToken) : IO (Array Name) := do
+  let mut state : AxiomTraversal := { pending := [root] }
+  while !state.pending.isEmpty do
+    checkCancellation cancelTk?
+    state := state.step env importEnv root stopAt
+  checkCancellation cancelTk?
+  return state.axioms
 
 /-- Load proof bodies for module imports from before Lean exported axiom dependencies. -/
 def legacyAxiomImports? (p : Processed) : IO (Option Environment) := do
@@ -554,7 +575,9 @@ standard set (glob patterns ending in `*` allowed); `skipNames` are not checked 
 axioms (permitted sorries). A declaration "has errors" when elaboration did not produce its
 constant, or the kernel rejected it (Lean then adds it as an axiom of itself). -/
 def reportDecls (p : Processed) (decls : Array Decl) (extraAllowedAxioms : Array String := #[])
-    (skipNames : Array Name := #[]) (allowedNames : Array Name := #[]) : IO (Array DeclReport) := do
+    (skipNames : Array Name := #[]) (allowedNames : Array Name := #[])
+    (cancelTk? : Option IO.CancelToken := none) : IO (Array DeclReport) := do
+  checkCancellation cancelTk?
   let auditedImports? ← if decls.isEmpty then pure none else legacyAxiomImports? p
   let mut out := #[]
   let isPermitted (d : Decl) :=
@@ -563,6 +586,7 @@ def reportDecls (p : Processed) (decls : Array Decl) (extraAllowedAxioms : Array
   let stopAt := decls.filterMap fun d' =>
     if isPermitted d' then d'.name? else none
   for d in decls do
+    checkCancellation cancelTk?
     if d.syn.kind == "example" then continue
     let env := d.env
     let permitted := isPermitted d
@@ -571,10 +595,8 @@ def reportDecls (p : Processed) (decls : Array Decl) (extraAllowedAxioms : Array
       -- The declaration produced no constant: it did not compile.
       out := out.push { decl := d, hasErrors := true, usesSorry := false, badAxioms := #[], isUnsafe := false }
     | some n =>
-      let axioms := if permitted then #[] else
-        match auditedImports? with
-        | some imported => collectAxiomsExceptWithImports env imported n stopAt
-        | none => collectAxiomsExcept env n stopAt
+      let axioms ← if permitted then pure #[] else
+        auditAxioms env (auditedImports?.getD env) n stopAt cancelTk?
       -- A non-axiom that is its own axiom was rejected by the kernel and added as an axiom.
       let isAxiomDecl := match env.find? n with
         | some (.axiomInfo _) => true
@@ -587,6 +609,7 @@ def reportDecls (p : Processed) (decls : Array Decl) (extraAllowedAxioms : Array
         | some ci => ci.isUnsafe
         | none => false
       out := out.push { decl := d, hasErrors, usesSorry, badAxioms, isUnsafe }
+  checkCancellation cancelTk?
   return out
 
 /-- Does the file use the banned `open private` command? -/
