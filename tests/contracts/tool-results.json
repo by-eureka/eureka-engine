@@ -254,6 +254,32 @@
   },
   "additional_cases": [
     {
+      "tool": "verify_proof",
+      "name": "verify reformatted generated types, constructors, and projections",
+      "args": {
+        "formal_statement": "import Init\nopen Lean\nmacro \"emitData \" claim:ident : command => do\n  let ctor := mkIdent `one\n  let field := mkIdent `number\n  let label ← `(command| inductive Label where | $ctor:ident : Label)\n  let record ← `(command| structure Record where $field:ident : Nat)\n  let proof ← `(command| theorem $claim (r : Record) :\n    (Label.one : Label) = Label.one ∧ Record.number r = Record.number r := by sorry)\n  return ⟨mkNullNode #[label, record, proof]⟩\nemitData answer\n",
+        "content": "import Init\nopen Lean\nmacro \"emitData \" claim:ident : command => do\n  let ctor := mkIdent `one\n  let field := mkIdent `number\n  let label ← `(command| inductive Label where | $ctor:ident : Label)\n  let record ← `(command| structure Record where $field:ident : Nat)\n  let proof ← `(command| theorem $claim (r : Record) :\n    (Label.one : Label) = Label.one ∧ Record.number r = Record.number r := ⟨rfl, rfl⟩)\n  return ⟨mkNullNode #[label, record, proof]⟩\nemitData    answer\n",
+        "use_def_eq": false
+      },
+      "expected": {
+        "okay": true,
+        "failed_declarations": []
+      }
+    },
+    {
+      "tool": "verify_proof",
+      "name": "verify a reformatted invocation with hygienic declarations",
+      "args": {
+        "formal_statement": "import Init\nopen Lean\nmacro \"emitClaim \" claim:ident : command => do\n  let value ← `(command| def witness : Nat := 2)\n  let helper ← `(command| theorem helperProof : witness = 2 := by sorry)\n  let result ← `(command| theorem $claim : witness = 2 := by sorry)\n  return ⟨mkNullNode #[value, helper, result]⟩\nemitClaim answer\n",
+        "content": "import Init\nopen Lean\nmacro \"emitClaim \" claim:ident : command => do\n  let value ← `(command| def witness : Nat := 2)\n  let helper ← `(command| theorem helperProof : witness = 2 := rfl)\n  let result ← `(command| theorem $claim : witness = 2 := rfl)\n  return ⟨mkNullNode #[value, helper, result]⟩\nemitClaim    answer\n",
+        "use_def_eq": false
+      },
+      "expected": {
+        "okay": true,
+        "failed_declarations": []
+      }
+    },
+    {
       "tool": "extract_theorems",
       "name": "extract a theorem emitted by a command macro",
       "args": {
