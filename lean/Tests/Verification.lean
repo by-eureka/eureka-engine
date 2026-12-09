@@ -90,6 +90,25 @@ private def expectVerdict (result : Json) (okay : Bool) (failed : Array String) 
       (← IO.ofExcept (result.getObjValAs? (Array String) "failed_declarations")) == failed do
     throw <| IO.userError s!"expected {okay}, {failed}; got {result}"
 
+def verifyComparisonCancellation (env : Environment) : IO Unit := do
+  let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
+  let p ← process base {} "import Init\ntheorem claim : True := trivial\n"
+  let decls ← collectElaboratedDecls p
+  let #[claim] ← requiredDecls p decls | throw <| IO.userError "missing verification fixture"
+  let compare (pairs : Array (Required × Option Required)) (token : Option IO.CancelToken) :=
+    tryLeanIO 0.125 <| verifyAgainst p pairs decls {} true #[] #[] (fun req _ => req.name) false
+      (cancelTk? := token)
+  let token ← IO.CancelToken.new
+  token.set
+  for pairs in [#[], #[(claim, some claim)]] do
+    let .error (.runtime "lean worker timeout after 0.125s" (some "LeanTimeout")) ←
+      (compare pairs (some token)).run
+      | throw <| IO.userError "an expired comparison returned a proof verdict"
+  let .ok result ← (compare #[(claim, some claim)] none).run
+    | throw <| IO.userError "could not retry the cancelled comparison"
+  unless result.okay && result.failed.isEmpty do
+    throw <| IO.userError "cancellation affected the next comparison"
+
 def verifyGeneratedDeclarations (env : Environment) : IO Unit := do
   let header := "macro (name := active_claim_macro) \"claim \" n:ident \" : \" t:term \" := \" p:term : command =>\n" ++
     "  `(command| theorem $n : $t := $p)\n"

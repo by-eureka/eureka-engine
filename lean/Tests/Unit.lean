@@ -70,6 +70,7 @@ private def runFrontendAndWorkerTests (base : EurekaEngine.BaseEnv) : IO Unit :=
 
 private def runVerificationTests (env : Lean.Environment) : IO Unit := do
   run_test Tests.verification env
+  run_test Tests.verifyComparisonCancellation env
   run_test Tests.verifyGeneratedDeclarations env
   run_test Tests.verifyStableGeneratedDiagnostics env
   run_test Tests.verifyRepairedHygienicProofs env

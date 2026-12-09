@@ -1410,6 +1410,60 @@ end Other"""
                     verified = self.run_tool(base, "verify_proof", complete, formal_statement=ready.replace("ready", "claim"))
                     self.assertIs(verified["okay"], True, verified)
 
+    def test_verification_deadline_stops_comparing_declarations(self):
+        count = 16
+        with tempfile.TemporaryDirectory() as folder, core_gateway(imports="import Lean", reuse_worker=True) as base:
+            markers = Path(folder) / "comparisons"
+            markers.mkdir()
+            pid_file = Path(folder) / "worker-pid"
+            ready = "import Lean\ntheorem ready : True := trivial\n"
+            pid_probe = (
+                "#eval (do\n"
+                "  let pid ← IO.Process.getPID\n"
+                f"  IO.FS.writeFile {json.dumps(str(pid_file))} (toString pid) : IO Unit)\n"
+            )
+            warmed = self.run_tool(base, "check", ready + pid_probe)
+            self.assertIs(warmed["okay"], True, warmed)
+            worker_pid = pid_file.read_text()
+            formal = "import Lean\n" + "".join(f"theorem claim{i} : True := trivial\n" for i in range(count))
+            candidate = (
+                "import Lean\nopen Lean PrettyPrinter.Delaborator\n"
+                "def VerifyTarget (_ : Nat) : Prop := ∀ _ : Bool, True\n"
+                "@[delab app.VerifyTarget] def traceComparison : Delab := do\n"
+                "  let some n := ← Meta.getNatValue? (← SubExpr.getExpr).appArg! | failure\n"
+                f'  IO.FS.writeFile ({json.dumps(str(markers) + "/")} ++ toString n) "started"\n'
+                "  IO.sleep 125\n"
+                "  let name := mkIdent `VerifyTarget\n"
+                "  let literal := Syntax.mkNumLit (toString n)\n"
+                "  `($name:ident $literal:num)\n"
+                + "".join(f"theorem claim{i} : VerifyTarget {i} := fun _ => trivial\n" for i in range(count))
+            )
+            expired = self.run_tool(base, "verify_proof", candidate, formal_statement=formal, timeout_seconds=1)
+            self.assertEqual(expired.get("error_type"), "LeanTimeout", expired)
+            self.assertEqual(expired.get("error"), "lean worker timeout after 1.0s", expired)
+            self.assertNotIn("failed_declarations", expired)
+            self.assertNotIn("internal_error", expired)
+            self.assertTrue((markers / "0").is_file(), "deadline fired before signature comparison")
+            self.assertFalse((markers / str(count - 1)).exists(), "the final mismatch rendered after cancellation")
+
+            pid_file.unlink()
+            recovered = self.run_tool(base, "verify_proof", ready + pid_probe, formal_statement=ready)
+            self.assertIs(recovered["okay"], True, recovered)
+            self.assertEqual(pid_file.read_text(), worker_pid)
+
+            for marker in markers.iterdir():
+                marker.unlink()
+            retried = self.run_tool(base, "verify_proof", candidate, formal_statement=formal, timeout_seconds=10)
+            self.assertIs(retried["okay"], False, retried)
+            self.assertIs(retried["info"]["cached_response"], False)
+            self.assertEqual(retried["lean_messages"]["errors"], [], retried)
+            self.assertEqual(retried["failed_declarations"], [f"claim{i}" for i in range(count)])
+            self.assertEqual(retried["tool_messages"]["errors"], [
+                f"Theorem 'claim{i}' does not match expected signature: expected type True, got VerifyTarget {i}"
+                for i in range(count)
+            ])
+            self.assertEqual({marker.name for marker in markers.iterdir()}, {str(i) for i in range(count)})
+
     def test_deadline_during_environment_linting(self):
         with tempfile.TemporaryDirectory() as folder, core_gateway(imports="import Lean") as base:
             started = Path(folder) / "lint-started"
