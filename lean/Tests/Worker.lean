@@ -57,17 +57,19 @@ def workerRequests (base : BaseEnv) : IO Unit := do
     (Json.mkObj [("id", id), ("tool", tool), ("args", Json.mkObj (("timeout_seconds", toJson 2) :: options))]).compress
   let src := "import Init\ntheorem proof : True := trivial\n"
   let incomplete := (Json.mkObj [("args", Json.mkObj [("timeout_seconds", toJson 2)])]).compress
-  for line in ["{", request (toJson 0) Json.null [], incomplete, request (toJson "bad") "check" [("content", toJson 7)],
+  let noArgs := (Json.mkObj [("id", "no-args"), ("tool", "check")]).compress
+  for line in ["{", request (toJson 0) Json.null [], incomplete, noArgs, request (toJson "bad") "check" [("content", toJson 7)],
                request (toJson "next") "check" [("content", src)]] do
     Worker.handle base line out
   let some text := String.fromUTF8? (← buffer.get).data | throw <| IO.userError "non-UTF-8 worker output"
-  let [broken, unknown, missing, invalid, checked, ""] := text.splitOn "\n" | throw <| IO.userError text
+  let [broken, unknown, missing, missingArgs, invalid, checked, ""] := text.splitOn "\n" | throw <| IO.userError text
   let broken ← IO.ofExcept (Json.parse broken)
   let brokenId ← IO.ofExcept (broken.getObjVal? "id")
   let result ← IO.ofExcept (broken.getObjVal? "result")
   unless brokenId == .null && (← IO.ofExcept (result.getObjValAs? String "user_error")).startsWith "invalid request JSON" do
     throw <| IO.userError s!"wrong error for malformed JSON: {broken}"
   for (line, id, msg) in [(unknown, toJson 0, "Unknown tool: "), (missing, .null, "Unknown tool: "),
+      (missingArgs, toJson "no-args", "invalid args: content: String expected"),
       (invalid, toJson "bad", "invalid args: content: String expected")] do
     let row ← IO.ofExcept (Json.parse line)
     unless row == Json.mkObj [("id", id), ("result", Json.mkObj [("user_error", msg)])] do
@@ -320,6 +322,9 @@ def workerPipeFailures (base : BaseEnv) : IO Unit := do
   let strict := Json.mkObj [("id", toJson 31), ("tool", toJson "check"),
     ("args", Json.mkObj [("ignore_imports", toJson false), ("content", toJson "example := 1")])]
   expectClosed (Worker.handle base strict.compress closed)
+  let invalidDeadline := Json.mkObj [("id", toJson 32), ("tool", "check"),
+    ("args", Json.mkObj [("timeout_seconds", toJson 0)])]
+  expectClosed (Worker.handle base invalidDeadline.compress closed)
   -- A failed ready write or flush must stop before the first request is consumed.
   for stream in [{ writer with putStr := fun _ => throw broken }, { writer with flush := throw broken }] do
     let reader ← input request

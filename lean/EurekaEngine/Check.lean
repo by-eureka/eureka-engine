@@ -25,10 +25,10 @@ structure CommonArgs where
   verbosity : Nat
 deriving Inhabited
 
-def requestTimeout (args : Json) : EngineM Float := do
-  let seconds ← Args.float args "timeout_seconds" 120
+def requestTimeout (args : Json) : Except Fatal Float := do
+  let seconds ← Args.readFloat args "timeout_seconds" 120
   unless seconds > 0 && seconds * 1000 < UInt32.size.toFloat do
-    userError "invalid args: timeout_seconds: must be positive and fit in an unsigned 32-bit millisecond deadline"
+    throw (.user "invalid args: timeout_seconds: must be positive and fit in an unsigned 32-bit millisecond deadline")
   return seconds
 
 def CommonArgs.parse (args : Json) : EngineM CommonArgs := do
@@ -37,7 +37,7 @@ def CommonArgs.parse (args : Json) : EngineM CommonArgs := do
     runEnvLinters := ← Args.bool args "run_env_linters" false
     globalOptions := ← Args.options args "global_options"
     ignoreImports := ← Args.bool args "ignore_imports" true
-    timeoutSeconds := ← requestTimeout args
+    timeoutSeconds := ← liftExcept (requestTimeout args)
     delabOptions := ← Args.options args "delab_options" (onlyPP := true)
     verbosity := ← Args.nat args "verbosity" 0 }
 

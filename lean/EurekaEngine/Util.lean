@@ -112,11 +112,14 @@ def nat (args : Json) (k : String) (d : Nat) : EngineM Nat := do
     | _ => invalid k "Nat"
   | some _ => invalid k "Nat"
 
-def float (args : Json) (k : String) (d : Float) : EngineM Float := do
+def readFloat (args : Json) (k : String) (d : Float) : Except Fatal Float :=
   match field? args k with
-  | none => return d
-  | some (.num n) => return n.toFloat
-  | some _ => invalid k "Float"
+  | none => .ok d
+  | some (.num n) => .ok n.toFloat
+  | some _ => .error (.user s!"invalid args: {k}: Float expected")
+
+def float (args : Json) (k : String) (d : Float) : EngineM Float :=
+  liftExcept (readFloat args k d)
 
 def strList? (args : Json) (k : String) : EngineM (Option (Array String)) := do
   match field? args k with
