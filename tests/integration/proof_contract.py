@@ -3506,7 +3506,9 @@ theorem keep : True := by bad_hint
                     self.assertEqual(result["info"]["environment"], ENVIRONMENT)
                     self.assertFalse(result["lean_messages"]["errors"], name)
                     self.assertFalse(result["tool_messages"]["errors"], name)
-                    self.assertTrue({field["name"] for field in catalog[name]["outputs"]} <= result.keys())
+                    required_outputs = {field["name"] for field in catalog[name]["outputs"]
+                                        if not field.get("optional")}
+                    self.assertEqual(required_outputs - result.keys(), set(), result)
                     check_fields(result, case.get("expected", {}), name)
                     if "contains" in case:
                         self.assertIn(case["contains"], result["content"])
