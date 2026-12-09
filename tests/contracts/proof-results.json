@@ -8,7 +8,7 @@
     "name": "selected check includes macro-generated theorems in index order",
     "tool": "check",
     "args": {
-      "content": "import Init\nopen Lean\nmacro \"emitClaims\" : command => do\n  let good := mkIdent `good\n  let broken := mkIdent `broken\n  let pending := mkIdent `pending\n  let a ← `(command| theorem $good : True := trivial)\n  let b ← `(command| theorem $broken : False := by exact True.intro)\n  let c ← `(command| theorem $pending : False := by sorry)\n  return ⟨mkNullNode #[a, b, c]⟩\nnamespace Claims\ndef count : Nat := 0\nemitClaims\ntheorem later : False := by exact True.intro\nend Claims\n",
+      "content": "import Init\nopen Lean\nmacro \"emitClaims\" : command => do\n  let good := mkIdent `good\n  let broken := mkIdent `broken\n  let pending := mkIdent `good.pending\n  let a ← `(command| theorem $good : True := trivial)\n  let b ← `(command| theorem $broken : False := by exact True.intro)\n  let c ← `(command| theorem $pending : False := by sorry)\n  return ⟨mkNullNode #[a, b, c]⟩\nnamespace Claims\ndef count : Nat := 0\nemitClaims\ntheorem later : False := by exact True.intro\nend Claims\n",
       "indices": [
         0
       ]
@@ -20,7 +20,7 @@
     "name": "selected check reports only the named macro-generated proof error",
     "tool": "check",
     "args": {
-      "content": "import Init\nopen Lean\nmacro \"emitClaims\" : command => do\n  let good := mkIdent `good\n  let broken := mkIdent `broken\n  let pending := mkIdent `pending\n  let a ← `(command| theorem $good : True := trivial)\n  let b ← `(command| theorem $broken : False := by exact True.intro)\n  let c ← `(command| theorem $pending : False := by sorry)\n  return ⟨mkNullNode #[a, b, c]⟩\nnamespace Claims\ndef count : Nat := 0\nemitClaims\ntheorem later : False := by exact True.intro\nend Claims\n",
+      "content": "import Init\nopen Lean\nmacro \"emitClaims\" : command => do\n  let good := mkIdent `good\n  let broken := mkIdent `broken\n  let pending := mkIdent `good.pending\n  let a ← `(command| theorem $good : True := trivial)\n  let b ← `(command| theorem $broken : False := by exact True.intro)\n  let c ← `(command| theorem $pending : False := by sorry)\n  return ⟨mkNullNode #[a, b, c]⟩\nnamespace Claims\ndef count : Nat := 0\nemitClaims\ntheorem later : False := by exact True.intro\nend Claims\n",
       "names": [
         "Claims.broken"
       ]
@@ -34,14 +34,14 @@
     "name": "selected check preserves an authored sorry in a generated proof",
     "tool": "check",
     "args": {
-      "content": "import Init\nopen Lean\nmacro \"emitClaims\" : command => do\n  let good := mkIdent `good\n  let broken := mkIdent `broken\n  let pending := mkIdent `pending\n  let a ← `(command| theorem $good : True := trivial)\n  let b ← `(command| theorem $broken : False := by exact True.intro)\n  let c ← `(command| theorem $pending : False := by sorry)\n  return ⟨mkNullNode #[a, b, c]⟩\nnamespace Claims\ndef count : Nat := 0\nemitClaims\ntheorem later : False := by exact True.intro\nend Claims\n",
+      "content": "import Init\nopen Lean\nmacro \"emitClaims\" : command => do\n  let good := mkIdent `good\n  let broken := mkIdent `broken\n  let pending := mkIdent `good.pending\n  let a ← `(command| theorem $good : True := trivial)\n  let b ← `(command| theorem $broken : False := by exact True.intro)\n  let c ← `(command| theorem $pending : False := by sorry)\n  return ⟨mkNullNode #[a, b, c]⟩\nnamespace Claims\ndef count : Nat := 0\nemitClaims\ntheorem later : False := by exact True.intro\nend Claims\n",
       "indices": [
         -2
       ]
     },
     "okay": true,
     "failed_declarations": [
-      "Claims.pending"
+      "Claims.good.pending"
     ]
   },
   {

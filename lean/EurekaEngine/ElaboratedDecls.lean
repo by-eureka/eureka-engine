@@ -41,15 +41,27 @@ def collectElaboratedDecls (p : Processed) : IO (Array Decl) := do
       continue
     if cmd.newConsts.isEmpty || declaresCompilerSupport cmd.stx then continue
     let mut seen : Std.HashSet Name := {}
+    let mut generated := #[]
     let commands := cmd.trees.foldl (fun acc tree => elaboratedCommands tree acc) #[]
     for (scope, stx) in commands do
       for syn in declsInCommand cmd.index stx do
         let some n := resolveWrittenDecl? cmd syn scope | continue
         if seen.contains n then continue
         seen := seen.insert n
-        out := out.push {
+        generated := generated.push {
           syn := { syn with cmd := cmd.stx }, cmd, name? := some n
           userName := userFacingName n, env := cmd.envAfter }
+    out := out ++ Decl.withCommandDeclarations generated
   return out
+
+def resolveElaboratedSelection (fm : FileMap) (sel : Selection) (decls : Array Decl) :
+    Except String (Array Decl) := do
+  let entries := decls.map fun d =>
+    let name := if d.name?.isSome && d.syn.shortName?.isSome then d.userName
+      else syntacticName fm d.cmd.currNamespace d.syn
+    (d.syn, name)
+  let selected ← resolveSelectionIndices sel entries (reportedInstanceNames decls)
+  return decls.zipIdx.filterMap fun (d, i) =>
+    if selected.binSearchContains i (· < ·) then some d else none
 
 end EurekaEngine

@@ -196,19 +196,28 @@ structure Decl where
   userName : Name
   /-- The environment holding the constant: the command's, or the side environment of an `example`. -/
   env : Environment
+  /-- Named declarations emitted together by this command, when it emits several. -/
+  commandDeclarations : Array Name := #[]
+
+def Decl.withCommandDeclarations (decls : Array Decl) : Array Decl :=
+  if decls.size ≤ 1 then decls
+  else
+    let names := decls.filterMap (·.name?)
+    decls.map fun d => { d with commandDeclarations := names }
 
 /-- All declarations of a processed file, with resolved names, in source order. -/
 def collectDecls (p : Processed) : IO (Array Decl) := do
   let fm := p.inputCtx.fileMap
   let mut out := #[]
   for cmd in p.cmds do
+    let mut decls := #[]
     for d in declsInCommand cmd.index cmd.stx do
       if d.kind == "example" then
         let pos := fm.toPosition (d.core.getPos?.getD d.startPos)
         let userName := Name.mkSimple s!"_example_{pos.line}_{pos.column}"
         match cmd.exampleEnv? with
-        | some (n, env) => out := out.push { syn := d, cmd, name? := some n, userName, env }
-        | none => out := out.push { syn := d, cmd, name? := none, userName, env := cmd.envAfter }
+        | some (n, env) => decls := decls.push { syn := d, cmd, name? := some n, userName, env }
+        | none => decls := decls.push { syn := d, cmd, name? := none, userName, env := cmd.envAfter }
         continue
       let name? ← match resolveWrittenDecl? cmd d with
         | some n => pure (some n)
@@ -220,7 +229,8 @@ def collectDecls (p : Processed) : IO (Array Decl) := do
           pure <| match d.shortName? with
             | some s => qualifyDeclName cmd.currNamespace s
             | none => Name.mkSimple s!"_decl_{pos.line}_{pos.column}"
-      out := out.push { syn := d, cmd, name?, userName, env := cmd.envAfter }
+      decls := decls.push { syn := d, cmd, name?, userName, env := cmd.envAfter }
+    out := out ++ Decl.withCommandDeclarations decls
   return out
 
 /-- Theorem-or-everything view used by `names`/`indices` selection. -/
@@ -323,16 +333,6 @@ def SynDecl.isAnonymousInstance (decl : SynDecl) : Bool :=
 def reportedInstanceNames (decls : Array Decl) : Std.HashMap Nat Name :=
   decls.foldl (init := {}) fun names decl =>
     if decl.syn.isAnonymousInstance then names.insert decl.syn.startPos.idx decl.userName else names
-
-def resolveElaboratedSelection (fm : FileMap) (sel : Selection) (decls : Array Decl) :
-    Except String (Array Decl) := do
-  let entries := decls.map fun d =>
-    let name := if d.name?.isSome && d.syn.shortName?.isSome then d.userName
-      else syntacticName fm d.cmd.currNamespace d.syn
-    (d.syn, name)
-  let selected ← resolveSelectionIndices sel entries (reportedInstanceNames decls)
-  return decls.zipIdx.filterMap fun (d, i) =>
-    if selected.binSearchContains i (· < ·) then some d else none
 
 def PreparedSelection.resolve (prepared : PreparedSelection) (sel : Selection) (decls : Array Decl) :
     EngineM (Option ResolvedSelection) := do
@@ -455,15 +455,27 @@ def DeclReport.failed (r : DeclReport) : Bool :=
   r.hasErrors || r.usesSorry || !r.badAxioms.isEmpty || r.isUnsafe
 
 /-- Does the constant (or an auxiliary of it) use `sorry`? -/
-def constUsesSorry (env : Environment) (n : Name) (newConsts : Array Name) : Bool := Id.run do
+def constUsesSorry (env : Environment) (n : Name) (newConsts : Array Name)
+    (includeSynthetic : Bool := true) : Bool := Id.run do
+  let hasSorry (expr : Expr) :=
+    if includeSynthetic then expr.hasSorry else expr.hasNonSyntheticSorry
   let check (c : Name) : Bool :=
     match env.find? c with
-    | some ci => ci.type.hasSorry || ((constValue? ci).map (·.hasSorry)).getD false
+    | some ci => hasSorry ci.type || (constValue? ci).any hasSorry
     | none => false
   if check n then return true
   for c in newConsts do
     if n.isPrefixOf c && check c then return true
   return false
+
+/-- Check the declaration and its auxiliaries. A named peer and its auxiliaries belong
+to that peer even when its name extends this declaration's name. -/
+def Decl.directlyUsesSorry (d : Decl) (includeSynthetic : Bool := true) : Bool :=
+  d.name?.any fun n =>
+    let constants := if d.commandDeclarations.isEmpty then d.cmd.newConsts else
+      d.cmd.newConsts.filter fun c => !d.commandDeclarations.any fun peer =>
+        n != peer && n.isPrefixOf peer && peer.isPrefixOf c
+    constUsesSorry d.env n constants includeSynthetic
 
 /-- Collect axioms from local declarations and an imported proof environment. -/
 partial def collectAxiomsExceptWithImports (env importEnv : Environment) (n : Name)
@@ -551,7 +563,7 @@ def reportDecls (p : Processed) (decls : Array Decl) (extraAllowedAxioms : Array
         | some (.axiomInfo _) => true
         | _ => false
       let hasErrors := d.cmd.aborted?.isSome || (!isAxiomDecl && axioms.contains n)
-      let usesSorry := !permitted && (axioms.contains ``sorryAx || constUsesSorry env n d.cmd.newConsts)
+      let usesSorry := !permitted && (axioms.contains ``sorryAx || d.directlyUsesSorry)
       let badAxioms := disallowedAxioms axioms extraAllowedAxioms allowedNames
       let badAxioms := badAxioms.filter fun a => a != ``sorryAx && a != n
       let isUnsafe := match env.find? n with
@@ -589,12 +601,12 @@ def goalInfos (p : Processed) (onlyCmds : Option (Std.HashSet Nat) := none)
   let fm := p.inputCtx.fileMap
   let visibleContext (ctx : ContextInfo) := owners?.all fun owners => ctx.parentDecl?.all owners.contains
   let location (ctx : ContextInfo) (pos : RawPos) :=
-    (pos.idx, owners?.bind fun _ => ctx.parentDecl?)
+    Name.num ((owners?.bind fun _ => ctx.parentDecl?).getD .anonymous) pos.idx
   let mut out := #[]
   for cmd in p.cmds do
     if let some only := onlyCmds then
       if !only.contains cmd.index then continue
-    let mut seen : Std.HashSet (Nat × Option Name) := {}
+    let mut seen : Std.HashSet Name := {}
     -- Tactic sorries first (the `sorry` tactic expands to `exact sorry`, whose term we skip).
     for (ctx, ti) in tacticInfos cmd do
       if ti.stx.isOfKind ``Parser.Tactic.tacticSorry then

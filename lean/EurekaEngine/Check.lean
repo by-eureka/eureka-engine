@@ -211,10 +211,13 @@ private partial def mayExpandToDeclaration (stx : Syntax) : Bool :=
         ``Parser.Command.set_option, ``Parser.Command.variable, ``Parser.Command.universe,
         ``Parser.Command.include, ``Parser.Command.omit, ``Parser.Command.check].contains stx.getKind
 
-private abbrev CheckDeclKey := Name × Option Nat
+-- A macro can emit several names at one position. Conversely, duplicate names written
+-- at different positions must remain separate selections.
+private def declarationKeyAt (name : Name) (pos? : Option RawPos) : Name :=
+  .num name (pos?.elim 0 fun pos => pos.idx + 1)
 
-private def declarationKey (decl : Decl) : CheckDeclKey :=
-  (decl.userName, (decl.syn.declId?.bind (·[0].getPos?)).map (·.idx))
+private def declarationKey (decl : Decl) : Name :=
+  declarationKeyAt decl.userName (decl.syn.declId?.bind (·[0].getPos?))
 
 private def restrictExpandedSelection (p : Processed) (all selected : Array Decl) : Processed := Id.run do
   let keys := Std.HashSet.ofArray (selected.map declarationKey)
@@ -235,8 +238,7 @@ private def restrictExpandedSelection (p : Processed) (all selected : Array Decl
     let some warning := c.messages.find? (·.data.kind == `hasSorry) | return c
     let mut messages := c.messages.filter (·.data.kind != `hasSorry)
     for d in selectedHere do
-      let some n := d.name? | continue
-      if constUsesSorry d.env n d.cmd.newConsts then
+      if d.directlyUsesSorry (includeSynthetic := false) then
         let pos := p.inputCtx.fileMap.toPosition ((d.syn.declId?.bind (·[0].getPos?)).getD d.syn.startPos)
         messages := messages.push { warning with pos, endPos := none }
     return { c with messages }
@@ -251,10 +253,10 @@ private def checkExpandedSelection (base : BaseEnv) (cfg : ProcessConfig) (conte
   let keys := Std.HashSet.ofArray (selected.map declarationKey)
   let skip (ns : Name) (decl : Syntax) :=
     let id := decl[1][1][0]
-    !keys.contains (qualifyDeclName ns id.getId, id.getPos?.map (·.idx))
+    !keys.contains (declarationKeyAt (qualifyDeclName ns id.getId) id.getPos?)
   let p ← runProcess base { cfg with skipExpandedProofs := .some skip } content timeout
   let actual ← tryIO (collectElaboratedDecls p)
-  let byKey := actual.foldl (fun (found : Std.HashMap CheckDeclKey Decl) d =>
+  let byKey := actual.foldl (fun (found : Std.HashMap Name Decl) d =>
     found.insert (declarationKey d) d) {}
   let checked := selected.map fun d => byKey.getD (declarationKey d) { d with name? := none }
   let p := restrictExpandedSelection p actual checked

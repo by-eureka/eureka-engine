@@ -149,7 +149,7 @@ open Lean
 macro "emitClaims" : command => do
   let good := mkIdent `good
   let broken := mkIdent `broken
-  let pending := mkIdent `pending
+  let pending := mkIdent `good.pending
   let a ← `(command| theorem $good : True := trivial)
   let b ← `(command| theorem $broken : False := by exact True.intro)
   let c ← `(command| theorem $pending : False := by sorry)
@@ -177,15 +177,23 @@ end Claims
     let (okay, failed, tool, lean) ← run base source selector
     unless okay && failed.isEmpty && tool.isEmpty && lean.isEmpty do
       throw <| IO.userError s!"a generated sibling leaked into the check: {failed}, {repr tool}, {repr lean}"
+  let (okay, failed, _, _) ← run base source []
+  unless !okay && failed == #["Claims.broken", "Claims.good.pending", "Claims.later"] do
+    throw <| IO.userError s!"the full check misattributed failures to a generated sibling: {failed}"
+  let usesPending := source.replace "$good : True := trivial" "$good : True := False.elim $pending"
+    |>.replace "#[a, b, c]" "#[c, a, b]"
+  let (okay, failed, _, lean) ← run base usesPending [("names", toJson #["good"])]
+  unless okay && failed == #["Claims.good"] && lean.isEmpty do
+    throw <| IO.userError s!"a selected declaration lost its dependency on a skipped proof: {failed}, {repr lean}"
   let (okay, failed, tool, lean) ← run base source
-    [("names", toJson #["Claims.pending"]), ("indices", toJson (#[-2, -2] : Array Int))]
-  unless okay && failed == #["Claims.pending"] && lean.warnings.size == 1 && lean.errors.isEmpty &&
+    [("names", toJson #["Claims.good.pending"]), ("indices", toJson (#[-2, -2] : Array Int))]
+  unless okay && failed == #["Claims.good.pending"] && lean.warnings.size == 1 && lean.errors.isEmpty &&
       tool.infos.size == 1 && tool.infos.any (·.endsWith "⊢ False") do
     throw <| IO.userError s!"wrong warnings or goals for the selected sorry: {failed}, {repr tool}, {repr lean}"
 
   let pair := source.replace "$good : True := trivial" "$good : True := sorry"
   let (okay, failed, tool, lean) ← run base pair [("names", toJson #["good", "pending"])]
-  unless okay && failed == #["Claims.good", "Claims.pending"] && lean.warnings.size == 2 &&
+  unless okay && failed == #["Claims.good", "Claims.good.pending"] && lean.warnings.size == 2 &&
       tool.infos.size == 2 && tool.infos.any (·.endsWith "⊢ True") && tool.infos.any (·.endsWith "⊢ False") do
     throw <| IO.userError s!"distinct generated goals at the same position were lost: {failed}, {repr tool}, {repr lean}"
 
