@@ -254,6 +254,29 @@
   },
   "additional_cases": [
     {
+      "tool": "extract_theorems",
+      "name": "extract a theorem emitted by a command macro",
+      "args": {
+        "content": "import Init\nopen Lean\nmacro \"makeClaim \" result:ident : command => do\n  let localValue := mkIdent `witness\n  let a ← `(command| def $localValue : Nat := 2)\n  let b ← `(command| theorem $result : $localValue = 2 := rfl)\n  return ⟨mkNullNode #[a, b]⟩\nnamespace Claims\ndef unused : Nat := 3\nmakeClaim proven\ntheorem trailing : True := trivial\nend Claims\n"
+      },
+      "expected": {
+        "documents": {
+          "Claims.proven": {
+            "kind": "theorem",
+            "signature": "theorem proven : witness = 2",
+            "line_pos": 10,
+            "end_line_pos": 10,
+            "is_sorry": false,
+            "local_type_dependencies": [
+              "Claims.witness"
+            ]
+          }
+        }
+      },
+      "document": "Claims.proven",
+      "consumer": "example : Claims.witness = 2 := Claims.proven"
+    },
+    {
       "tool": "have2lemma",
       "name": "lift a proof with an included section variable",
       "args": {

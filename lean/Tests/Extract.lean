@@ -214,6 +214,62 @@ def extractionMacroScopes (base : BaseEnv) : IO Unit := do
           (content.splitOn "\nactivateNumbers\n").length == (if keepOpen then 2 else 1) do
         throw <| IO.userError s!"the extracted source for {name} lost its macro scope: {content}"
 
+def extractionGeneratedDeclarations (base : BaseEnv) : IO Unit := do
+  let source := r#"import Init
+open Lean
+macro "makeClaim " result:ident : command => do
+  let localValue := mkIdent `witness
+  let a ← `(command| def $localValue : Nat := 2)
+  let b ← `(command| theorem $result : $localValue = 2 := rfl)
+  return ⟨mkNullNode #[a, b]⟩
+namespace Claims
+def unused : Nat := 3
+makeClaim proven
+theorem trailing : True := trivial
+end Claims
+"#
+  let documents (tool : Tool) (content : String) (options : List (String × Json) := []) := do
+    let row ← extractResult base tool content options
+    let lean ← IO.ofExcept (row.getObjValAs? Msgs "lean_messages")
+    return (← IO.ofExcept (row.getObjVal? "documents"), lean)
+  for tool in [extractTheorems, extractDecls] do
+    let (docs, lean) ← documents tool source
+    let theoremDoc ← IO.ofExcept (docs.getObjVal? "Claims.proven")
+    let signature ← IO.ofExcept (theoremDoc.getObjValAs? String "signature")
+    let declaration ← IO.ofExcept (theoremDoc.getObjValAs? String "declaration")
+    let line ← IO.ofExcept (theoremDoc.getObjValAs? Nat "line_pos")
+    unless lean.isEmpty && line == 10 && signature == "theorem proven : witness = 2" &&
+        declaration.startsWith signature && declaration.endsWith "rfl" do
+      throw <| IO.userError s!"incorrect metadata for the generated theorem: {theoremDoc}, {repr lean}"
+    let standalone ← IO.ofExcept (theoremDoc.getObjValAs? String "content")
+    let replay ← process base {} (standalone ++ "\nexample : Claims.witness = 2 := Claims.proven")
+    unless !replay.hasErrors && replay.state.env.contains `Claims.proven &&
+        !replay.state.env.contains `Claims.unused && !replay.state.env.contains `Claims.trailing do
+      throw <| IO.userError s!"generated proof source did not replay at its original name: {standalone}"
+
+  let selectors : List (Tool × List (String × Json)) := [
+    (extractTheorems, [("indices", toJson (#[-2] : Array Int))]),
+    (extractDecls, [("indices", toJson (#[2] : Array Int))]),
+    (extractTheorems, [("names", toJson #["proven"])])]
+  let badNeighbor := source.replace "theorem trailing : True := trivial" "theorem trailing : True := by exact Nat.zero"
+  for (tool, options) in selectors do
+    let (docs, lean) ← documents tool badNeighbor options
+    let theoremDoc ← IO.ofExcept (docs.getObjVal? "Claims.proven")
+    let standalone ← IO.ofExcept (theoremDoc.getObjValAs? String "content")
+    unless lean.isEmpty && standalone.isEmpty && (docs.getObjVal? "Claims.trailing").isOk == false do
+      throw <| IO.userError s!"selection included the unselected proof or returned full content: {docs}, {repr lean}"
+
+  let broken := source.replace "$localValue = 2 := rfl" "$localValue = 2 := by exact True.intro"
+  let (docs, lean) ← documents extractDecls broken [("elaborate_proofs", toJson false)]
+  let theoremDoc ← IO.ofExcept (docs.getObjVal? "Claims.proven")
+  let valueDeps ← IO.ofExcept (theoremDoc.getObjValAs? (Array String) "local_value_dependencies")
+  unless lean.errors.isEmpty && valueDeps.isEmpty do
+    throw <| IO.userError s!"generated proof elaborated despite the requested proof policy: {theoremDoc}, {repr lean}"
+  let (docs, _) ← documents extractDecls source [("elaborate", toJson false)]
+  unless (docs.getObjVal? "Claims.unused").isOk && (docs.getObjVal? "Claims.proven").isOk == false do
+    throw <| IO.userError s!"parse-only extraction returned the wrong declarations: {docs}"
+
+
 /-- Test the public hashes without relying on a compiler-specific hash value. -/
 def extractionTypeHashes (base : BaseEnv) : IO Unit := do
   let signature := "axiom sample.{u,v} (α : Type u) (β : Type v) (x : α) : x = x"

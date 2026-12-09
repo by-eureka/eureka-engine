@@ -133,6 +133,7 @@ private def runExtractionTests (base : EurekaEngine.BaseEnv) : IO Unit := do
   Tests.reportedInstanceSelection base
   Tests.extractionLocalOpens base
   Tests.extractionMacroScopes base
+  Tests.extractionGeneratedDeclarations base
   Tests.extractionInferredTacticDependencies base
   Tests.proofStatesAtLineEnds base
   Tests.proofStateOutputLimit base

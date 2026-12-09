@@ -50,7 +50,7 @@ def collectElaboratedDecls (p : Processed) : IO (Array Decl) := do
         seen := seen.insert n
         generated := generated.push {
           syn := { syn with cmd := cmd.stx }, cmd, name? := some n
-          userName := userFacingName n, env := cmd.envAfter }
+          userName := userFacingName n, env := cmd.envAfter, generated := true }
     out := out ++ Decl.withCommandDeclarations generated
   return out
 
