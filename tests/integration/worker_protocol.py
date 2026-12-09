@@ -11,9 +11,9 @@ import time
 import unittest
 from unittest.mock import patch
 
-from tests.integration.core_gateway import ROOT
+from tests.integration.core_gateway import ROOT, worker_binary
 
-WORKER = Path(os.environ.get("EUREKA_TEST_WORKER", ROOT / "lean/.lake/build/bin/engine-worker")).resolve()
+WORKER = worker_binary()
 
 
 class CompiledWorkerProtocol(unittest.TestCase):

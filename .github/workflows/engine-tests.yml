@@ -104,18 +104,23 @@ jobs:
       - name: Run the native Lean unit suite
         working-directory: lean
         run: lake test
-      - name: Measure native unit and worker protocol coverage
+      - name: Measure native unit and compiled worker coverage
         id: native_coverage
         if: matrix.coverage != ''
         env:
           CC: clang-18
           LLVM_COV: llvm-cov-18
           LLVM_PROFDATA: llvm-profdata-18
+          TEST_VERSION: ${{ matrix.version }}
         run: |
+          http=()
+          if [ "$TEST_VERSION" = pinned ]; then
+            http=(--http-report "$RUNNER_TEMP/lean-native-http.json" --http-lcov "$RUNNER_TEMP/lean-native-http.lcov")
+          fi
           python3 tests/native_coverage.py "$RUNNER_TEMP/lean-native-unit.json" \
             --lcov "$RUNNER_TEMP/lean-native-unit.lcov" \
             --protocol-report "$RUNNER_TEMP/lean-native-protocol.json" \
-            --protocol-lcov "$RUNNER_TEMP/lean-native-protocol.lcov"
+            --protocol-lcov "$RUNNER_TEMP/lean-native-protocol.lcov" "${http[@]}"
       - name: Check pinned worker coverage
         if: matrix.version == 'pinned'
         run: |
@@ -158,6 +163,17 @@ jobs:
             $main.lines.percent >= 50 and $main.branches.percent >= 46 and
             $strict.lines.percent >= 43.5 and $strict.branches.percent >= 37 and
             $deadline.lines.percent >= 45.75 and $deadline.branches.percent >= 42.25' "$RUNNER_TEMP/lean-native-protocol.json"
+      - name: Check pinned HTTP worker coverage
+        if: matrix.version == 'pinned'
+        run: |
+          jq -e '.data[0] |
+            (.totals | .lines.percent >= 50 and .branches.percent >= 45) and
+            (.files | INDEX(.filename | split("/") | last) |
+              .["Repair.c"].summary as $repair | .["Transform.c"].summary as $transform |
+              .["Verify.c"].summary as $verify |
+              $repair.lines.percent >= 50 and $repair.branches.percent >= 45 and
+              $transform.lines.percent >= 46 and $transform.branches.percent >= 41 and
+              $verify.lines.percent >= 49 and $verify.branches.percent >= 44)' "$RUNNER_TEMP/lean-native-http.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: ${{ !cancelled() && steps.native_coverage.outcome == 'success' }}
         with:
@@ -174,8 +190,16 @@ jobs:
             ${{ runner.temp }}/lean-native-protocol.json
             ${{ runner.temp }}/lean-native-protocol.lcov
           if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ !cancelled() && matrix.version == 'pinned' && steps.native_coverage.outcome == 'success' }}
+        with:
+          name: engine-lean-native-http-coverage
+          path: |
+            ${{ runner.temp }}/lean-native-http.json
+            ${{ runner.temp }}/lean-native-http.lcov
+          if-no-files-found: error
       - name: Verify the worker protocol and HTTP proof results
-        if: ${{ !cancelled() && steps.worker.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.worker.outcome == 'success' && (matrix.version != 'pinned' || steps.native_coverage.outcome != 'success') }}
         run: python3 -m unittest tests.integration.worker_protocol tests.integration.proof_contract tests.integration.pool_recovery -v
       - name: Check out the runtime's Plausible library
         if: matrix.plausible != ''
