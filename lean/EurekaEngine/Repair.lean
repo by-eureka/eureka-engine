@@ -189,12 +189,12 @@ def appendTacticEdit (src : String) (node : Syntax) (tac : String) : Option Edit
   let lastEnd ← last.getTailPos?
   let nestedTail := !(findNodes last (fun child =>
     child.isOfKind ``Parser.Tactic.tacticSeq1Indented && child.getTailPos? == some lastEnd)).isEmpty
+  let afterComment := trailingTacticCommentEnd src last lastEnd
   -- A semicolon after an undelimited nested sequence belongs to that sequence.
-  -- A new line at the enclosing sequence's first tactic column ends it.
-  if nestedTail || seqIsMultiline src kwPos seq then
+  -- A new line keeps trailing comments with the original tactic.
+  if nestedTail || afterComment > lastEnd.idx || seqIsMultiline src kwPos seq then
     let firstPos := tactics[0]!.getPos?.getD kwPos
     let indent := ((FileMap.ofString src).toPosition firstPos).column
-    let afterComment := trailingTacticCommentEnd src last lastEnd
     return { start := afterComment, stop := afterComment, text := "\n" ++ String.mk (List.replicate indent ' ') ++ tac }
   else
     return { start := lastEnd.idx, stop := lastEnd.idx, text := s!"; {tac}" }

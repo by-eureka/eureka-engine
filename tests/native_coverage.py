@@ -1,4 +1,4 @@
-"""Measure the selected Lean worker's generated C in the native unit and protocol suites."""
+"""Measure the Lean worker's generated C in the unit, protocol and HTTP suites."""
 import argparse
 import json
 import os
@@ -51,7 +51,7 @@ def save_report(cov, profdata, build, suite, binary, extra_objects, generated, d
     return report["totals"]
 
 
-def measure(destination, lcov=None, protocol_report=None, protocol_lcov=None):
+def measure(destination, lcov=None, *, protocol_report=None, protocol_lcov=None, http_report=None, http_lcov=None):
     clang = tool("CC", "clang")
     profdata = tool("LLVM_PROFDATA", "llvm-profdata")
     cov = tool("LLVM_COV", "llvm-cov")
@@ -95,14 +95,22 @@ def measure(destination, lcov=None, protocol_report=None, protocol_lcov=None):
         subprocess.run([binary], env={**env, "LLVM_PROFILE_FILE": str(build / unit_profile)}, check=True)
         # Include Main in the inventory even though the unit suite never starts it.
         totals = save_report(cov, profdata, build, "unit", binary, ["-object", entry], generated, destination, lcov)
-        if protocol_report:
+        if protocol_report or http_report:
             executable = build / "engine-worker"
             subprocess.run([clang, profile_flag, *worker, entry, "-o", executable, *links], check=True)
-            # Strict children use _Exit. Continuous profiles retain their hits without exit handlers.
-            subprocess.run([sys.executable, "-m", "unittest", "tests.integration.worker_protocol", "-v"],
-                           cwd=LEAN.parent, check=True, env={**env, "EUREKA_TEST_WORKER": str(executable),
-                               "LLVM_PROFILE_FILE": str(build / "protocol-%p%c.profraw")})
-            save_report(cov, profdata, build, "protocol", executable, [], generated, protocol_report, protocol_lcov)
+            suites = (
+                ("protocol", protocol_report, protocol_lcov, ["tests.integration.worker_protocol"]),
+                ("http", http_report, http_lcov,
+                 ["tests.integration.proof_contract", "tests.integration.pool_recovery"]),
+            )
+            for suite, report, lcov_path, modules in suites:
+                if report is None:
+                    continue
+                # Continuous profiles survive strict children and workers killed by the pool.
+                subprocess.run([sys.executable, "-m", "unittest", "-v", *modules], cwd=LEAN.parent, check=True,
+                               env={**env, "EUREKA_TEST_WORKER": str(executable),
+                                    "LLVM_PROFILE_FILE": str(build / f"{suite}-%p%c.profraw")})
+                save_report(cov, profdata, build, suite, executable, [], generated, report, lcov_path)
     print(subprocess.check_output(["lean", "--version"], cwd=LEAN, text=True).strip())
     print(subprocess.check_output([clang, "--version"], text=True).splitlines()[0])
     return totals
@@ -114,7 +122,12 @@ if __name__ == "__main__":
     parser.add_argument("--lcov", type=Path, help="write unit generated function, line and branch hit counts")
     parser.add_argument("--protocol-report", type=Path, help="also run the real worker protocol suite and save its JSON")
     parser.add_argument("--protocol-lcov", type=Path, help="write the real protocol suite's LCOV report")
+    parser.add_argument("--http-report", type=Path, help="also run the HTTP proof and recovery suites and save their JSON")
+    parser.add_argument("--http-lcov", type=Path, help="write the HTTP suites' LCOV report")
     args = parser.parse_args()
     if args.protocol_lcov and not args.protocol_report:
         parser.error("--protocol-lcov requires --protocol-report")
-    measure(args.report, args.lcov, args.protocol_report, args.protocol_lcov)
+    if args.http_lcov and not args.http_report:
+        parser.error("--http-lcov requires --http-report")
+    measure(args.report, args.lcov, protocol_report=args.protocol_report, protocol_lcov=args.protocol_lcov,
+            http_report=args.http_report, http_lcov=args.http_lcov)
