@@ -72,6 +72,34 @@ class ProofRequests(unittest.TestCase):
         self.assertEqual(results[-1]["tool_messages"]["errors"], ["Comparator rejected: declarations differ"])
         self.assertEqual(self.worker_run.call_count, 2)
 
+    def test_macro_scoped_obligations_fail_closed_before_the_bundled_build(self):
+        self.config.available.return_value = None
+        self.config.bundled = True
+        manifest = {"theorems": ["Generated.hidden._@.1._hyg.2"], "macro_scoped": True}
+        self.worker_run.side_effect = lambda *_: Outcome({"okay": True, "_formal_declarations": manifest}, 0, 0)
+        self.judge.return_value = ComparatorResult(False, "error", "exporter panic")
+        report = ("Macro-scoped declarations require separate challenge and solution names. "
+                  "The bundled Comparator supports one shared name list.")
+        for _ in range(2):
+            result = self.request()
+            self.assertIs(result["okay"], False)
+            self.assertFalse(result["info"]["cached_response"])
+            self.assertNotIn("_formal_declarations", result)
+            self.assertEqual(result["comparator"], {"okay": False, "verdict": "error", "report": report})
+            self.assertEqual(result["tool_messages"]["errors"], [f"Comparator error: {report}"])
+        self.judge.assert_not_called()
+        self.assertEqual(self.worker_run.call_count, 2)
+
+        engine_verdict = self.request(use_comparator=False)
+        self.assertIs(engine_verdict["okay"], True)
+        self.assertNotIn("comparator", engine_verdict)
+        self.assertNotIn("_formal_declarations", engine_verdict)
+
+        self.config.bundled = False
+        self.request()
+        self.judge.assert_called_once_with(self.config, self.body["formal_statement"], self.body["content"],
+                                           manifest["theorems"], [])
+
     def test_invalid_inputs_record_user_errors_without_dispatch_or_cache_entries(self):
         cases = [
             ("check", {"environment": 42, "content": "example : True := by trivial"}, "environment"),

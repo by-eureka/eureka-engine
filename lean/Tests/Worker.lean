@@ -222,11 +222,12 @@ def strictRequests (base : BaseEnv) : IO Unit := do
   unless (failed.getObjValAs? String "internal_error").toOption ==
       some "strict-import worker exited with status 17" do
     throw <| IO.userError s!"an unexpected child exit was misreported: {failed}"
-  let absent ← send "check" [("content", toJson source)]
-    (some (StrictProcess.run { base with name := "missing-reply" }))
-  unless (absent.getObjValAs? String "internal_error").toOption ==
-      some "strict-import worker exited without a reply" do
-    throw <| IO.userError s!"an empty reply was misreported: {absent}"
+  for (label, content) in [("short", source), ("larger than the pipe", large)] do
+    let absent ← send "check" [("content", toJson content)]
+      (some (StrictProcess.run { base with name := "missing-reply" }))
+    unless (absent.getObjValAs? String "internal_error").toOption ==
+        some "strict-import worker exited without a reply" do
+      throw <| IO.userError s!"an empty reply for the {label} request was misreported: {absent}"
   let checked ← send "check" [("content", toJson source)]
   let verified ← send "verify_proof" [("content", toJson source), ("formal_statement", toJson source)]
   for row in [checked, verified] do
