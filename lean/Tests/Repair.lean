@@ -236,6 +236,60 @@ def terminalRepairBoundaries (env : Environment) : IO Unit := do
   run (s!"theorem answer : {statement} := by\n  have h : {statement} := by\n    sorry\n  exact h\n")
     tactic tactic s!"example : {statement} := answer\n"
 
+def terminalRepairMacroProofs (env : Environment) : IO Unit := do
+  let base := repairBase env
+  let pass := "apply_terminal_tactics"
+  let repair (source : String) (fields : List (String × Json) := []) :=
+    runProofTool repairProofs base source
+      ([("repairs", toJson #[pass]), ("terminal_tactics", toJson #["rfl", "trivial"])] ++ fields)
+  let content (result : Json) := IO.ofExcept (result.getObjValAs? String "content")
+  let check (src : String) (failed : Array String) : IO Unit := do
+    let result ← runProofTool EurekaEngine.check base src []
+    unless (← IO.ofExcept (result.getObjValAs? Bool "okay")) &&
+        (← IO.ofExcept (result.getObjValAs? (Array String) "failed_declarations")) == failed do
+      throw <| IO.userError s!"macro proof repair changed the wrong declaration: {result}"
+
+  let proof := "import Init\nmacro \"prove \" n:ident \" from \" p:term : command =>\n" ++
+    "  `(theorem $n : True := $p)\n"
+  for (source, expected) in #[("prove claim from (by sorry)\n", "(by trivial)"),
+      ("prove claim from (by skip)\n", "(by skip; trivial)")] do
+    let result ← repair (proof ++ source) [("names", toJson #["claim"])]
+    let out ← content result
+    unless hasText out expected && (← passCount result "repair_stats" pass) == 1 do
+      throw <| IO.userError s!"terminal repair missed a written macro proof: {result}"
+    check (out ++ "example : True := claim\n") #[]
+
+  let pair := "import Init\nmacro \"pair \" a:ident b:ident \" from \" p:term \" and \" q:term : command =>\n" ++
+    "  `(section\n    theorem $a : True := $p\n    theorem $b : True := $q\n  end)\n"
+  let source := pair ++ "pair first second from sorry and sorry\n"
+  let second ← repair source [("indices", toJson #[(-1 : Int)])]
+  let out ← content second
+  unless hasText out "first second from sorry and by trivial" && (← passCount second "repair_stats" pass) == 1 do
+    throw <| IO.userError s!"declarations sharing a command position could not be distinguished: {second}"
+  check out #["first"]
+
+  let shared := "import Init\nmacro \"pair \" a:ident b:ident \" from \" p:term : command =>\n" ++
+    "  `(section\n    theorem $a : True := $p\n    theorem $b : True := by exact $p\n  end)\n" ++
+    "pair first second from sorry\n"
+  let kept ← repair shared [("names", toJson #["second"])]
+  let warnings ← IO.ofExcept (kept.getObjValAs? Msgs "tool_messages")
+  unless (← content kept) == shared && (← passCount kept "repair_stats" pass) == 0 &&
+      warnings.warnings.any (fun w => hasText w "cannot be edited for this selection") do
+    throw <| IO.userError s!"a shared argument was edited for an unselected proof: {kept}"
+  let both ← repair shared [("names", toJson #["first", "second"])]
+  unless (← passCount both "repair_stats" pass) == 1 do
+    throw <| IO.userError s!"a shared proof should be repaired once: {both}"
+  check (← content both) #[]
+
+  let changing := "import Init\nmacro \"signature \" name:ident \" from \" proof:term : command => do\n" ++
+    "  if proof.raw.getKind == `Lean.Parser.Term.sorry then\n" ++
+    "    `(theorem $name : True := $proof)\n" ++
+    "  else\n    `(theorem $name : True ∧ True := ⟨trivial, trivial⟩)\n" ++
+    "signature claim from sorry\n"
+  let unchanged ← repair changing [("names", toJson #["claim"])]
+  unless (← content unchanged) == changing && (← passCount unchanged "repair_stats" pass) == 0 do
+    throw <| IO.userError s!"terminal repair changed the generated statement: {unchanged}"
+
 def terminalRepairMixedGoals (env : Environment) : IO Unit := do
   let base := repairBase env
   let header := "import Init\ntheorem pairing (n : Nat) : True ∧ n = n := by\n  constructor\n"

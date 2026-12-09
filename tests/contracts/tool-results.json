@@ -1324,6 +1324,25 @@
       }
     },
     {
+      "tool": "have2sorry",
+      "name": "erase a written have in a generated theorem",
+      "args": {
+        "content": "import Init\nnamespace MacroHaves\nmacro \"prove_claim \" name:ident arg:ident \" from \" proof:term : command =>\n  `(theorem $name ($arg : Nat) : $arg = $arg := $proof)\nprove_claim answer n from by\n  have localProof : _ := Eq.refl n\n  exact localProof\nend MacroHaves\n",
+        "names": [
+          "MacroHaves.answer"
+        ]
+      },
+      "contains": "have localProof : (n = n) := sorry",
+      "consumer": "example (n : Nat) : n = n := MacroHaves.answer n",
+      "unfinished": [
+        "MacroHaves.answer"
+      ],
+      "repair": {
+        "terminal_tactics": ["rfl"],
+        "applied": 1
+      }
+    },
+    {
       "tool": "extract_proof_states",
       "name": "show all goal states through the final tactic comment",
       "args": {

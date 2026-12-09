@@ -283,6 +283,31 @@ class PackagedEngine(unittest.TestCase):
                 self.assertIs(check["okay"], True, check)
                 self.assertEqual(check["failed_declarations"], case["unfinished"])
 
+    def test_mathlib_erases_a_written_macro_have(self):
+        contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        case = next(row for row in contract["additional_cases"]
+                    if row["name"] == "erase a written have in a generated theorem")
+        args = dict(case["args"], content=case["args"]["content"].replace("import Init", self.imports, 1))
+        for ignore_imports in (True, False):
+            with self.subTest(ignore_imports=ignore_imports):
+                result = self.run_tool(case["tool"], ignore_imports=ignore_imports, **args)
+                self.assertEqual(result["lean_messages"]["errors"], [], result)
+                self.assertEqual(result["tool_messages"]["warnings"], [], result)
+                self.assertIn(case["contains"], result["content"])
+                check = self.run_tool("check", content=result["content"] + "\n" + case["consumer"],
+                                      ignore_imports=ignore_imports)
+                self.assertTrue(check["okay"], check)
+                self.assertEqual(check["failed_declarations"], case["unfinished"])
+                repaired = self.run_tool("repair_proofs", content=result["content"], names=args["names"],
+                                         repairs=["apply_terminal_tactics"],
+                                         terminal_tactics=case["repair"]["terminal_tactics"],
+                                         ignore_imports=ignore_imports)
+                self.assertEqual(repaired["repair_stats"]["apply_terminal_tactics"], case["repair"]["applied"])
+                verdict = self.run_tool("verify_proof", content=repaired["content"], formal_statement=args["content"],
+                                        ignore_imports=ignore_imports)
+                self.assertTrue(verdict["okay"], verdict)
+                self.assertEqual(verdict["failed_declarations"], [])
+
     def test_packaged_erasure_keeps_an_inferred_where_helper(self):
         source = (f"{self.imports}\nnamespace Erasure\n"
                   "def square (n : _) := helper (Int.ofNat n)\n"

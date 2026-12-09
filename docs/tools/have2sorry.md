@@ -1,6 +1,6 @@
 # have2sorry
 
-Replace proofs of `have` statements with `sorry`. Write out inferred result and binder types and fill placeholders in annotations before erasing the proof. The replacement preserves overloaded numeral types. If a shared tactic site needs different annotations in different branches, the binding stays in place and a warning explains why.
+Replace proofs of `have` statements with `sorry`. Write out inferred result and binder types and fill placeholders in annotations before erasing the proof. The replacement preserves overloaded numeral types. If a shared tactic site needs different annotations in different branches, the binding stays in place and a warning explains why. In a generated declaration, only bindings written in the command macro invocation can be erased. A binding shared with an unselected declaration stays in place.
 
 ## HTTP API
 

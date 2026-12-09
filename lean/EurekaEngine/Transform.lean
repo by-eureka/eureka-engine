@@ -233,14 +233,76 @@ def haveSorryEdits (src : String) (cmd : CmdInfo) (haveStx : Syntax)
     | .error reason => return keep reason
   return (edits.push edit, none)
 
+partial def usesWrittenRange (edit : Edit) (stx : Syntax) : Bool :=
+  let overlaps (info : SourceInfo) :=
+    match info with
+    | .original .. =>
+      match info.getPos?, info.getTailPos? with
+      | some start, some stop => start.idx < edit.stop && edit.start < stop.idx
+      | _, _ => false
+    | _ => false
+  match stx with
+  | .node info _ children => overlaps info || children.any (usesWrittenRange edit)
+  | .atom info _ | .ident info .. => overlaps info
+  | .missing => false
+
+/-- Compare the declarations emitted by every changed macro invocation. -/
+def generatedDeclarationChange (before after : Processed) (decls : Array Decl)
+    (commands : Std.HashSet Nat) (rejectErrors := true) : IO (Option String) := do
+  let original ← requiredDecls before (decls.filter fun d => commands.contains d.cmd.index)
+  let updated ← stableGeneratedNames <$> collectElaboratedDecls after
+  let actual ← requiredDecls after (updated.filter fun d => commands.contains d.cmd.index)
+  if original.map (·.decl.userName) != actual.map (·.decl.userName) then
+    return some "an invocation produced different declarations"
+  for (expected, candidate) in original.zip actual do
+    if rejectErrors && candidate.decl.cmd.messages.any (·.severity == .error) then
+      return some s!"the invocation for '{expected.decl.userName}' did not elaborate"
+    let errors ← compareDecl after.state.env after.opts true #[] expected (some candidate) false
+    if let some error := errors[0]? then return some error
+  return none
+
+/-- Only consider positions written in the macro invocation. -/
+def invocationRange (cmd : CmdInfo) (stx : Syntax) : Option (Nat × Nat) := do
+  let .original .. := stx.getHeadInfo | none
+  let some (.original ..) := stx.getTailInfo? | none
+  let start ← stx.getPos?
+  let stop ← stx.getTailPos?
+  guard (cmd.startPos.idx ≤ start.idx && start.idx < stop.idx && stop.idx ≤ cmd.endPos.idx)
+  return (start.idx, stop.idx)
+
+private def writtenHaveSite (d : Decl) (stx : Syntax) : Option (Nat × Nat) :=
+  (haveDeclNode? stx).bind (invocationRange d.cmd)
+
+private def generatedErasureProblem (base : BaseEnv) (cfg : ProcessConfig) (ta : TransformArgs)
+    (before : Processed) (decls : Array Decl) (commands : Std.HashSet Nat) (content : String) :
+    EngineM (Option String) := do
+  let checking := { cfg with
+    skipEvaluations := true
+    mathlibOptions := false
+    runEnvLinters := false
+    globalOptions := buildOptions cfg }
+  let checked ← runProcess base checking content ta.common.timeoutSeconds
+  tryIO (generatedDeclarationChange before checked decls commands)
+
+private def sharesUnselectedHave (decls chosen : Array Decl) (d : Decl) (site : Nat × Nat) : Bool :=
+  let range : Edit := ⟨site.1, site.2, ""⟩
+  decls.any fun peer =>
+    peer.cmd.index == d.cmd.index && usesWrittenRange range peer.syn.decl &&
+      (peer.syn.sig?.any (usesWrittenRange range) ||
+        !chosen.any (·.userName == peer.userName) ||
+        !peer.syn.body?.any (fun body =>
+          (haveNodes body).any (fun stx => writtenHaveSite peer stx == some site)))
+
 def have2sorry : Tool := fun base args cancelTk? => do
   let t0 ← tryIO nowMs
   let ta ← TransformArgs.parse args
   let cfg := ta.common.toConfig cancelTk?
   let p ← runProcess base cfg ta.content ta.common.timeoutSeconds
-  let decls ← tryIO (collectDecls p)
+  let decls ← stableGeneratedNames <$> tryIO (collectElaboratedDecls p)
   let chosen ← selectedDecls p ta.sel decls
   let mut edits : Array Edit := #[]
+  let mut generatedEdits : Array Edit := #[]
+  let mut generatedCommands : Std.HashSet Nat := {}
   let mut tool : Msgs := {}
   for d in chosen do
     let some body := d.syn.body? | continue
@@ -250,14 +312,35 @@ def have2sorry : Tool := fun base args cancelTk? => do
       -- binding intact, then resume at the continuation after its value.
       if let some pos := h.getPos? then
         if pos.idx < bindingEnd then continue
+      let site := if d.generated then writtenHaveSite d h else none
+      if d.generated && site.isNone then continue
+      if let some range := site then
+        if sharesUnselectedHave decls chosen d range then
+          tool := tool.warning s!"A have in '{d.userName}' was kept because its macro argument supplies another declaration"
+          bindingEnd := range.2
+          continue
       let (changes, warn?) ← tryIO (haveSorryEdits p.content d.cmd h ta.common.ppOptions)
       if let some e := changes.back? then
-        edits := edits ++ changes
+        if d.generated then
+          let some (start, stop) := site | continue
+          unless changes.all (fun edit => start ≤ edit.start && edit.stop ≤ stop) do continue
+          for change in changes do
+            unless generatedEdits.any (fun prior =>
+                prior.start == change.start && prior.stop == change.stop && prior.text == change.text) do
+              generatedEdits := generatedEdits.push change
+          generatedCommands := generatedCommands.insert d.cmd.index
+        else
+          edits := edits ++ changes
         bindingEnd := e.stop
       if let some w := warn? then
         tool := tool.warning w
         if let some tail := (haveDeclNode? h).bind Syntax.getTailPos? then bindingEnd := tail.idx
-  transformResponse base ta cancelTk? p (applyEdits p.content edits) tool t0
+  if ta.reparse && !generatedEdits.isEmpty then
+    let proposed := applyEdits p.content (edits ++ generatedEdits)
+    if let some problem ← generatedErasureProblem base cfg ta p decls generatedCommands proposed then
+      tool := tool.warning s!"The generated proofs were kept because {problem}"
+      generatedEdits := #[]
+  transformResponse base ta cancelTk? p (applyEdits p.content (edits ++ generatedEdits)) tool t0
 
 /-! ## theorem2sorry -/
 
@@ -458,25 +541,8 @@ private def writtenMacroProof (d : Decl) : Option Edit := do
   let body ← d.syn.body?
   guard (body.isOfKind ``Parser.Command.declValSimple)
   let proof := body[1]
-  let .original .. := proof.getHeadInfo | none
-  let some (.original ..) := proof.getTailInfo? | none
-  let start ← proof.getPos?
-  let stop ← proof.getTailPos?
-  guard (d.cmd.startPos.idx ≤ start.idx && start.idx < stop.idx && stop.idx ≤ d.cmd.endPos.idx)
-  return ⟨start.idx, stop.idx, "sorry"⟩
-
-private partial def usesWrittenRange (edit : Edit) (stx : Syntax) : Bool :=
-  let overlaps (info : SourceInfo) :=
-    match info with
-    | .original .. =>
-      match info.getPos?, info.getTailPos? with
-      | some start, some stop => start.idx < edit.stop && edit.start < stop.idx
-      | _, _ => false
-    | _ => false
-  match stx with
-  | .node info _ children => overlaps info || children.any (usesWrittenRange edit)
-  | .atom info _ | .ident info .. => overlaps info
-  | .missing => false
+  let (start, stop) ← invocationRange d.cmd proof
+  return ⟨start, stop, "sorry"⟩
 
 private def generatedErasureEdit (d : Decl) : Option Edit := do
   guard (d.syn.isTheorem && !omittedResult d && (bodyLevelParams d).isEmpty)
@@ -485,21 +551,6 @@ private def generatedErasureEdit (d : Decl) : Option Edit := do
   guard (sig[0].getArgs.all (fun binder => (inferredHaveBinderNames binder).isEmpty) &&
     (haveHoles #[] sig).isEmpty && (d.syn.body?.bind attachedWhere?).isNone && !usesWrittenRange edit sig)
   return edit
-
-/-- Compare the declarations emitted by every changed macro invocation. -/
-private def generatedErasureChange (before after : Processed) (decls : Array Decl)
-    (commands : Std.HashSet Nat) : IO (Option String) := do
-  let original ← requiredDecls before (decls.filter fun d => commands.contains d.cmd.index)
-  let updated ← stableGeneratedNames <$> collectElaboratedDecls after
-  let actual ← requiredDecls after (updated.filter fun d => commands.contains d.cmd.index)
-  if original.map (·.decl.userName) != actual.map (·.decl.userName) then
-    return some "an invocation produced different declarations"
-  for (expected, candidate) in original.zip actual do
-    if candidate.decl.cmd.messages.any (·.severity == .error) then
-      return some s!"the invocation for '{expected.decl.userName}' did not elaborate"
-    let errors ← compareDecl after.state.env after.opts true #[] expected (some candidate) false
-    if let some error := errors[0]? then return some error
-  return none
 
 def theorem2sorry : Tool := fun base args cancelTk? => do
   let t0 ← tryIO nowMs
@@ -563,13 +614,7 @@ def theorem2sorry : Tool := fun base args cancelTk? => do
       edits := edits.push e
   if ta.reparse && !generatedEdits.isEmpty then
     let proposed := applyEdits p.content (edits ++ generatedEdits)
-    let checking := { cfg with
-      skipEvaluations := true
-      mathlibOptions := false
-      runEnvLinters := false
-      globalOptions := buildOptions cfg }
-    let checked ← runProcess base checking proposed ta.common.timeoutSeconds
-    if let some change ← tryIO (generatedErasureChange p checked decls generatedCommands) then
+    if let some change ← generatedErasureProblem base cfg ta p decls generatedCommands proposed then
       tool := tool.warning s!"The generated proofs were kept because {change}"
       generatedEdits := #[]
   transformResponse base ta cancelTk? p (applyEdits p.content (edits ++ generatedEdits)) tool t0
