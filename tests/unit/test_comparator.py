@@ -122,6 +122,29 @@ class ComparatorAdapter(unittest.TestCase):
         self.assertEqual(list(self.work.iterdir()), [])
         self.assertEqual(json.loads((self.cfg.template / "config.json").read_text()), {"option": True})
 
+    def test_bundled_comparator_uses_definition_targets_without_theorems(self):
+        self.cfg.bundled = True
+        statement = "def completedValue : Nat := sorry"
+        candidate = "def completedValue : Nat := 7"
+
+        def complete(command, **_):
+            work = Path(command[command.index("--working-directory") + 1])
+            self.assertEqual(json.loads((work / "config.json").read_text()),
+                             {"option": True, "theorem_names": [], "definition_names": ["completedValue"]})
+            return subprocess.CompletedProcess(command, 0, "Your solution is okay!", "")
+
+        with patch("gateway.comparator.subprocess.run", side_effect=complete) as run:
+            empty = run_comparator(self.cfg, candidate, candidate, [], [])
+            self.assertEqual(empty.verdict, "error")
+            self.assertIn("no theorem or definition hole", empty.report)
+            run.assert_not_called()
+
+            verdict = run_comparator(self.cfg, statement, candidate, [], ["completedValue"])
+            self.assertTrue(verdict.okay)
+            self.assertEqual(verdict.verdict, "accepted")
+            run.assert_called_once()
+        self.assertEqual(list(self.work.iterdir()), [])
+
     def test_distinguishes_proof_rejection_from_execution_failure(self):
         examples = [(1, "", marker, "rejected") for marker in REJECTIONS]
         examples.extend([
