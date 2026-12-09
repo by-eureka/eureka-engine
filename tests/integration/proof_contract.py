@@ -1359,17 +1359,26 @@ end Other"""
         )
         with core_gateway(imports="import Lean", reuse_worker=True) as base:
             ready = "import Lean\ntheorem ready : True := trivial\n"
-            self.assertIs(self.run_tool(base, "check", ready)["okay"], True)
             for tool, proof, options, names in cases:
                 with self.subTest(tool=tool), tempfile.TemporaryDirectory() as folder:
-                    markers = Path(folder)
+                    pid_file = Path(folder) / "worker-pid"
+                    pid_probe = (
+                        "#eval (do\n"
+                        "  let pid ← IO.Process.getPID\n"
+                        f"  IO.FS.writeFile {json.dumps(str(pid_file))} (toString pid) : IO Unit)\n"
+                    )
+                    warmed = self.run_tool(base, "check", ready + pid_probe)
+                    self.assertIs(warmed["okay"], True, warmed)
+                    worker_pid = pid_file.read_text()
+                    markers = Path(folder) / "sites"
+                    markers.mkdir()
                     # The printer runs only when the worker lifts a site, after elaboration.
                     source = (
                         "import Lean\nopen Lean PrettyPrinter.Delaborator\n"
                         "def LiftTarget (_ : Nat) : Prop := True\n"
                         "@[delab app.LiftTarget] def traceLift : Delab := do\n"
                         "  let some n := ← Meta.getNatValue? (← SubExpr.getExpr).appArg! | failure\n"
-                        f'  IO.FS.writeFile ({json.dumps(folder + "/")} ++ toString n) "started"\n'
+                        f'  IO.FS.writeFile ({json.dumps(str(markers) + "/")} ++ toString n) "started"\n'
                         "  IO.sleep 125\n"
                         "  let name := mkIdent `LiftTarget\n"
                         "  let literal := Syntax.mkNumLit (toString n)\n"
@@ -1387,9 +1396,10 @@ end Other"""
                     self.assertTrue((markers / "0").is_file(), "deadline fired before lifting began")
                     self.assertFalse((markers / str(count - 1)).exists(), "the last site was lifted after cancellation")
 
-                    following = self.run_tool(base, "check", ready.replace("ready", f"recovered_{tool}"))
+                    pid_file.unlink()
+                    following = self.run_tool(base, "check", ready.replace("ready", "recovered") + pid_probe)
                     self.assertIs(following["okay"], True, following)
-                    self.assertIs(following["info"]["cached_response"], False)
+                    self.assertEqual(pid_file.read_text(), worker_pid)
                     for marker in markers.iterdir():
                         marker.unlink()
                     retried = self.run_tool(base, tool, source, timeout_seconds=20, **options)
