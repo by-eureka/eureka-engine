@@ -545,13 +545,15 @@ def reportDecls (p : Processed) (decls : Array Decl) (extraAllowedAxioms : Array
     (skipNames : Array Name := #[]) (allowedNames : Array Name := #[]) : IO (Array DeclReport) := do
   let auditedImports? ← if decls.isEmpty then pure none else legacyAxiomImports? p
   let mut out := #[]
+  let isPermitted (d : Decl) :=
+    d.syn.isTheorem && skipNames.any (nameEndsWith d.userName)
   -- Full names of the permitted declarations, so axiom collection stops at them.
   let stopAt := decls.filterMap fun d' =>
-    if skipNames.any (fun s => s == d'.userName || nameEndsWith d'.userName s) then d'.name? else none
+    if isPermitted d' then d'.name? else none
   for d in decls do
     if d.syn.kind == "example" then continue
     let env := d.env
-    let permitted := skipNames.any fun s => s == d.userName || nameEndsWith d.userName s
+    let permitted := isPermitted d
     match d.name? with
     | none =>
       -- The declaration produced no constant: it did not compile.
