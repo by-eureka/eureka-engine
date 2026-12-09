@@ -111,7 +111,7 @@ def _prepare_sources(root: Path, path: str, timeout: int, formal_statement: str,
     """Use the template's Lean parser to replace imports without elaborating the submitted code."""
     helper = Path(__file__).with_name("comparator_header.lean").resolve()
     proc = subprocess.run(["lean", "--run", str(helper)], cwd=root, env={**os.environ, "PATH": path},
-                          input=json.dumps([formal_statement, content]), capture_output=True, text=True,
+                          input=json.dumps([formal_statement, content]) + "\n", capture_output=True, text=True,
                           timeout=timeout, check=True)
     challenge, solution = json.loads(proc.stdout)
     return challenge, solution
@@ -132,8 +132,8 @@ def run_comparator(cfg: ComparatorConfig, formal_statement: str, content: str,
         try:
             challenge, solution = _prepare_sources(root, path, cfg.timeout, formal_statement, content)
         except (OSError, ValueError, subprocess.CalledProcessError) as error:
-            detail = getattr(error, "stderr", None) or str(error)
-            return ComparatorResult(False, "error", f"could not prepare Lean import headers: {detail.strip()}")
+            detail = getattr(error, "stderr", None) or getattr(error, "stdout", None) or str(error)
+            return ComparatorResult(False, "error", f"could not prepare Lean import headers: {detail[-65536:].strip()}")
         (root / "Proofs").mkdir()
         (root / "Proofs/Challenge.lean").write_text(challenge, encoding="utf-8")
         (root / "Proofs/Solution.lean").write_text(solution, encoding="utf-8")

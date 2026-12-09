@@ -71,6 +71,9 @@ class PackagedEngine(unittest.TestCase):
         statement = self.imports + "\ntheorem checkedByComparator : True := "
         definition = self.imports + "\ndef completedValue : Nat := "
         definition_hole = definition + "sorry\n"
+        multiline = ('/- α header comment -/\n' + self.imports + '\n'
+                     'def copiedText : String := "alpha\nimport expected content\nomega"\n'
+                     'theorem staysExact : copiedText = "alpha\\nimport expected content\\nomega" := ')
         cases = (
             ("complete theorem", statement + "sorry\n", statement + "trivial\n", "accepted"),
             ("theorem with a placeholder", statement + "sorry\n", statement + "sorry\n", "rejected"),
@@ -78,6 +81,9 @@ class PackagedEngine(unittest.TestCase):
             ("definition with a changed type", definition_hole,
              self.imports + "\ndef completedValue : Bool := true\n", "rejected"),
             ("definition with a placeholder", definition_hole, definition_hole, "rejected"),
+            ("multiline string with an import-like line", multiline + "sorry\n", multiline + "rfl\n", "accepted"),
+            ("changed multiline string with an import-like line", multiline + "sorry\n",
+             multiline.replace("\nimport expected content\n", "\nimport changed content\n") + "rfl\n", "rejected"),
         )
         with gateway_process(self.environment, settings) as base:
             for label, formal, candidate, verdict in cases:

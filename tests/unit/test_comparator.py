@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from gateway.comparator import ComparatorConfig, REJECTIONS, run_comparator
+from gateway.comparator import ComparatorConfig, REJECTIONS, _prepare_sources, run_comparator
 
 
 class ComparatorAdapter(unittest.TestCase):
@@ -27,6 +27,11 @@ class ComparatorAdapter(unittest.TestCase):
         for name in ("lakefile.toml", "lake-manifest.json", "lean-toolchain", "Proofs.lean"):
             (self.cfg.template / name).write_text("template " + name)
         (self.cfg.template / "config.json").write_text('{"option": true}')
+        prepare = patch("gateway.comparator._prepare_sources",
+                        return_value=("import Mathlib\n\ntheorem keep : True := by sorry\n",
+                                      "import Mathlib\n\ntheorem keep : True := by trivial\n"))
+        self.prepare = prepare.start()
+        self.addCleanup(prepare.stop)
 
     def judge(self, theorems=("keep",)):
         return run_comparator(self.cfg, "import Nat\n\ntheorem keep : True := by sorry",
@@ -67,6 +72,42 @@ class ComparatorAdapter(unittest.TestCase):
                 self.assertEqual(cfg.environment, environment)
                 self.assertIs(cfg.bundled, bundled)
         self.assertEqual(ComparatorConfig.from_env().environment, "test-env")
+
+    def test_prepares_both_original_sources_with_the_toolchain_parser(self):
+        path = "/lean/bin"
+        statement = "import Init\ndef text := \"one\nimport quoted text\ntwo\"\n"
+        candidate = statement.replace("two", "three")
+        expected = [source.replace("import Init", "import Mathlib", 1) for source in (statement, candidate)]
+
+        def parse(command, *, cwd, env, input, capture_output, text, timeout, check):
+            self.assertEqual(command[:2], ["lean", "--run"])
+            self.assertEqual(Path(command[2]).name, "comparator_header.lean")
+            self.assertEqual(env["PATH"], path)
+            self.assertEqual(cwd, self.work)
+            self.assertEqual(json.loads(input), [statement, candidate])
+            self.assertTrue(capture_output and text and check)
+            self.assertEqual(timeout, 45)
+            return subprocess.CompletedProcess(command, 0, json.dumps(expected), "")
+
+        with patch("gateway.comparator.subprocess.run", side_effect=parse):
+            self.assertEqual(_prepare_sources(self.work, path, 45, statement, candidate), tuple(expected))
+
+    def test_reports_parser_failure_without_launching_comparator(self):
+        errors = (
+            (subprocess.CalledProcessError(1, ["lean"], stderr="invalid Lean import\n"), "invalid Lean import"),
+            (subprocess.CalledProcessError(1, ["lean"], output="could not compile parser\n"),
+             "could not compile parser"),
+            (ValueError("invalid parser reply"), "invalid parser reply"),
+            (OSError("compiler missing"), "compiler missing"),
+        )
+        for error, detail in errors:
+            with self.subTest(detail=detail), patch("gateway.comparator.subprocess.run") as run:
+                self.prepare.side_effect = error
+                result = self.judge()
+                self.assertEqual(result.verdict, "error")
+                self.assertEqual(result.report, f"could not prepare Lean import headers: {detail}")
+                run.assert_not_called()
+                self.assertEqual(list(self.work.iterdir()), [])
 
     def test_bundled_comparator_uses_lake_and_mounts_the_packages_read_only(self):
         (self.cfg.template / "lean-toolchain").write_text("leanprover/lean4:v4.35.0\n")
