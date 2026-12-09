@@ -593,6 +593,24 @@ def validationMessages (reports : Array DeclReport) : Array String := Id.run do
 
 /-! ## Goals at sorries and errors -/
 
+private structure SorryGoal where
+  ctx : ContextInfo
+  pos : RawPos
+  render : IO String
+
+private def tacticSorryGoal (ctx : ContextInfo) (info : TacticInfo) : Option SorryGoal := do
+  guard <| info.stx.isOfKind ``Parser.Tactic.tacticSorry
+  let pos ← info.stx.getPos?
+  return { ctx, pos, render := ppGoals ctx info.goalsBefore }
+
+private def termSorryGoal (ctx : ContextInfo) (info : TermInfo) : Option SorryGoal := do
+  guard <| info.stx.isOfKind ``Parser.Term.sorry
+  let pos ← info.stx.getPos?
+  let render := match info.expectedType? with
+    | some ty => ppGoalOf ctx info.lctx ty
+    | none => pure ""
+  return { ctx, pos, render }
+
 /-- `-:L:C: info: unsolved goals at sorry:\n…` for each sorry, and
 `-:L:C: info: unsolved goals at error:\n…` for each error. -/
 def goalInfos (p : Processed) (onlyCmds : Option (Std.HashSet Nat) := none)
@@ -607,29 +625,19 @@ def goalInfos (p : Processed) (onlyCmds : Option (Std.HashSet Nat) := none)
     if let some only := onlyCmds then
       if !only.contains cmd.index then continue
     let mut seen : Std.HashSet Name := {}
-    -- Tactic sorries first (the `sorry` tactic expands to `exact sorry`, whose term we skip).
-    for (ctx, ti) in tacticInfos cmd do
-      if ti.stx.isOfKind ``Parser.Tactic.tacticSorry then
-        let some pos := ti.stx.getPos? | continue
-        let key := location ctx pos
-        if !visible pos || !visibleContext ctx || seen.contains key then continue
-        seen := seen.insert key
-        let goals ← ppGoals ctx ti.goalsBefore
-        let lc := fm.toPosition pos
-        out := out.push s!"-:{lc.line}:{lc.column}: info: unsolved goals at sorry:\n{goals}"
-    for (ctx, ti) in termInfos cmd do
-      if ti.stx.isOfKind ``Parser.Term.sorry then
-        let some pos := ti.stx.getPos? | continue
-        -- A term-level `sorry` nested in the `sorry` tactic shares its position.
-        let key := location ctx pos
-        if !visible pos || !visibleContext ctx || seen.contains key ||
-            (tacticAt? cmd pos (fun tac => location tac pos == key)).isSome then continue
-        seen := seen.insert key
-        let goals ← match ti.expectedType? with
-          | some ty => ppGoalOf ctx ti.lctx ty
-          | none => pure ""
-        let lc := fm.toPosition pos
-        out := out.push s!"-:{lc.line}:{lc.column}: info: unsolved goals at sorry:\n{goals}"
+    let tacticSorries := (tacticInfos cmd).filterMap fun (ctx, info) => tacticSorryGoal ctx info
+    let termSorries := (termInfos cmd).filterMap fun (ctx, info) => do
+      let goal ← termSorryGoal ctx info
+      -- A term-level `sorry` nested in the `sorry` tactic shares its position.
+      let key := location ctx goal.pos
+      guard <| (tacticAt? cmd goal.pos (fun tac => location tac goal.pos == key)).isNone
+      return goal
+    for goal in tacticSorries ++ termSorries do
+      let key := location goal.ctx goal.pos
+      if !visible goal.pos || !visibleContext goal.ctx || seen.contains key then continue
+      seen := seen.insert key
+      let lc := fm.toPosition goal.pos
+      out := out.push s!"-:{lc.line}:{lc.column}: info: unsolved goals at sorry:\n{← goal.render}"
     for m in cmd.messages do
       if m.severity != .error then continue
       let pos := fm.ofPosition m.pos

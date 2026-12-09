@@ -216,6 +216,31 @@ emitMutual
       tool.infos.size == 1 && tool.infos.any (·.endsWith "⊢ False") do
     throw <| IO.userError s!"the selected mutual sorry lost its diagnostics: {failed}, {repr tool}, {repr lean}"
 
+  let mixed := r#"import Init
+open Lean
+macro "emitMixed" : command => do
+  let value := mkIdent `fixtureValue
+  let proof := mkIdent `fixtureProof
+  let a ← `(command| def $value : Nat := sorry)
+  let b ← `(command| theorem $proof : True := trivial)
+  return ⟨mkNullNode #[a, b]⟩
+emitMixed
+"#
+  let (okay, failed, tool, lean) ← run base mixed [("names", toJson #["fixtureProof"])]
+  unless okay && failed.isEmpty && tool.isEmpty && lean.warnings.size == 1 && lean.errors.isEmpty do
+    throw <| IO.userError s!"a selected theorem reported the generated definition’s goal: {failed}, {repr tool}, {repr lean}"
+  let (okay, failed, tool, lean) ← run base mixed
+    [("names", toJson #["fixtureValue"]), ("theorems_only", toJson false)]
+  unless okay && failed == #["fixtureValue"] && lean.warnings.size == 1 && lean.errors.isEmpty &&
+      tool.infos.size == 1 && tool.infos.any (·.endsWith "⊢ Nat") do
+    throw <| IO.userError s!"the selected generated definition lost its goal: {failed}, {repr tool}, {repr lean}"
+  let discovered ← process base { skipExpandedProofs := .all } mixed
+  let decls ← collectElaboratedDecls discovered
+  unless (decls.map (·.directlyUsesSorry)) == #[true, true] &&
+      (decls.map (·.directlyUsesSorry (includeSynthetic := false))) == #[true, false] do
+    throw <| IO.userError "discovery could not distinguish authored sorries from omitted proofs"
+
+
   let cancellable := r#"import Lean
 open Lean Elab Tactic
 elab "cancelIfElaborated" : tactic => do
