@@ -140,6 +140,7 @@ private def runLemmaTests (env : Lean.Environment) : IO Unit := do
   Tests.liftedHoleUniverses env
   Tests.recursiveLemmaBodies env
   Tests.liftingSiteCancellation env
+  Tests.liftingCancellationDuringPrinting env
   Tests.focusedUnsolvedGoals env
   Tests.repeatedHaveBodies env
   Tests.closedLemmaStatements env

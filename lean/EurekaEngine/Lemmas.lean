@@ -483,23 +483,16 @@ private def haveBodyInfos (terms : Array HaveBodyInfo) (tactics : Array (Context
         expectedType? := some decl.type, expr := .mvar g }, [])
   return tacticBodies
 
-def have2lemma : Tool := fun base args cancelTk? => do
-  let t0 ← tryIO nowMs
-  let la ← LiftArgs.parse args
-  let includeBody ← Args.bool args "include_have_body" false
+private def liftHaves (p : Processed) (la : LiftArgs) (includeBody : Bool) (decls chosen : Array Decl)
+    (cancelTk? : Option IO.CancelToken) : IO (LiftEdits × Array (String × Bool) × Msgs) := do
   let ta := la.ta
-  let cfg := ta.common.toConfig cancelTk?
-  let checkDeadline := tryLeanIO ta.common.timeoutSeconds (checkCancellation cancelTk?)
-  let p ← runProcess base cfg ta.content ta.common.timeoutSeconds
-  let decls ← stableGeneratedNames <$> tryIO (collectElaboratedDecls p)
-  let chosen ← selectedDecls p ta.sel decls
   let src := p.content
   let mut changes : LiftEdits := {}
   let mut tool : Msgs := {}
   let mut lemmaNames : Array (String × Bool) := #[]
   let mut used : Std.HashSet Name := .ofList (decls.toList.map (·.userName))
   for d in chosen do
-    checkDeadline
+    checkCancellation cancelTk?
     let some body := d.syn.body? | continue
     let scopes := proofScopes src body
     let terms := termInfosWithTacticContexts d.cmd
@@ -509,7 +502,7 @@ def have2lemma : Tool := fun base args cancelTk? => do
     let references := if includeBody then copiedReferenceEdits p d.cmd destination else #[]
     let mut liftedHaves : Array HaveSite := #[]
     for h in haveNodes body do
-      checkDeadline
+      checkCancellation cancelTk?
       let some declNode := haveDeclNode? h | continue
       let hargs := declNode.getArgs
       let some i := hargs.findIdx? (fun a => a.isAtom && a.getAtomVal == ":=") | continue
@@ -534,8 +527,8 @@ def have2lemma : Tool := fun base args cancelTk? => do
       let mut proofs : Array HaveProof := #[]
       let mut calls : Array String := #[]
       for (ctx, ti, contexts) in bodies do
-        checkDeadline
-        let (ctx, g, key, proof?) ← tryIO <| ctx.runMetaM ti.lctx do
+        checkCancellation cancelTk?
+        let (ctx, g, key, proof?) ← ctx.runMetaM ti.lctx do
           let ty ← match ti.expectedType? with
             | some t => pure t
             | none => inferType ti.expr
@@ -550,7 +543,7 @@ def have2lemma : Tool := fun base args cancelTk? => do
         seen := seen.insert key
         let full := newLemmaName d bound p.state.env used
         let written := declarationName d.cmd.currNamespace full
-        let lifted ← tryIO <| liftGoal ctx g written la.includeWholeContext ta.common.ppOptions d.cmd.levelNames
+        let lifted ← liftGoal ctx g written la.includeWholeContext ta.common.ppOptions d.cmd.levelNames
           proof? declLevels sourceLocals sourceLevels (some destination) (preserveUnnamed := preserveUnnamed)
         match lifted with
         | .error e => tool := tool.warning e
@@ -576,7 +569,7 @@ def have2lemma : Tool := fun base args cancelTk? => do
     let mut texts := #[]
     let keyword := lemmaKeyword d.cmd.envBefore
     for h in liftedHaves.qsort (fun a b => a.stop < b.stop || (a.stop == b.stop && b.start < a.start)) do
-      checkDeadline
+      checkCancellation cancelTk?
       let proof := if includeBody then
         let inside (e : Edit) := h.start ≤ e.start && e.stop ≤ h.stop
         let inner := calls.filter inside
@@ -596,6 +589,19 @@ def have2lemma : Tool := fun base args cancelTk? => do
       if let some call := h.call? then calls := calls.push {start := h.start, stop := h.stop, text := call}
     if !texts.isEmpty then calls := calls.push (insertBefore src d texts)
     changes := changes.add d calls
+  return (changes, lemmaNames, tool)
+
+def have2lemma : Tool := fun base args cancelTk? => do
+  let t0 ← tryIO nowMs
+  let la ← LiftArgs.parse args
+  let includeBody ← Args.bool args "include_have_body" false
+  let ta := la.ta
+  let cfg := ta.common.toConfig cancelTk?
+  let p ← runProcess base cfg ta.content ta.common.timeoutSeconds
+  let decls ← stableGeneratedNames <$> tryIO (collectElaboratedDecls p)
+  let chosen ← selectedDecls p ta.sel decls
+  let (changes, lemmaNames, tool) ←
+    tryLeanIO ta.common.timeoutSeconds (liftHaves p la includeBody decls chosen cancelTk?)
   liftResponse base ta cancelTk? p decls changes lemmaNames tool t0
 
 /-! ## sorry2lemma -/
@@ -728,28 +734,19 @@ def collectSites (cmd : CmdInfo) (body : Syntax) (extractSorries extractErrors :
   checkCancellation cancelTk?
   return sites.qsort fun a b => a.pos.idx < b.pos.idx
 
-def sorry2lemma : Tool := fun base args cancelTk? => do
-  let t0 ← tryIO nowMs
-  let la ← LiftArgs.parse args
-  let extractSorries ← Args.bool args "extract_sorries" true
-  let extractErrors ← Args.bool args "extract_errors" true
-  let mergeDuplicates ← Args.bool args "merge_duplicates" false
+private def liftHoles (p : Processed) (la : LiftArgs) (extractSorries extractErrors mergeDuplicates : Bool)
+    (decls chosen : Array Decl) (cancelTk? : Option IO.CancelToken) : IO (LiftEdits × Array (String × Bool) × Msgs) := do
   let ta := la.ta
-  let cfg := ta.common.toConfig cancelTk?
-  let checkDeadline := tryLeanIO ta.common.timeoutSeconds (checkCancellation cancelTk?)
-  let p ← runProcess base cfg ta.content ta.common.timeoutSeconds
-  let decls ← stableGeneratedNames <$> tryIO (collectElaboratedDecls p)
-  let chosen ← selectedDecls p ta.sel decls
   let src := p.content
   let mut changes : LiftEdits := {}
   let mut tool : Msgs := {}
   let mut lemmaNames : Array (String × Bool) := #[]
   let mut used : Std.HashSet Name := .ofList (decls.toList.map (·.userName))
   for d in chosen do
-    checkDeadline
+    checkCancellation cancelTk?
     let some body := d.syn.body? | continue
     let scopes := proofScopes src body
-    let sites ← tryLeanIO ta.common.timeoutSeconds (collectSites d.cmd body extractSorries extractErrors cancelTk?)
+    let sites ← collectSites d.cmd body extractSorries extractErrors cancelTk?
     let mut texts : Array String := #[]
     let mut edits : Array Edit := #[]
     let keyword := lemmaKeyword d.cmd.envBefore
@@ -758,22 +755,22 @@ def sorry2lemma : Tool := fun base args cancelTk? => do
     let mut made : Array (Name × Expr × List String) := #[]
     let parentType? := d.name?.bind fun n => (d.env.find? n).map (·.type)
     for site in sites do
-      checkDeadline
+      checkCancellation cancelTk?
       if d.generated && !unsharedWrittenProofRange decls d body site.pos.idx site.endPos.idx then
         tool := keepGeneratedSite tool d
         continue
       let mut calls : Array String := #[]
       for (ctx, g) in site.goals do
-        checkDeadline
+        checkCancellation cancelTk?
         let full := newLemmaName d (Name.mkSimple site.kind) p.state.env used
         let written := declarationName d.cmd.currNamespace full
-        let lifted ← tryIO <| liftGoal ctx g written la.includeWholeContext ta.common.ppOptions
+        let lifted ← liftGoal ctx g written la.includeWholeContext ta.common.ppOptions
           d.cmd.levelNames (declLevels := declLevels) (destination? := some full.getPrefix)
         match lifted with
         | .error e => tool := tool.warning e
         | .ok l =>
           -- Duplicates: the same statement as an earlier lemma, or as the parent itself.
-          let dup? ← tryIO <| runMetaIn p.state.env p.opts do
+          let dup? ← runMetaIn p.state.env p.opts do
             if !mergeDuplicates then return none
             if d.syn.isTheorem then
               if let some pt := parentType? then
@@ -808,6 +805,21 @@ def sorry2lemma : Tool := fun base args cancelTk? => do
         edits := edits.push { start := site.pos.idx, stop := site.endPos.idx, text }
     if !texts.isEmpty then edits := edits.push (insertBefore src d texts)
     changes := changes.add d edits
+  return (changes, lemmaNames, tool)
+
+def sorry2lemma : Tool := fun base args cancelTk? => do
+  let t0 ← tryIO nowMs
+  let la ← LiftArgs.parse args
+  let extractSorries ← Args.bool args "extract_sorries" true
+  let extractErrors ← Args.bool args "extract_errors" true
+  let mergeDuplicates ← Args.bool args "merge_duplicates" false
+  let ta := la.ta
+  let cfg := ta.common.toConfig cancelTk?
+  let p ← runProcess base cfg ta.content ta.common.timeoutSeconds
+  let decls ← stableGeneratedNames <$> tryIO (collectElaboratedDecls p)
+  let chosen ← selectedDecls p ta.sel decls
+  let (changes, lemmaNames, tool) ←
+    tryLeanIO ta.common.timeoutSeconds (liftHoles p la extractSorries extractErrors mergeDuplicates decls chosen cancelTk?)
   liftResponse base ta cancelTk? p decls changes lemmaNames tool t0
 
 end EurekaEngine
