@@ -392,6 +392,7 @@ private def LiftEdits.add (s : LiftEdits) (d : Decl) (edits : Array Edit) : Lift
 private def liftResponse (base : BaseEnv) (ta : TransformArgs) (cancelTk? : Option IO.CancelToken)
     (p : Processed) (decls : Array Decl) (changes : LiftEdits) (names : Array (String × Bool))
     (tool : Msgs) (t0 : Nat) : EngineM Json := do
+  tryLeanIO ta.common.timeoutSeconds (checkCancellation cancelTk?)
   let result (content : String) (names : Array String) (tool : Msgs) :=
     transformResponse base ta cancelTk? p content tool t0 #[("lemma_names", toJson names)]
   let edits := changes.regular ++ changes.generated
@@ -442,15 +443,42 @@ private structure HaveSite where
 
 private abbrev HaveBodyInfo := ContextInfo × TermInfo × List MetavarContext
 
+private structure LocatedInfo (α : Type) where
+  start : Nat
+  stop : Nat
+  order : Nat
+  info : α
+
+private def indexInfo (infos : Array α) (syntaxOf : α → Syntax) : Array (LocatedInfo α) :=
+  (infos.zipIdx.filterMap fun (info, order) => do
+    let stx := syntaxOf info
+    let start ← stx.getPos?
+    let stop ← stx.getTailPos?
+    return { start := start.idx, stop := stop.idx, order, info }).qsort (fun a b => a.start < b.start)
+
+/-- Retrieve the snapshots contained in a written proof without scanning the entire declaration. -/
+private def infosWithin (infos : Array (LocatedInfo α)) (begin stop : Nat) : Array (LocatedInfo α) := Id.run do
+  let mut low := 0
+  let mut high := infos.size
+  while low < high do
+    let middle := low + (high - low) / 2
+    let some info := infos[middle]? | break
+    if info.start < begin then low := middle + 1 else high := middle
+  let mut contained := #[]
+  for i in [low:infos.size] do
+    let some info := infos[i]? | break
+    if stop < info.start then break
+    if info.stop ≤ stop then contained := contained.push info
+  -- Preserve the order of multiple elaborations of a shared source range.
+  return contained.qsort (fun a b => a.order < b.order)
+
 /-- Collect local arguments and universe names used while elaborating the copied proof. -/
-private def haveSourceRefs (terms : Array HaveBodyInfo) (begin stop : RawPos)
+private def haveSourceRefs (terms : Array (LocatedInfo HaveBodyInfo))
     (keepLocals keepLevels : Bool) : Array FVarId × Array Name := Id.run do
   let mut locals : CollectFVars.State := {}
   let mut levels : CollectLevelParams.State := {}
-  for (ctx, ti, _) in terms do
+  for {info := (ctx, ti, _), ..} in terms do
     if ti.isBinder then continue
-    let (some b, some e) := (ti.stx.getPos?, ti.stx.getTailPos?) | continue
-    if b.idx < begin.idx || stop.idx < e.idx then continue
     if keepLocals then locals := collectFVars locals ti.expr
     if keepLevels then levels := collectLevelParams levels ti.expr
     if ti.expr.hasMVar then
@@ -460,18 +488,17 @@ private def haveSourceRefs (terms : Array HaveBodyInfo) (begin stop : RawPos)
   return (locals.fvarIds, levels.params)
 
 /-- Find each elaboration of the body, including tactic executions that only record their entry goal. -/
-private def haveBodyInfos (terms : Array HaveBodyInfo) (tactics : Array (ContextInfo × TacticInfo))
-    (begin stop : RawPos) : Array HaveBodyInfo := Id.run do
-  let termBodies := terms.filter fun (_, ti, _) => ti.stx.getPos? == some begin && ti.stx.getTailPos? == some stop
+private def haveBodyInfos (terms : Array (LocatedInfo HaveBodyInfo))
+    (tactics : Array (LocatedInfo (ContextInfo × TacticInfo))) (begin stop : Nat) : Array HaveBodyInfo := Id.run do
+  let termBodies := terms.filterMap fun info =>
+    if info.start == begin && info.stop == stop then some info.info else none
   if !termBodies.isEmpty then return termBodies
   let mut best : Option (Nat × Nat) := none
   let mut tacticBodies := #[]
-  for (ctx, ti) in tactics do
-    let (some b, some e) := (ti.stx.getPos?, ti.stx.getTailPos?) | continue
+  for {start := b, stop := e, info := (ctx, ti), ..} in tactics do
     let g :: _ := ti.goalsBefore | continue
-    if b.idx < begin.idx || stop.idx < e.idx then continue
-    let range := (b.idx, e.idx)
-    if best.any (fun (start, stop) => start < b.idx || (start == b.idx && e.idx < stop)) then continue
+    let range := (b, e)
+    if best.any (fun (start, stop) => start < b || (start == b && e < stop)) then continue
     if best != some range then
       best := some range
       tacticBodies := #[]
@@ -482,30 +509,28 @@ private def haveBodyInfos (terms : Array HaveBodyInfo) (tactics : Array (Context
         expectedType? := some decl.type, expr := .mvar g }, [])
   return tacticBodies
 
-def have2lemma : Tool := fun base args cancelTk? => do
-  let t0 ← tryIO nowMs
-  let la ← LiftArgs.parse args
-  let includeBody ← Args.bool args "include_have_body" false
+private def liftHaves (p : Processed) (la : LiftArgs) (includeBody : Bool) (decls chosen : Array Decl)
+    (cancelTk? : Option IO.CancelToken) : IO (LiftEdits × Array (String × Bool) × Msgs) := do
   let ta := la.ta
-  let cfg := ta.common.toConfig cancelTk?
-  let p ← runProcess base cfg ta.content ta.common.timeoutSeconds
-  let decls ← stableGeneratedNames <$> tryIO (collectElaboratedDecls p)
-  let chosen ← selectedDecls p ta.sel decls
   let src := p.content
   let mut changes : LiftEdits := {}
   let mut tool : Msgs := {}
   let mut lemmaNames : Array (String × Bool) := #[]
   let mut used : Std.HashSet Name := .ofList (decls.toList.map (·.userName))
   for d in chosen do
+    checkCancellation cancelTk?
     let some body := d.syn.body? | continue
+    let haves := haveNodes body
+    if haves.isEmpty then continue
     let scopes := proofScopes src body
-    let terms := termInfosWithTacticContexts d.cmd
-    let tactics := tacticInfos d.cmd
+    let terms := indexInfo (termInfosWithTacticContexts d.cmd) fun (_, ti, _) => ti.stx
+    let tactics := indexInfo (tacticInfos d.cmd) fun (_, ti) => ti.stx
     let declLevels := declaredUniverses d
     let destination := lemmaNamespace d
     let references := if includeBody then copiedReferenceEdits p d.cmd destination else #[]
     let mut liftedHaves : Array HaveSite := #[]
-    for h in haveNodes body do
+    for h in haves do
+      checkCancellation cancelTk?
       let some declNode := haveDeclNode? h | continue
       let hargs := declNode.getArgs
       let some i := hargs.findIdx? (fun a => a.isAtom && a.getAtomVal == ":=") | continue
@@ -514,23 +539,25 @@ def have2lemma : Tool := fun base args cancelTk? => do
       if d.generated && !unsharedWrittenProofRange decls d body bb.idx be.idx then
         tool := keepGeneratedSite tool d
         continue
-      let bodies := haveBodyInfos terms tactics bb be
+      let bodyTerms := infosWithin terms bb.idx be.idx
+      let bodyTactics := infosWithin tactics bb.idx be.idx
+      let bodies := haveBodyInfos bodyTerms bodyTactics bb.idx be.idx
       if bodies.isEmpty then
         tool := tool.warning s!"could not find the elaborated body of the have at line {(p.inputCtx.fileMap.toPosition (h.getPos?.getD 0)).line}"
         continue
       let keepLocals := !la.includeWholeContext
       let keepLevels := !declLevels.isEmpty || !d.cmd.levelNames.isEmpty
       let (sourceLocals, sourceLevels) := if includeBody && (keepLocals || keepLevels) then
-          haveSourceRefs terms bb be keepLocals keepLevels
+          haveSourceRefs bodyTerms keepLocals keepLevels
         else (#[], #[])
-      let preserveUnnamed := includeBody && tactics.any fun (_, ti) =>
-        ti.stx.isOfKind ``Parser.Tactic.renameI && ti.stx.getPos?.any (bb ≤ ·) && ti.stx.getTailPos?.any (· ≤ be)
+      let preserveUnnamed := includeBody && bodyTactics.any fun found => found.info.2.stx.isOfKind ``Parser.Tactic.renameI
       let bound := (haveBoundName? declNode).getD `this
       let mut seen : Std.HashSet (Array (FVarId × Expr × Option Expr) × Expr) := {}
       let mut proofs : Array HaveProof := #[]
       let mut calls : Array String := #[]
       for (ctx, ti, contexts) in bodies do
-        let (ctx, g, key, proof?) ← tryIO <| ctx.runMetaM ti.lctx do
+        checkCancellation cancelTk?
+        let (ctx, g, key, proof?) ← ctx.runMetaM ti.lctx do
           let ty ← match ti.expectedType? with
             | some t => pure t
             | none => inferType ti.expr
@@ -545,7 +572,7 @@ def have2lemma : Tool := fun base args cancelTk? => do
         seen := seen.insert key
         let full := newLemmaName d bound p.state.env used
         let written := declarationName d.cmd.currNamespace full
-        let lifted ← tryIO <| liftGoal ctx g written la.includeWholeContext ta.common.ppOptions d.cmd.levelNames
+        let lifted ← liftGoal ctx g written la.includeWholeContext ta.common.ppOptions d.cmd.levelNames
           proof? declLevels sourceLocals sourceLevels (some destination) (preserveUnnamed := preserveUnnamed)
         match lifted with
         | .error e => tool := tool.warning e
@@ -571,6 +598,7 @@ def have2lemma : Tool := fun base args cancelTk? => do
     let mut texts := #[]
     let keyword := lemmaKeyword d.cmd.envBefore
     for h in liftedHaves.qsort (fun a b => a.stop < b.stop || (a.stop == b.stop && b.start < a.start)) do
+      checkCancellation cancelTk?
       let proof := if includeBody then
         let inside (e : Edit) := h.start ≤ e.start && e.stop ≤ h.stop
         let inner := calls.filter inside
@@ -590,6 +618,19 @@ def have2lemma : Tool := fun base args cancelTk? => do
       if let some call := h.call? then calls := calls.push {start := h.start, stop := h.stop, text := call}
     if !texts.isEmpty then calls := calls.push (insertBefore src d texts)
     changes := changes.add d calls
+  return (changes, lemmaNames, tool)
+
+def have2lemma : Tool := fun base args cancelTk? => do
+  let t0 ← tryIO nowMs
+  let la ← LiftArgs.parse args
+  let includeBody ← Args.bool args "include_have_body" false
+  let ta := la.ta
+  let cfg := ta.common.toConfig cancelTk?
+  let p ← runProcess base cfg ta.content ta.common.timeoutSeconds
+  let decls ← stableGeneratedNames <$> tryIO (collectElaboratedDecls p)
+  let chosen ← selectedDecls p ta.sel decls
+  let (changes, lemmaNames, tool) ←
+    tryLeanIO ta.common.timeoutSeconds (liftHaves p la includeBody decls chosen cancelTk?)
   liftResponse base ta cancelTk? p decls changes lemmaNames tool t0
 
 /-! ## sorry2lemma -/
@@ -620,7 +661,9 @@ private partial def reportedGoals (data : MessageData) (fallback : ContextInfo)
   | _ => goals
 
 /-- The sorries and unsolved goals inside a declaration's body. -/
-def collectSites (cmd : CmdInfo) (body : Syntax) (extractSorries extractErrors : Bool) : IO (Array Site) := do
+def collectSites (cmd : CmdInfo) (body : Syntax) (extractSorries extractErrors : Bool)
+    (cancelTk? : Option IO.CancelToken := none) : IO (Array Site) := do
+  checkCancellation cancelTk?
   let (some bb, some be) := (body.getPos?, body.getTailPos?) | return #[]
   let inBody (p : RawPos) : Bool := bb.idx ≤ p.idx && p.idx ≤ be.idx
   let mut sites : Array Site := #[]
@@ -628,6 +671,7 @@ def collectSites (cmd : CmdInfo) (body : Syntax) (extractSorries extractErrors :
   let infos := if extractSorries || extractErrors then termInfosWithTacticContexts cmd else #[]
   if extractSorries then
     for (ctx, ti) in tacticInfos cmd do
+      checkCancellation cancelTk?
       if !ti.stx.isOfKind ``Parser.Tactic.tacticSorry then continue
       let (some b, some e) := (ti.stx.getPos?, ti.stx.getTailPos?) | continue
       if !inBody b then continue
@@ -646,6 +690,7 @@ def collectSites (cmd : CmdInfo) (body : Syntax) (extractSorries extractErrors :
           kind := "sorried", isTerm := false }
     let mut seenTerms : Std.HashSet (Nat × Expr) := {}
     for (ctx, ti, tactics) in infos do
+      checkCancellation cancelTk?
       if !ti.stx.isOfKind ``Parser.Term.sorry then continue
       let (some b, some e) := (ti.stx.getPos?, ti.stx.getTailPos?) | continue
       if !inBody b then continue
@@ -671,6 +716,7 @@ def collectSites (cmd : CmdInfo) (body : Syntax) (extractSorries extractErrors :
     let tactics := tacticInfos cmd
     let mut recorded : Std.HashSet MVarId := {}
     for (ctx, ti) in tactics do
+      checkCancellation cancelTk?
       if !(ti.stx.isOfKind ``Parser.Term.byTactic) then continue
       let (some b, some e) := (ti.stx.getPos?, ti.stx.getTailPos?) | continue
       if !inBody b || ti.goalsAfter.isEmpty then continue
@@ -688,6 +734,7 @@ def collectSites (cmd : CmdInfo) (body : Syntax) (extractSorries extractErrors :
       let context := {context with ngen := {namePrefix := `_eureka_reported_goal}}
       let position := context.fileMap.ofPosition
       for message in cmd.messages do
+        checkCancellation cancelTk?
         if message.severity != .error || !message.data.hasTag (· == `Tactic.unsolvedGoals) then continue
         let b := position message.pos
         if !inBody b then continue
@@ -702,6 +749,7 @@ def collectSites (cmd : CmdInfo) (body : Syntax) (extractSorries extractErrors :
             kind := "unsolved", isTerm := false }
     -- Terms that failed to elaborate (Lean inserted a synthetic sorry with the expected type).
     for (ctx, ti, tactics) in infos do
+      checkCancellation cancelTk?
       if !ti.expr.isSyntheticSorry then continue
       let (some b, some e) := (ti.stx.getPos?, ti.stx.getTailPos?) | continue
       if !inBody b || byPos.contains b.idx || ti.stx.isOfKind ``Parser.Term.sorry then continue
@@ -712,28 +760,22 @@ def collectSites (cmd : CmdInfo) (body : Syntax) (extractSorries extractErrors :
         return (g, ← getMCtx)
       byPos := byPos.insert b.idx sites.size
       sites := sites.push { pos := b, endPos := e, goals := #[({ ctx with mctx }, g)], kind := "unsolved", isTerm := true }
+  checkCancellation cancelTk?
   return sites.qsort fun a b => a.pos.idx < b.pos.idx
 
-def sorry2lemma : Tool := fun base args cancelTk? => do
-  let t0 ← tryIO nowMs
-  let la ← LiftArgs.parse args
-  let extractSorries ← Args.bool args "extract_sorries" true
-  let extractErrors ← Args.bool args "extract_errors" true
-  let mergeDuplicates ← Args.bool args "merge_duplicates" false
+private def liftHoles (p : Processed) (la : LiftArgs) (extractSorries extractErrors mergeDuplicates : Bool)
+    (decls chosen : Array Decl) (cancelTk? : Option IO.CancelToken) : IO (LiftEdits × Array (String × Bool) × Msgs) := do
   let ta := la.ta
-  let cfg := ta.common.toConfig cancelTk?
-  let p ← runProcess base cfg ta.content ta.common.timeoutSeconds
-  let decls ← stableGeneratedNames <$> tryIO (collectElaboratedDecls p)
-  let chosen ← selectedDecls p ta.sel decls
   let src := p.content
   let mut changes : LiftEdits := {}
   let mut tool : Msgs := {}
   let mut lemmaNames : Array (String × Bool) := #[]
   let mut used : Std.HashSet Name := .ofList (decls.toList.map (·.userName))
   for d in chosen do
+    checkCancellation cancelTk?
     let some body := d.syn.body? | continue
     let scopes := proofScopes src body
-    let sites ← tryIO (collectSites d.cmd body extractSorries extractErrors)
+    let sites ← collectSites d.cmd body extractSorries extractErrors cancelTk?
     let mut texts : Array String := #[]
     let mut edits : Array Edit := #[]
     let keyword := lemmaKeyword d.cmd.envBefore
@@ -742,20 +784,22 @@ def sorry2lemma : Tool := fun base args cancelTk? => do
     let mut made : Array (Name × Expr × List String) := #[]
     let parentType? := d.name?.bind fun n => (d.env.find? n).map (·.type)
     for site in sites do
+      checkCancellation cancelTk?
       if d.generated && !unsharedWrittenProofRange decls d body site.pos.idx site.endPos.idx then
         tool := keepGeneratedSite tool d
         continue
       let mut calls : Array String := #[]
       for (ctx, g) in site.goals do
+        checkCancellation cancelTk?
         let full := newLemmaName d (Name.mkSimple site.kind) p.state.env used
         let written := declarationName d.cmd.currNamespace full
-        let lifted ← tryIO <| liftGoal ctx g written la.includeWholeContext ta.common.ppOptions
+        let lifted ← liftGoal ctx g written la.includeWholeContext ta.common.ppOptions
           d.cmd.levelNames (declLevels := declLevels) (destination? := some full.getPrefix)
         match lifted with
         | .error e => tool := tool.warning e
         | .ok l =>
           -- Duplicates: the same statement as an earlier lemma, or as the parent itself.
-          let dup? ← tryIO <| runMetaIn p.state.env p.opts do
+          let dup? ← runMetaIn p.state.env p.opts do
             if !mergeDuplicates then return none
             if d.syn.isTheorem then
               if let some pt := parentType? then
@@ -790,6 +834,21 @@ def sorry2lemma : Tool := fun base args cancelTk? => do
         edits := edits.push { start := site.pos.idx, stop := site.endPos.idx, text }
     if !texts.isEmpty then edits := edits.push (insertBefore src d texts)
     changes := changes.add d edits
+  return (changes, lemmaNames, tool)
+
+def sorry2lemma : Tool := fun base args cancelTk? => do
+  let t0 ← tryIO nowMs
+  let la ← LiftArgs.parse args
+  let extractSorries ← Args.bool args "extract_sorries" true
+  let extractErrors ← Args.bool args "extract_errors" true
+  let mergeDuplicates ← Args.bool args "merge_duplicates" false
+  let ta := la.ta
+  let cfg := ta.common.toConfig cancelTk?
+  let p ← runProcess base cfg ta.content ta.common.timeoutSeconds
+  let decls ← stableGeneratedNames <$> tryIO (collectElaboratedDecls p)
+  let chosen ← selectedDecls p ta.sel decls
+  let (changes, lemmaNames, tool) ←
+    tryLeanIO ta.common.timeoutSeconds (liftHoles p la extractSorries extractErrors mergeDuplicates decls chosen cancelTk?)
   liftResponse base ta cancelTk? p decls changes lemmaNames tool t0
 
 end EurekaEngine

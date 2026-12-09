@@ -638,6 +638,67 @@ def lemmaLifting (env : Environment) : IO Unit := do
   let (holes, _) ← run sorry2lemma bad [("extract_sorries", toJson false)]
   unless holes == #["broken.unsolved"] do throw <| IO.userError s!"missing synthetic error site: {holes}"
 
+def liftingSiteCancellation (env : Environment) : IO Unit := do
+  let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{module := `Init}], env }
+  let p ← process base {} "import Init\ntheorem answer : True ∧ True := by\n  constructor\n  · sorry\n  · skip\n"
+  let some decl := (← collectElaboratedDecls p)[0]?
+    | throw <| IO.userError "missing declaration for the lifting fixture"
+  let some body := decl.syn.body?
+    | throw <| IO.userError "missing proof for the lifting fixture"
+  let token ← IO.CancelToken.new
+  let sites ← collectSites decl.cmd body true true (some token)
+  unless sites.map (·.kind) == #["sorried", "unsolved"] do
+    throw <| IO.userError "site collection missed the written hole or the open goal"
+  token.set
+  let .error (.runtime "lean worker timeout after 0.125s" (some "LeanTimeout")) ←
+    (tryLeanIO 0.125 (collectSites decl.cmd body true true (some token))).run
+    | throw <| IO.userError "cancelled lifting sites did not report a timeout"
+  let retry ← collectSites decl.cmd body true true
+  unless retry.map (·.pos) == sites.map (·.pos) do
+    throw <| IO.userError "cancellation changed the saved proof sites"
+
+def liftingCancellationDuringPrinting (env : Environment) : IO Unit := do
+  let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{module := `Init}], env }
+  let base ← loadStrictHeaders base {} #["import Lean\n"]
+  for (tool, body, options) in [
+      (have2lemma, "True.intro", [("include_have_body", toJson true)]),
+      (sorry2lemma, "sorry", [("extract_errors", toJson false)])] do
+    IO.FS.withTempDir fun dir => do
+      let source := "import Lean\nopen Lean PrettyPrinter.Delaborator\n" ++
+        "def LiftTarget (_ : Nat) : Prop := True\n" ++
+        "@[delab app.LiftTarget] def traceLift : Delab := do\n" ++
+        "  let some n := ← Meta.getNatValue? (← SubExpr.getExpr).appArg! | failure\n" ++
+        s!"  let dir : System.FilePath := {reprStr dir.toString}\n" ++
+        "  IO.FS.writeFile (dir / toString n) \"started\"\n" ++
+        "  for _ in [0:5000] do\n" ++
+        "    if ← (dir / \"resume\").pathExists then break\n" ++
+        "    IO.sleep 2\n" ++
+        "  let name := mkIdent `LiftTarget\n" ++
+        "  let literal := Syntax.mkNumLit (toString n)\n" ++
+        "  `($name:ident $literal:num)\n" ++
+        s!"theorem answer : True := by\n  have h : LiftTarget 0 := {body}\n  clear h\n" ++
+        s!"  have h : LiftTarget 1 := {body}\n  exact h\n"
+      let args := Json.mkObj (options ++ [
+        ("content", toJson source), ("ignore_imports", toJson false), ("reparse", toJson false),
+        ("timeout_seconds", toJson (0.125 : Float))])
+      let token ← IO.CancelToken.new
+      let watcher ← IO.asTask (prio := .dedicated) do
+        for _ in [0:5000] do
+          if ← (dir / "0").pathExists then
+            token.set
+            IO.FS.writeFile (dir / "resume") ""
+            return true
+          IO.sleep 2
+        IO.FS.writeFile (dir / "resume") ""
+        return false
+      let result ← (tool base args (some token)).run.toBaseIO
+      unless ← IO.ofExcept (← IO.wait watcher) do
+        throw <| IO.userError "the lifting fixture never started printing a signature"
+      let .error (.runtime "lean worker timeout after 0.125s" (some "LeanTimeout")) ← IO.ofExcept result
+        | throw <| IO.userError "lifting did not return the deadline error once signature printing resumed"
+      if ← (dir / "1").pathExists then
+        throw <| IO.userError "lifting printed another signature after cancellation"
+
 def focusedUnsolvedGoals (env : Environment) : IO Unit := do
   let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{module := `Init}], env }
   let source := "import Init\ntheorem answer : True ∧ (0 : Nat) = 0 := by\n" ++
@@ -695,7 +756,9 @@ def repeatedHaveBodies (env : Environment) : IO Unit := do
       let names ← IO.ofExcept (row.getObjValAs? (Array String) "lemma_names")
       let content ← IO.ofExcept (row.getObjValAs? String "content")
       let complete := if includeBody then content else content.replace ":= sorry" ":= rfl"
-      let p ← process base {} complete
+      let readers := "\nexample (n : Nat) : n = n := answer.h n\n" ++
+        "example (b : Bool) : b = b := answer.h_1 b\n"
+      let p ← process base {} (complete ++ readers)
       let some proof := (p.state.env.find? `answer).bind constValue? | throw <| IO.userError complete
       unless names == #["answer.h", "answer.h_1"] && !p.hasErrors && !proof.hasSorry &&
           proof.getUsedConstants.contains `answer.h && proof.getUsedConstants.contains `answer.h_1 do
