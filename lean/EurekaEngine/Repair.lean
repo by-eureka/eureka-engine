@@ -189,12 +189,12 @@ def appendTacticEdit (src : String) (node : Syntax) (tac : String) : Option Edit
   let lastEnd ← last.getTailPos?
   let nestedTail := !(findNodes last (fun child =>
     child.isOfKind ``Parser.Tactic.tacticSeq1Indented && child.getTailPos? == some lastEnd)).isEmpty
+  let afterComment := trailingTacticCommentEnd src last lastEnd
   -- A semicolon after an undelimited nested sequence belongs to that sequence.
-  -- A new line at the enclosing sequence's first tactic column ends it.
-  if nestedTail || seqIsMultiline src kwPos seq then
+  -- A new line keeps trailing comments with the original tactic.
+  if nestedTail || afterComment > lastEnd.idx || seqIsMultiline src kwPos seq then
     let firstPos := tactics[0]!.getPos?.getD kwPos
     let indent := ((FileMap.ofString src).toPosition firstPos).column
-    let afterComment := trailingTacticCommentEnd src last lastEnd
     return { start := afterComment, stop := afterComment, text := "\n" ++ String.mk (List.replicate indent ' ') ++ tac }
   else
     return { start := lastEnd.idx, stop := lastEnd.idx, text := s!"; {tac}" }
@@ -599,17 +599,19 @@ def runRepairs (base : BaseEnv) (cfg : ProcessConfig) (s0 : RepairState)
         let mut next := 0
         repeat
           let some d := s.selectedAt slot | break
-          if d.generated then break
-          let some (_, b, e) := nextRepairSite? d.syn.core next (fun n => n.getKind.toString.endsWith "nativeDecide") | break
+          let some (site, b, e) := nextRepairSite? d.syn.core next
+            (fun n => n.getKind.toString.endsWith "nativeDecide") | break
           let edit : Edit := { start := b.idx, stop := e.idx, text := "decide +kernel" }
-          match ← tryEdit s base cfg d edit (fun before after => after.errors ≤ before.errors && after.sorries ≤ before.sorries) with
-          | some s' =>
-            s := s'.bump pass
-            next := b.idx + edit.text.utf8ByteSize
-          | none =>
-            let line := ((fm s).toPosition b).line
-            s := { s with tool := s.tool.error s!"replace_unsafe_tactics: native_decide at line {line} in '{d.userName}' could not be replaced by decide +kernel" }
-            next := e.idx
+          let trial ← if d.generated && !generatedRepairSite s d site then pure none
+            else tryEdit s base cfg d edit (fun before after => after.errors ≤ before.errors && after.sorries ≤ before.sorries)
+          if let some improved := trial then
+            if !d.generated || (← preservesRepair s improved d #[edit]) then
+              s := improved.bump pass
+              next := b.idx + edit.text.utf8ByteSize
+              continue
+          let line := ((fm s).toPosition b).line
+          s := { s with tool := s.tool.error s!"replace_unsafe_tactics: native_decide at line {line} in '{d.userName}' could not be replaced by decide +kernel" }
+          next := e.idx
     | _ => pure ()
   return s
 

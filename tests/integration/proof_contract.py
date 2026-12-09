@@ -3367,6 +3367,32 @@ end Other"""
                     self.assertEqual(result["repair_stats"]["remove_extraneous_tactics"], 1)
                     self.assertEqual(result["repair_stats"]["apply_terminal_tactics"], 1)
 
+    def test_terminal_repair_preserves_inline_tactic_comments(self):
+        prefix = "import Init\ntheorem repaired : True := by "
+        suffix = "/-- Keep the next declaration's comment. -/\ntheorem following : True := repaired\n"
+        cases = (
+            ("", " -- explain α", "\n"),
+            ("{ ", " /- β /- nested -/ -/ -- explain γ", "\n}\n"),
+            ("{ ", " /- first line\nsecond line -/", " }\n"),
+        )
+        options = {"repairs": ["apply_terminal_tactics"], "terminal_tactics": ["trivial"]}
+        with core_gateway() as base:
+            for opening, comment, closing in cases:
+                indentation = " " * len(prefix.rsplit("\n", 1)[-1] + opening)
+                proof = prefix + opening + "skip" + comment
+                source = proof + closing + suffix
+                expected = proof + "\n" + indentation + "trivial" + closing + suffix
+                for newline in ("\n", "\r\n"):
+                    with self.subTest(opening=opening, comment=comment, newline=repr(newline)):
+                        result = self.run_tool(base, "repair_proofs", source.replace("\n", newline), **options)
+                        self.assertIs(result["okay"], True, result)
+                        self.assertEqual(result["content"], expected.replace("\n", newline))
+                        self.assertEqual(result["repair_stats"]["apply_terminal_tactics"], 1)
+                        repeated = self.run_tool(base, "repair_proofs", result["content"], **options)
+                        self.assertEqual(repeated["content"], result["content"])
+                        self.assertEqual(repeated["repair_stats"]["apply_terminal_tactics"], 0)
+                self.assert_importable(expected, "example : True := following\n", "InlineRepairComment")
+
     def test_repairs_insert_inside_named_and_anonymous_branches(self):
         catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
         case = next(row for row in catalog["additional_cases"] if row["name"] == "close an open named tactic branch")
