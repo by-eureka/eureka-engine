@@ -98,6 +98,34 @@ class CompiledWorkerProtocol(unittest.TestCase):
         self.assertEqual(results[5]["failed_declarations"], [])
         self.assertEqual(results[6]["content"], source.replace("trivial", "sorry"))
 
+    def test_warm_worker_stops_collecting_proof_states_at_the_deadline(self):
+        lines = 3200
+        source = "import Init\ntheorem ordinary (n : Nat) : n = n := by\n" + "  skip\n" * lines + "  rfl\n"
+        flags = ["--imports", "import Init"]
+        request = {"id": "states", "tool": "extract_proof_states",
+                   "args": {"content": source, "timeout_seconds": 20}}
+        _, [baseline] = self.exchange(flags, [request])
+        result = baseline["result"]
+        self.assertEqual(len(result["proof_states"]), lines + 2)
+        elapsed_ms = result["timings"]["total_ms"]
+        parse_ms = result["timings"]["parse_ms"]
+        # Leave time to elaborate the proof and only a fraction of the measured collection time.
+        deadline = (parse_ms + (elapsed_ms - parse_ms) / 5) / 1000
+        request["args"]["timeout_seconds"] = deadline
+        followup = {"id": "next", "tool": "check",
+                    "args": {"content": "import Init\ntheorem ready : True := trivial\n"}}
+        started = time.monotonic()
+        _, [timed, checked] = self.exchange(flags, [request, followup])
+        elapsed = time.monotonic() - started
+        self.assertEqual(timed["id"], "states")
+        self.assertEqual(timed["result"]["error_type"], "LeanTimeout")
+        self.assertNotIn("proof_states", timed["result"])
+        self.assertEqual(checked["id"], "next")
+        self.assertIs(checked["result"]["okay"], True, checked)
+        baseline_seconds = elapsed_ms / 1000
+        self.assertLess(elapsed, baseline_seconds * 0.75 + 0.15,
+                        f"the worker kept collecting proof states after the {deadline:.3f}s deadline")
+
     def test_worker_validates_deadlines_in_both_import_modes(self):
         invalid = "invalid args: timeout_seconds: must be positive and fit in an unsigned 32-bit millisecond deadline"
         cases = [

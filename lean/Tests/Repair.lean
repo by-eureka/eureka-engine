@@ -28,8 +28,11 @@ def repairEdits (env : Environment) : IO Unit := do
         "by\n  trace_state /- first /- nested -/ note -/ -- keep both\n  trivial /- final\n  note -/\n  done",
         "by\n  trace_state /- first /- nested -/ note -/ -- keep both", "by\n  skip"),
       ("by { trace_state /- before -/; trivial /- after -/ }",
-        "by { trace_state /- before -/; trivial; done /- after -/ }",
-        "by { trace_state /- before -/ }", "by { skip }")] do
+        "by { trace_state /- before -/; trivial /- after -/\n     done }",
+        "by { trace_state /- before -/ }", "by { skip }"),
+      ("by trace_state; trivial -- keep this on trivial",
+        "by trace_state; trivial -- keep this on trivial\n   done",
+        "by trace_state", "by skip")] do
     let proof ← IO.ofExcept (Parser.runParserCategory env `term source)
     let some seq := proof.getArgs.find? isTacticSeq | throw <| IO.userError "missing comment fixture sequence"
     let #[first, last] := seqTactics seq | throw <| IO.userError "expected two tactics around comments"
