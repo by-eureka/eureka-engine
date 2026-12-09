@@ -269,6 +269,39 @@ end Claims
   unless (docs.getObjVal? "Claims.unused").isOk && (docs.getObjVal? "Claims.proven").isOk == false do
     throw <| IO.userError s!"parse-only extraction returned the wrong declarations: {docs}"
 
+  let hygienic := "import Init\nmacro \"emitClaim\" : command => " ++
+    "`(command| theorem generated : True := trivial)\nemitClaim\n"
+  let (docs, _) ← documents extractTheorems hygienic
+  let #[key] := (objEntries (← IO.ofExcept docs.getObj?)).map Prod.fst
+    | throw <| IO.userError s!"expected one generated declaration: {docs}"
+  for name in ["generated", key] do
+    let (selected, lean) ← documents extractTheorems hygienic [("names", toJson #[name])]
+    unless lean.isEmpty && (selected.getObjVal? key).isOk do
+      throw <| IO.userError s!"the generated declaration could not be selected by '{name}': {selected}, {repr lean}"
+  let repeated := hygienic ++ "emitClaim\ntheorem generated : True := trivial\n" ++
+    "theorem generated._generated_1 : True := trivial\n"
+  let (docs, lean) ← documents extractTheorems repeated
+  let keys := (objEntries (← IO.ofExcept docs.getObj?)).map Prod.fst
+  unless lean.isEmpty && keys.qsort == #["generated", "generated._generated_1",
+      "generated._generated_2", "generated._generated_3"] do
+    throw <| IO.userError s!"generated names collided with existing declarations: {keys}, {repr lean}"
+
+  let someProofs := SkipProofs.some fun _ decl => decl[1][1][0].getId == `proven
+  let selected : Selection := { names? := some #["proven", "trailing"] }
+  let raw := "import Init\nnamespace Claims\n" ++
+    "theorem proven : False := by exact True.intro\n" ++
+    "theorem trailing : True := trivial\nend Claims\n"
+  let policies : List (String × ProcessConfig) := [
+    (raw, { skipProofs := someProofs }), (broken, { skipExpandedProofs := someProofs })]
+  for (input, cfg) in policies do
+    let .ok doc ← (processDeclarations base cfg input selected 120).run
+      | throw <| IO.userError "could not combine the selected declarations with the requested proof policy"
+    unless !doc.processed.hasErrors && doc.declarations.map (·.directlyUsesSorry) == #[true, false] do
+      throw <| IO.userError "selection changed which of the requested proofs were skipped"
+  let missing : Selection := { names? := some #["missing"] }
+  let .error (.user "No declaration named 'missing' found") ←
+      (processDeclarations base {} source missing 120).run
+    | throw <| IO.userError "an invalid name was accepted by generated declaration selection"
 
 /-- Test the public hashes without relying on a compiler-specific hash value. -/
 def extractionTypeHashes (base : BaseEnv) : IO Unit := do
@@ -329,15 +362,10 @@ def extractAnonymousInstance (base : BaseEnv) : IO Unit := do
       | throw <| IO.userError "cancelled extraction selection did not return the requested deadline"
   let instanceName := "Samples.instInhabitedOptionNat"
   let sel : Selection := { names? := some #[instanceName], indices? := some #[1], theoremsOnly := false }
-  let .ok plan ← (prepareSelection base {} source sel 120 (allowReportedInstances := true)).run
-    | throw <| IO.userError "a generated instance name could not be deferred"
-  let processed ← process base plan.config source
-  let decls ← collectDecls processed
-  let .ok (some selected) ← (plan.resolve sel decls).run
+  let .ok doc ← (processDeclarations base {} source sel 120).run
     | throw <| IO.userError "the reported instance name could not be resolved"
-  let chosen := decls.filter (selected.includes ·.syn)
-  unless chosen.map (toString ·.userName) == #[instanceName, "chosen"] &&
-      !processed.hasErrors && chosen.all (!·.cmd.skipped) do
+  unless doc.declarations.map (toString ·.userName) == #[instanceName, "chosen"] &&
+      !doc.processed.hasErrors && doc.declarations.all (!·.cmd.skipped) do
     throw <| IO.userError "resolving an instance alias changed which theorem was checked"
 
   let collision := "import Init\nnamespace Other\n" ++

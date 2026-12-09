@@ -54,6 +54,28 @@ def collectElaboratedDecls (p : Processed) : IO (Array Decl) := do
     out := out ++ Decl.withCommandDeclarations generated
   return out
 
+/-- Give hygienic generated declarations stable API names. Lean's macro scope numbers
+can vary between elaboration passes, so keep them only in the underlying constant. -/
+def stableGeneratedNames (decls : Array Decl) : Array Decl := Id.run do
+  let needsName (d : Decl) := d.generated && d.userName.hasMacroScopes
+  if !decls.any needsName then return decls
+  let mut used := Std.HashSet.ofArray (decls.filterMap fun d =>
+    if needsName d then none else some d.userName)
+  let mut out := #[]
+  for d in decls do
+    if !needsName d then
+      out := out.push d
+      continue
+    let stem := d.userName.eraseMacroScopes
+    let mut name := stem
+    let mut suffix := 1
+    while used.contains name do
+      name := stem.str s!"_generated_{suffix}"
+      suffix := suffix + 1
+    used := used.insert name
+    out := out.push { d with userName := name }
+  return out
+
 def resolveElaboratedSelection (fm : FileMap) (sel : Selection) (decls : Array Decl) :
     Except String (Array Decl) := do
   let entries := decls.map fun d =>

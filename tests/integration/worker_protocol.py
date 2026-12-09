@@ -453,6 +453,22 @@ class CompiledWorkerProtocol(unittest.TestCase):
                         self.assertIs(result["okay"], True, result)
                         self.assertEqual(result["failed_declarations"], [], result)
 
+            repeated = source + (
+                "emitClaim\ntheorem generated : True := trivial\n"
+                "theorem generated._generated_1 : True := trivial\n"
+            )
+            args = dict(args, content=repeated)
+            _, [listed, selected] = self.exchange([], [
+                {"id": "all", "tool": "extract_theorems", "args": args},
+                {"id": "second", "tool": "extract_theorems", "args": dict(args, indices=[1])},
+            ], imports="import Init")
+            key = "generated._generated_3"
+            self.assertEqual(sorted(listed["result"]["documents"]), [
+                "generated", "generated._generated_1", "generated._generated_2", key,
+            ], listed)
+            self.assertEqual(list(selected["result"]["documents"]), [key], selected)
+            self.assertEqual(selected["result"]["documents"][key]["line_pos"], 4, selected)
+
     def test_disproof_keeps_generated_sibling_selection_separate(self):
         contract = ROOT / "tests/contracts/tool-results.json"
         case = next(row for row in json.loads(contract.read_text())["additional_cases"]

@@ -324,9 +324,6 @@ def scannedDecls (p : Processed) : Array (SynDecl × Name) := Id.run do
       out := out.push (d, syntacticName fm cmd.currNamespace d)
   return out
 
-def scanDecls (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO (Array (SynDecl × Name)) :=
-  scannedDecls <$> process base { cfg with elaborate := false, skipProofs := .none } content
-
 structure PreparedSelection where
   config : ProcessConfig
   selected? : Option ResolvedSelection := none
