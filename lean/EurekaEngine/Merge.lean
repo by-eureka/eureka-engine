@@ -723,7 +723,7 @@ def merge : Tool := fun base args cancelTk? => do
   let (lean, changed) ← tryLeanIO common.timeoutSeconds <|
     if reparse then do
       let p' ← process base cfg out
-      let messages ← p'.leanMessages
+      let messages ← p'.leanMessages cancelTk?
       let mut changed := #[]
       if (header.combinesImports || !preserved.isEmpty || merged.any (·.generated)) && !p'.hasErrors then
         let actual := (← mergeDecls 0 p').foldl

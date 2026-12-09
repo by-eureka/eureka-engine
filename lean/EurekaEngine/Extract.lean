@@ -342,7 +342,7 @@ private def generatedDeclText (p : Processed) (d : Decl) : IO (String × String)
 /-- Build the document of one declaration. -/
 def documentOf (p : Processed) (decls : Array Decl) (d : Decl) (o : ExtractOptions)
     (restricted : Bool) (deprecatedMessages : Bool) (index? : Option ExtractionIndex := none)
-    (generatedAliases : Std.HashMap Name Name := {}) : IO Json := do
+    (generatedAliases : Std.HashMap Name Name := {}) (cancelTk? : Option IO.CancelToken := none) : IO Json := do
   let fm := p.inputCtx.fileMap
   let src := p.content
   let env := d.env
@@ -388,11 +388,11 @@ def documentOf (p : Processed) (decls : Array Decl) (d : Decl) (o : ExtractOptio
   let bodyStx := d.syn.body?.getD Syntax.missing
   let counts := if full then tacticCounts d.cmd.envAfter bodyStx else #[]
   let proofLength := counts.foldl (fun n (_, c) => n + c) 0
-  let messages := (p.cmds[d.cmd.index]?.getD d.cmd).messages
-  let declMsgs ← bucketMessages <| messages.filter fun m =>
+  let messages := (p.cmds[d.cmd.index]?.getD d.cmd).messages.filter fun m =>
     let pos := fm.ofPosition m.pos
     d.syn.containsPos pos && (!d.generated || !decls.any fun peer =>
       peer.cmd.index == d.cmd.index && peer.name? != d.name? && peer.syn.containsPos pos)
+  let declMsgs ← bucketMessages messages cancelTk?
   let emptyMsgs : Msgs := {}
   let content ← if full && !restricted && o.elaborateProofs then do
     let index ← match index? with | some i => pure i | none => sourceDependencies p
@@ -460,11 +460,11 @@ def extractImpl (base : BaseEnv) (args : Json) (cancelTk? : Option IO.CancelToke
     let mut docs : Array (String × Json) := #[]
     for d in chosen do
       checkCancellation cancelTk?
-      let doc ← documentOf p decls d o sel.isActive theoremsOnlyTool index? generatedAliases
+      let doc ← documentOf p decls d o sel.isActive theoremsOnlyTool index? generatedAliases cancelTk?
       docs := docs.push (toString d.userName, doc)
     checkCancellation cancelTk?
     let t1 ← nowMs
-    let fields ← baseResponse p tool #[("parse_ms", p.elabMs), ("total_ms", t1 - t0)]
+    let fields ← baseResponse p tool #[("parse_ms", p.elabMs), ("total_ms", t1 - t0)] cancelTk?
     return Json.mkObj <| fields.toList ++ [("documents", Json.mkObj docs.toList)]
 
 def extractDecls : Tool := fun base args tk => extractImpl base args tk false
@@ -526,7 +526,7 @@ def extractProofStates : Tool := fun base args cancelTk? => do
       states := states.push (Json.mkObj [("line", line), ("proof_state", text)])
     checkCancellation cancelTk?
     let t1 ← nowMs
-    let fields ← baseResponse p tool #[("parse_ms", p.elabMs), ("total_ms", t1 - t0)]
+    let fields ← baseResponse p tool #[("parse_ms", p.elabMs), ("total_ms", t1 - t0)] cancelTk?
     return Json.mkObj <| fields.toList ++ [("proof_states", Json.arr states), ("truncated", truncated)]
 
 end EurekaEngine
