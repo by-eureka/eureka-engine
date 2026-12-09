@@ -147,7 +147,8 @@ end VerifyFixture
     throw <| IO.userError s!"incomplete proofs did not use their public names: {incomplete}"
   let manifest ← IO.ofExcept (incomplete.getObjVal? "_formal_declarations")
   let kernelNames ← IO.ofExcept (manifest.getObjValAs? (Array String) "theorems")
-  unless kernelNames.size == 3 && kernelNames[0]? == some "VerifyFixture.hidden" &&
+  let macroScoped ← IO.ofExcept (manifest.getObjValAs? Bool "macro_scoped")
+  unless macroScoped && kernelNames.size == 3 && kernelNames[0]? == some "VerifyFixture.hidden" &&
       (kernelNames.extract 1 3).all (·.startsWith "VerifyFixture.hidden._@.") do
     throw <| IO.userError s!"verification lost the Comparator's kernel names: {manifest}"
 

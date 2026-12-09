@@ -479,10 +479,13 @@ def verifyProof (base : BaseEnv) (args : Json) (cancelTk? : Option IO.CancelToke
     ("total_ms", t1 - t0), ("formal_statement_ms", tf1 - tf0), ("declarations_ms", td1 - td0), ("candidate_ms", tc1 - tc0)]
   -- Private field for the gateway's optional Comparator step: what the statement declares.
   let formalDefs := formal.filter (·.sorriedDef) |>.map (toString ·.decl.userName)
+  let macroScoped := formal.any fun r => (r.decl.syn.isTheorem || r.sorriedDef) && r.decl.userName.hasMacroScopes
+  let manifest := [("theorems", toJson formalTheorems), ("definitions", toJson formalDefs)]
+  let manifest := if macroScoped then manifest ++ [("macro_scoped", toJson true)] else manifest
   let mut obj := fields.toList ++ [
     ("okay", Json.bool outcome.okay),
     ("failed_declarations", toJson outcome.failed),
-    ("_formal_declarations", Json.mkObj [("theorems", toJson formalTheorems), ("definitions", toJson formalDefs)])]
+    ("_formal_declarations", Json.mkObj manifest)]
   if let some neg := negation? then
     obj := obj ++ [("negation", Json.mkObj [
       ("okay", Json.bool neg.okay), ("tool_messages", toJson neg.toolMsgs),

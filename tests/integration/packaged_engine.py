@@ -126,6 +126,23 @@ class PackagedEngine(unittest.TestCase):
                     self.assertIs(result["comparator"]["okay"], verdict == "accepted")
                     self.assertIs(result["okay"], verdict == "accepted")
 
+            catalog = json.loads((ROOT / "tests/contracts/proof-results.json").read_text())
+            names = ("verification matches repeated generated theorems after written proof repairs",
+                     "verification matches repeated generated opaque definitions after filling their values")
+            for name in names:
+                with self.subTest(case=name):
+                    case, = (row for row in catalog if row["name"] == name)
+                    args = {field: source.replace("import Init", self.imports, 1)
+                            for field, source in case["args"].items()}
+                    checked = self.run_tool("verify_proof", base=base, **args)
+                    self.assertIs(checked["okay"], True, checked)
+                    judged = self.run_tool("verify_proof", base=base, use_comparator=True, **args)
+                    self.assertIs(judged["okay"], False, judged)
+                    self.assertEqual(judged["comparator"]["verdict"], "error")
+                    self.assertIn("Macro-scoped declarations require separate challenge and solution names",
+                                  judged["comparator"]["report"])
+                    self.assertNotIn("_formal_declarations", judged)
+
         source = (self.imports + "\ntheorem shift_zero (f : α → ℤ) (x : α) : "
                   "f x + 0 = f x := by ring")
         for overrides, okay in [({}, False), ({"autoImplicit": True}, True)]:
