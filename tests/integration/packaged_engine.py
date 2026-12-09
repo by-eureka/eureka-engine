@@ -390,6 +390,22 @@ class PackagedEngine(unittest.TestCase):
         self.assertIs(checked["okay"], True, checked)
         self.assertEqual(checked["failed_declarations"], [], checked)
 
+    def test_mathlib_renames_a_written_macro_argument(self):
+        contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        case = next(row for row in contract["additional_cases"]
+                    if row["name"] == "rename a declaration named by a command macro")
+        args = dict(case["args"], content=case["args"]["content"].replace("import Init", self.imports, 1))
+        for ignore_imports in (True, False):
+            with self.subTest(ignore_imports=ignore_imports):
+                result = self.run_tool("rename", ignore_imports=ignore_imports, **args)
+                self.assertEqual(result["tool_messages"]["errors"], [])
+                self.assertEqual(result["lean_messages"]["errors"], [])
+                self.assertIn(case["contains"], result["content"])
+                checked = self.run_tool("check", content=result["content"] + "\n" + case["consumer"],
+                                        ignore_imports=ignore_imports)
+                self.assertIs(checked["okay"], True, checked)
+                self.assertEqual(checked["failed_declarations"], [])
+
     def test_mathlib_expands_aliases_and_quotes_local_notation(self):
         source = (f"{self.imports}\nnamespace NamedProof\n"
                   "def gift : ℤ × ℤ := (7, 9)\nend NamedProof\nsection\nopen NamedProof (gift)\n"

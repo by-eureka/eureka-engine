@@ -10,6 +10,7 @@ import EurekaEngine.Compat
 import EurekaEngine.Util
 import EurekaEngine.Frontend
 import EurekaEngine.Decls
+import EurekaEngine.ElaboratedDecls
 import EurekaEngine.Verify
 
 open Lean Elab Meta
@@ -922,6 +923,33 @@ def constantRenameEdits (p : Processed) (decls : Array Decl) (mapping : Array (N
     edits := edits.push {start := r.start.idx, stop := r.stop.idx, text}
   return edits
 
+private def generatedNamePosition (decl : Decl) : Option (Nat × Nat) := do
+  guard decl.generated
+  let id := (← decl.syn.declId?)[0]
+  let first ← id.getPos?
+  let last ← id.getTailPos?
+  guard (decl.cmd.startPos.idx ≤ first.idx && first.idx < last.idx && last.idx ≤ decl.cmd.endPos.idx)
+  return (first.idx, last.idx)
+
+/-- The written identifier a command macro passes through to its generated declaration. -/
+private def generatedNameSpan (p : Processed) (decl : Decl) : Option (Nat × Nat) := do
+  let name ← decl.name?
+  let (first, last) ← generatedNamePosition decl
+  let id := (← decl.syn.declId?)[0]
+  let .ident (.original ..) raw written _ := id | none
+  guard (raw.toString == byteSlice p.content first last &&
+    nameEndsWith (userFacingName name) (written.replacePrefix `_root_ .anonymous))
+  return (first, last)
+
+private def generatedRenameSpelling (decl : Decl) (name destination : Name) : Name :=
+  let written := ((decl.syn.declId?.getD Syntax.missing)[0]).getId.eraseMacroScopes
+  if name == destination then written
+  else
+    let bare := written.replacePrefix `_root_ .anonymous
+    let full := bare != written || name.getPrefix != destination.getPrefix
+    let renamed := rewrittenName bare name destination full
+    if full then `_root_ ++ renamed else renamed
+
 def rename : Tool := fun base args cancelTk? => do
   let t0 ← tryIO nowMs
   let ta ← TransformArgs.parse args
@@ -929,18 +957,44 @@ def rename : Tool := fun base args cancelTk? => do
   let mapping := pairs.map fun (o, n) => (o.toName, n.toName)
   let cfg := ta.common.toConfig cancelTk?
   let p ← runProcess base cfg ta.content ta.common.timeoutSeconds
-  let decls ← tryIO (collectDecls p)
+  let all ← tryIO (collectElaboratedDecls p)
+  let decls := all.filter fun decl => !decl.generated || (generatedNameSpan p decl).isSome
   let mut tool : Msgs := {}
   -- Every old name must name a declaration of the file.
-  let declared := decls.filterMap (·.name?) |>.map userFacingName
+  let declared := all.filterMap (·.name?) |>.map userFacingName
   for (old, _) in mapping do
     if !declared.any (fun d => d == old || old.isPrefixOf d || nameEndsWith d old) then
       tool := tool.error s!"Declaration '{old}' not found"
   -- Resolve shorthand against this file before looking at any uses. An
   -- imported declaration can share a suffix with one of the requested names.
-  let resolved := declared.filterMap fun c => do
-    let dest ← renamedConst mapping c <|> mapping.findSome? fun (old, new) => renameSuffix c old new
-    return (c, dest)
+  let destination (name : Name) :=
+    renamedConst mapping name <|> mapping.findSome? fun (old, new) => renameSuffix name old new
+  let byPosition := all.foldl (init := ({} : Std.HashMap (Nat × Nat) (Array Decl))) fun found decl =>
+    match generatedNamePosition decl with
+    | some position => found.insert position ((found.getD position #[]).push decl)
+    | none => found
+  let mut blocked : Std.HashSet Name := {}
+  for decl in all do
+    unless decl.generated do continue
+    let some name := decl.name?.map userFacingName | continue
+    let some dest := destination name | continue
+    if name == dest then continue
+    let some position := generatedNameSpan p decl
+      | tool := tool.error s!"Declaration '{name}' has no written macro argument"
+        continue
+    let spelling := generatedRenameSpelling decl name dest
+    let conflicts := (byPosition.getD position #[]).any fun peer =>
+      match peer.name?.map userFacingName, generatedNameSpan p peer with
+      | some original, some _ =>
+        generatedRenameSpelling peer original ((destination original).getD original) != spelling
+      | _, _ => true
+    if conflicts then
+      blocked := blocked.insert name
+      tool := tool.error s!"Declaration '{name}' shares its written macro argument"
+  let resolved := decls.filterMap fun decl => do
+    let name ← decl.name?.map userFacingName
+    guard (!blocked.contains name)
+    return (name, ← destination name)
   let edits ← tryIO (constantRenameEdits p decls resolved)
   transformResponse base ta cancelTk? p (applyEdits p.content edits) tool t0
 
