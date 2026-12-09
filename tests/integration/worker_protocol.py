@@ -364,6 +364,26 @@ class CompiledWorkerProtocol(unittest.TestCase):
                         "theorems": expected[name], "definitions": [],
                     })
 
+    def test_verifier_matches_generated_answers_in_both_import_modes(self):
+        contract = json.loads((ROOT / "tests/contracts/proof-results.json").read_text())
+        case = next(row for row in contract
+                    if row["name"] == "verification matches repeated generated opaque definitions after filling their values")
+        requests = [
+            {"id": mode, "tool": case["tool"], "args": dict(case["args"], ignore_imports=ignore_imports)}
+            for mode, ignore_imports in (("cached", True), ("explicit", False))
+        ]
+        _, replies = self.exchange([], requests, imports="import Init")
+        self.assertEqual([reply["id"] for reply in replies], ["cached", "explicit"])
+        for reply in replies:
+            with self.subTest(mode=reply["id"]):
+                result = reply["result"]
+                self.assertIs(result["okay"], case["okay"], result)
+                self.assertEqual(result["failed_declarations"], case["failed_declarations"])
+                self.assertEqual(result["tool_messages"]["errors"], [])
+                definitions = result["_formal_declarations"]["definitions"]
+                self.assertEqual(len(definitions), 2)
+                self.assertTrue(all(name.startswith("GeneratedAnswer.hidden._@.") for name in definitions))
+
     def test_reuses_verification_failure_names_on_a_fresh_worker(self):
         contract = ROOT / "tests/contracts/proof-results.json"
         cases = json.loads(contract.read_text())

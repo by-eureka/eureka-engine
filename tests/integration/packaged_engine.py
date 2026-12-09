@@ -107,7 +107,7 @@ class PackagedEngine(unittest.TestCase):
         self.assertEqual(verified["failed_declarations"], [])
         self.assertEqual(verified["content"], source)
 
-    def test_mathlib_verifier_checks_macro_generated_theorems(self):
+    def test_mathlib_verifier_checks_macro_generated_declarations(self):
         rows = json.loads((ROOT / "tests/contracts/proof-results.json").read_text())
         cases = {row["name"]: row for row in rows}
         for name in ("omitted macro-generated theorem fails verification",
@@ -116,7 +116,8 @@ class PackagedEngine(unittest.TestCase):
                      "negation of a macro-generated theorem verifies",
                      "unfinished generated theorem in a mixed mutual block fails verification",
                      "verification reports stable selectors for unfinished generated proofs",
-                     "verification matches repeated generated theorems after written proof repairs"):
+                     "verification matches repeated generated theorems after written proof repairs",
+                     "verification matches repeated generated opaque definitions after filling their values"):
             with self.subTest(case=name):
                 case = cases[name]
                 args = dict(case["args"], ignore_imports=False)
