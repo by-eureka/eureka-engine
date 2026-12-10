@@ -721,6 +721,33 @@ def insertWrittenMacroPlaceholders (env : Environment) : IO Unit := do
   unless (← content rejected) == changing && (← passCount rejected "repair_stats" pass) == 0 do
     throw <| IO.userError s!"the repair changed the theorem's signature: {rejected}"
 
+def sharedExtraneousTactics (env : Environment) : IO Unit := do
+  let base := repairBase env
+  let pass := "remove_extraneous_tactics"
+  let run (source : String) := runProofTool repairProofs base source [("repairs", toJson #[pass])]
+  let mixed := "import Init\ntheorem mixed : True ∧ 1 = 1 := by\n" ++
+    "  constructor\n  all_goals\n    try exact True.intro\n    rfl\n"
+  let retained ← run mixed
+  let errors ← IO.ofExcept (retained.getObjValAs? Msgs "lean_messages")
+  unless (← IO.ofExcept (retained.getObjValAs? String "content")) == mixed &&
+      !(← IO.ofExcept (retained.getObjValAs? Bool "okay")) &&
+      (← passCount retained "repair_stats" pass) == 0 &&
+      errors.errors.size == 1 && errors.errors.all (fun e => hasText e.toLower "no goals") do
+    throw <| IO.userError s!"trimming a shared block took away a live tactic: {retained}"
+
+  let repeated := "import Init\ntheorem finished : True ∧ True := by\n" ++
+    "  constructor\n  all_goals\n    trivial -- keep α\n    exact True.intro\n"
+  let corrected := repeated.replace "    exact True.intro\n" ""
+  let trimmed ← run repeated
+  unless (← IO.ofExcept (trimmed.getObjValAs? String "content")) == corrected &&
+      (← IO.ofExcept (trimmed.getObjValAs? Bool "okay")) &&
+      (← passCount trimmed "repair_stats" pass) == 1 do
+    throw <| IO.userError s!"one edit was expected for the repeated diagnostic: {trimmed}"
+  let rerun ← run corrected
+  unless (← IO.ofExcept (rerun.getObjValAs? String "content")) == corrected &&
+      (← passCount rerun "repair_stats" pass) == 0 do
+    throw <| IO.userError s!"a completed shared proof changed on the second repair: {rerun}"
+
 def removeExtraneousMacroTactics (env : Environment) : IO Unit := do
   let base := repairBase env
   let pass := "remove_extraneous_tactics"

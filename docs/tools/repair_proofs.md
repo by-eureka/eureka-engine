@@ -139,6 +139,8 @@ The first `rfl` closes the goal. Engine removes the remaining tactics and return
 ??? "`repair_stats` · dict · Count of each repair type applied"
     Maps repair names to counts (e.g., `{"apply_terminal_tactics": 2}`).
 
+    For `remove_extraneous_tactics`, each applied source edit counts once, even if several goals report the same redundant tactic. The repair keeps tactics that another goal uses.
+
 ??? "`okay` · bool · True if all repairs succeed and the repaired code compiles"
     `True` when all repairs succeed and the repaired code compiles; `False` otherwise. A failed repair is when a repair is detected as necessary but no successful change could fix it — e.g. a `sorry` that no terminal tactic could prove, or a `native_decide` that can't be safely replaced. Failed repairs are reported in `tool_messages.errors`.
 

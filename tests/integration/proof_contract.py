@@ -3931,6 +3931,41 @@ end Other"""
             self.assertIn("renaming `selectType` -> `selectType_1` (document 2)", merged["tool_messages"]["infos"])
             self.assert_importable(merged["content"], consumer, "DistinctUniverses")
 
+    def test_trimming_shared_tactics_keeps_live_goals_and_counts_each_edit_once(self):
+        mixed = (
+            "import Init\ntheorem mixed : True ∧ 1 = 1 := by\n"
+            "  constructor\n  all_goals\n    try exact True.intro\n    rfl\n"
+        )
+        local_proof = (
+            "  have h : True ∧ True := by\n"
+            "    constructor\n    all_goals\n      trivial -- retain α\n      exact True.intro\n"
+            "  clear h\n"
+        )
+        count = 64
+        source = "import Init\ntheorem finished : True := by\n" + local_proof * count + "  trivial\n"
+        expected = source.replace("      exact True.intro\n", "")
+        with core_gateway() as base:
+            for ignore_imports in (True, False):
+                with self.subTest(ignore_imports=ignore_imports):
+                    options = {"repairs": ["remove_extraneous_tactics"], "ignore_imports": ignore_imports}
+                    protected = self.run_tool(base, "repair_proofs", mixed, **options)
+                    self.assertIs(protected["okay"], False, protected)
+                    self.assertEqual(protected["content"], mixed)
+                    self.assertEqual(protected["repair_stats"]["remove_extraneous_tactics"], 0)
+                    errors = protected["lean_messages"]["errors"]
+                    self.assertEqual(len(errors), 1, errors)
+                    self.assertIn("no goals", errors[0].lower())
+
+                    trimmed = self.run_tool(base, "repair_proofs", source, **options)
+                    self.assertIs(trimmed["okay"], True, trimmed)
+                    self.assertEqual(trimmed["content"], expected)
+                    self.assertEqual(trimmed["repair_stats"]["remove_extraneous_tactics"], count)
+                    verified = self.run_tool(base, "verify_proof", trimmed["content"],
+                                             formal_statement="import Init\ntheorem finished : True := sorry\n",
+                                             ignore_imports=ignore_imports)
+                    self.assertIs(verified["okay"], True, verified)
+                    self.assertEqual(verified["failed_declarations"], [])
+
     def test_repair_keeps_comments_with_their_original_tactics(self):
         source = ("import Init\n"
                   "theorem extra : True := by\n"

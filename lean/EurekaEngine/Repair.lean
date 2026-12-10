@@ -227,10 +227,8 @@ def appendTacticEdit (src : String) (node : Syntax) (tac : String)
   else
     return { start := lastEnd.idx, stop := lastEnd.idx, text := s!"; {tac}" }
 
-/-- Edit removing tactic `t` (and everything after it) from the sequence `seq`. -/
-def truncateSeqEdit (src : String) (seq : Syntax) (t : Syntax) : Option Edit := do
-  let tactics := seqTactics seq
-  let i ← tactics.findIdx? (fun x => x.getPos? == t.getPos?)
+private def truncateTactics (src : String) (tactics : Array Syntax) (i : Nat) : Option Edit := do
+  let t ← tactics[i]?
   let b ← t.getPos?
   let last := tactics.back!
   let lastEnd ← last.getTailPos?
@@ -241,6 +239,12 @@ def truncateSeqEdit (src : String) (seq : Syntax) (t : Syntax) : Option Edit := 
   let prev := tactics[i - 1]!
   let prevEnd ← prev.getTailPos?
   return { start := trailingTacticCommentEnd src prev prevEnd, stop, text := "" }
+
+/-- Edit removing tactic `t` (and everything after it) from the sequence `seq`. -/
+def truncateSeqEdit (src : String) (seq : Syntax) (t : Syntax) : Option Edit := do
+  let tactics := seqTactics seq
+  let i ← tactics.findIdx? (fun x => x.getPos? == t.getPos?)
+  truncateTactics src tactics i
 
 /-! ## repair_proofs -/
 
@@ -509,18 +513,48 @@ private def terminalRepairs (base : BaseEnv) (cfg : ProcessConfig) (s0 : RepairS
     | none => s := unclosed s d b
   return s
 
-private def extraneousTacticEdits (s : RepairState) (d : Decl) : IO (Array Edit) := do
-  let stx := if d.generated then d.syn.core else d.cmd.stx
-  let mut edits := #[]
+private def extraneousTacticEdits (s : RepairState) (d : Decl)
+    (cancelTk? : Option IO.CancelToken) : IO (Array Edit) := do
+  checkCancellation cancelTk?
+  let mut positions : Std.HashSet Nat := {}
   for m in d.cmd.messages do
+    checkCancellation cancelTk?
     if m.severity != .error then continue
-    let text ← m.data.toString
-    if !(text.startsWith "No goals to be solved" || text.startsWith "no goals to be proved" || text.startsWith "no goals") then continue
     let pos := s.p.inputCtx.fileMap.ofPosition m.pos
     if !d.syn.containsPos pos then continue
-    let some seq := innermostAt stx pos (fun n => isTacticSeq n && (seqTactics n).any (·.getPos? == some pos)) | continue
-    let some t := (seqTactics seq).find? (·.getPos? == some pos) | continue
-    let some edit := truncateSeqEdit s.content seq t | continue
+    let text ← m.data.toString
+    if text.startsWith "No goals to be solved" || text.startsWith "no goals" then
+      positions := positions.insert pos.idx
+  if positions.isEmpty then return #[]
+  let span (node : Syntax) := node.getRange?.map fun r => (r.start.idx, r.stop.idx)
+  let mut live : Std.HashSet (Nat × Nat) := {}
+  for (_, info) in tacticInfos d.cmd do
+    checkCancellation cancelTk?
+    if !info.goalsBefore.isEmpty then
+      if let some range := span info.stx then live := live.insert range
+  let stx := if d.generated then d.syn.core else d.cmd.stx
+  let mut indexed : Std.HashMap Nat (Nat × Option Edit) := {}
+  for seq in findNodes stx isTacticSeq do
+    checkCancellation cancelTk?
+    let some (start, stop) := span seq | continue
+    let width := stop - start
+    let tactics := seqTactics seq
+    let mut firstUnused := 0
+    for i in [:tactics.size] do
+      checkCancellation cancelTk?
+      if (span tactics[i]!).any live.contains then firstUnused := i + 1
+    for i in [:tactics.size] do
+      checkCancellation cancelTk?
+      let some pos := tactics[i]!.getPos? | continue
+      if pos.idx < start || stop < pos.idx || !positions.contains pos.idx then continue
+      if (indexed[pos.idx]?).any (fun previous => previous.1 ≤ width) then continue
+      -- The same block can run on several goals. Only trim past every live tactic.
+      let edit := if i < firstUnused then none else truncateTactics s.content tactics i
+      indexed := indexed.insert pos.idx (width, edit)
+  let mut edits := #[]
+  for (_, _, edit?) in indexed.toArray do
+    checkCancellation cancelTk?
+    let some edit := edit? | continue
     if d.generated && !d.syn.body?.any (fun body =>
       unsharedWrittenProofRange s.decls d body edit.start edit.stop) then continue
     edits := edits.push edit
@@ -626,13 +660,14 @@ def runRepairs (base : BaseEnv) (cfg : ProcessConfig) (s0 : RepairState)
         s ← applyGeneratedProofRepair s base cfg d edits pass count (allowTargetSorries := true)
     | "remove_extraneous_tactics" =>
       let mut edits : Array Edit := #[]
-      for d in s.selectedWritten do edits := edits ++ (← extraneousTacticEdits s d)
-      for _ in edits do s := s.bump pass
-      s ← s.apply base cfg edits
+      for d in s.selectedWritten do edits := edits ++ (← extraneousTacticEdits s d cfg.cancelTk?)
+      let applied := orderedEdits edits
+      for _ in applied do s := s.bump pass
+      s ← s.apply base cfg applied
       for slot in [:s.selectedLocations.size] do
         let some d := s.selectedAt slot | continue
         if !d.generated then continue
-        let generatedEdits := orderedEdits (← extraneousTacticEdits s d)
+        let generatedEdits := orderedEdits (← extraneousTacticEdits s d cfg.cancelTk?)
         s ← applyGeneratedProofRepair s base cfg d generatedEdits pass generatedEdits.size
     | "apply_terminal_tactics" =>
       for slot in [:s.selectedLocations.size] do s ← terminalRepairs base cfg s slot terminalTactics
