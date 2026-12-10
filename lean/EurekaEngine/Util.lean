@@ -387,6 +387,26 @@ def within (infos : Array (LocatedInfo α)) (begin stop : Nat) (containEnd := tr
 
 end LocatedInfo
 
+/-- The union of inclusive source ranges, stored as sorted disjoint spans. -/
+structure SourceRangeIndex where
+  private mk ::
+  spans : Array (RawPos × RawPos)
+
+def SourceRangeIndex.ofRanges (ranges : Array (RawPos × RawPos)) : SourceRangeIndex := Id.run do
+  let mut disjoint := #[]
+  for (start, stop) in ranges.qsort (fun a b => a.1.idx < b.1.idx) do
+    if stop.idx < start.idx then continue
+    if let some (previousStart, previousStop) := disjoint.back? then
+      if start.idx ≤ previousStop.idx then
+        let endPos := if previousStop.idx < stop.idx then stop else previousStop
+        disjoint := disjoint.set! (disjoint.size - 1) (previousStart, endPos)
+        continue
+    disjoint := disjoint.push (start, stop)
+  return ⟨disjoint⟩
+
+def SourceRangeIndex.contains (index : SourceRangeIndex) (pos : RawPos) : Bool :=
+  index.spans.binSearchContains (pos, pos) (fun before after => before.2.idx < after.1.idx)
+
 /-- Apply non-overlapping edits (any order) to `src`. Overlapping edits keep the earliest. -/
 def applyEdits (src : String) (edits : Array Edit) : String := Id.run do
   let mut out := ""

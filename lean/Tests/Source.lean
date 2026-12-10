@@ -65,6 +65,16 @@ def indexedSourceRanges : IO Unit := do
   eqValue "a range beyond the last source position is empty"
     (names (LocatedInfo.within index 10 14)) #[]
 
+def coveredDiagnosticPositions : IO Unit := do
+  let ranges : Array (RawPos × RawPos) := #[(⟨8⟩, ⟨12⟩), (⟨4⟩, ⟨9⟩), (⟨7⟩, ⟨7⟩),
+    (⟨4⟩, ⟨6⟩), (⟨12⟩, ⟨14⟩), (⟨17⟩, ⟨17⟩), (⟨20⟩, ⟨19⟩)]
+  let index := SourceRangeIndex.ofRanges ranges
+  for i in [:22] do
+    let point := RawPos.ofIdx i
+    let expected := (4 ≤ i && i ≤ 14) || i == 17
+    eqValue s!"overlapping, nested or disjoint diagnostic range at byte {i}" (index.contains point) expected
+  eqValue "empty selection has no visible diagnostic positions" ((SourceRangeIndex.ofRanges #[]).contains 0) false
+
 private def renameSource (base : BaseEnv) (body : String) (mapping : List (String × String)) :
     IO (String × Array String) := do
   let args := Json.mkObj [("content", "import Init\n" ++ body),
