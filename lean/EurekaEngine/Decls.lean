@@ -6,6 +6,7 @@ blocks), resolving their constant names, validating them (sorry, axioms, unsafe)
 and reading goals out of the info trees.
 -/
 import Lean
+import EurekaEngine.AxiomAudit
 import EurekaEngine.Compat
 import EurekaEngine.Util
 import EurekaEngine.Frontend
@@ -560,67 +561,6 @@ def Decl.directlyUsesSorry (d : Decl) (includeSynthetic : Bool := true) : Bool :
           d.cmd.newConsts.filter (fun name => declarationOwner? owners name == some n)
     constUsesSorry d.env n constants includeSynthetic
 
-private structure AxiomTraversal where
-  pending : List Name
-  visited : Std.HashSet Name := {}
-  axioms : Array Name := #[]
-
-private def visitAxiomDependency (env importEnv : Environment) (root : Name)
-    (stopAt : Array Name) (name : Name) (state : AxiomTraversal) : AxiomTraversal := Id.run do
-  let mut state := state
-  if state.visited.contains name then return state
-  state := { state with visited := state.visited.insert name }
-  if name != root && stopAt.contains name then return state
-  -- Lean can expose only the type of an imported theorem. Its module records the real axioms.
-  if env.header.isModule && isImportedConstant env name then
-    let _ : MonadEnv (StateM Environment) := { getEnv := get, modifyEnv := modify }
-    let imported : Array Name := StateT.run' (m := Id) (Lean.collectAxioms name) importEnv
-    for axiomName in imported do
-      if !state.axioms.contains axiomName then
-        state := { state with axioms := state.axioms.push axiomName }
-    return state
-  match env.find? name with
-  | some (.axiomInfo info) =>
-    if !state.axioms.contains name then state := { state with axioms := state.axioms.push name }
-    -- An assumption used in a proof can itself depend on another assumption.
-    if name != root then state := { state with pending := info.type.getUsedConstants.toList ++ state.pending }
-  | some info =>
-    let mut pending := info.type.getUsedConstants.toList ++ state.pending
-    if let .inductInfo inductiveInfo := info then
-      if isLocalConstant env name then pending := inductiveInfo.ctors ++ pending
-    if let some value := constValue? info then pending := value.getUsedConstants.toList ++ pending
-    state := { state with pending }
-  | none => pure ()
-  return state
-
-private def AxiomTraversal.step (state : AxiomTraversal) (env importEnv : Environment)
-    (root : Name) (stopAt : Array Name) : AxiomTraversal :=
-  match state.pending with
-  | [] => state
-  | name :: rest => visitAxiomDependency env importEnv root stopAt name { state with pending := rest }
-
-/-- Collect axioms from local declarations and an imported proof environment. -/
-def collectAxiomsExceptWithImports (env importEnv : Environment) (root : Name)
-    (stopAt : Array Name) : Array Name := Id.run do
-  let mut state : AxiomTraversal := { pending := [root] }
-  while !state.pending.isEmpty do
-    state := state.step env importEnv root stopAt
-  return state.axioms
-
-/-- Axioms used by a constant, not descending into the constants in `stopAt` (permitted sorries). -/
-def collectAxiomsExcept (env : Environment) (n : Name) (stopAt : Array Name) : Array Name :=
-  collectAxiomsExceptWithImports env env n stopAt
-
-/-- Walk the same proof dependencies while honoring a worker deadline. -/
-def auditAxioms (env importEnv : Environment) (root : Name) (stopAt : Array Name)
-    (cancelTk? : Option IO.CancelToken) : IO (Array Name) := do
-  let mut state : AxiomTraversal := { pending := [root] }
-  while !state.pending.isEmpty do
-    checkCancellation cancelTk?
-    state := state.step env importEnv root stopAt
-  checkCancellation cancelTk?
-  return state.axioms
-
 /-- Load proof bodies for module imports from before Lean exported axiom dependencies. -/
 def legacyAxiomImports? (p : Processed) : IO (Option Environment) := do
   unless p.importEnv.header.isModule && Lean.version.major == 4 && Lean.version.minor < 30 do
@@ -653,6 +593,7 @@ def reportDecls (p : Processed) (decls : Array Decl) (extraAllowedAxioms : Array
   -- Full names of the permitted declarations, so axiom collection stops at them.
   let stopAt := decls.filterMap fun d' =>
     if isPermitted d' then d'.name? else none
+  let mut auditCache := AxiomAuditCache.empty auditedImports? stopAt
   for d in decls do
     checkCancellation cancelTk?
     if d.syn.kind == "example" then continue
@@ -663,8 +604,11 @@ def reportDecls (p : Processed) (decls : Array Decl) (extraAllowedAxioms : Array
       -- The declaration produced no constant: it did not compile.
       out := out.push { decl := d, hasErrors := true, usesSorry := false, badAxioms := #[], isUnsafe := false }
     | some n =>
-      let axioms ← if permitted then pure #[] else
-        auditAxioms env (auditedImports?.getD env) n stopAt cancelTk?
+      let mut axioms := #[]
+      unless permitted do
+        let (result, nextCache) ← auditCache.audit env n cancelTk?
+        axioms := result
+        auditCache := nextCache
       -- A non-axiom that is its own axiom was rejected by the kernel and added as an axiom.
       let isAxiomDecl := match env.find? n with
         | some (.axiomInfo _) => true

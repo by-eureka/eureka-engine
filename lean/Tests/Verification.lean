@@ -131,6 +131,54 @@ def declarationAuditCancellation (env : Environment) : IO Unit := do
   unless axioms == expected && axioms == #[`assumption] && failed == #[`first, `second] do
     throw <| IO.userError s!"the retry changed the axiom audit: {axioms}, {failed}"
 
+def declarationAuditOrder (env : Environment) : IO Unit := do
+  let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
+  let source := "axiom number : Nat\naxiom typed : number = number\naxiom seed : True\n" ++
+    "theorem first : True ∧ number = number := ⟨seed, typed⟩\n" ++
+    "theorem both : (number = number) ∧ (True ∧ number = number) := ⟨typed, first⟩\n" ++
+    "theorem pending : True := sorry\ntheorem dependent : True := pending\n" ++
+    "inductive Recursive where\n  | wrap : Recursive → number = number → Recursive\n  | base : Recursive\n" ++
+    "theorem recursive : Nonempty Recursive := ⟨Recursive.base⟩\n" ++
+    "theorem afterRecursive : Nonempty Recursive := recursive\n"
+  let p ← process base {} source
+  let decls ← collectElaboratedDecls p
+  unless !p.hasErrors && decls.size == 10 do
+    throw <| IO.userError "invalid audit fixture"
+  for permitted in [#[], #[`first, `pending]] do
+    let reports ← reportDecls p decls #[] permitted
+    for r in reports do
+      let some n := r.decl.name? | throw <| IO.userError "missing declaration name"
+      let axioms := if permitted.contains n then #[] else collectAxiomsExcept r.decl.env n permitted
+      let badAxioms := (disallowedAxioms axioms #[] #[]).filter fun a => a != n && a != ``sorryAx
+      unless !r.hasErrors && !r.isUnsafe && r.badAxioms == badAxioms &&
+          r.usesSorry == axioms.contains ``sorryAx do
+        throw <| IO.userError s!"{n}: expected {axioms}, got {r.badAxioms} and usesSorry={r.usesSorry}"
+    let some both := reports.find? (·.decl.userName == `both)
+      | throw <| IO.userError "missing diamond dependency"
+    let some recursive := reports.find? (·.decl.userName == `afterRecursive)
+      | throw <| IO.userError "missing recursive dependency"
+    let some dependent := reports.find? (·.decl.userName == `dependent)
+      | throw <| IO.userError "missing incomplete dependency"
+    unless both.badAxioms.contains `typed && both.badAxioms.contains `number &&
+        both.badAxioms.contains `seed == permitted.isEmpty &&
+        recursive.badAxioms == #[`number] && dependent.usesSorry == permitted.isEmpty do
+      throw <| IO.userError "audit lost a dependency or crossed a permitted proof"
+
+def declarationAuditSnapshots (env : Environment) : IO Unit := do
+  let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
+  let source := "axiom premise : True\ntheorem reused : True := "
+  let clean ← process base {} (source ++ "trivial\n")
+  let tainted ← process base {} (source ++ "premise\ntheorem after : True := reused\n")
+  let cleanDecls ← collectElaboratedDecls clean
+  let taintedDecls ← collectElaboratedDecls tainted
+  let #[_, previous] := cleanDecls | throw <| IO.userError "missing clean revision"
+  let #[_, changed, after] := taintedDecls | throw <| IO.userError "missing tainted revision"
+  let #[one, two, three] ← reportDecls tainted #[previous, after, changed]
+    | throw <| IO.userError "missing revision reports"
+  unless !clean.hasErrors && !tainted.hasErrors && one.badAxioms.isEmpty &&
+      two.badAxioms == #[`premise] && three.badAxioms == #[`premise] do
+    throw <| IO.userError "the audit reused a summary from a different environment snapshot"
+
 def verifyGeneratedDeclarations (env : Environment) : IO Unit := do
   let header := "macro (name := active_claim_macro) \"claim \" n:ident \" : \" t:term \" := \" p:term : command =>\n" ++
     "  `(command| theorem $n : $t := $p)\n"
