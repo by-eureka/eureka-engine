@@ -558,6 +558,16 @@ theorem nested : True ∧ True := by
 /- final comment for this command
    with a second line -/
 def value := 3
+theorem hangingBy : True := by
+  have unfinished : True := by
+"# ++ "    \n" ++ r#"  exact unfinished
+
+theorem hangingInBranch : True ∧ True := by
+  constructor
+  · have unfinished : True := by
+"# ++ "      \n" ++ r#"    exact unfinished
+  · trivial
+
 theorem incomplete : True := by
 "#
   for ending in ["\n", "\r\n"] do

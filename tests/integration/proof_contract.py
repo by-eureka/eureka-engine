@@ -1983,6 +1983,27 @@ end Other"""
                     self.assertIs(result["truncated"], False)
                     self.assertEqual(result["proof_states"], expected)
 
+    def test_proof_states_keep_long_unfinished_proofs_within_deadline(self):
+        # Keep individual tactic sequences short while exercising one large info tree.
+        group = "  all_goals\n" + "    skip\n" * 500
+        source = (
+            "import Init\nset_option maxHeartbeats 0\ntheorem unfinished : True := by\n"
+            + group * 12 + "  have pending : True := by\n"
+        )
+        expected = [
+            {"line": line, "proof_state": "⊢ True"} for line in range(3, source.count("\n") + 1)
+        ]
+        with core_gateway() as base:
+            for ignore_imports in (True, False):
+                with self.subTest(ignore_imports=ignore_imports):
+                    result = self.run_tool(base, "extract_proof_states", source,
+                                           ignore_imports=ignore_imports, timeout_seconds=4)
+                    self.assertNotIn("error_type", result)
+                    self.assertTrue(any("unsolved goals" in message
+                                        for message in result["lean_messages"]["errors"]))
+                    self.assertIs(result["truncated"], False)
+                    self.assertEqual(result["proof_states"], expected)
+
     def test_bulk_selection_reports_only_the_selected_goals_and_errors(self):
         count = 80
         selected = list(range(0, count, 2))

@@ -151,7 +151,7 @@ jobs:
             $dispatch.lines.percent >= 85 and $dispatch.branches.percent >= 58 and
             $lemmas.lines.percent >= 52.5 and $lemmas.branches.percent >= 46.75 and
             $extract.lines.percent >= 66.5 and $extract.branches.percent >= 59 and
-            $proofStates.lines.percent >= 45.5 and $proofStates.branches.percent >= 41.5 and
+            $proofStates.lines.percent >= 49 and $proofStates.branches.percent >= 45 and
             $merge.lines.percent >= 60.5 and $merge.branches.percent >= 56 and
             $disprove.lines.percent >= 51.25 and $disprove.branches.percent >= 47.25 and
             $frontend.lines.percent >= 57.5 and $frontend.branches.percent >= 51.5 and
