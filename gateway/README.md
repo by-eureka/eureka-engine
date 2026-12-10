@@ -119,6 +119,7 @@ gateway shutdown still reaps its own workers started before this label was intro
    request body minus `environment`, with `timeout_seconds` always present (the worker's
    cooperative budget). The frontend checks the budget before and after commands. Diagnostic
    formatting checks it between messages, and the worker checks it again after encoding the response.
+   A positive budget below one millisecond returns `LeanTimeout` before the worker dispatches the request.
    A request ends with a newline. If stdin closes mid-line, the warm worker discards that request
    and the strict-import child exits before Lean runtime discovery.
 3. The response is one line: `{"id": "<uuid>", "result": {...}}`, where `result` is the response
