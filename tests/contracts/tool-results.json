@@ -1627,6 +1627,25 @@
       "consumer": "example : True ∧ True := ⟨chosen, spare⟩"
     },
     {
+      "tool": "repair_proofs",
+      "name": "count one source edit for a tactic repeated across closed goals",
+      "args": {
+        "content": "import Init\ntheorem both : True ∧ True := by\n  constructor\n  all_goals\n    trivial -- keep the proof note\n    exact True.intro\n",
+        "repairs": [
+          "remove_extraneous_tactics"
+        ]
+      },
+      "expected": {
+        "okay": true,
+        "repair_stats": {
+          "remove_extraneous_tactics": 1
+        }
+      },
+      "contains": "  all_goals\n    trivial -- keep the proof note\n",
+      "formal_statement": "import Init\ntheorem both : True ∧ True := sorry\n",
+      "consumer": "example : True ∧ True := both"
+    },
+    {
       "tool": "have2sorry",
       "name": "erase a written have in a generated theorem",
       "args": {

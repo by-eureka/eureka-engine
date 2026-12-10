@@ -1673,7 +1673,7 @@
     "name": "repair_stats",
     "type": "dict",
     "description": "Count of each repair type applied",
-    "details": "Maps repair names to counts (e.g., `{\"apply_terminal_tactics\": 2}`)."
+    "details": "Maps repair names to counts (e.g., `{\"apply_terminal_tactics\": 2}`).\n\nFor `remove_extraneous_tactics`, each applied source edit counts once, even if several goals report the same redundant tactic. The repair keeps tactics that another goal uses."
    },
    {
     "name": "okay",
