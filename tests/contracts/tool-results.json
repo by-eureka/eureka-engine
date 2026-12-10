@@ -1792,6 +1792,46 @@
     },
     {
       "tool": "extract_proof_states",
+      "name": "map a proof below a replaced header with nested block comments",
+      "args": {
+        "content": "/- File license\n   /- nested note -/\n-/\nimport Init.Data.Nat.Basic\n\ntheorem pending (n : Nat) : n = n := by\n  have h : True := by\n    trivial\n"
+      },
+      "leanError": "unsolved goals",
+      "editorLines": [6, 7, 8, 9],
+      "editorDiagnostic": {"line": 6, "column": 37},
+      "expected": {
+        "truncated": false,
+        "source_map": {"input": {"line": 6, "column": 0}, "content": {"line": 2, "column": 0}},
+        "proof_states": [
+          {"line": 2, "proof_state": "n : Nat\n⊢ n = n"},
+          {"line": 3, "proof_state": "n : Nat\n⊢ True"},
+          {"line": 4, "proof_state": "no goals"},
+          {"line": 5, "proof_state": "n : Nat\nh : True\n⊢ n = n"}
+        ]
+      }
+    },
+    {
+      "tool": "extract_proof_states",
+      "name": "map a proof that begins on the same line as the replaced import",
+      "args": {
+        "content": "/- 𝛼 -/ import Init.Data.Nat.Basic theorem pending (n : Nat) : n = n := by\n  have h : True := by\n    trivial\n"
+      },
+      "leanError": "unsolved goals",
+      "editorLines": [1, 2, 3, 4],
+      "editorDiagnostic": {"line": 1, "column": 72},
+      "expected": {
+        "truncated": false,
+        "source_map": {"input": {"line": 1, "column": 35}, "content": {"line": 2, "column": 0}},
+        "proof_states": [
+          {"line": 2, "proof_state": "n : Nat\n⊢ n = n"},
+          {"line": 3, "proof_state": "n : Nat\n⊢ True"},
+          {"line": 4, "proof_state": "no goals"},
+          {"line": 5, "proof_state": "n : Nat\nh : True\n⊢ n = n"}
+        ]
+      }
+    },
+    {
+      "tool": "extract_proof_states",
       "name": "show all goal states through the final tactic comment",
       "args": {
         "content": "import Init\ntheorem answer (n : Nat) : n = n ∧ True := by\n  constructor\n  all_goals\n    skip\n    first | rfl | trivial -- both goals close\ndef next := 7\n"

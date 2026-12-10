@@ -64,6 +64,22 @@ class PackagedEngine(unittest.TestCase):
             {"line": last_line, "proof_state": "h : True\n⊢ False → False"},
         ], result)
 
+    def test_mathlib_proof_states_map_a_proof_after_header_substitution(self):
+        body = "theorem square_shift (x : ℤ) : (x + 1)^2 = x^2 + 2*x + 1 := by\n  ring\n"
+        source = "/- License -/\nimport Init\n\n" + body
+        result = self.run_tool("extract_proof_states", content=source)
+        self.assertEqual(result["lean_messages"]["errors"], [], result)
+        self.assertFalse(result["truncated"], result)
+        first_line = len(self.imports.splitlines()) + 1
+        self.assertEqual(result["source_map"], {
+            "input": {"line": 4, "column": 0},
+            "content": {"line": first_line, "column": 0},
+        }, result)
+        self.assertEqual(result["content"], self.imports + "\n" + body)
+        self.assertEqual([row["line"] for row in result["proof_states"]], list(range(first_line, first_line + 3)))
+        self.assertIn("x : ℤ", result["proof_states"][0]["proof_state"])
+        self.assertEqual(result["proof_states"][-1]["proof_state"], "no goals")
+
     def test_packaged_check_reports_shared_and_remaining_goals(self):
         contracts = ROOT / "tests/contracts"
         tools = json.loads((contracts / "tool-results.json").read_text())["additional_cases"]

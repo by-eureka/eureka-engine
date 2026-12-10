@@ -242,6 +242,9 @@ See the corresponding [Github issue](https://github.com/AxiomMath/axiom-lean-eng
 ??? "`content` · string · Processed Lean code"
     The Lean code that was actually processed. May differ from input if `ignore_imports=true` caused header injection.
 
+??? "`source_map` · dict · optional · Body coordinates after import substitution"
+    Present when the default header replaced the input header. The same Lean body starts at `input` in the request and at `content` in the processed result. Each position has a 1-based `line` and a 0-based `column` counted in Unicode characters. Positions before the body in the processed header cannot be mapped to the input.
+
 ??? "`lean_messages` · dict · Messages from Lean compiler"
     Messages from the Lean compiler with `errors`, `warnings`, and `infos` lists.
     Errors here indicate invalid Lean code (syntax errors, type errors, etc.); an empty `errors` list means the code compiles.
