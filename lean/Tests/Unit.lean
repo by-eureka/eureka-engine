@@ -199,6 +199,7 @@ private def runDisproofTests (env : Lean.Environment) : IO Unit := do
   run_test Tests.disproofUniverses env
   run_test Tests.disproofNumeralTypes env
   run_test Tests.disproofDeclarationScope env
+  run_test Tests.disproofLargeMutualScopes env
   run_test Tests.disproofProofOnlyUniverses env
 
 def main (args : List String) : IO Unit := do

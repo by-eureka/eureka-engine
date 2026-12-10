@@ -1157,6 +1157,51 @@
     },
     {
       "tool": "disprove",
+      "name": "disproof preserves individual scopes in mutual and generated declarations",
+      "args": {
+        "content": "import Init\n\nnamespace Evidence\nscoped syntax \"refute_local\" : tactic\nmacro_rules | `(tactic| refute_local) => `(tactic| exact id)\nend Evidence\n\nopen scoped Evidence in\nmutual\n  theorem localFirst : False := sorry\n  theorem localSecond : False := sorry\nend\nmutual\n  theorem ambientFirst : False := sorry\n  theorem ambientSecond : False := sorry\nend\n\nopen Lean\nmacro (name := emit_scoped_pair) \"emit_scoped_pair \" first:ident second:ident : command => do\n  let scopedClaim ← `(command| open scoped Evidence in theorem $first : False := sorry)\n  let plainClaim ← `(command| theorem $second : False := sorry)\n  return ⟨mkNullNode #[scopedClaim, plainClaim]⟩\nemit_scoped_pair generatedLocal generatedAmbient\n",
+        "names": [
+          "generatedAmbient",
+          "localSecond",
+          "ambientFirst",
+          "localFirst",
+          "generatedLocal"
+        ],
+        "terminal_tactics": [
+          "refute_local"
+        ]
+      },
+      "expected": {
+        "disproved_theorems": [
+          "localFirst",
+          "localSecond",
+          "generatedLocal"
+        ],
+        "negated": {
+          "localFirst": "¬False",
+          "localSecond": "¬False",
+          "ambientFirst": "¬False",
+          "generatedLocal": "¬False",
+          "generatedAmbient": "¬False"
+        },
+        "results": {
+          "localFirst": "Disprove: goal is false! Proof of negation by refute_local.",
+          "localSecond": "Disprove: goal is false! Proof of negation by refute_local.",
+          "ambientFirst": "Disprove: failed to prove negation.",
+          "generatedLocal": "Disprove: goal is false! Proof of negation by refute_local.",
+          "generatedAmbient": "Disprove: failed to prove negation."
+        },
+        "disproof_outcomes": {
+          "localFirst": "negation_proved",
+          "localSecond": "negation_proved",
+          "ambientFirst": "inconclusive",
+          "generatedLocal": "negation_proved",
+          "generatedAmbient": "inconclusive"
+        }
+      }
+    },
+    {
+      "tool": "disprove",
       "name": "disproof uses the public name of a hygienic theorem",
       "args": {
         "content": "import Init\nmacro \"emit_claim\" : command => `(theorem hidden : False := sorry)\nemit_claim\nemit_claim\n",
