@@ -94,6 +94,12 @@ jobs:
           sparse-checkout: |
             /scripts/smoke.py
             /beam/smoke.py
+            /tests/integration/lake_cache_retry.py
+      - name: Import an artifact after retrying the Engine cache download
+        if: matrix.version == '4.35.0' && (github.base_ref || github.ref_name) == 'dev'
+        run: |
+          python3 .ci/image-builds/tests/integration/lake_cache_retry.py \
+            --lean-version "${ELAN_TOOLCHAIN##*:v}" --prepare-script docker/prepare-project.py
       - name: Exercise the release client against this worker
         working-directory: lean
         run: |
