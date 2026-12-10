@@ -6,6 +6,7 @@ import EurekaEngine.Compat
 import EurekaEngine.Util
 import EurekaEngine.Frontend
 import EurekaEngine.Decls
+import EurekaEngine.OpenScopes
 import EurekaEngine.Check
 import EurekaEngine.ProofStates
 
@@ -154,16 +155,6 @@ structure ExtractionIndex where
   commandDeps : Array (Array Nat)
   scopeCommands : Array Bool
 
-private def resolveSourceNamespace (env : Environment) (currNamespace : Name)
-    (openDecls : List OpenDecl) (id : Ident) : List Name :=
-  match id.raw with
-  | .ident _ _ name pre =>
-    let resolved := pre.filterMap fun
-      | .namespace ns => some ns
-      | _ => none
-    if resolved.isEmpty then ResolveName.resolveNamespace env currNamespace openDecls name else resolved
-  | _ => []
-
 /-- Namespace references in the elaborated command's scope, including `open … in` commands. -/
 private def usedNamespaces (ctx : ContextInfo) (stx : Syntax) : List Name :=
   let resolve := resolveSourceNamespace ctx.env ctx.currNamespace ctx.openDecls
@@ -181,66 +172,6 @@ private def usedNamespaces (ctx : ContextInfo) (stx : Syntax) : List Name :=
         | .simple ns _ => some ns
         | .explicit .. => none
   | _ => []
-
-private structure OpenReferences where
-  namespaces : List Name := []
-  constants : List Name := []
-
-/-- Resolve an opening and update the namespace lookup for its body. Lean resolves a list
-of simple openings left to right. Scoped and explicit opens do not change namespace lookup. -/
-private def enterOpen (env : Environment) (currNamespace : Name) (opens : List OpenDecl)
-    (decl : TSyntax ``Parser.Command.openDecl) : OpenReferences × List OpenDecl :=
-  let resolve := resolveSourceNamespace env currNamespace
-  let named (ns : Ident) (items : Array Ident) : OpenReferences :=
-    let found := resolve opens ns
-    let constants := found.flatMap fun namespaceName =>
-      items.toList.flatMap fun id =>
-        let name := namespaceName ++ id.getId
-        if env.contains name then [name]
-        else (resolveGlobalNameCompat env currNamespace opens name).filterMap fun (resolved, fields) =>
-          if fields.isEmpty then some resolved else none
-    { namespaces := found, constants }
-  match decl with
-  | `(Parser.Command.openDecl| $nss*) =>
-    let (used, scope) := nss.foldl (init := ([], opens)) fun (used, current) id =>
-      let found := resolve current id
-      (used ++ found, found.foldl (fun scope ns => .simple ns [] :: scope) current)
-    ({ namespaces := used }, scope)
-  | `(Parser.Command.openDecl| scoped $nss*) =>
-    ({ namespaces := nss.toList.flatMap (resolve opens) }, opens)
-  | `(Parser.Command.openDecl| $ns hiding $ids*) =>
-    let found := named ns ids
-    let hidden := (ids.map (·.getId)).toList
-    (found, found.namespaces.foldl (fun scope name => .simple name hidden :: scope) opens)
-  | `(Parser.Command.openDecl| $ns ($ids*)) => (named ns ids, opens)
-  | `(Parser.Command.openDecl| $ns renaming $[$froms -> $_tos],*) => (named ns froms, opens)
-  | _ => ({}, opens)
-
-/-- Term-local opens may be absent from the info tree. Walk the source syntax with its
-lexical opens, entering a qualified declaration's namespace before resolving its proof. -/
-private partial def proofOpenReferences (cmd : CmdInfo) : OpenReferences :=
-  let namespaces : Std.HashMap Nat Name :=
-    (declsInCommand cmd.index cmd.stx).foldl (init := {}) fun known decl =>
-      match decl.shortName? with
-      | some name =>
-        let ns := (qualifyDeclName cmd.currNamespace name).getPrefix
-        if ns == cmd.currNamespace then known else known.insert decl.startPos.idx ns
-      | none => known
-  visit cmd.envBefore namespaces cmd.currNamespace cmd.openDecls cmd.stx {}
-where
-  visit (env : Environment) (namespaces : Std.HashMap Nat Name) (currNamespace : Name)
-      (opens : List OpenDecl) (stx : Syntax) (used : OpenReferences) : OpenReferences :=
-    let currNamespace := (stx.getPos?.bind fun pos => namespaces[pos.idx]?).getD currNamespace
-    if stx.isOfKind ``Parser.Command.in && stx[0].isOfKind ``Parser.Command.open then
-      let (_, scope) := enterOpen env currNamespace opens ⟨stx[0][1]⟩
-      visit env namespaces currNamespace scope stx[2] used
-    else if stx.isOfKind ``Parser.Term.open || stx.isOfKind ``Parser.Tactic.open then
-      let (found, scope) := enterOpen env currNamespace opens ⟨stx[1]⟩
-      visit env namespaces currNamespace scope stx[3] {
-        namespaces := found.namespaces ++ used.namespaces
-        constants := found.constants ++ used.constants }
-    else
-      stx.getArgs.foldl (fun found child => visit env namespaces currNamespace opens child found) used
 
 /-- Lean elaborates each child of a null node returned by a command macro. -/
 private partial def unpackCommands (stx : Syntax) : Array Syntax :=
@@ -283,11 +214,12 @@ def sourceDependencies (p : Processed) (cancelTk? : Option IO.CancelToken := non
     for n in refs do
       if let some i := producer[n]? then required := required.insert i
     unless producer.isEmpty && namespaceProducer.isEmpty do
-      let opened := proofOpenReferences cmd
-      for ns in opened.namespaces do
-        if let some i := namespaceProducer[ns]? then required := required.insert i
-      for name in opened.constants do
-        if let some i := producer[name]? then required := required.insert i
+      for opened in sourceOpens cmd do
+        for ns in opened.namespaces do
+          if let some i := namespaceProducer[ns]? then required := required.insert i
+        for selector in opened.selectors do
+          for (_, name) in selector.targets do
+            if let some i := producer[name]? then required := required.insert i
     for (ctx, info) in infos do
       match info with
       | .ofTermInfo ti =>

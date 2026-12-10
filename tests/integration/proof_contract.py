@@ -2694,6 +2694,55 @@ end Other"""
         self.assertIn("-- preserve after", result["content"])
         self.assert_importable(result["content"], consumer, "RenamedAtRoot")
 
+    def test_rename_keeps_command_term_and_tactic_open_selectors_importable(self):
+        catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        case = next(row for row in catalog["additional_cases"]
+                    if row["name"] == "move an opened declaration into another namespace")
+        source = case["args"]["content"] + (
+            "section\n"
+            "open Fixture.Values renaming moved -> marker, retained -> keep\n"
+            "def commandRead := marker * 10 + keep\n"
+            "end\n"
+            "open Fixture.Values (\n"
+            "  moved -- retain member comment\n"
+            "  retained) in\n"
+            "def commandOnly := moved + retained\n"
+            "def tacticRead : Nat := by\n"
+            "  open Fixture.Values renaming moved -> marker in exact marker\n"
+            "def hiddenRead : Nat :=\n"
+            "  open Fixture.Values hiding moved /- retain hiding comment -/ extra in by exact retained\n"
+            "def tacticHiding : Nat := by\n"
+            "  open Fixture.Values hiding moved in exact retained\n"
+            "def sameSpelling : Nat :=\n"
+            "  open Fixture.Values renaming moved -> moved in by exact moved\n"
+        )
+        consumer = case["consumer"] + (
+            "\nexample : commandRead = 81 := rfl\n"
+            "example : commandOnly = 18 := rfl\n"
+            "example : tacticRead = 7 := rfl\n"
+            "example : hiddenRead = 11 := rfl\n"
+            "example : tacticHiding = 11 := rfl\n"
+            "example : sameSpelling = 7 := rfl\n"
+        )
+        self.assert_importable(source, consumer.replace("Destination.fresh", "Fixture.Values.moved"),
+                               "BeforeRenameOpen")
+        with core_gateway() as base:
+            for destination in ("Fixture.Values.fresh", "Destination.fresh"):
+                for ignore_imports in (True, False):
+                    with self.subTest(destination=destination, ignore_imports=ignore_imports):
+                        contents = source if ignore_imports else source.replace("\n", "\r\n")
+                        renamed = self.run_tool(base, "rename", contents, ignore_imports=ignore_imports,
+                                                declarations={"Fixture.Values.moved": destination})
+                        rewritten = renamed["content"]
+                        self.assertEqual(renamed["tool_messages"]["errors"], [], renamed)
+                        self.assertEqual(renamed["lean_messages"]["errors"], [], rewritten)
+                        self.assertEqual(rewritten.count("\n"), contents.count("\n"))
+                        for comment in (case["contains"], "-- retain member comment", "/- retain hiding comment -/"):
+                            self.assertEqual(rewritten.count(comment), 1, rewritten)
+                        self.assertIn("fresh -> moved", rewritten)
+                        self.assert_importable(rewritten, consumer.replace("Destination.fresh", destination),
+                                               "AfterRenameOpen")
+
     def test_rename_preserves_locally_scoped_notation_in_an_imported_module(self):
         catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
         case, = (case for case in catalog["additional_cases"]

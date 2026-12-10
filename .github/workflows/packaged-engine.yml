@@ -35,7 +35,7 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: by-eureka/image-builds
-          ref: ${{ (github.base_ref || github.ref_name) == 'dev' && '4da5d8eaf7a213aac5decb2a6df586ad788d2529' || 'aa5534ae8fea57392c69f798c9748b435e266f25' }}
+          ref: ${{ (github.base_ref || github.ref_name) == 'dev' && '082d0f1cdd19ae02f9b8bcfce1f815db435afb8c' || 'aa5534ae8fea57392c69f798c9748b435e266f25' }}
           path: .ci/image-builds
           persist-credentials: false
       - name: Stage the proposed worker and catalog for the release build
