@@ -114,32 +114,35 @@ class CompiledWorkerProtocol(unittest.TestCase):
                     self.assertEqual(reply["result"]["content"], source)
 
     def test_warm_worker_stops_collecting_proof_states_at_the_deadline(self):
-        lines = 3200
-        source = "import Init\ntheorem ordinary (n : Nat) : n = n := by\n" + "  skip\n" * lines + "  rfl\n"
-        flags = ["--imports", "import Init"]
-        request = {"id": "states", "tool": "extract_proof_states",
-                   "args": {"content": source, "timeout_seconds": 20}}
-        _, [baseline] = self.exchange(flags, [request])
-        result = baseline["result"]
-        self.assertEqual(len(result["proof_states"]), lines + 2)
-        elapsed_ms = result["timings"]["total_ms"]
-        parse_ms = result["timings"]["parse_ms"]
-        # Leave time to elaborate the proof and only a fraction of the measured collection time.
-        deadline = (parse_ms + (elapsed_ms - parse_ms) / 5) / 1000
-        request["args"]["timeout_seconds"] = deadline
-        followup = {"id": "next", "tool": "check",
-                    "args": {"content": "import Init\ntheorem ready : True := trivial\n"}}
-        started = time.monotonic()
-        _, [timed, checked] = self.exchange(flags, [request, followup])
-        elapsed = time.monotonic() - started
-        self.assertEqual(timed["id"], "states")
-        self.assertEqual(timed["result"]["error_type"], "LeanTimeout")
-        self.assertNotIn("proof_states", timed["result"])
-        self.assertEqual(checked["id"], "next")
-        self.assertIs(checked["result"]["okay"], True, checked)
-        baseline_seconds = elapsed_ms / 1000
-        self.assertLess(elapsed, baseline_seconds * 0.75 + 0.15,
-                        f"the worker kept collecting proof states after the {deadline:.3f}s deadline")
+        count = 32
+        with tempfile.TemporaryDirectory() as folder:
+            markers = Path(folder)
+            source = (
+                "import Lean\nopen Lean PrettyPrinter.Delaborator\n"
+                "def StateTarget (_ : Nat) : Prop := True\n"
+                "@[delab app.StateTarget] def traceState : Delab := do\n"
+                "  let some n := ← Meta.getNatValue? (← SubExpr.getExpr).appArg! | failure\n"
+                f'  IO.FS.writeFile ({json.dumps(str(markers) + "/")} ++ toString n) "printed"\n'
+                "  IO.sleep 125\n"
+                "  let target := mkIdent `StateTarget\n"
+                "  let index := Syntax.mkNumLit (toString n)\n"
+                "  `($target:ident $index:num)\n"
+                "theorem ordinary : StateTarget 0 := by\n"
+                + "".join(f"  change StateTarget {i}\n" for i in range(count))
+                + "  exact True.intro\n"
+            )
+            request = {"id": "states", "tool": "extract_proof_states",
+                       "args": {"content": source, "timeout_seconds": 2}}
+            followup = {"id": "next", "tool": "check",
+                        "args": {"content": "import Lean\ntheorem ready : True := trivial\n"}}
+            _, [timed, checked] = self.exchange([], [request, followup], imports="import Lean")
+            self.assertEqual(timed["id"], "states")
+            self.assertEqual(timed["result"].get("error_type"), "LeanTimeout", timed)
+            self.assertNotIn("proof_states", timed["result"])
+            self.assertTrue((markers / "0").is_file(), "deadline fired before proof states were printed")
+            self.assertFalse((markers / str(count - 1)).exists(), "the worker printed the last goal after cancellation")
+            self.assertEqual(checked["id"], "next")
+            self.assertIs(checked["result"]["okay"], True, checked)
 
     def test_warm_worker_stops_extracting_declaration_documents_at_the_deadline(self):
         count = 900
