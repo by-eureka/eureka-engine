@@ -47,6 +47,10 @@ else:
     print(json.dumps({"event": "ready", "environment": args[-1]}), flush=True)
     line = sys.stdin.readline()
     (Path(state) / "interrupted-request").write_text(line)
+    if mode == "unterminated-reply":
+        request = json.loads(line)
+        print(json.dumps({"id": request["id"], "result": {"internal_error": "incomplete reply"}}),
+              end="", flush=True)
 """
 
 
@@ -189,7 +193,7 @@ class WorkerRecovery(unittest.TestCase):
         cases = json.loads((ROOT / "tests/contracts/proof-results.json").read_text())
         proof = next(row for row in cases if row["tool"] == "verify_proof" and row["okay"])
         payload = {**proof["args"], "environment": ENVIRONMENT}
-        for mode in ("before-ready", "invalid-import-header", "mid-request"):
+        for mode in ("before-ready", "invalid-import-header", "mid-request", "unterminated-reply"):
             with self.subTest(mode=mode), TemporaryDirectory() as directory:
                 command = (sys.executable, "-c", WORKER_PROBE, directory, mode)
                 with core_gateway(worker_prefix=command) as url:
@@ -198,13 +202,13 @@ class WorkerRecovery(unittest.TestCase):
                     with urlopen(request, timeout=60) as response:
                         self.assertEqual(response.status, 200)
                         result = json.load(response)
-                    self.assertIs(result["okay"], True, result)
+                    self.assertIs(result.get("okay"), True, result)
                     self.assertEqual(result["failed_declarations"], [])
                     self.assertEqual(result["info"]["environment"], ENVIRONMENT)
                 starts = (Path(directory) / "starts").read_text().splitlines()
                 self.assertEqual(len(starts), 2, starts)
                 self.assertNotEqual(*starts)
-                if mode == "mid-request":
+                if mode in ("mid-request", "unterminated-reply"):
                     interrupted = json.loads((Path(directory) / "interrupted-request").read_text())
                     self.assertEqual(interrupted["tool"], "verify_proof")
                     self.assertEqual(interrupted["args"]["formal_statement"], payload["formal_statement"])
