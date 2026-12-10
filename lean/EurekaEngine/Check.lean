@@ -351,8 +351,13 @@ def check (base : BaseEnv) (args : Json) (cancelTk? : Option IO.CancelToken) : E
     tool := tool.warning w
   if usesOpenPrivate p then
     tool := tool.warning "Candidate uses banned 'open private' command"
-  let visible (pos : RawPos) := !sel.isActive || decls.any fun d =>
-    d.syn.containsPos pos || (expandedSelection && d.cmd.startPos.idx ≤ pos.idx && pos.idx ≤ d.cmd.endPos.idx)
+  let ranges? := if sel.isActive then
+    let ranges := decls.foldl (init := #[]) fun ranges d =>
+      let ranges := ranges.push (d.syn.startPos, d.syn.endPos)
+      if expandedSelection then ranges.push (d.cmd.startPos, d.cmd.endPos) else ranges
+    some (SourceRangeIndex.ofRanges ranges)
+    else none
+  let visible (pos : RawPos) := ranges?.all (·.contains pos)
   let onlyCmds := if sel.isActive then some (Std.HashSet.ofArray (decls.map (·.cmd.index))) else none
   let owners? := if expandedSelection then some (Std.HashSet.ofArray (decls.filterMap (·.name?))) else none
   for i in ← tryLeanIO common.timeoutSeconds (goalInfos p onlyCmds visible owners? cancelTk?) do

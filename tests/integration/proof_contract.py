@@ -1853,6 +1853,35 @@ end Other"""
             f"-:{2 * index + 4}:19: info: unsolved goals at sorry:\n⊢ True" for index in range(count)
         ])
 
+    def test_bulk_selection_reports_only_the_selected_goals_and_errors(self):
+        count = 80
+        selected = list(range(0, count, 2))
+        bodies = ("by sorry", "sorry", "by exact Nat.zero", "sorry")
+
+        def document(complete_unselected):
+            return (
+                "import Init\nnamespace Claims\n"
+                + "".join(
+                    f"theorem proof{i} : True := "
+                    f"{'trivial' if complete_unselected and i % 2 else bodies[i % 4]}\n"
+                    for i in range(count)
+                )
+                + "end Claims\n"
+            )
+
+        with core_gateway() as base:
+            for ignore_imports in (True, False):
+                with self.subTest(ignore_imports=ignore_imports):
+                    reference = self.run_tool(base, "check", document(True), ignore_imports=ignore_imports)
+                    self.assertIs(reference["okay"], False, reference)
+                    self.assertEqual(reference["failed_declarations"], [f"Claims.proof{i}" for i in selected])
+                    self.assertEqual(len(reference["lean_messages"]["errors"]), count // 4)
+                    self.assertEqual(len(reference["tool_messages"]["infos"]), len(selected))
+                    checked = self.run_tool(base, "check", document(False), indices=selected,
+                                            ignore_imports=ignore_imports)
+                    for field in ("okay", "failed_declarations", "lean_messages", "tool_messages"):
+                        self.assertEqual(checked[field], reference[field], field)
+
     def test_selected_diagnostics_survive_custom_command_boundaries(self):
         cases = json.loads((ROOT / "tests/contracts/proof-results.json").read_text())
         case = next(row for row in cases if row["name"] == "selected mutual proof keeps its error after a custom command")

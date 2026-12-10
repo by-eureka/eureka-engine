@@ -219,6 +219,7 @@ def main (args : List String) : IO Unit := do
     run_test Tests.indexedNameSelection
     run_test Tests.sourceEdits
     run_test Tests.indexedSourceRanges
+    run_test Tests.coveredDiagnosticPositions
   Lean.initSearchPath (← Lean.findSysroot)
   unsafe Lean.enableInitializersExecution
   let env ← EurekaEngine.importModulesCompat #[{ module := `Init }] {}
