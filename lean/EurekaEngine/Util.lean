@@ -350,6 +350,43 @@ def editedPosition? (edits : Array Edit) (pos : Nat) : Option Nat := Id.run do
     shifted := shifted + edit.text.utf8ByteSize - (edit.stop - edit.start)
   return some shifted
 
+/-- A value indexed by its source range, with its original elaboration order. -/
+structure LocatedInfo (α : Type) where
+  start : Nat
+  stop : Nat
+  order : Nat
+  info : α
+
+namespace LocatedInfo
+
+def index (infos : Array α) (rangeOf : α → Option (RawPos × RawPos)) : Array (LocatedInfo α) :=
+  (infos.zipIdx.filterMap fun (info, order) => do
+    let (start, stop) ← rangeOf info
+    return { start := start.idx, stop := stop.idx, order, info }).qsort (fun a b => a.start < b.start)
+
+def ofSyntax (infos : Array α) (syntaxOf : α → Syntax) : Array (LocatedInfo α) :=
+  index infos fun info => do
+    let stx := syntaxOf info
+    return (← stx.getPos?, ← stx.getTailPos?)
+
+/-- Find snapshots in a written range, retaining their original elaboration order. -/
+def within (infos : Array (LocatedInfo α)) (begin stop : Nat) (containEnd := true) :
+    Array (LocatedInfo α) := Id.run do
+  let mut low := 0
+  let mut high := infos.size
+  while low < high do
+    let middle := low + (high - low) / 2
+    let some info := infos[middle]? | break
+    if info.start < begin then low := middle + 1 else high := middle
+  let mut contained := #[]
+  for i in [low:infos.size] do
+    let some info := infos[i]? | break
+    if stop < info.start then break
+    if !containEnd || info.stop ≤ stop then contained := contained.push info
+  return contained.qsort (fun a b => a.order < b.order)
+
+end LocatedInfo
+
 /-- Apply non-overlapping edits (any order) to `src`. Overlapping edits keep the earliest. -/
 def applyEdits (src : String) (edits : Array Edit) : String := Id.run do
   let mut out := ""

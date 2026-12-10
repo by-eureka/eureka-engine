@@ -49,6 +49,22 @@ def sourceEdits : IO Unit := do
   eqValue "generated lemma avoids existing names" (freshLemmaName #["h", "h_2", "h_1"] "h") "h_3"
   eqValue "free lemma name" (freshLemmaName #["h_1"] "h") "h"
 
+def indexedSourceRanges : IO Unit := do
+  let rows : Array (String × Option (RawPos × RawPos)) := #[
+    ("outer", some (⟨4⟩, ⟨9⟩)), ("first", some (⟨6⟩, ⟨6⟩)),
+    ("before", some (⟨2⟩, ⟨3⟩)), ("second", some (⟨4⟩, ⟨5⟩)),
+    ("generated", none), ("third", some (⟨4⟩, ⟨5⟩)), ("after", some (⟨7⟩, ⟨8⟩))]
+  let index := LocatedInfo.index rows Prod.snd
+  let names (found : Array (LocatedInfo (String × Option (RawPos × RawPos)))) :=
+    found.map (·.info.1)
+  eqValue "contained ranges keep elaboration order and both boundaries"
+    (names (LocatedInfo.within index 4 6)) #["first", "second", "third"]
+  eqValue "a diagnostic may extend beyond the end of the body"
+    (names (LocatedInfo.within index 4 6 (containEnd := false)))
+    #["outer", "first", "second", "third"]
+  eqValue "a range beyond the last source position is empty"
+    (names (LocatedInfo.within index 10 14)) #[]
+
 private def renameSource (base : BaseEnv) (body : String) (mapping : List (String × String)) :
     IO (String × Array String) := do
   let args := Json.mkObj [("content", "import Init\n" ++ body),

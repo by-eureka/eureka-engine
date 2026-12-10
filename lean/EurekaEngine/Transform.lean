@@ -795,21 +795,35 @@ def rewrittenIdent (written c c' : Name) (fullName := false) : String :=
 def expandedIdent (written c : Name) : String :=
   if constantStem written c == 0 then written.toString else rewrittenIdent written c c true
 
+private def copiedReferenceEdit? (destination : Name) (ref : ConstantRef) : Option Edit := do
+  guard (ref.currNamespace != destination && ref.recursive?.isNone &&
+    !(`_root_).isPrefixOf ref.written)
+  let resolve ns := resolveGlobalNameCompat ref.env ns ref.openDecls ref.written
+  guard (resolve ref.currNamespace != resolve destination)
+  let full := userFacingName ref.target
+  let spelling := match ref.aliasFields? with
+    | some fields => fields.foldl Name.str full
+    | none => rewrittenName ref.written full full true
+  let text := nameInSource (`_root_ ++ spelling) (Parser.getTokenTable ref.env)
+  return { start := ref.start.idx, stop := ref.stop.idx, text }
+
 /-- Protect written global references when a term is copied into another namespace. -/
-def copiedReferenceEdits (p : Processed) (cmd : CmdInfo) (destination : Name) : Array Edit := Id.run do
-  let mut edits := #[]
-  for ref in collectConstantRefs { p with cmds := #[cmd] } #[] (forExpansion := true) do
-    if ref.currNamespace == destination || ref.recursive?.isSome ||
-        (`_root_).isPrefixOf ref.written then continue
-    let resolve ns := resolveGlobalNameCompat ref.env ns ref.openDecls ref.written
-    if resolve ref.currNamespace == resolve destination then continue
-    let full := userFacingName ref.target
-    let spelling := match ref.aliasFields? with
-      | some fields => fields.foldl Name.str full
-      | none => rewrittenName ref.written full full true
-    let text := nameInSource (`_root_ ++ spelling) (Parser.getTokenTable ref.env)
-    edits := edits.push { start := ref.start.idx, stop := ref.stop.idx, text }
-  return edits
+def copiedReferenceEdits (p : Processed) (cmd : CmdInfo) (destination : Name) : Array Edit :=
+  (collectConstantRefs { p with cmds := #[cmd] } #[] (forExpansion := true)).filterMap
+    (copiedReferenceEdit? destination)
+
+/-- The written global references in a command, indexed by source range. -/
+structure CopiedReferences where private mk ::
+  private index : Array (LocatedInfo ConstantRef)
+
+def CopiedReferences.collect (p : Processed) (cmd : CmdInfo) : CopiedReferences :=
+  let refs := collectConstantRefs { p with cmds := #[cmd] } #[] (forExpansion := true)
+  ⟨LocatedInfo.index refs fun ref => some (ref.start, ref.stop)⟩
+
+def CopiedReferences.edits (refs : CopiedReferences) (start stop : Nat) (destination : Name) :
+    Array Edit :=
+  (LocatedInfo.within refs.index start stop).filterMap fun ref =>
+    copiedReferenceEdit? destination ref.info
 
 /-- The new name of a constant under a renaming map (prefix-aware: renaming `enum` also renames
 `enum.caseA`). -/
