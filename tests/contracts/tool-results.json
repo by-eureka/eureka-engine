@@ -1266,6 +1266,32 @@
     },
     {
       "tool": "disprove",
+      "name": "disproof audits the declared negation and the tactic proof",
+      "args": {
+        "content": "import Init\naxiom premise : Nat\ndef unfinished : Nat := sorry\ndef honest : Nat := 0\nabbrev impossible (_ : Nat) : Prop := False\ntheorem conditional : impossible premise := sorry\ntheorem incomplete : impossible unfinished := sorry\ntheorem independent : impossible honest := sorry\n",
+        "terminal_tactics": ["exact @id False"]
+      },
+      "expected": {
+        "disproved_theorems": ["independent"],
+        "disproof_outcomes": {
+          "conditional": "inconclusive",
+          "incomplete": "inconclusive",
+          "independent": "negation_proved"
+        },
+        "results": {
+          "conditional": "Disprove: failed to prove negation.",
+          "incomplete": "Disprove: failed to prove negation.",
+          "independent": "Disprove: goal is false! Proof of negation by exact @id False."
+        },
+        "negated": {
+          "conditional": "¬impossible premise",
+          "incomplete": "¬impossible unfinished",
+          "independent": "¬impossible honest"
+        }
+      }
+    },
+    {
+      "tool": "disprove",
       "name": "disproof with proof-only and section universes",
       "args": {
         "content": "import Init\nsection\nuniverse v\ntheorem answer.{u} : False := by\n  let T := Type u\n  sorry\nend\ntheorem outside : False := sorry\n",

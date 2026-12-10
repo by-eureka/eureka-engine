@@ -113,16 +113,6 @@ private def runTacticOnWithImports (p : Processed) (auditedImports? : Option Env
         let proof ← instantiateMVars goal
         if proof.hasSorry || proof.hasExprMVar then
           return .failed "proof is incomplete"
-        -- A tactic can use assumptions or placeholders through earlier declarations.
-        for c in proof.getUsedConstants do
-          checkCancellation cancelTk?
-          let axioms ← match auditedImports? with
-            | some imported => auditAxioms (← getEnv) imported c #[] cancelTk?
-            | none => Lean.collectAxioms c
-          if axioms.contains ``sorryAx then
-            return .failed "proof is incomplete"
-          if let some axiomName := (disallowedAxioms axioms #[] #[])[0]? then
-            return .failed s!"proof depends on nonstandard axiom '{axiomName}'"
         if (← Core.getMessageLog).hasErrors then
           let mut msgs : List String := []
           for m in (← Core.getMessageLog).toList do
@@ -137,6 +127,16 @@ private def runTacticOnWithImports (p : Processed) (auditedImports? : Option Env
         let name ← Core.mkFreshUserName `_eureka_disproof
         withOptions (fun opts => disableAsync (opts.setBool `debug.skipKernelTC false)) do
           Lean.addDecl (.thmDecl { name, levelParams, type, value := proof })
+        -- Walk the checked statement and proof together so shared dependencies are visited once.
+        checkCancellation cancelTk?
+        let axioms ← match auditedImports? with
+          | some imported => auditAxioms (← getEnv) imported name #[] cancelTk?
+          | none => Lean.collectAxioms name
+        checkCancellation cancelTk?
+        if axioms.contains ``sorryAx then
+          return .failed "proof is incomplete"
+        if let some axiomName := (disallowedAxioms axioms #[] #[])[0]? then
+          return .failed s!"proof depends on nonstandard axiom '{axiomName}'"
         return .proved
   catch e =>
     if toString e == timeoutMarker then throw e

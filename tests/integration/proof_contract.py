@@ -2136,6 +2136,26 @@ end Other"""
                     self.assert_importable(source, f"example : {result['negated']['impossible']} := by decide\n",
                                            "CheckedDisproof")
 
+    def test_disproof_audits_the_checked_statement(self):
+        cases = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())["additional_cases"]
+        case, = (row for row in cases if row["name"] == "disproof audits the declared negation and the tactic proof")
+        args = dict(case["args"])
+        source = args.pop("content")
+        with core_gateway() as base:
+            for ignore_imports in (True, False):
+                with self.subTest(ignore_imports=ignore_imports):
+                    result = self.run_tool(base, "disprove", source, ignore_imports=ignore_imports, **args)
+                    self.assertEqual(result["lean_messages"]["errors"], [], result)
+                    for field, expected in case["expected"].items():
+                        self.assertEqual(result[field], expected, field)
+
+                    statement = ("import Init\ndef honest : Nat := 0\nabbrev impossible (_ : Nat) : Prop := False\n"
+                                 f"theorem witness : {result['negated']['independent']} := ")
+                    verified = self.run_tool(base, "verify_proof", statement + "@id False\n",
+                                             formal_statement=statement + "sorry\n", ignore_imports=ignore_imports)
+                    self.assertIs(verified["okay"], True, verified)
+                    self.assertEqual(verified["failed_declarations"], [])
+
     def test_disproof_skips_a_tactic_that_depends_on_an_assumption(self):
         source = ("import Init\naxiom assumedNegation : ¬((2 : Nat) = 3)\n"
                   "theorem conditional : ¬((2 : Nat) = 3) := assumedNegation\n"

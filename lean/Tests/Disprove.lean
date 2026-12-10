@@ -177,6 +177,52 @@ def disproofAttempts (env : Environment) : IO Unit := do
       !messages.errors.isEmpty && report == "Disprove: Plausible reported a counterexample.\n\n" ++ witnessReport do
     throw <| IO.userError s!"disproof lost the witness or reported an invalid statement: {witness}"
 
+def disproofAuditsCheckedStatement (env : Environment) : IO Unit := do
+  let base : BaseEnv :=
+    { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
+  let source := "import Init\naxiom premise : Nat\ndef unfinished : Nat := sorry\n" ++
+    "noncomputable def honest : Nat := Classical.choice ⟨0⟩\n" ++
+    "abbrev impossible (_ : Nat) : Prop := False\n" ++
+    "theorem conditional : impossible premise := sorry\n" ++
+    "theorem incomplete : impossible unfinished := sorry\n" ++
+    "theorem independent : impossible honest := sorry\n"
+  let p ← process base {} source
+  unless !p.hasErrors do throw <| IO.userError "the statement fixture did not elaborate"
+  for (name, expected) in [
+      (`conditional, some "proof depends on nonstandard axiom 'premise'"),
+      (`incomplete, some "proof is incomplete"),
+      (`independent, none)] do
+    let some info := p.state.env.find? name | throw <| IO.userError s!"missing theorem {name}"
+    let actual ← runTacticOn p (mkNot info.type) "exact @id False"
+    match actual, expected with
+    | .proved, none => pure ()
+    | .failed message, some reason =>
+      unless message == reason do throw <| IO.userError s!"wrong audit result for {name}: {message}"
+    | .proved, some _ => throw <| IO.userError s!"disproof overlooked an assumption in {name}"
+    | .failed message, none => throw <| IO.userError s!"disproof rejected {name}: {message}"
+
+def disproofSharesDependencyAudit (env : Environment) : IO Unit := do
+  let base : BaseEnv :=
+    { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
+  let measure (count : Nat) : IO Nat := do
+    let definitions := (List.range (count - 1)).map fun i => s!"def stage{i+1} : Nat := stage{i}\n"
+    let p ← process base {} ("import Init\ndef stage0 : Nat := 0\n" ++ String.join definitions)
+    unless !p.hasErrors do throw <| IO.userError "the shared dependency chain did not elaborate"
+    let names := (List.range count).map fun i => s!"stage{i}"
+    let tactic := "exact fun h => let items : List Nat := [" ++ ",".intercalate names ++
+      "]; if items.isEmpty then h else h"
+    let before ← IO.getNumHeartbeats
+    let outcome ← runTacticOn p (mkNot (mkConst ``False)) tactic
+    let cost := (← IO.getNumHeartbeats) - before
+    let .proved := outcome
+      | throw <| IO.userError s!"could not check the proof with {count} shared dependencies"
+    return cost
+  let small ← measure 128
+  let large ← measure 512
+  -- A fourfold larger chain should stay well below a separate walk for each reference.
+  unless large < 7 * small do
+    throw <| IO.userError s!"shared dependency audit allocations grew from {small} to {large}"
+
 def disproofTacticDiagnostics (env : Environment) : IO Unit := do
   let base : BaseEnv :=
     { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
