@@ -1453,7 +1453,11 @@
         "content": "import Init\nnamespace IndexedHave\nmutual\ntheorem sameNat (n : Nat) : n = n := by\n  have value : Nat := sorry\n  clear value\n  have claim : n = n := sorry\n  exact claim\ntheorem sameBool (b : Bool) : b = b :=\n  have claim : b = b := sorry\n  claim\nend\nend IndexedHave\n"
       },
       "consumer": "example (n : Nat) (b : Bool) : n = n ∧ b = b := ⟨IndexedHave.sameNat n, IndexedHave.sameBool b⟩",
-      "unfinished": ["IndexedHave.sameNat", "IndexedHave.sameBool"]
+      "unfinished": ["IndexedHave.sameNat", "IndexedHave.sameBool"],
+      "repair": {
+        "terminal_tactics": ["first | rfl | exact 0"],
+        "applied": 3
+      }
     },
     {
       "tool": "have2lemma",
