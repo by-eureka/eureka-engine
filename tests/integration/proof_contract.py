@@ -1410,6 +1410,61 @@ end Other"""
                     verified = self.run_tool(base, "verify_proof", complete, formal_statement=ready.replace("ready", "claim"))
                     self.assertIs(verified["okay"], True, verified)
 
+    def test_have_erasure_deadline_stops_printing_pending_types(self):
+        count = 16
+        with tempfile.TemporaryDirectory() as folder, core_gateway(imports="import Lean", reuse_worker=True) as base:
+            markers = Path(folder)
+            pid_file = markers / "worker-pid"
+            pid_probe = (
+                "#eval (do\n"
+                "  let pid ← IO.Process.getPID\n"
+                f"  IO.FS.writeFile {json.dumps(str(pid_file))} (toString pid) : IO Unit)\n"
+            )
+            ready = "import Lean\ntheorem ready : True := trivial\n"
+            self.assertIs(self.run_tool(base, "check", ready + pid_probe)["okay"], True)
+            worker_pid = pid_file.read_text()
+            header = (
+                "import Lean\nopen Lean PrettyPrinter.Delaborator\n"
+                "def EraseTarget (_ : Nat) : Prop := True\n"
+                "def evidence (n : Nat) : EraseTarget n := True.intro\n"
+                "@[delab app.EraseTarget] def traceErasure : Delab := do\n"
+                "  let some n := ← Meta.getNatValue? (← SubExpr.getExpr).appArg! | failure\n"
+                f'  IO.FS.writeFile ({json.dumps(folder + "/")} ++ toString n) "started"\n'
+                "  IO.sleep 125\n"
+                "  let name := mkIdent `EraseTarget\n"
+                "  let literal := Syntax.mkNumLit (toString n)\n"
+                "  `($name:ident $literal:num)\n"
+                "theorem claim : True := by\n"
+            )
+            source = header + "".join(f"  have h := evidence {i}\n  clear h\n" for i in range(count)) + "  trivial\n"
+            expired = self.run_tool(base, "have2sorry", source, reparse=False, timeout_seconds=1)
+            self.assertEqual(expired.get("error_type"), "LeanTimeout", expired)
+            self.assertEqual(expired.get("error"), "lean worker timeout after 1.0s", expired)
+            self.assertNotIn("content", expired)
+            self.assertNotIn("internal_error", expired)
+            self.assertTrue((markers / "0").is_file(), "deadline fired before type rendering began")
+            self.assertFalse((markers / str(count - 1)).exists(), "the last type was printed after cancellation")
+
+            pid_file.unlink()
+            recovery = self.run_tool(base, "check", ready.replace("ready", "recovered") + pid_probe)
+            self.assertIs(recovery["okay"], True, recovery)
+            self.assertEqual(pid_file.read_text(), worker_pid)
+            for marker in markers.glob("[0-9]*"):
+                marker.unlink()
+            retried = self.run_tool(base, "have2sorry", source, reparse=False, timeout_seconds=15)
+            expected = header + "".join(
+                f"  have h : EraseTarget {i} := sorry\n  clear h\n" for i in range(count)
+            ) + "  trivial\n"
+            self.assertEqual(retried["content"], expected, retried)
+            self.assertIs(retried["info"]["cached_response"], False, retried)
+            self.assertEqual({marker.name for marker in markers.glob("[0-9]*")}, {str(i) for i in range(count)})
+            result = self.run_tool(base, "check", retried["content"])
+            self.assertIs(result["okay"], True, result)
+            self.assertEqual(result["failed_declarations"], ["claim"])
+            verified = self.run_tool(base, "verify_proof", source, formal_statement=retried["content"])
+            self.assertIs(verified["okay"], True, verified)
+            self.assertEqual(verified["failed_declarations"], [])
+
     def test_reordered_generated_values_match_their_original_invocations(self):
         count = 48
         header = (
