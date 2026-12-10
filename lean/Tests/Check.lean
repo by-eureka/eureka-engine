@@ -366,6 +366,33 @@ emitDependent
   let .error (.user "The selected declarations changed during elaboration") ← (check strictBase args none).run
     | throw <| IO.userError "replay silently accepted a different declaration for an index"
 
+def checkSharedGoalDiagnostics (base : BaseEnv) : IO Unit := do
+  let leftAndRight := "case left\n⊢ True\n\ncase right\n⊢ 1 = 1"
+  let cases := [
+    ("True ∧ 1 = 1", "  constructor\n  all_goals sorry\n", "4:12", "sorry", leftAndRight),
+    ("True ∧ 1 = 1", "  constructor <;> sorry\n", "3:18", "sorry", leftAndRight),
+    ("True ∧ 1 = 1", "  constructor\n  all_goals exact (sorry)\n", "4:19", "sorry",
+      "⊢ True\n\n⊢ 1 = 1"),
+    ("True ∧ True", "  constructor\n  all_goals exact sorry\n", "4:18", "sorry", "⊢ True"),
+    ("(1 = 2) ∧ (3 = 4)", "  constructor\n  all_goals rfl\n", "4:12", "error",
+      "case left\n⊢ 1 = 2\n\ncase right\n⊢ 3 = 4"),
+    ("(1 = 1) ∧ (3 = 4)", "  constructor\n  all_goals rfl\n", "4:12", "error", "case right\n⊢ 3 = 4"),
+    ("(1 = 2) ∧ (3 = 3)", "  constructor <;> rfl\n", "3:18", "error", "case left\n⊢ 1 = 2"),
+    ("True ∧ False", "  constructor\n  all_goals exact True.intro\n", "4:12", "error", "case right\n⊢ False")]
+  for (statement, proof, location, kind, goals) in cases do
+    let source := s!"import Init\ntheorem repeated : {statement} := by\n{proof}" ++
+      "theorem unselected : False := by sorry\n"
+    let args := Json.mkObj [("content", toJson source), ("names", toJson #["repeated"])]
+    let .ok row ← (check base args none).run
+      | throw <| IO.userError s!"could not check {proof}"
+    let tool ← IO.ofExcept (row.getObjValAs? Msgs "tool_messages")
+    let lean ← IO.ofExcept (row.getObjValAs? Msgs "lean_messages")
+    let failed ← IO.ofExcept (row.getObjValAs? (Array String) "failed_declarations")
+    let expected := s!"-:{location}: info: unsolved goals at {kind}:\n{goals}"
+    unless failed == #["repeated"] && tool.infos == #[expected] &&
+        lean.errors.isEmpty == (kind == "sorry") do
+      throw <| IO.userError s!"wrong goals for {proof}: {failed}, {repr tool}, {repr lean}"
+
 def checkDiagnostics (base : BaseEnv) : IO Unit := do
   let run (src : String) (options : List (String × Json) := []) := do
     let args := Json.mkObj (("content", toJson src) :: options)
