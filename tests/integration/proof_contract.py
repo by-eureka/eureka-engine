@@ -37,6 +37,8 @@ class ProviderContract(unittest.TestCase):
                     if "tool_errors" in case:
                         self.assertEqual(result["lean_messages"]["errors"], [])
                         self.assertEqual(result["tool_messages"]["errors"], case["tool_errors"])
+                    if "tool_infos" in case:
+                        self.assertEqual(result["tool_messages"]["infos"], case["tool_infos"])
                     if "negation" in case:
                         self.assertEqual(result["lean_messages"]["errors"], [])
                         self.assertEqual(result["negation"], case["negation"])
@@ -1907,7 +1909,7 @@ end Other"""
             ("True ∧ False", "exact True.intro", 1, [("4:12", "case right\n⊢ False")]),
             ("True ∧ False", "fail_if_success exact True.intro", 2, [
                 ("4:12", "case left\n⊢ True"),
-                ("2:35", "⊢ True ∧ False"),
+                ("2:35", "case right\n⊢ False"),
             ]),
         )
         with core_gateway() as base:

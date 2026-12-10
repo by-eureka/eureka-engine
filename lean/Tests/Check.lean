@@ -393,6 +393,44 @@ def checkSharedGoalDiagnostics (base : BaseEnv) : IO Unit := do
         lean.errors.isEmpty == (kind == "sorry") do
       throw <| IO.userError s!"wrong goals for {proof}: {failed}, {repr tool}, {repr lean}"
 
+def checkRemainingGoals (base : BaseEnv) : IO Unit := do
+  let run (source : String) (names failed : Array String) (pos goals : String) := do
+    let fields := [("content", toJson source)]
+    let args := Json.mkObj (fields ++ if names.isEmpty then [] else [("names", toJson names)])
+    let .ok row ← (check base args none).run
+      | throw <| IO.userError s!"check rejected {source}"
+    let lean ← IO.ofExcept (row.getObjValAs? Msgs "lean_messages")
+    let tool ← IO.ofExcept (row.getObjValAs? Msgs "tool_messages")
+    let actual ← IO.ofExcept (row.getObjValAs? (Array String) "failed_declarations")
+    unless actual == failed && lean.errors.size == failed.size &&
+        tool.infos == #[s!"-:{pos}: info: unsolved goals at error:\n{goals}"] do
+      throw <| IO.userError s!"wrong remaining goals for {source}: {actual}, {repr lean}, {repr tool}"
+  let cases := [
+    ("theorem missing : True ∧ 1 = 1 := by\n  constructor\n  · exact True.intro",
+      "2:34", "case right\n⊢ 1 = 1"),
+    ("theorem missing (x : Nat) : x = x ∧ x + 0 = x := by\n  constructor",
+      "2:49", "case left\nx : Nat\n⊢ x = x\n\ncase right\nx : Nat\n⊢ x + 0 = x")]
+  for (proof, pos, goals) in cases do
+    let source := s!"import Init\n{proof}\ntheorem skipped : False := by trivial\n"
+    run source #["missing"] #["missing"] pos goals
+  let generated := r#"import Init
+open Lean
+macro "unfinishedPair " firstName:ident secondName:ident : command => do
+  let firstDecl ← `(command| theorem $firstName : True ∧ 1 = 1 := by
+    constructor
+    · trivial)
+  let secondDecl ← `(command| theorem $secondName : True ∧ 2 = 2 := by
+    constructor
+    · trivial)
+  return ⟨mkNullNode #[firstDecl, secondDecl]⟩
+unfinishedPair firstWork secondWork
+"#
+  let first := "case right\n⊢ 1 = 1"
+  let second := "case right\n⊢ 2 = 2"
+  run generated #[] #["firstWork", "secondWork"] "11:0" (first ++ "\n\n" ++ second)
+  run generated #["firstWork"] #["firstWork"] "11:0" first
+  run generated #["secondWork"] #["secondWork"] "11:0" second
+
 def checkDiagnostics (base : BaseEnv) : IO Unit := do
   let run (src : String) (options : List (String × Json) := []) := do
     let args := Json.mkObj (("content", toJson src) :: options)

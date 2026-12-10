@@ -52,6 +52,24 @@ class PackagedEngine(unittest.TestCase):
         self.assertIn("⊢ True", states[first_line + 3])
         self.assertEqual(states[first_line + 4], "no goals")
 
+    def test_packaged_check_reports_shared_and_remaining_goals(self):
+        contracts = ROOT / "tests/contracts"
+        tools = json.loads((contracts / "tool-results.json").read_text())["additional_cases"]
+        proofs = json.loads((contracts / "proof-results.json").read_text())
+        shared, = (row for row in tools if row["name"] == "check reports every goal at a shared sorry")
+        remaining, = (row for row in proofs if row["name"] == "unfinished proof reports only the remaining goal")
+
+        for case, okay, failed, infos in (
+            (shared, True, shared["expected"]["failed_declarations"], shared["expected"]["tool_messages"]["infos"]),
+            (remaining, False, remaining["failed_declarations"], remaining["tool_infos"]),
+        ):
+            with self.subTest(case=case["name"]):
+                result = self.run_tool("check", **dict(case["args"], ignore_imports=False))
+                self.assertIs(result["okay"], okay, result)
+                self.assertEqual(result["failed_declarations"], failed, result)
+                self.assertEqual(bool(result["lean_messages"]["errors"]), not okay, result)
+                self.assertEqual(result["tool_messages"]["infos"], infos, result)
+
     def test_mathlib_verification_from_the_candidate_image(self):
         declaration = self.imports + "\ntheorem square_shift (x : ℤ) : (x + 1)^2 = x^2 + 2*x + 1 := "
         formal = declaration + "by sorry"
