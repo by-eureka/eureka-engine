@@ -5,6 +5,7 @@ Both tools propose textual edits from the elaborated file and keep an edit only
 when re-elaboration shows it helped: no new errors, no new sorries.
 -/
 import Lean
+import Std.Data.TreeSet
 import EurekaEngine.Compat
 import EurekaEngine.Util
 import EurekaEngine.Frontend
@@ -117,6 +118,32 @@ partial def innermostAt (stx : Syntax) (pos : RawPos) (pred : Syntax → Bool) :
       if w c < w b then best := some c
   return best
 
+/-- Find the narrowest matching node at each position, breaking ties in syntax order. -/
+def innermostAtPositions (stx : Syntax) (positions : Array RawPos) (pred : Syntax → Bool)
+    (cancelTk? : Option IO.CancelToken := none) : IO (Std.HashMap Nat Syntax) := do
+  checkCancellation cancelTk?
+  let ranges := (findNodes stx pred).zipIdx.filterMap fun (node, order) => do
+    let start ← node.getPos?
+    let stop ← node.getTailPos?
+    return ({ start := start.idx, stop := stop.idx, order, info := node } : LocatedInfo Syntax)
+  let ranked := ranges.qsort fun a b =>
+    let wa := a.stop - a.start
+    let wb := b.stop - b.start
+    wa < wb || (wa == wb && a.order < b.order)
+  let mut pending := positions.foldl (fun (acc : Std.TreeSet Nat) pos => acc.insert pos.idx) {}
+  let mut found := {}
+  for range in ranked do
+    checkCancellation cancelTk?
+    if pending.isEmpty then break
+    -- The first containing range wins, so each byte position is assigned once.
+    repeat
+      let some pos := pending.getGE? range.start | break
+      if range.stop < pos then break
+      checkCancellation cancelTk?
+      pending := pending.erase pos
+      found := found.insert pos range.info
+  return found
+
 /-- Is this a tactic sequence node? -/
 def isTacticSeq (stx : Syntax) : Bool :=
   stx.isOfKind ``Parser.Tactic.tacticSeq || stx.isOfKind ``Parser.Tactic.tacticSeq1Indented ||
@@ -135,8 +162,8 @@ def seqTactics (seq : Syntax) : Array Syntax :=
   else #[]
 
 /-- Does the tactic sequence put its tactics on their own lines (after the `by`)? -/
-def seqIsMultiline (src : String) (byPos : RawPos) (seq : Syntax) : Bool :=
-  let fm := FileMap.ofString src
+def seqIsMultiline (src : String) (byPos : RawPos) (seq : Syntax)
+    (fm : FileMap := FileMap.ofString src) : Bool :=
   match (seqTactics seq)[0]? with
   | some t => (fm.toPosition (t.getPos?.getD byPos)).line > (fm.toPosition byPos).line
   | none => false
@@ -177,7 +204,8 @@ private def blockTacticSeq? (node : Syntax) : Option Syntax :=
   args.find? isTacticSeq
 
 /-- Append a tactic inside the given proof block, preserving its delimiters and comments. -/
-def appendTacticEdit (src : String) (node : Syntax) (tac : String) : Option Edit := do
+def appendTacticEdit (src : String) (node : Syntax) (tac : String)
+    (fm : FileMap := FileMap.ofString src) : Option Edit := do
   let seq ← blockTacticSeq? node
   let kw := if node.isOfKind ``Parser.Tactic.inductionAlt then node[1][0] else node[0]
   let kwPos ← kw.getPos?
@@ -192,9 +220,9 @@ def appendTacticEdit (src : String) (node : Syntax) (tac : String) : Option Edit
   let afterComment := trailingTacticCommentEnd src last lastEnd
   -- A semicolon after an undelimited nested sequence belongs to that sequence.
   -- A new line keeps trailing comments with the original tactic.
-  if nestedTail || afterComment > lastEnd.idx || seqIsMultiline src kwPos seq then
+  if nestedTail || afterComment > lastEnd.idx || seqIsMultiline src kwPos seq fm then
     let firstPos := tactics[0]!.getPos?.getD kwPos
-    let indent := ((FileMap.ofString src).toPosition firstPos).column
+    let indent := (fm.toPosition firstPos).column
     return { start := afterComment, stop := afterComment, text := "\n" ++ String.mk (List.replicate indent ' ') ++ tac }
   else
     return { start := lastEnd.idx, stop := lastEnd.idx, text := s!"; {tac}" }
@@ -326,34 +354,45 @@ private def commandOptionEdit (cmd : CmdInfo) (name : Name) (value : String) : E
   return { start, stop := start, text := s!"set_option {name} {value} in\n" }
 
 /-- Tactic blocks that ended with goals open, and the number of goals at that block. -/
-def openGoalBlocks (p : Processed) (d : Decl) : IO (Array (Syntax × Nat)) := do
-  let messages ← d.cmd.messages.filterM fun m => do
-    return m.severity == .error && (← m.data.toString).startsWith "unsolved goals"
-  if messages.isEmpty then return #[]
-  let infos := tacticInfos d.cmd
+def openGoalBlocks (p : Processed) (d : Decl) (cancelTk? : Option IO.CancelToken := none) :
+    IO (Array (Syntax × Nat)) := do
+  checkCancellation cancelTk?
+  let positions ← d.cmd.messages.filterMapM fun m => do
+    checkCancellation cancelTk?
+    let pos := p.inputCtx.fileMap.ofPosition m.pos
+    if m.severity != .error || !d.syn.containsPos pos then return none
+    return if (← m.data.toString).startsWith "unsolved goals" then some pos else none
+  if positions.isEmpty then return #[]
+  let nodes ← innermostAtPositions d.syn.core positions (fun n =>
+    n.isOfKind ``Parser.Term.byTactic || n.getKind.toString.endsWith "cdot" ||
+    n.isOfKind ``Parser.Tactic.case || n.isOfKind ``Parser.Tactic.«tacticNext_=>_» ||
+    ((n.isOfKind ``Parser.Tactic.inductionAlt || n.isOfKind ``Parser.Term.matchAlt) &&
+      (blockTacticSeq? n).isSome)) cancelTk?
+  let key (node : Syntax) := (node.getKind, node.getRange?.map fun r => (r.start.idx, r.stop.idx))
+  let mut byRange : Std.HashMap (Name × Option (Nat × Nat)) Nat := {}
+  let mut byStart : Std.HashMap Nat (Nat × Nat) := {}
+  for (_, info) in tacticInfos d.cmd do
+    checkCancellation cancelTk?
+    let goals := info.goalsAfter.length
+    byRange := byRange.alter (key info.stx) fun previous => some (max goals (previous.getD 0))
+    if let some pos := info.stx.getPos? then
+      let width := (info.stx.getTailPos?.getD pos).idx - pos.idx
+      if (byStart[pos.idx]?).all (fun best => width < best.1) then
+        byStart := byStart.insert pos.idx (width, goals)
   let mut seen : Std.HashSet Nat := {}
   let mut blocks := #[]
-  for m in messages do
-    let pos := p.inputCtx.fileMap.ofPosition m.pos
-    if !d.syn.containsPos pos then continue
-    let some node := innermostAt d.syn.core pos (fun n =>
-      n.isOfKind ``Parser.Term.byTactic || n.getKind.toString.endsWith "cdot" ||
-      n.isOfKind ``Parser.Tactic.case || n.isOfKind ``Parser.Tactic.«tacticNext_=>_» ||
-      ((n.isOfKind ``Parser.Tactic.inductionAlt || n.isOfKind ``Parser.Term.matchAlt) &&
-        (blockTacticSeq? n).isSome)) | continue
+  for pos in positions do
+    checkCancellation cancelTk?
+    let some node := nodes[pos.idx]? | continue
     let start := (node.getPos?.getD pos).idx
     if seen.contains start then continue
     seen := seen.insert start
     let last := (blockTacticSeq? node).bind fun seq => (seqTactics seq).back?
     -- A bracketed sequence reports its error at the closing brace. A bullet's
     -- own info describes the outer goal list, so read the last tactic inside it.
-    let remaining : Nat := last.map (fun tactic =>
-      infos.foldl (fun count (_, info) =>
-        if info.stx.getKind == tactic.getKind && info.stx.getRange? == tactic.getRange? then
-          Nat.max count info.goalsAfter.length
-        else count) 0) |>.getD 0
+    let remaining := (last.map (fun tactic => byRange.getD (key tactic) 0)).getD 0
     let goals := if remaining > 0 then remaining else
-      (tacticAt? d.cmd pos).map (·.2.goalsAfter.length) |>.getD 1
+      (byStart[pos.idx]?.map (·.2)).getD 1
     blocks := blocks.push (node, goals)
   return blocks
 
@@ -453,7 +492,7 @@ private def terminalRepairs (base : BaseEnv) (cfg : ProcessConfig) (s0 : RepairS
   let mut before := s.content.utf8ByteSize + 1
   repeat
     let some d := s.selectedAt slot | break
-    let blocks ← openGoalBlocks s.p d
+    let blocks ← openGoalBlocks s.p d cfg.cancelTk?
     let eligible := blocks.filter fun (n, _) =>
       n.getPos?.any (fun b => b.idx < before) && (!d.generated || generatedRepairSite s d n)
     let ordered := eligible.qsort fun a b => (a.1.getPos?.getD 0).idx > (b.1.getPos?.getD 0).idx
@@ -463,6 +502,7 @@ private def terminalRepairs (base : BaseEnv) (cfg : ProcessConfig) (s0 : RepairS
     let makeEdit := fun tac =>
       let script := terminalScript tac
       appendTacticEdit s.content node (if goals > 1 then s!"all_goals {script}" else script)
+        s.p.inputCtx.fileMap
     match ← firstTerminalEdit s base cfg d tactics makeEdit (fun old new =>
         new.errors < old.errors && new.sorries ≤ old.sorries) with
     | some (improved, _) => s := improved
@@ -486,15 +526,17 @@ private def extraneousTacticEdits (s : RepairState) (d : Decl) : IO (Array Edit)
     edits := edits.push edit
   return edits
 
-private def sorryInsertions (s : RepairState) (decls : Array Decl) : IO (Array Edit × Nat) := do
+private def sorryInsertions (s : RepairState) (decls : Array Decl)
+    (cancelTk? : Option IO.CancelToken) : IO (Array Edit × Nat) := do
   let mut insertions : Std.HashMap Nat String := {}
   let mut count := 0
   for d in decls do
-    let blocks := (← openGoalBlocks s.p d).qsort fun a b =>
+    let blocks := (← openGoalBlocks s.p d cancelTk?).qsort fun a b =>
       (a.1.getPos?.getD 0).idx > (b.1.getPos?.getD 0).idx
     for (node, goals) in blocks do
+      checkCancellation cancelTk?
       let tac := if goals > 1 then "all_goals sorry" else "sorry"
-      let some edit := appendTacticEdit s.content node tac | continue
+      let some edit := appendTacticEdit s.content node tac s.p.inputCtx.fileMap | continue
       if d.generated then
         let some (start, stop) := invocationRange d.cmd node | continue
         unless start ≤ edit.start && edit.stop ≤ stop && d.syn.body?.any (fun body =>
@@ -574,13 +616,13 @@ def runRepairs (base : BaseEnv) (cfg : ProcessConfig) (s0 : RepairState)
         if let some s' ← tryEdit s base cfg d edit (fun before after => after.errors == 0 || after.firstError > before.firstError) then
           s := s'.bump pass
     | "insert_sorries" =>
-      let (edits, count) ← sorryInsertions s s.selectedWritten
+      let (edits, count) ← sorryInsertions s s.selectedWritten cfg.cancelTk?
       for _ in [:count] do s := s.bump pass
       s ← s.apply base cfg edits
       for slot in [:s.selectedLocations.size] do
         let some d := s.selectedAt slot | continue
         if !d.generated then continue
-        let (edits, count) ← sorryInsertions s #[d]
+        let (edits, count) ← sorryInsertions s #[d] cfg.cancelTk?
         s ← applyGeneratedProofRepair s base cfg d edits pass count (allowTargetSorries := true)
     | "remove_extraneous_tactics" =>
       let mut edits : Array Edit := #[]

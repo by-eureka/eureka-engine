@@ -318,6 +318,54 @@ def terminalRepairMixedGoals (env : Environment) : IO Unit := do
       (← IO.ofExcept (rejected.getObjValAs? String "content")) == header ++ "  skip\n" do
     throw <| IO.userError s!"an incomplete combination changed the proof: {rejected}"
 
+def batchedOpenGoalLookups (env : Environment) : IO Unit := do
+  let node (kind : Name) (start stop : Nat) (children : Array Syntax := #[]) :=
+    Syntax.node (.synthetic (RawPos.ofIdx start) (RawPos.ofIdx stop)) kind children
+  let tree := node `outer 2 20 #[
+    node `wide 4 14 #[node `first 8 12, node `ignored 9 10],
+    node `second 8 12, node `right 15 16, Syntax.node .none `unlocated #[]]
+  let positions := ((Array.range 24).map RawPos.ofIdx).reverse.push (RawPos.ofIdx 9)
+  let keep (n : Syntax) := n.getKind != `ignored
+  let indexed ← innermostAtPositions tree positions keep
+  for pos in positions do
+    unless indexed[pos.idx]? == innermostAt tree pos keep do
+      throw <| IO.userError s!"the range lookup changed the selected syntax at {pos.idx}"
+  unless (indexed[9]?.map Syntax.getKind) == some `first && indexed[21]?.isNone do
+    throw <| IO.userError "the range lookup lost the first overlapping node or widened a range"
+  for missing in [#[], #[RawPos.ofIdx 1], #[RawPos.ofIdx 22]] do
+    let empty ← innermostAtPositions tree missing keep
+    unless empty.isEmpty do throw <| IO.userError "a lookup outside the syntax selected a node"
+
+  let base := repairBase env
+  let measureLookup (pairs : Nat) : IO (Nat × Processed × Decl) := do
+    let source := "import Init\ntheorem pending : True := by\n" ++
+      String.join (List.replicate pairs ("  have h : True := by skip\n  clear h\n" ++
+        "  have h : True ∧ True := by constructor\n  clear h\n")) ++ "  trivial\n"
+    let processed ← process base {} source
+    let some pending := (← collectDecls processed).find? (·.userName == `pending)
+      | throw <| IO.userError "missing unfinished proof"
+    let start ← IO.getNumHeartbeats
+    let blocks ← openGoalBlocks processed pending
+    let cost := (← IO.getNumHeartbeats) - start
+    let counts := (blocks.qsort (fun a b => a.1.getPos?.getD 0 < b.1.getPos?.getD 0)).map (·.2)
+    unless counts == (Array.range (2 * pairs)).map (fun i => i % 2 + 1) do
+      throw <| IO.userError s!"the batched lookup returned the wrong goal counts: {counts}"
+    return (cost, processed, pending)
+  let (smallCost, processed, pending) ← measureLookup 24
+  let (largeCost, _, _) ← measureLookup 96
+  -- Count allocations inside the lookup. Quadrupling the inputs should stay well
+  -- below the sixteenfold growth of one full traversal per diagnostic.
+  unless largeCost < 8 * smallCost do
+    throw <| IO.userError s!"open goal lookup allocations grew from {smallCost} to {largeCost}"
+  let token ← IO.CancelToken.new
+  token.set
+  let .error (.runtime "lean worker timeout after 0.25s" (some "LeanTimeout")) ←
+    (tryLeanIO 0.25 (innermostAtPositions tree positions keep (some token))).run
+    | throw <| IO.userError "syntax lookup continued after cancellation"
+  let .error (.runtime "lean worker timeout after 0.25s" (some "LeanTimeout")) ←
+    (tryLeanIO 0.25 (openGoalBlocks processed pending (some token))).run
+    | throw <| IO.userError "open goal lookup continued after cancellation"
+
 def nestedOpenGoalRepairs (env : Environment) : IO Unit := do
   let base := repairBase env
   let run (source : String) (pass : String) (tactics := #["trivial"]) :=

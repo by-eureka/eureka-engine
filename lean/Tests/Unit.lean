@@ -120,6 +120,7 @@ private def runRepairTests (env : Lean.Environment) : IO Unit := do
   run_test Tests.removeExtraneousMacroTactics env
   run_test Tests.terminalRepairMixedGoals env
   run_test Tests.nestedOpenGoalRepairs env
+  run_test Tests.batchedOpenGoalLookups env
   run_test Tests.terminalRepairElaboratedHoles env
   run_test Tests.nestedOptionRepairs env
   run_test Tests.selectedOptionRepairs env

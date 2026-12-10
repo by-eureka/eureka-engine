@@ -1865,6 +1865,39 @@ end Other"""
             self.assertIs(checked["okay"], False, checked)
             self.assertTrue(checked["lean_messages"]["errors"])
 
+    def test_repairs_many_independent_open_goal_blocks(self):
+        pairs = 64
+        source = (
+            "import Init\n"
+            "theorem wide : True := by\n"
+            "  -- Keep each pair of local proofs in its own tactic block.\n"
+            + ("  have h : True := by skip\n  clear h\n"
+               "  have h : True ∧ True := by\n    constructor -- keep both goals\n  clear h\n") * pairs
+            + "  trivial\ntheorem spare : True := trivial\n"
+        )
+        expected = source.replace("by skip", "by skip; sorry")
+        expected = expected.replace("constructor -- keep both goals\n",
+                                    "constructor -- keep both goals\n    all_goals sorry\n")
+        formal = "import Init\ntheorem wide : True := sorry\ntheorem spare : True := trivial\n"
+        with core_gateway() as base:
+            for ignore_imports in (True, False):
+                with self.subTest(ignore_imports=ignore_imports):
+                    result = self.run_tool(base, "repair_proofs", source, names=["wide"],
+                                           repairs=["insert_sorries"], ignore_imports=ignore_imports)
+                    self.assertIs(result["okay"], True, result)
+                    self.assertEqual(result["repair_stats"]["insert_sorries"], 2 * pairs)
+                    self.assertEqual(result["content"], expected)
+                    pending = self.run_tool(base, "check", result["content"], ignore_imports=ignore_imports)
+                    self.assertEqual(pending["lean_messages"]["errors"], [])
+                    self.assertEqual(pending["failed_declarations"], ["wide"])
+                    completed = result["content"].replace("by skip; sorry", "by trivial")
+                    completed = completed.replace("constructor -- keep both goals\n    all_goals sorry",
+                                                  "constructor <;> trivial -- keep both goals")
+                    verified = self.run_tool(base, "verify_proof", completed, formal_statement=formal,
+                                             ignore_imports=ignore_imports)
+                    self.assertIs(verified["okay"], True, verified)
+                    self.assertEqual(verified["failed_declarations"], [])
+
     def test_check_reports_each_goal_in_a_wide_proof(self):
         count = 1024
         source = (
