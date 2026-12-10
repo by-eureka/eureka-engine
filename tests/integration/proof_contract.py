@@ -418,6 +418,28 @@ class ProviderContract(unittest.TestCase):
                     self.assert_importable(headerless["content"], "example : first + second = 42 := rfl\n",
                                            "MergedHeaderless")
 
+    def test_merge_keeps_completed_namespaced_proofs_in_their_invocations(self):
+        macro = (
+            'import Init\nmacro "buildPair " lhs:ident rhs:ident " from " p:term " and " q:term : command =>\n'
+            '  `(section\n    theorem $lhs : True := $p\n    theorem $rhs : 0 = 0 := $q\n  end)\n'
+        )
+        child_proved = macro + "buildPair answer answer.detail from sorry and rfl\n"
+        parent_proved = macro + "buildPair answer answer.detail from True.intro and sorry\n"
+        both_proved = macro + "buildPair answer answer.detail from True.intro and rfl\n"
+        with core_gateway(reuse_worker=True) as base:
+            for ignore_imports in (True, False):
+                for documents in ([child_proved, parent_proved], [parent_proved, child_proved]):
+                    with self.subTest(ignore_imports=ignore_imports, first=documents[0].splitlines()[-1]):
+                        failed = self.run_tool(base, "merge", "", documents=documents, ignore_imports=ignore_imports)
+                        self.assertIn("Cannot merge part of the command macro invocation",
+                                      failed.get("user_error", ""), failed)
+                merged = self.run_tool(base, "merge", "", documents=[parent_proved, both_proved],
+                                       ignore_imports=ignore_imports)
+                self.assertEqual(merged["lean_messages"]["errors"], [], merged)
+                checked = self.run_tool(base, "check", merged["content"], ignore_imports=ignore_imports)
+                self.assertIs(checked["okay"], True, checked)
+                self.assertEqual(checked["failed_declarations"], [], checked)
+
     def test_each_published_input_reports_its_own_validation_error(self):
         cases = json.loads((ROOT / "tests/contracts/invalid-tool-inputs.json").read_text())
         with core_gateway(anon_rate_limit=300) as base:
