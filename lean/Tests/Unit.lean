@@ -199,6 +199,8 @@ private def runDisproofTests (env : Lean.Environment) : IO Unit := do
   run_test Tests.disproofPrintedInstances env
   run_test Tests.disproofAttempts env
   run_test Tests.disproofTacticDiagnostics env
+  run_test Tests.disproofAuditsCheckedStatement env
+  run_test Tests.disproofSharesDependencyAudit env
   run_test Tests.disproofTacticScripts env
   run_test Tests.disproofCancellation env
   run_test Tests.disproofUniverses env
