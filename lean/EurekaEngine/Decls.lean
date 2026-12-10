@@ -548,18 +548,24 @@ def constUsesSorry (env : Environment) (n : Name) (newConsts : Array Name)
     if n.isPrefixOf c && check c then return true
   return false
 
+/-- Auxiliaries owned by this declaration, excluding other named members of its command. -/
+def Decl.auxiliaryNames (d : Decl) : Array Name :=
+  match d.commandAuxiliaries? with
+  | some indexed => indexed
+  | none =>
+    match d.name? with
+    | none => #[]
+    | some n =>
+      if d.commandDeclarations.isEmpty then
+        d.cmd.newConsts.filter fun name => name != n && n.isPrefixOf name
+      else
+        let owners := (Std.HashSet.ofArray d.commandDeclarations).insert n
+        d.cmd.newConsts.filter fun name => name != n && declarationOwner? owners name == some n
+
 /-- Check the declaration and its auxiliaries. A named peer and its auxiliaries belong
 to that peer even when its name extends this declaration's name. -/
 def Decl.directlyUsesSorry (d : Decl) (includeSynthetic : Bool := true) : Bool :=
-  d.name?.any fun n =>
-    let constants := match d.commandAuxiliaries? with
-      | some indexed => indexed
-      | none =>
-        if d.commandDeclarations.isEmpty then d.cmd.newConsts
-        else
-          let owners := (Std.HashSet.ofArray d.commandDeclarations).insert n
-          d.cmd.newConsts.filter (fun name => declarationOwner? owners name == some n)
-    constUsesSorry d.env n constants includeSynthetic
+  d.name?.any fun n => constUsesSorry d.env n d.auxiliaryNames includeSynthetic
 
 /-- Load proof bodies for module imports from before Lean exported axiom dependencies. -/
 def legacyAxiomImports? (p : Processed) : IO (Option Environment) := do

@@ -121,6 +121,7 @@ private def runRepairTests (env : Lean.Environment) : IO Unit := do
   run_test Tests.terminalRepairBoundaries env
   run_test Tests.terminalRepairMacroProofs env
   run_test Tests.insertWrittenMacroPlaceholders env
+  run_test Tests.repairPrefixedGeneratedProof env
   run_test Tests.removeExtraneousMacroTactics env
   run_test Tests.sharedExtraneousTactics env
   run_test Tests.terminalRepairMixedGoals env

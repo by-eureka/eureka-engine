@@ -838,6 +838,33 @@
     },
     {
       "tool": "repair_proofs",
+      "name": "repair a generated proof whose name extends a complete sibling",
+      "args": {
+        "content": "import Init\nmacro \"paired \" a:ident b:ident \" from \" p:term \" and \" q:term : command =>\n  `(section\n    theorem $a : True := $p\n    theorem $b : True := $q\n  end)\npaired finished finished.pending from True.intro and (by skip)\n",
+        "names": [
+          "finished.pending"
+        ],
+        "repairs": [
+          "insert_sorries",
+          "apply_terminal_tactics"
+        ],
+        "terminal_tactics": [
+          "trivial"
+        ]
+      },
+      "expected": {
+        "okay": true,
+        "repair_stats": {
+          "insert_sorries": 1,
+          "apply_terminal_tactics": 1
+        }
+      },
+      "contains": "paired finished finished.pending from True.intro and (by skip; trivial)",
+      "formal_statement": "import Init\nmacro \"paired \" a:ident b:ident \" from \" p:term \" and \" q:term : command =>\n  `(section\n    theorem $a : True := $p\n    theorem $b : True := $q\n  end)\npaired finished finished.pending from True.intro and sorry\n",
+      "consumer": "example : True ∧ True := ⟨finished, finished.pending⟩"
+    },
+    {
+      "tool": "repair_proofs",
       "name": "close different open goals with different terminal tactics",
       "args": {
         "content": "import Init\ntheorem pairing (n : Nat) : True ∧ n = n := by\n  constructor\n  skip -- keep this comment\n",
