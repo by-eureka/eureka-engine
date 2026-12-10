@@ -1898,6 +1898,40 @@ end Other"""
                     self.assertIs(verified["okay"], True, verified)
                     self.assertEqual(verified["failed_declarations"], [])
 
+    def test_check_reports_all_goals_at_one_tactic_location(self):
+        cases = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())["additional_cases"]
+        shared, = (case for case in cases if case["name"] == "check reports every goal at a shared sorry")
+        failing_goals = (
+            ("(1 = 2) ∧ (3 = 4)", "rfl", 2, [("4:12", "case left\n⊢ 1 = 2\n\ncase right\n⊢ 3 = 4")]),
+            ("(1 = 1) ∧ (3 = 4)", "rfl", 1, [("4:12", "case right\n⊢ 3 = 4")]),
+            ("True ∧ False", "exact True.intro", 1, [("4:12", "case right\n⊢ False")]),
+            ("True ∧ False", "fail_if_success exact True.intro", 2, [
+                ("4:12", "case left\n⊢ True"),
+                ("2:35", "⊢ True ∧ False"),
+            ]),
+        )
+        with core_gateway() as base:
+            for ignore_imports in (True, False):
+                with self.subTest(ignore_imports=ignore_imports):
+                    args = dict(shared["args"], ignore_imports=ignore_imports)
+                    result = self.run_tool(base, "check", args.pop("content"), **args)
+                    self.assertIs(result["okay"], True, result)
+                    self.assertEqual(result["failed_declarations"], shared["expected"]["failed_declarations"])
+                    self.assertEqual(result["lean_messages"]["errors"], [])
+                    self.assertEqual(result["tool_messages"]["infos"], shared["expected"]["tool_messages"]["infos"])
+                for statement, tactic, error_count, expected in failing_goals:
+                    with self.subTest(ignore_imports=ignore_imports, statement=statement, tactic=tactic):
+                        content = (f"import Init\ntheorem repeated : {statement} := by\n"
+                                   f"  constructor\n  all_goals {tactic}\n")
+                        result = self.run_tool(base, "check", content, ignore_imports=ignore_imports)
+                        self.assertIs(result["okay"], False, result)
+                        self.assertEqual(result["failed_declarations"], ["repeated"])
+                        self.assertEqual(len(result["lean_messages"]["errors"]), error_count, result)
+                        self.assertEqual(result["tool_messages"]["infos"], [
+                            f"-:{location}: info: unsolved goals at error:\n{goals}"
+                            for location, goals in expected
+                        ])
+
     def test_check_reports_each_goal_in_a_wide_proof(self):
         count = 1024
         source = (

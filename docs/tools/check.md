@@ -109,6 +109,8 @@ For interactive compilation feedback without an API, try the [Lean 4 Web Playgro
 ??? "`tool_messages` · dict · Messages from check tool"
     Messages from the check tool with `errors`, `warnings`, and `infos` lists.
 
+    When a tactic runs on several goals at the same source location, `infos` reports the distinct goal states together.
+
     Validation findings — uses of `sorry`, disallowed axioms, or unsafe definitions — are reported as warnings here. Use [`verify_proof`](verify_proof.md) to treat them as errors.
 
     If the tool allows declaration selection and a `names`/`indices` selection is given, elaboration is skipped for the proofs of unselected declarations, so this field reflects only the selected declarations and is otherwise incomplete.
