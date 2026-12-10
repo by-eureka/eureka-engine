@@ -119,10 +119,11 @@ gateway shutdown still reaps its own workers started before this label was intro
    request body minus `environment`, with `timeout_seconds` always present (the worker's
    cooperative budget). The frontend checks the budget before and after commands. Diagnostic
    formatting checks it between messages, and the worker checks it again after encoding the response.
-   A strict-import child exits before Lean runtime discovery if its owner closes stdin before
-   sending the terminating newline.
+   A request ends with a newline. If stdin closes mid-line, the warm worker discards that request
+   and the strict-import child exits before Lean runtime discovery.
 3. The response is one line: `{"id": "<uuid>", "result": {...}}`, where `result` is the response
    body or a fatal envelope. The ready and response lines must end in a newline within 64 MiB.
+   The warm worker also requires the newline in the strict-import child's private reply.
 
 What the gateway does when things go wrong:
 

@@ -132,7 +132,7 @@ def serve (base : BaseEnv) (importMs : Nat) (stdin out : IO.FS.Stream)
     out.flush
     repeat
       let line ← stdin.getLine
-      if line.isEmpty then return
+      unless line.endsWith "\n" do return
       let line := rtrim line
       if line.isEmpty then continue
       try

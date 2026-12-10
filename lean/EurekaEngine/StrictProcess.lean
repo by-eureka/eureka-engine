@@ -23,6 +23,7 @@ def decodeResult (status : UInt32) (response : String) (id : Json) (timeout : Fl
     return (deadlineError timeout).toJson
   if status != 0 then throw <| IO.userError s!"strict-import worker exited with status {status}"
   if response.isEmpty then throw <| IO.userError "strict-import worker exited without a reply"
+  unless response.endsWith "\n" do throw <| IO.userError "strict-import worker exited with an incomplete reply"
   let reply ← IO.ofExcept (Json.parse response)
   unless (reply.getObjVal? "id").toOption == some id do throw <| IO.userError "invalid strict-import reply"
   IO.ofExcept do
