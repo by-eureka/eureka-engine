@@ -122,7 +122,7 @@ gateway shutdown still reaps its own workers started before this label was intro
    A strict-import child exits before Lean runtime discovery if its owner closes stdin before
    sending the terminating newline.
 3. The response is one line: `{"id": "<uuid>", "result": {...}}`, where `result` is the response
-   body or a fatal envelope. Lines may be tens of megabytes.
+   body or a fatal envelope. The ready and response lines must end in a newline within 64 MiB.
 
 What the gateway does when things go wrong:
 

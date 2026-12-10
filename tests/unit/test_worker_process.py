@@ -65,6 +65,19 @@ class WorkerProcess(unittest.TestCase):
         self.assertIn("a-different-version", logs.output[0])
         self.assertEqual(self.worker.ready["environment"], "a-different-version")
 
+    def test_stdout_requires_a_newline_within_the_line_limit(self):
+        first = b'{"id":"first","result":{}}'
+        second = b'{"id":"second","result":{}}'
+        for remainder, limit in ((second, 1024), (second + b" \n", len(second))):
+            with self.subTest(limit=limit):
+                worker = Worker(self.env, self.settings)
+                worker.proc = self.pipes(first + b"\n" + remainder)
+                with patch("gateway.pool.MAX_LINE", limit):
+                    worker._read_stdout()
+                self.assertEqual(worker.lines.get_nowait(), first)
+                self.assertIsNone(worker.lines.get_nowait())
+                self.assertTrue(worker.lines.empty())
+
     def test_startup_failures_have_a_diagnostic_and_release_the_process(self):
         for line in (b"not JSON\n", b'{"event":"loading"}\n', b"[]\n"):
             with self.subTest(line=line):

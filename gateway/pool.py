@@ -193,7 +193,7 @@ class Worker:
         with self.proc.stdout as stdout:
             while True:
                 line = stdout.readline(MAX_LINE)
-                if not line:
+                if not line.endswith(b"\n"):
                     break
                 self.lines.put(line.rstrip(b"\r\n"))
         self.lines.put(None)
