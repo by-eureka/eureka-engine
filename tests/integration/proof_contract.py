@@ -4074,6 +4074,24 @@ end Other"""
                     self.assertIs(verified["okay"], True, verified)
                     self.assertEqual(verified["failed_declarations"], [])
 
+    def test_repair_inserts_placeholder_only_in_the_selected_generated_sibling(self):
+        catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        case = next(row for row in catalog["additional_cases"]
+                    if row["name"] == "repair a generated proof whose name extends a complete sibling")
+        args = case["args"]
+        source = args["content"]
+        with core_gateway() as base:
+            for ignore_imports in (True, False):
+                with self.subTest(ignore_imports=ignore_imports):
+                    result = self.run_tool(base, "repair_proofs", source, names=args["names"],
+                                           repairs=["insert_sorries"], ignore_imports=ignore_imports)
+                    self.assertIs(result["okay"], True, result)
+                    self.assertEqual(result["repair_stats"]["insert_sorries"], 1)
+                    self.assertEqual(result["content"], source.replace("(by skip)", "(by skip; sorry)"))
+                    checked = self.run_tool(base, "check", result["content"], ignore_imports=ignore_imports)
+                    self.assertEqual(checked["lean_messages"]["errors"], [])
+                    self.assertEqual(checked["failed_declarations"], ["finished.pending"])
+
     def test_repair_keeps_comments_with_their_original_tactics(self):
         source = ("import Init\n"
                   "theorem extra : True := by\n"

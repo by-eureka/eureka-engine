@@ -74,9 +74,7 @@ def declHealth (p : Processed) (d : Decl) : DeclHealth := Id.run do
     if !d.generated && m.severity == .warning && m.data.hasTag (· == `hasSorry) then sorries := sorries + 1
   if let some name := d.name? then
     let mut exprs := #[]
-    let constants := if d.cmd.newConsts.contains name then d.cmd.newConsts else d.cmd.newConsts.push name
-    for c in constants do
-      if !name.isPrefixOf c then continue
+    for c in d.auxiliaryNames.push name do
       -- Older compilers add unlabeled placeholders to their intermediate definitions.
       let compilerStage := match c with
         | .str _ "_cstage1" | .str _ "_cstage2" => true
