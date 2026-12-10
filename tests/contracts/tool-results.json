@@ -1032,6 +1032,21 @@
       "consumer": "example : True := Outer.answer.h\nexample : Outer.answer.witness = 7 := rfl"
     },
     {
+      "tool": "have2lemma",
+      "name": "lift selected mutual proofs with separate global references",
+      "args": {
+        "content": "import Init\nnamespace Evidence\ntheorem witness : 1 = 1 := rfl\nnamespace left\ntheorem witness : 2 = 2 := rfl\nend left\nmutual\n  theorem left : 1 = 1 := by\n    have answer : 1 = 1 := witness\n    exact answer\n  theorem untouched : True := trivial\n  theorem right (b : Bool) : b = b := by\n    have answer : b = b := rfl\n    exact answer\nend\nmutual\n  theorem tail : 1 = 1 := by\n    have answer : 1 = 1 := witness\n    exact answer\n  theorem complete : True := trivial\nend\nend Evidence\n",
+        "names": ["Evidence.tail", "Evidence.right", "Evidence.left"],
+        "include_have_body": true,
+        "include_whole_context": false,
+        "reconstruct_callsite": true,
+        "ignore_imports": false
+      },
+      "expected": {"lemma_names": ["Evidence.left.answer", "Evidence.right.answer", "Evidence.tail.answer"]},
+      "contains": ":= _root_.Evidence.witness",
+      "consumer": "example : 1 = 1 := Evidence.left.answer\nexample (b : Bool) : b = b := Evidence.right.answer b\nexample : 1 = 1 := Evidence.tail.answer\nexample : True := Evidence.untouched\nexample : True := Evidence.complete"
+    },
+    {
       "tool": "sorry2lemma",
       "name": "lift a hole without changing its proposition in the lemma namespace",
       "args": {

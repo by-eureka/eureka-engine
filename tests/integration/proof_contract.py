@@ -3149,6 +3149,56 @@ end Other"""
             verdict = self.run_tool(base, "verify_proof", candidate, formal_statement=statement + "sorry")
             self.assertIs(verdict["okay"], True, verdict)
 
+    def test_lift_selected_holes_and_focused_goals_from_two_mutual_blocks(self):
+        source = (
+            "import Init\nnamespace Claims\n-- αβ before the proof sites\n"
+            "mutual\n"
+            "  theorem natClaim (n : Nat) : n = n ∧ (1 : Nat) = 1 := by\n"
+            "    constructor\n    · exact (sorry : n = n)\n    · skip\n"
+            "  theorem untouched : True := trivial\n"
+            "  theorem boolClaim (b : Bool) : b = b ∧ true = true := by\n"
+            "    constructor\n    · sorry\n    · skip\n"
+            "end\n"
+            "mutual\n"
+            "  theorem later : (3 : Nat) = 3 := by sorry\n"
+            "  theorem complete : True := trivial\n"
+            "end\nend Claims\n"
+        )
+        names = ["Claims.later", "Claims.boolClaim", "Claims.natClaim"]
+        lifted = [
+            "Claims.natClaim.sorried", "Claims.natClaim.unsolved",
+            "Claims.boolClaim.sorried", "Claims.boolClaim.unsolved", "Claims.later.sorried",
+        ]
+        reader = (
+            "example (n : Nat) : n = n := Claims.natClaim.sorried n\n"
+            "example (b : Bool) : b = b := Claims.boolClaim.sorried b\n"
+            "example : (1 : Nat) = 1 := Claims.natClaim.unsolved\n"
+            "example : true = true := Claims.boolClaim.unsolved\n"
+            "example : (3 : Nat) = 3 := Claims.later.sorried\n"
+        )
+        with core_gateway() as base:
+            for ignore_imports in (True, False):
+                with self.subTest(ignore_imports=ignore_imports):
+                    options = {"ignore_imports": ignore_imports}
+                    result = self.run_tool(base, "sorry2lemma", source, names=names, **options,
+                                           include_whole_context=False, reconstruct_callsite=True)
+                    self.assertEqual(result["lemma_names"], lifted, result)
+                    self.assertIn("theorem untouched : True := trivial", result["content"])
+                    self.assertIn("theorem complete : True := trivial", result["content"])
+                    self.assertEqual(result["content"].count("· skip"), 2)
+                    candidate = result["content"].replace("· skip", "· exact natClaim.unsolved", 1)
+                    candidate = candidate.replace("· skip", "· exact boolClaim.unsolved", 1)
+                    repaired = self.run_tool(base, "repair_proofs", candidate, names=lifted, **options,
+                                             repairs=["apply_terminal_tactics"], terminal_tactics=["rfl"])
+                    self.assertEqual(repaired["repair_stats"]["apply_terminal_tactics"], len(lifted), repaired)
+                    self.assertIs(repaired["okay"], True, repaired)
+                    candidate = repaired["content"]
+                    self.assert_importable(candidate, reader, "LiftedMutualGoals")
+                    verdict = self.run_tool(base, "verify_proof", candidate, **options,
+                                            formal_statement=source.replace("· skip", "· rfl"))
+                    self.assertIs(verdict["okay"], True, verdict)
+                    self.assertEqual(verdict["failed_declarations"], [], verdict)
+
     def test_lifted_calls_forward_unnamed_local_arguments(self):
         catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
         cases = {case["name"]: case for case in catalog["additional_cases"]}

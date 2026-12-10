@@ -896,6 +896,7 @@ class PackagedEngine(unittest.TestCase):
             "lift a proof without capturing a name in the lemma namespace",
             "lift a hole without changing its proposition in the lemma namespace",
             "lift a proof without replacing its instance in the lemma namespace",
+            "lift selected mutual proofs with separate global references",
         )
         for name in names:
             with self.subTest(case=name):
@@ -905,6 +906,8 @@ class PackagedEngine(unittest.TestCase):
                 lifted = self.run_tool(case["tool"], **args)
                 self.assertEqual(lifted["lean_messages"]["errors"], [], lifted["content"])
                 self.assertEqual(lifted["lemma_names"], case["expected"]["lemma_names"])
+                if "contains" in case:
+                    self.assertIn(case["contains"], lifted["content"])
                 checked = self.run_tool("check", content=lifted["content"] + "\n" + case["consumer"],
                                         ignore_imports=False)
                 unfinished = case.get("unfinished", [])

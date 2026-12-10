@@ -159,6 +159,7 @@ private def runLemmaTests (env : Lean.Environment) : IO Unit := do
   run_test Tests.liftedHoleUniverses env
   run_test Tests.recursiveLemmaBodies env
   run_test Tests.liftingSiteCancellation env
+  run_test Tests.mutualLemmaSnapshots env
   run_test Tests.liftingCancellationDuringPrinting env
   run_test Tests.focusedUnsolvedGoals env
   run_test Tests.repeatedHaveBodies env
@@ -216,6 +217,7 @@ def main (args : List String) : IO Unit := do
     run_test Tests.warmDeadlines
     run_test Tests.selection
     run_test Tests.sourceEdits
+    run_test Tests.indexedSourceRanges
   Lean.initSearchPath (← Lean.findSysroot)
   unsafe Lean.enableInitializersExecution
   let env ← EurekaEngine.importModulesCompat #[{ module := `Init }] {}
