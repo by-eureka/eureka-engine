@@ -1,5 +1,16 @@
 [
   {
+    "name": "unfinished proof reports only the remaining goal",
+    "tool": "check",
+    "args": {
+      "content": "import Init\ntheorem missing : True ∧ 1 = 1 := by\n  constructor\n  · exact True.intro\n",
+      "ignore_imports": false
+    },
+    "okay": false,
+    "failed_declarations": ["missing"],
+    "tool_infos": ["-:2:34: info: unsolved goals at error:\ncase right\n⊢ 1 = 1"]
+  },
+  {
     "name": "verification accepts reordered macro-generated structures and their proofs",
     "tool": "verify_proof",
     "args": {

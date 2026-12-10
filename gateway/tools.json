@@ -327,7 +327,7 @@
     "name": "tool_messages",
     "type": "dict",
     "description": "Messages from check tool",
-    "details": "Messages from the check tool with `errors`, `warnings`, and `infos` lists.\n\nWhen a tactic runs on several goals at the same source location, `infos` reports the distinct goal states together.\n\nValidation findings — uses of `sorry`, disallowed axioms, or unsafe definitions — are reported as warnings here. Use [`verify_proof`](verify_proof.md) to treat them as errors.\n\nIf the tool allows declaration selection and a `names`/`indices` selection is given, elaboration is skipped for the proofs of unselected declarations, so this field reflects only the selected declarations and is otherwise incomplete."
+    "details": "Messages from the check tool with `errors`, `warnings`, and `infos` lists.\n\nWhen a tactic runs on several goals at the same source location, `infos` reports the distinct goal states together. When a proof ends with open goals, the diagnostic reports the goals that remain at the end of the proof.\n\nValidation findings — uses of `sorry`, disallowed axioms, or unsafe definitions — are reported as warnings here. Use [`verify_proof`](verify_proof.md) to treat them as errors.\n\nIf the tool allows declaration selection and a `names`/`indices` selection is given, elaboration is skipped for the proofs of unselected declarations, so this field reflects only the selected declarations and is otherwise incomplete."
    },
    {
     "name": "failed_declarations",
