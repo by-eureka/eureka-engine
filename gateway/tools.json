@@ -680,7 +680,7 @@
  },
  "extract_proof_states": {
   "title": "Extract Proof States",
-  "details": "Extract the tactic proof state at the end of each line of the given Lean code, as shown in a Lean editor's goal panel. A line can report several goals when a tactic runs on multiple branches. Trailing whitespace and comments can carry the last tactic's state. Lines with no tactic proof state are omitted.",
+  "details": "Extract the tactic proof state at the end of each line of the given Lean code, as shown in a Lean editor's goal panel. A line can report several goals when a tactic runs on multiple branches. Trailing whitespace and comments can carry the last tactic's state. A final newline creates an empty line where the outer proof may still have goals. Lines with no tactic proof state are omitted.",
   "description": "extract the proof state at each line of a proof",
   "cli_output": {
    "mode": "json_stdout",
@@ -694,7 +694,7 @@
   "python_example": "result = await axle.extract_proof_states(\n    content=\"import Mathlib\\ntheorem foo (n : Nat) : n + 0 = n := by\\n  induction n with\\n  | zero => rfl\\n  | succ k ih => simp\",\n    environment=\"lean-4.35.0\",\n    ignore_imports=True,  # Optional\n    timeout_seconds=120,   # Optional\n)\n\nfor state in result.proof_states:\n    print(f\"line {state.line}:\\n{state.proof_state}\")",
   "http_example": "curl --fail-with-body -sS \"$AXLE_API_URL/api/v1/extract_proof_states\" \\\n  -H \"Authorization: Bearer $AXLE_API_KEY\" -H \"Content-Type: application/json\" \\\n    -d '{\"content\": \"import Mathlib\\ntheorem foo (n : Nat) : n + 0 = n := by\\n  induction n with\\n  | zero => rfl\\n  | succ k ih => simp\", \"environment\": \"lean-4.35.0\"}' | jq",
   "example_summary": "Look at `proof_states` for line 2 to see the goal `n + 0 = n`. Lines 4 and 5 each report `no goals` after the corresponding induction case closes.",
-  "example_response": "{\n  \"content\": \"import Mathlib\\ntheorem foo (n : Nat) : n + 0 = n := by\\n  induction n with\\n  | zero => rfl\\n  | succ k ih => simp\\n\",\n  \"lean_messages\": {\n    \"errors\": [],\n    \"infos\": [],\n    \"warnings\": []\n  },\n  \"proof_states\": [\n    {\n      \"line\": 2,\n      \"proof_state\": \"n : ℕ\\n⊢ n + 0 = n\"\n    },\n    {\n      \"line\": 3,\n      \"proof_state\": \"n : ℕ\\n⊢ n + 0 = n\"\n    },\n    {\n      \"line\": 4,\n      \"proof_state\": \"no goals\"\n    },\n    {\n      \"line\": 5,\n      \"proof_state\": \"no goals\"\n    }\n  ],\n  \"tool_messages\": {\n    \"errors\": [],\n    \"infos\": [],\n    \"warnings\": []\n  },\n  \"truncated\": false\n}",
+  "example_response": "{\n  \"content\": \"import Mathlib\\ntheorem foo (n : Nat) : n + 0 = n := by\\n  induction n with\\n  | zero => rfl\\n  | succ k ih => simp\",\n  \"lean_messages\": {\n    \"errors\": [],\n    \"infos\": [],\n    \"warnings\": []\n  },\n  \"proof_states\": [\n    {\n      \"line\": 2,\n      \"proof_state\": \"n : ℕ\\n⊢ n + 0 = n\"\n    },\n    {\n      \"line\": 3,\n      \"proof_state\": \"n : ℕ\\n⊢ n + 0 = n\"\n    },\n    {\n      \"line\": 4,\n      \"proof_state\": \"no goals\"\n    },\n    {\n      \"line\": 5,\n      \"proof_state\": \"no goals\"\n    }\n  ],\n  \"tool_messages\": {\n    \"errors\": [],\n    \"infos\": [],\n    \"warnings\": []\n  },\n  \"truncated\": false\n}",
   "inputs": [
    {
     "name": "content",

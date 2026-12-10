@@ -1774,6 +1774,24 @@
     },
     {
       "tool": "extract_proof_states",
+      "name": "show the outer goal on the final empty line",
+      "args": {
+        "content": "import Init\ntheorem pending (n : Nat) : n = n := by\n  have h : True := by\n    trivial\n",
+        "ignore_imports": false
+      },
+      "leanError": "unsolved goals",
+      "expected": {
+        "truncated": false,
+        "proof_states": [
+          {"line": 2, "proof_state": "n : Nat\n⊢ n = n"},
+          {"line": 3, "proof_state": "n : Nat\n⊢ True"},
+          {"line": 4, "proof_state": "no goals"},
+          {"line": 5, "proof_state": "n : Nat\nh : True\n⊢ n = n"}
+        ]
+      }
+    },
+    {
+      "tool": "extract_proof_states",
       "name": "show all goal states through the final tactic comment",
       "args": {
         "content": "import Init\ntheorem answer (n : Nat) : n = n ∧ True := by\n  constructor\n  all_goals\n    skip\n    first | rfl | trivial -- both goals close\ndef next := 7\n"
