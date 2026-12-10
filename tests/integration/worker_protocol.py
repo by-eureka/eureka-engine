@@ -52,7 +52,7 @@ class CompiledWorkerProtocol(unittest.TestCase):
                     worker.kill()
                     worker.wait(timeout=5)
 
-    def start(self, flags, requests=(), imports=None):
+    def start(self, flags, requests=(), imports=None, *, terminate_last=True):
         lean = ROOT / "lean"
         env = os.environ.copy()
         env["LEAN_SYSROOT"] = subprocess.check_output(["lean", "--print-prefix"], cwd=lean, text=True).strip()
@@ -61,7 +61,8 @@ class CompiledWorkerProtocol(unittest.TestCase):
         else:
             env["ENGINE_IMPORTS"] = imports
         lines = [item if isinstance(item, str) else json.dumps(item) for item in requests]
-        return subprocess.run([WORKER, *flags], input="\n".join(lines) + "\n", env=env, cwd=lean,
+        transcript = "\n".join(lines) + ("\n" if terminate_last else "")
+        return subprocess.run([WORKER, *flags], input=transcript, env=env, cwd=lean,
                               text=True, capture_output=True, timeout=30)
 
     def exchange(self, flags, requests, imports=None):
@@ -97,6 +98,20 @@ class CompiledWorkerProtocol(unittest.TestCase):
         self.assertIs(results[5]["okay"], True)
         self.assertEqual(results[5]["failed_declarations"], [])
         self.assertEqual(results[6]["content"], source.replace("trivial", "sorry"))
+
+    def test_warm_worker_only_checks_complete_requests_at_eof(self):
+        source = "import Init\ntheorem accepted : True := trivial\n"
+        requests = [{"id": number, "tool": "check", "args": {"content": source}} for number in (1, 2)]
+        for terminated in (False, True):
+            with self.subTest(terminated=terminated):
+                run = self.start([], requests, imports="import Init", terminate_last=terminated)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                ready, *replies = map(json.loads, run.stdout.splitlines())
+                self.assertEqual(ready["event"], "ready")
+                self.assertEqual([reply["id"] for reply in replies], [1, 2] if terminated else [1])
+                for reply in replies:
+                    self.assertIs(reply["result"]["okay"], True, reply)
+                    self.assertEqual(reply["result"]["content"], source)
 
     def test_warm_worker_stops_collecting_proof_states_at_the_deadline(self):
         lines = 3200

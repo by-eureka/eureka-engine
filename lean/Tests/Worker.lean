@@ -132,7 +132,12 @@ def strictPeer (argv : List String) : IO Unit := do
   let result ← if argv[3]? == some "nonobject-reply" then pure Json.null
     else pure <| Json.mkObj [("argv", toJson argv), ("header", toJson (← IO.getEnv "ENGINE_IMPORTS")),
       ("sysroot", toJson (← IO.getEnv "LEAN_SYSROOT")), ("args", args)]
-  Worker.respond (← StrictProcess.openReplyStream) id result
+  let out ← StrictProcess.openReplyStream
+  if argv[3]? == some "unterminated-reply" then
+    out.putStr (Json.mkObj [("id", id), ("result", result)]).compress
+    out.flush
+  else
+    Worker.respond out id result
   exitStrictWorker 0
 
 def strictReaderLifetimes : IO Unit := do
@@ -185,18 +190,18 @@ def strictRequests (base : BaseEnv) : IO Unit := do
 
   let checked := Json.mkObj [("okay", toJson true)]
   let returned := Json.mkObj [("id", toJson 17), ("result", checked)]
-  unless (← StrictProcess.decodeResult 0 returned.compress (toJson 17) 1) == checked do
+  unless (← StrictProcess.decodeResult 0 (returned.compress ++ "\n") (toJson 17) 1) == checked do
     throw <| IO.userError "valid child reply rejected"
   let timed ← StrictProcess.decodeResult 124 "" (toJson 17) 1.25
   unless (timed.getObjValAs? String "error_type").toOption == some "LeanTimeout" do
     throw <| IO.userError s!"wrong deadline verdict: {timed}"
-  for (status, output) in [(1, ""), (0, "invalid"), (0, "{\"id\":8}"), (0, "{\"id\":17}"),
-      (0, "{\"id\":\"17\",\"result\":{}}")] do
+  for (status, output) in [(1, ""), (0, "invalid\n"), (0, "{\"id\":8,\"result\":{}}\n"),
+      (0, "{\"id\":17}\n"), (0, "{\"id\":\"17\",\"result\":{}}\n"), (0, returned.compress)] do
     let reply ← (StrictProcess.decodeResult status output (toJson 17) 1).toBaseIO
     if reply.isOk then throw <| IO.userError s!"accepted broken child reply: {output}"
   for result in [Json.null, Json.arr #[], Json.str "checked", Json.bool true, toJson 1] do
     let line := (Json.mkObj [("id", toJson 17), ("result", result)]).compress
-    let reply ← (StrictProcess.decodeResult 0 line (toJson 17) 1).toBaseIO
+    let reply ← (StrictProcess.decodeResult 0 (line ++ "\n") (toJson 17) 1).toBaseIO
     if reply.isOk then throw <| IO.userError s!"accepted a non-object child reply: {line}"
   let source := "import Init\ntheorem a : True := trivial"
   let sysroot := System.FilePath.mk "/test Lean runtime"
@@ -280,20 +285,22 @@ def strictReplyIsolation (base : BaseEnv) : IO Unit := do
     ("args", Json.mkObj [("ignore_imports", toJson ignoreImports),
       ("content", "import Init\ntheorem nextProof : True := trivial")])]).compress
   let lines := request 17 false ++ "\n" ++ request 18 true ++ "\n"
-  let input ← IO.mkRef ({ data := lines.toUTF8 } : IO.FS.Stream.Buffer)
-  let output ← IO.mkRef ({} : IO.FS.Stream.Buffer)
-  Worker.serve { base with name := "nonobject-reply" } 0 (.ofBuffer input) (.ofBuffer output)
-  let some text := String.fromUTF8? (← output.get).data | throw <| IO.userError "invalid worker output"
-  let [_, invalid, subsequent, ""] := text.splitOn "\n" | throw <| IO.userError text
-  let broken ← IO.ofExcept (Json.parse invalid)
-  let expected := Json.mkObj [("id", toJson 17), ("result", Json.mkObj [
-    ("internal_error", "strict-import worker returned a non-object result")])]
-  unless broken == expected do throw <| IO.userError s!"malformed strict reply reached the client: {broken}"
-  let resumed ← IO.ofExcept (Json.parse subsequent)
-  let result ← IO.ofExcept (resumed.getObjVal? "result")
-  unless (resumed.getObjValAs? Nat "id").toOption == some 18 &&
-      (result.getObjValAs? Bool "okay").toOption == some true do
-    throw <| IO.userError s!"worker did not recover after the malformed reply: {resumed}"
+  for (name, reason) in [("nonobject-reply", "strict-import worker returned a non-object result"),
+      ("unterminated-reply", "strict-import worker exited with an incomplete reply")] do
+    let input ← IO.mkRef ({ data := lines.toUTF8 } : IO.FS.Stream.Buffer)
+    let output ← IO.mkRef ({} : IO.FS.Stream.Buffer)
+    Worker.serve { base with name } 0 (.ofBuffer input) (.ofBuffer output)
+    let some text := String.fromUTF8? (← output.get).data | throw <| IO.userError "invalid worker output"
+    let [_, invalid, subsequent, ""] := text.splitOn "\n" | throw <| IO.userError text
+    let broken ← IO.ofExcept (Json.parse invalid)
+    let expected := Json.mkObj [("id", toJson 17), ("result", Json.mkObj [
+      ("internal_error", toJson reason)])]
+    unless broken == expected do throw <| IO.userError s!"malformed strict reply reached the client: {broken}"
+    let resumed ← IO.ofExcept (Json.parse subsequent)
+    let result ← IO.ofExcept (resumed.getObjVal? "result")
+    unless (resumed.getObjValAs? Nat "id").toOption == some 18 &&
+        (result.getObjValAs? Bool "okay").toOption == some true do
+      throw <| IO.userError s!"worker did not recover after the malformed reply: {resumed}"
 
 def workerStartup : IO Unit := do
   for (args, expected) in [([], none), (["--name", "--strict-request"], none),
@@ -326,7 +333,8 @@ def workerStartup : IO Unit := do
         (diagnostic.isEmpty || diagnostics.any (fun s => (s.splitOn diagnostic).length > 1)) do
       throw <| IO.userError s!"unexpected output from failed startup: {diagnostics}"
   for headerText in ["-- Ω\nimport Init -- core\n/- trailing comment -/\n", "module"] do
-    input.set { data := ("\n  \n" ++ request).toUTF8 }
+    let incomplete := request.replace "\"id\":12" "\"id\":13"
+    input.set { data := ("\n  \n" ++ request ++ "\r\n" ++ incomplete).toUTF8 }
     output.set {}
     err.set {}
     Worker.serveWarm { name := "reader", headerText } (.ofBuffer input) (.ofBuffer output) (.ofBuffer err)

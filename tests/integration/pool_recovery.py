@@ -12,7 +12,7 @@ from tests.integration.core_gateway import ENVIRONMENT, ROOT, core_gateway
 
 # Record worker starts and inject a failure when the case requests one.
 WORKER_PROBE = """
-import json, os, sys, time
+import json, os, subprocess, sys, time
 from pathlib import Path
 state, mode, binary, *args = sys.argv[1:]
 with (Path(state) / "starts").open("a") as f:
@@ -51,6 +51,12 @@ else:
         request = json.loads(line)
         print(json.dumps({"id": request["id"], "result": {"internal_error": "incomplete reply"}}),
               end="", flush=True)
+    elif mode == "unterminated-request":
+        reply = subprocess.run([binary, *args], input=line.removesuffix("\\n"),
+                               capture_output=True, text=True, check=True, timeout=15)
+        ready, _, replies = reply.stdout.partition("\\n")
+        assert json.loads(ready)["event"] == "ready", ready
+        sys.stdout.write(replies)
 """
 
 
@@ -193,7 +199,8 @@ class WorkerRecovery(unittest.TestCase):
         cases = json.loads((ROOT / "tests/contracts/proof-results.json").read_text())
         proof = next(row for row in cases if row["tool"] == "verify_proof" and row["okay"])
         payload = {**proof["args"], "environment": ENVIRONMENT}
-        for mode in ("before-ready", "invalid-import-header", "mid-request", "unterminated-reply"):
+        for mode in ("before-ready", "invalid-import-header", "mid-request",
+                     "unterminated-reply", "unterminated-request"):
             with self.subTest(mode=mode), TemporaryDirectory() as directory:
                 command = (sys.executable, "-c", WORKER_PROBE, directory, mode)
                 with core_gateway(worker_prefix=command) as url:
@@ -208,7 +215,7 @@ class WorkerRecovery(unittest.TestCase):
                 starts = (Path(directory) / "starts").read_text().splitlines()
                 self.assertEqual(len(starts), 2, starts)
                 self.assertNotEqual(*starts)
-                if mode in ("mid-request", "unterminated-reply"):
+                if mode in ("mid-request", "unterminated-reply", "unterminated-request"):
                     interrupted = json.loads((Path(directory) / "interrupted-request").read_text())
                     self.assertEqual(interrupted["tool"], "verify_proof")
                     self.assertEqual(interrupted["args"]["formal_statement"], payload["formal_statement"])
