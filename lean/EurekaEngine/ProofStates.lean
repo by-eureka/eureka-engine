@@ -17,7 +17,22 @@ def lineEnds (src : String) : Array Nat := Id.run do
   if bytes.size == 0 || bytes[bytes.size - 1]! != 10 then out := out.push bytes.size
   return out
 
-private abbrev LineGoals := Std.HashMap Nat (List GoalsAtResult)
+private structure IndexedGoal where
+  goal : GoalsAtResult
+  hangingBy : Bool
+
+private structure LineGoals where
+  rows : Std.HashMap Nat (List IndexedGoal) := {}
+  hangingLines : Std.HashSet Nat := {}
+
+-- Lean 4.34.1 and later can resolve a `by` block's indentation at its enclosing tactic.
+private def editorUsesEnclosingIndentation : Bool := by
+  run_tac
+    if (← getEnv).contains `Lean.Elab.GoalsAtResult.hangingBy then
+      Lean.Elab.Tactic.evalTactic (← `(tactic| exact true))
+    else
+      Lean.Elab.Tactic.evalTactic (← `(tactic| exact false))
+
 
 private def firstLineAt (ends : Array Nat) (offset : Nat) : Nat := Id.run do
   let mut low := 0
@@ -29,9 +44,22 @@ private def firstLineAt (ends : Array Nat) (offset : Nat) : Nat := Id.run do
   return low
 
 -- Results within each line are kept in reverse tree order while joining siblings.
-private def appendLineGoals (earlier later : LineGoals) : LineGoals :=
-  if earlier.isEmpty then later else
-    later.fold (fun rows index goals => rows.insert index (goals ++ rows.getD index [])) earlier
+private def LineGoals.append (earlier later : LineGoals) : LineGoals :=
+  if earlier.rows.isEmpty then later else {
+    rows := later.rows.fold (fun rows index goals => rows.insert index (goals ++ rows.getD index []))
+      earlier.rows
+    hangingLines := later.hangingLines.fold (fun lines index => lines.insert index) earlier.hangingLines }
+
+private def LineGoals.resolveIndentation (goals : LineGoals) (lineColumns : Array Nat)
+    (column : Nat) (cancelTk? : Option IO.CancelToken) : IO LineGoals := do
+  let mut rows := goals.rows
+  for index in goals.hangingLines do
+    checkCancellation cancelTk?
+    rows := rows.modify index fun line => line.map fun row =>
+      if row.hangingBy then
+        { goal := { row.goal with indented := lineColumns[index]! ≤ column }, hangingBy := false }
+      else row
+  return { rows }
 
 private partial def lastNestedTacticTail (start stop : RawPos) (tree : InfoTree) : Nat :=
   match tree with
@@ -46,55 +74,57 @@ private partial def lastNestedTacticTail (start stop : RawPos) (tree : InfoTree)
   | _ => 0
 
 -- Batch the bottom-up choice made by `InfoTree.goalsAt?` across the line ends.
-private def goalsByLine (fm : FileMap) (ends : Array Nat) (cmd : CmdInfo)
-    (cancelTk? : Option IO.CancelToken) : IO (Option (Array LineGoals)) := do
+private def goalsByLine (fm : FileMap) (ends lineColumns : Array Nat) (cmd : CmdInfo)
+    (cancelTk? : Option IO.CancelToken) : IO (Array LineGoals) := do
   let sourceEnd := fm.source.utf8ByteSize
   let mut trees : Array LineGoals := #[]
   for tree in cmd.trees do
     let found? ← tree.visitM (postNode := fun ctx info children subtrees => do
       checkCancellation cancelTk?
-      let mut rows : LineGoals := {}
-      for subtree? in subtrees do
-        let some subtree := subtree? | continue
-        let some goals := subtree | return none
-        rows := appendLineGoals rows goals
-      let .ofTacticInfo tactic := info | return some rows
+      let mut found : LineGoals := {}
+      for subtree in subtrees do
+        if let some goals := subtree then found := found.append goals
+      let .ofTacticInfo tactic := info | return found
+      let (some start, some stop) := (info.pos?, info.tailPos?) | return found
       let stx := tactic.stx
-      -- Lean versions differ on indentation after an empty `by`.
-      if stx.getNumArgs == 2 && stx[0].isToken "by" &&
-          stx[1].getNumArgs == 1 && stx[1][0].isMissing then return none
-      let (some start, some stop) := (info.pos?, info.tailPos?) | return some rows
+      let byBlock := stx.getNumArgs == 2 && stx[0].isToken "by"
+      let hangingBy := editorUsesEnclosingIndentation && (stx.isToken "by" || byBlock)
+      -- Through Lean 4.30 the editor treats the trailing space of an empty `by` as unindented.
+      let unindentedBy := Lean.version.major == 4 && Lean.version.minor ≤ 30 &&
+        byBlock && stx[1].getNumArgs == 1 && stx[1][0].isMissing
       let trailing := stop.idx + stx.getTrailingSize
       let begin := firstLineAt ends start.idx
-      let endLine := if trailing == sourceEnd then ends.size else firstLineAt ends (max (stop.idx + 1) trailing)
+      let endLine :=
+        if trailing == sourceEnd then ends.size else firstLineAt ends (max (stop.idx + 1) trailing)
       let column := (fm.toPosition start).column
+      found ← found.resolveIndentation lineColumns column cancelTk?
       let mut lastNested := none
       for index in [begin:endLine] do
         checkCancellation cancelTk?
         let hover := RawPos.ofIdx ends[index]!
-        let nested := rows.getD index []
-        if !nested.isEmpty && (hover < stop || !nested.all (·.indented)) then continue
+        let nested := found.rows.getD index []
+        if !nested.isEmpty && (hover < stop || !nested.all (·.goal.indented)) then continue
         if lastNested.isNone then
           lastNested := some <| children.foldl (fun latest child =>
             max latest (lastNestedTacticTail start stop child)) 0
-        let goals : GoalsAtResult := {
+        let goal : GoalsAtResult := {
           ctxInfo := ctx
           tacticInfo := tactic
           useAfter := hover > start && hover.idx ≥ lastNested.getD 0
-          indented := column > (fm.toPosition hover).column
+          indented := !unindentedBy && column > lineColumns[index]!
           priority := if hover.idx == trailing then 0 else 1
         }
-        rows := rows.insert index [goals]
-      return some rows)
-    if let some found := found? then
-      let some rows := found | return none
-      trees := trees.push rows
-  return some trees
+        found := {
+          rows := found.rows.insert index [{ goal, hangingBy }]
+          hangingLines := if hangingBy then found.hangingLines.insert index else found.hangingLines }
+      return found)
+    if let some rows := found? then trees := trees.push rows
+  return trees
 
 private def indexedLineGoals (trees : Array LineGoals) (index : Nat) : List GoalsAtResult :=
   -- Lean resolves priority separately inside each info tree.
-  trees.toList.flatMap fun rows =>
-    let goals := rows.getD index []
+  trees.toList.flatMap fun found =>
+    let goals := (found.rows.getD index []).map (·.goal)
     let priority := goals.foldl (fun maxPriority goal => max maxPriority goal.priority) 0
     (goals.filter (·.priority == priority)).reverse
 
@@ -117,6 +147,9 @@ def extractProofStates : Tool := fun base args cancelTk? => do
   tryLeanIO common.timeoutSeconds do
     let fm := p.inputCtx.fileMap
     let ends := lineEnds p.content
+    let lineColumns ← ends.mapM fun pos => do
+      checkCancellation cancelTk?
+      return (fm.toPosition (RawPos.ofIdx pos)).column
     let cap := 10000000
     let printOptions := common.ppOptions
     let mut states : Array Json := #[]
@@ -125,7 +158,7 @@ def extractProofStates : Tool := fun base args cancelTk? => do
     let mut tool : Msgs := {}
     let mut cmdIndex := 0
     let mut indexed := false
-    let mut commandGoals : Option (Array LineGoals) := none
+    let mut commandGoals : Array LineGoals := #[]
     for i in [:ends.size] do
       checkCancellation cancelTk?
       let line := i + 1
@@ -140,11 +173,9 @@ def extractProofStates : Tool := fun base args cancelTk? => do
       let stop := (cmd.stx.getTrailingTailPos?.getD cmd.endPos).idx
       if hover.idx < cmd.startPos.idx || hover.idx > stop then continue
       if !indexed then
-        commandGoals ← goalsByLine fm ends cmd cancelTk?
+        commandGoals ← goalsByLine fm ends lineColumns cmd cancelTk?
         indexed := true
-      let results : List GoalsAtResult := match commandGoals with
-        | some trees => indexedLineGoals trees i
-        | none => cmd.trees.toList.flatMap (·.goalsAt? fm hover)
+      let results := indexedLineGoals commandGoals i
       if results.isEmpty then continue
       let text ← renderLineGoals results printOptions cancelTk?
       if total + text.length > cap then
