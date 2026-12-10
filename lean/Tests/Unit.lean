@@ -185,6 +185,7 @@ private def runExtractionTests (base : EurekaEngine.BaseEnv) : IO Unit := do
   run_test Tests.extractionSyntacticShadowing base
   run_test Tests.reportedInstanceSelection base
   run_test Tests.extractionLocalOpens base
+  run_test Tests.extractionPrivateOpenItem base
   run_test Tests.extractionMacroScopes base
   run_test Tests.extractionGeneratedDeclarations base
   run_test Tests.extractionGeneratedDependencies base

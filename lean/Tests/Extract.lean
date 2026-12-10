@@ -110,6 +110,7 @@ def extractionNumeralTypes (base : BaseEnv) : IO Unit := do
 
 def extractionLocalOpens (base : BaseEnv) : IO Unit := do
   let source := "import Init\ndef Library.seed := 7\ndef Library.Nested.entry := 8\n" ++
+    "def Library.member := 11\n" ++
     "def Library.Library.unrelated := 9\ndef unused := 10\n" ++
     "open Library in theorem simple : True := trivial\n" ++
     "open Library in open Nested in theorem nested : True := trivial\n" ++
@@ -121,9 +122,9 @@ def extractionLocalOpens (base : BaseEnv) : IO Unit := do
     "theorem tacticOpen : True := by\n  open Library Nested in trivial\n" ++
     "open Library in theorem proofScoped : True := open scoped Nested in by trivial\n" ++
     "theorem Library.qualified : True := open Nested in by trivial\n" ++
-    "theorem proofExplicit : True := open Library (seed) in by trivial\n" ++
-    "theorem proofRenaming : True := open Library renaming seed → renamed in by trivial\n" ++
-    "theorem proofHiding : True := open Library hiding seed in by trivial\n" ++
+    "theorem proofExplicit : True := open Library (member) in by trivial\n" ++
+    "theorem proofRenaming : True := open Library renaming member → renamed in by trivial\n" ++
+    "theorem proofHiding : True := open Library hiding member in by trivial\n" ++
     "theorem outside : True := trivial\n"
   for tool in [extractDecls, extractTheorems] do
     let result ← extractResult base tool source
@@ -139,11 +140,29 @@ def extractionLocalOpens (base : BaseEnv) : IO Unit := do
       let content ← IO.ofExcept (doc.getObjValAs? String "content")
       let replay ← process base {} content
       let env := replay.state.env
+      let needsMember := ["proofExplicit", "proofRenaming", "proofHiding"].contains name
       unless !replay.hasErrors && env.contains name.toName &&
           env.contains `Library.seed == needsLibrary &&
+          env.contains `Library.member == needsMember &&
           env.contains `Library.Nested.entry == needsNested && !env.contains `Library.Library.unrelated &&
           !env.contains `unused do
         throw <| IO.userError s!"the extracted source for {name} lost its scope: {content}"
+
+def extractionPrivateOpenItem (base : BaseEnv) : IO Unit := do
+  let source := "import Init\nnamespace Library\nprivate def hidden := 7\n" ++
+    "def unrelated := 9\nend Library\n" ++
+    "theorem kept : True := open Library hiding hidden in by trivial\n"
+  let result ← extractResult base extractTheorems source
+  let message ← IO.ofExcept (result.getObjValAs? Msgs "lean_messages")
+  let documents ← IO.ofExcept (result.getObjVal? "documents")
+  let kept ← IO.ofExcept (documents.getObjVal? "kept")
+  let replay ← IO.ofExcept (kept.getObjValAs? String "content")
+  unless message.errors.isEmpty && (replay.splitOn "private def hidden").length == 2 &&
+      (replay.splitOn "def unrelated").length == 1 do
+    throw <| IO.userError s!"the private open item was lost: {result}"
+  let compiled ← process base {} (replay ++ "\nexample : True := kept\n")
+  unless !compiled.hasErrors && compiled.state.env.contains `kept do
+    throw <| IO.userError s!"the extracted source with a private open item failed: {replay}"
 
 private def compoundMacroScopes (base : BaseEnv) : IO Unit := do
   let setup := "import Init\nopen Lean\nmacro \"leave \" n:ident : command => `(command| end $n)\n" ++
