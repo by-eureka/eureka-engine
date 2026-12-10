@@ -1,5 +1,30 @@
 [
   {
+    "name": "verification accepts reordered macro-generated structures and their proofs",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "import Init\nopen Lean\nnamespace Boxes\nmacro \"emitBox \" claim:ident \" carrying \" t:term \" with \" proof:term : command => do\n  let t ← if claim.getId == `claim1 then `(term| Fin 2) else pure t\n  let field := mkIdent `payload\n  let data ← `(command| structure Box where\n    $field:ident : $t)\n  let claimDecl ← `(command| theorem $claim (x : Box) : Box.payload x = Box.payload x := $proof)\n  return ⟨mkNullNode #[data, claimDecl]⟩\nemitBox claim0 carrying (Fin 1) with (by sorry)\nemitBox claim1 carrying (Fin 2) with (by sorry)\nemitBox claim2 carrying (Fin 3) with (by sorry)\nemitBox claim3 carrying (Fin 4) with (by sorry)\nend Boxes\n",
+      "content": "import Init\nopen Lean\nnamespace Boxes\nmacro \"emitBox \" claim:ident \" carrying \" t:term \" with \" proof:term : command => do\n  let t ← if claim.getId == `claim1 then `(term| Fin 2) else pure t\n  let field := mkIdent `payload\n  let data ← `(command| structure Box where\n    $field:ident : $t)\n  let claimDecl ← `(command| theorem $claim (x : Box) : Box.payload x = Box.payload x := $proof)\n  return ⟨mkNullNode #[data, claimDecl]⟩\nemitBox claim3 carrying (Fin 4) with rfl\nemitBox claim2 carrying (Fin 3) with rfl\nemitBox claim1 carrying (Fin 2) with rfl\nemitBox claim0 carrying (Fin 1) with rfl\nend Boxes\n",
+      "use_def_eq": false
+    },
+    "okay": true,
+    "failed_declarations": []
+  },
+  {
+    "name": "verification rejects a changed field in reordered macro-generated structures",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "import Init\nopen Lean\nnamespace Boxes\nmacro \"emitBox \" claim:ident \" carrying \" t:term \" with \" proof:term : command => do\n  let t ← if claim.getId == `claim1 then `(term| Fin 2) else pure t\n  let field := mkIdent `payload\n  let data ← `(command| structure Box where\n    $field:ident : $t)\n  let claimDecl ← `(command| theorem $claim (x : Box) : Box.payload x = Box.payload x := $proof)\n  return ⟨mkNullNode #[data, claimDecl]⟩\nemitBox claim0 carrying (Fin 1) with (by sorry)\nemitBox claim1 carrying (Fin 2) with (by sorry)\nemitBox claim2 carrying (Fin 3) with (by sorry)\nemitBox claim3 carrying (Fin 4) with (by sorry)\nend Boxes\n",
+      "content": "import Init\nopen Lean\nnamespace Boxes\nmacro \"emitBox \" claim:ident \" carrying \" t:term \" with \" proof:term : command => do\n  let t ← if claim.getId == `claim1 then `(term| Fin 9) else pure t\n  let field := mkIdent `payload\n  let data ← `(command| structure Box where\n    $field:ident : $t)\n  let claimDecl ← `(command| theorem $claim (x : Box) : Box.payload x = Box.payload x := $proof)\n  return ⟨mkNullNode #[data, claimDecl]⟩\nemitBox claim3 carrying (Fin 4) with rfl\nemitBox claim2 carrying (Fin 3) with rfl\nemitBox claim1 carrying (Fin 2) with rfl\nemitBox claim0 carrying (Fin 1) with rfl\nend Boxes\n",
+      "use_def_eq": false
+    },
+    "okay": false,
+    "failed_declarations": [
+      "Boxes.Box._generated_2",
+      "Boxes.claim1"
+    ]
+  },
+  {
     "name": "verification keeps repaired macro invocations with distinct identifier spellings",
     "tool": "verify_proof",
     "args": {

@@ -181,7 +181,9 @@ class PackagedEngine(unittest.TestCase):
                      "unfinished generated theorem in a mixed mutual block fails verification",
                      "verification reports stable selectors for unfinished generated proofs",
                      "verification matches repeated generated theorems after written proof repairs",
-                     "verification matches repeated generated opaque definitions after filling their values"):
+                     "verification matches repeated generated opaque definitions after filling their values",
+                     "verification accepts reordered macro-generated structures and their proofs",
+                     "verification rejects a changed field in reordered macro-generated structures"):
             with self.subTest(case=name):
                 case = cases[name]
                 args = dict(case["args"], ignore_imports=False)
