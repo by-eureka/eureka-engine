@@ -9,6 +9,38 @@ private def eqValue [BEq α] [Repr α] (label : String) (actual expected : α) :
   unless actual == expected do
     throw <| IO.userError s!"{label}: expected {repr expected}, got {repr actual}"
 
+private structure CollidingKey where
+  id : Nat
+deriving BEq, Repr
+
+private instance : Hashable CollidingKey where
+  hash _ := 0
+
+private def expectAddedKeys [BEq α] [Hashable α] [Repr α] (label : String)
+    (before after : PHashMap α Nat) : IO Unit := do
+  let expected := (after.toArray.filter (!before.contains ·.1)).map Prod.fst
+  eqValue label (addedMapKeys before after) expected
+
+def addedPersistentMapKeys : IO Unit := do
+  let names := (Array.range 64).map (Name.num `Fixture ·)
+  let initial := names.foldl (fun (map : PHashMap Name Nat) name => map.insert name 1) {}
+  let changed := (initial.insert names[15]! 2).insert `Fixture.added 3
+  let separate : PHashMap Name Nat := ({} : PHashMap Name Nat).insert `Fixture.added 4
+    |>.insert names[0]! 1 |>.insert `Fixture.unrelated 5
+  expectAddedKeys "a shared map has no added keys" initial initial
+  expectAddedKeys "only new keys from a changed branch" initial changed
+  expectAddedKeys "keys across independent maps" changed separate
+  expectAddedKeys "all keys from an empty baseline" {} initial
+  expectAddedKeys "a removed branch adds no keys" initial {}
+
+  let insert (map : PHashMap CollidingKey Nat) (i : Nat) := map.insert ⟨i⟩ i
+  let singleton := insert {} 0
+  let colliding := (Array.range 12).foldl insert singleton
+  expectAddedKeys "an entry becomes a collision subtree" singleton colliding
+  expectAddedKeys "new and replaced keys in a collision"
+    colliding ((insert colliding 12).insert ⟨3⟩ 50)
+  expectAddedKeys "collision traversal retains the new map's order" {} colliding
+
 def sourceEdits : IO Unit := do
   let src := "αβ\n  x𝔸y\n"
   let pos := RawPos.ofIdx

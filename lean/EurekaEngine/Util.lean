@@ -417,4 +417,40 @@ def applyEdits (src : String) (edits : Array Edit) : String := Id.run do
   out := out ++ byteSlice src cur src.utf8ByteSize
   return out
 
+/-! ## Persistent maps -/
+
+universe u v
+
+private unsafe def collectAddedMapKeys {α : Type u} {β : Type v} [BEq α] [Hashable α]
+    (before : PHashMap α β) (oldNode newNode : PersistentHashMap.Node α β)
+    (keys : Array α) : Array α := Id.run do
+  if ptrEq oldNode newNode then return keys
+  let add (keys : Array α) (key : α) (_ : β) := if before.contains key then keys else keys.push key
+  let scan node keys := ({ root := node } : PHashMap α β).foldl add keys
+  let .entries oldEntries := oldNode | return scan newNode keys
+  let .entries newEntries := newNode | return scan newNode keys
+  let mut keys := keys
+  for i in [:newEntries.size] do
+    let entry := newEntries[i]!
+    let previous := oldEntries[i]?.getD .null
+    if ptrEq previous entry then continue
+    match entry, previous with
+    | .entry key value, _ => keys := add keys key value
+    | .ref current, .ref old => keys := collectAddedMapKeys before old current keys
+    -- A collision can turn one entry into a subtree with old and new keys.
+    | .ref current, _ => keys := scan current keys
+    | .null, _ => continue
+  return keys
+
+private unsafe def addedMapKeysFast {α : Type u} {β : Type v} [BEq α] [Hashable α]
+    (before after : PHashMap α β) : Array α :=
+  collectAddedMapKeys before before.root after.root #[]
+
+/-- Keys added to a persistent map, in the traversal order of the new map.
+The compiled implementation skips identical immutable nodes shared by the maps. -/
+@[implemented_by addedMapKeysFast]
+def addedMapKeys {α : Type u} {β : Type v} [BEq α] [Hashable α]
+    (before after : PHashMap α β) : Array α :=
+  after.foldl (fun keys name _ => if before.contains name then keys else keys.push name) #[]
+
 end EurekaEngine

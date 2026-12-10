@@ -542,6 +542,25 @@ def declarationAttribution (base : BaseEnv) : IO Unit := do
   unless failed == #[`Reports.ordinary, `Reports.hidden, `Nat.add_comm] do
     throw <| IO.userError s!"incorrect failed declarations: {failed}"
 
+def commandConstantInventory (base : BaseEnv) : IO Unit := do
+  let source := "import Init\nnamespace Reports\ninductive Tag where\n  | first\n  | last\n" ++
+    "private theorem hidden : True := trivial\nexample : True := hidden\n" ++
+    "def final : Tag := .last\nend Reports\n"
+  let processed ← process base { elaborateExamples := true } source
+  if processed.hasErrors then throw <| IO.userError "the command inventory fixture did not elaborate"
+  for cmd in processed.cmds do
+    let expected := (localConstants cmd.envAfter).filter (!isLocalConstant cmd.envBefore ·)
+    unless cmd.newConsts == expected do
+      throw <| IO.userError s!"command {cmd.index} added {cmd.newConsts}, expected {expected}"
+  let names := processed.cmds.flatMap (·.newConsts)
+  unless names.contains `Reports.Tag.casesOn && names.contains `Reports.final do
+    throw <| IO.userError "the inventory missed a generated recursor or a later definition"
+  let some exampleCmd := processed.cmds.find? (·.exampleEnv?.isSome)
+    | throw <| IO.userError "the example did not elaborate in its own environment"
+  let some (name, env) := exampleCmd.exampleEnv? | throw <| IO.userError "missing example environment"
+  unless env.contains name && !processed.state.env.contains name && exampleCmd.newConsts.isEmpty do
+    throw <| IO.userError "the example changed the surrounding command inventory"
+
 def importHandling (base : BaseEnv) : IO Unit := do
   let body := "def SelectedEnv := Lean.Environment\n"
   let source := "import Lean.Environment\n" ++ body

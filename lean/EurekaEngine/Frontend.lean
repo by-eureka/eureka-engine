@@ -361,6 +361,9 @@ private def sameSourceScope (before after : Command.Scope) : Bool :=
   before.varDecls.isEqv after.varDecls (fun a b => a.raw == b.raw) &&
   before.attrs.isEqv after.attrs (fun a b => a.raw == b.raw)
 
+private def newLocalConstants (before after : Environment) : Array Name :=
+  addedMapKeys before.constants.map₂ after.constants.map₂
+
 /-- Process `content` on top of `base`. Throws an `IO.userError timeoutMarker` on cancellation. -/
 def process (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO Processed := do
   checkCancellation cfg.cancelTk?
@@ -446,14 +449,11 @@ def process (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO Proce
         if let .ok (_, st') ←
             runElabCommand cmdCtx { st with messages := {} } (Command.elabCommandTopLevel stx') then
           -- The definition lands in the current namespace; find it among the new constants.
-          let added := (localConstants st'.env).filter fun n => !isLocalConstant st.env n
+          let added := newLocalConstants st.env st'.env
           match added.find? (fun n => n.toString.endsWith name.toString) with
           | some n => exampleEnv? := some (n, st'.env)
           | none => pure ()
-    let newConsts :=
-      if cfg.elaborate then
-        (localConstants st.env).filter fun n => !isLocalConstant envBefore n
-      else #[]
+    let newConsts := if cfg.elaborate then newLocalConstants envBefore st.env else #[]
     cmds := cmds.push {
       index := idx, stx := cmd, elabStx, startPos := cmd.getPos?.getD cmdPos
       endPos := cmd.getTailPos?.getD ps.pos

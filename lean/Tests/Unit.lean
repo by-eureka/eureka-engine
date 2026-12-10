@@ -59,6 +59,7 @@ private def runFrontendAndWorkerTests (base : EurekaEngine.BaseEnv) : IO Unit :=
   run_test Tests.checkGeneratedMutualDeclarations base
   run_test Tests.checkGeneratedSelection base
   run_test Tests.declarationAttribution base
+  run_test Tests.commandConstantInventory base
   run_test Tests.scratchContexts base
   run_test Tests.importHandling base
   run_test Tests.importOrder base
@@ -221,6 +222,7 @@ def main (args : List String) : IO Unit := do
     run_test Tests.sourceEdits
     run_test Tests.indexedSourceRanges
     run_test Tests.coveredDiagnosticPositions
+    run_test Tests.addedPersistentMapKeys
   Lean.initSearchPath (← Lean.findSysroot)
   unsafe Lean.enableInitializersExecution
   let env ← EurekaEngine.importModulesCompat #[{ module := `Init }] {}
