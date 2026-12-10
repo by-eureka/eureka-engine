@@ -1588,7 +1588,7 @@
     "name": "terminal_tactics",
     "type": "list",
     "description": "Tactics to try for closing goals",
-    "details": "Used when `apply_terminal_tactics` repair is applied. Tactics tried in order; stops on first success. Defaults to `grind`.",
+    "details": "The `apply_terminal_tactics` repair tries these tactics in order and stops at the first success. Multiline tactics accept LF and CRLF. The edited source keeps the input file’s line endings. Defaults to `grind`.",
     "required": false,
     "default": [
      "grind"

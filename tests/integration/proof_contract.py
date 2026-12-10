@@ -4115,6 +4115,33 @@ end Other"""
                     self.assertEqual(result["repair_stats"]["remove_extraneous_tactics"], 1)
                     self.assertEqual(result["repair_stats"]["apply_terminal_tactics"], 1)
 
+    def test_multiline_terminal_tactics_preserve_source_line_endings(self):
+        cases = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())["additional_cases"]
+        case, = (row for row in cases if row["name"] == "repair multiple holes with a multiline CRLF tactic")
+        source = case["args"]["content"]
+        tactic, = case["args"]["terminal_tactics"]
+        tactic = tactic.replace("\r\n", "\n")
+        expected = case["contains"]
+        with core_gateway() as base:
+            for ignore_imports in (True, False):
+                for ending in ("\n", "\r\n"):
+                    for tactic_ending in ("\n", "\r\n"):
+                        with self.subTest(ignore_imports=ignore_imports, ending=repr(ending),
+                                          tactic_ending=repr(tactic_ending)):
+                            result = self.run_tool(
+                                base, "repair_proofs", source.replace("\n", ending),
+                                repairs=["apply_terminal_tactics"],
+                                terminal_tactics=[tactic.replace("\n", tactic_ending)],
+                                ignore_imports=ignore_imports,
+                            )
+                            self.assertIs(result["okay"], True, result)
+                            self.assertEqual(result["repair_stats"]["apply_terminal_tactics"], 3)
+                            self.assertEqual(result["content"], expected.replace("\n", ending))
+                            verified = self.run_tool(base, "verify_proof", result["content"],
+                                                     formal_statement=source, ignore_imports=ignore_imports)
+                            self.assertIs(verified["okay"], True, verified)
+                            self.assertEqual(verified["failed_declarations"], [])
+
     def test_terminal_repair_preserves_inline_tactic_comments(self):
         prefix = "import Init\ntheorem repaired : True := by "
         suffix = "/-- Keep the next declaration's comment. -/\ntheorem following : True := repaired\n"
