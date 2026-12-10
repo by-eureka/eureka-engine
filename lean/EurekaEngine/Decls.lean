@@ -204,14 +204,32 @@ structure Decl where
   env : Environment
   /-- Named declarations emitted together by this command, when it emits several. -/
   commandDeclarations : Array Name := #[]
+  /-- Auxiliaries owned by this member of a command that emits several declarations. -/
+  commandAuxiliaries? : Option (Array Name) := none
   /-- The declaration was recovered from command elaboration rather than the parsed source. -/
   generated : Bool := false
 
-def Decl.withCommandDeclarations (decls : Array Decl) : Array Decl :=
-  if decls.size ≤ 1 then decls
+private def declarationOwner? (owners : Std.HashSet Name) (name : Name) : Option Name :=
+  if owners.contains name then some name
   else
-    let names := decls.filterMap (·.name?)
-    decls.map fun d => { d with commandDeclarations := names }
+    match name with
+    | .anonymous => none
+    | .str parent _ | .num parent _ => declarationOwner? owners parent
+
+def Decl.withCommandDeclarations (decls : Array Decl) : Array Decl := Id.run do
+  if decls.size ≤ 1 then return decls
+  let some first := decls[0]? | return decls
+  let names := decls.filterMap (·.name?)
+  let owners := Std.HashSet.ofArray names
+  let auxiliaries := first.cmd.newConsts.foldl (init := ({} : Std.HashMap Name (Array Name)))
+    fun index name =>
+      if let some owner := declarationOwner? owners name then
+        if owner == name then index
+        else index.alter owner fun group => some ((group.getD #[]).push name)
+      else index
+  return decls.map fun d => { d with
+    commandDeclarations := names
+    commandAuxiliaries? := d.name?.map (fun name => auxiliaries[name]?.getD #[]) }
 
 /-- Only consider positions written in the macro invocation. -/
 def invocationRange (cmd : CmdInfo) (stx : Syntax) : Option (Nat × Nat) := do
@@ -499,9 +517,13 @@ def constUsesSorry (env : Environment) (n : Name) (newConsts : Array Name)
 to that peer even when its name extends this declaration's name. -/
 def Decl.directlyUsesSorry (d : Decl) (includeSynthetic : Bool := true) : Bool :=
   d.name?.any fun n =>
-    let constants := if d.commandDeclarations.isEmpty then d.cmd.newConsts else
-      d.cmd.newConsts.filter fun c => !d.commandDeclarations.any fun peer =>
-        n != peer && n.isPrefixOf peer && peer.isPrefixOf c
+    let constants := match d.commandAuxiliaries? with
+      | some indexed => indexed
+      | none =>
+        if d.commandDeclarations.isEmpty then d.cmd.newConsts
+        else
+          let owners := (Std.HashSet.ofArray d.commandDeclarations).insert n
+          d.cmd.newConsts.filter (fun name => declarationOwner? owners name == some n)
     constUsesSorry d.env n constants includeSynthetic
 
 private structure AxiomTraversal where
