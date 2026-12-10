@@ -1,6 +1,6 @@
 # extract_proof_states
 
-Extract the tactic proof state at the end of each line of the given Lean code, as shown in a Lean editor's goal panel. A line can report several goals when a tactic runs on multiple branches. Trailing whitespace and comments can carry the last tactic's state. Lines with no tactic proof state are omitted.
+Extract the tactic proof state at the end of each line of the given Lean code, as shown in a Lean editor's goal panel. A line can report several goals when a tactic runs on multiple branches. Trailing whitespace and comments can carry the last tactic's state. A final newline creates an empty line where the outer proof may still have goals. Lines with no tactic proof state are omitted.
 
 ## HTTP API
 
@@ -19,7 +19,7 @@ Look at `proof_states` for line 2 to see the goal `n + 0 = n`. Lines 4 and 5 eac
 ??? "View JSON fields from this run"
     ```json
     {
-      "content": "import Mathlib\ntheorem foo (n : Nat) : n + 0 = n := by\n  induction n with\n  | zero => rfl\n  | succ k ih => simp\n",
+      "content": "import Mathlib\ntheorem foo (n : Nat) : n + 0 = n := by\n  induction n with\n  | zero => rfl\n  | succ k ih => simp",
       "lean_messages": {
         "errors": [],
         "infos": [],

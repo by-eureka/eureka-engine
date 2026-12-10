@@ -1975,6 +1975,7 @@ end Other"""
                   + "  skip\n" * count + "  trivial\n")
         expected = [{"line": line, "proof_state": "⊢ True"} for line in range(3, count + 4)]
         expected.append({"line": count + 4, "proof_state": "no goals"})
+        expected.append({"line": count + 5, "proof_state": "no goals"})
         with core_gateway() as base:
             for ignore_imports in (True, False):
                 with self.subTest(ignore_imports=ignore_imports):
@@ -1988,10 +1989,10 @@ end Other"""
         group = "  all_goals\n" + "    skip\n" * 500
         source = (
             "import Init\nset_option maxHeartbeats 0\ntheorem unfinished : True := by\n"
-            + group * 12 + "  have pending : True := by\n"
+            + group * 12 + "  have pending : True := by"
         )
         expected = [
-            {"line": line, "proof_state": "⊢ True"} for line in range(3, source.count("\n") + 1)
+            {"line": line, "proof_state": "⊢ True"} for line in range(3, source.count("\n") + 2)
         ]
         with core_gateway() as base:
             for ignore_imports in (True, False):
@@ -4507,7 +4508,11 @@ theorem keep : True := by bad_hint
                         self.assertEqual(response.status, 200)
                         result = json.load(response)
                     self.assertEqual(result["info"]["environment"], ENVIRONMENT)
-                    self.assertFalse(result["lean_messages"]["errors"], name)
+                    errors = result["lean_messages"]["errors"]
+                    if "leanError" in case:
+                        self.assertTrue(any(case["leanError"] in message for message in errors), errors)
+                    else:
+                        self.assertFalse(errors, name)
                     self.assertFalse(result["tool_messages"]["errors"], name)
                     required_outputs = {field["name"] for field in catalog[name]["outputs"]
                                         if not field.get("optional")}

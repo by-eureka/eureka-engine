@@ -54,7 +54,7 @@ def extraction (env : Environment) : IO Unit := do
     let d ← IO.ofExcept (docs.getObjVal? "A.pair")
     unless (← IO.ofExcept (d.getObjValAs? String "content")).isEmpty do
       throw <| IO.userError s!"unexpected source for {(Json.mkObj options).compress}"
-  for (src, expected) in [("", #[0]), ("α\n", #[2]), ("a\r\nβ", #[1, 5])] do
+  for (src, expected) in [("", #[0]), ("α\n", #[2, 3]), ("a\r\nβ", #[1, 5])] do
     unless lineEnds src == expected do throw <| IO.userError s!"incorrect UTF-8 line ends for {src}"
   let states ← extractResult base extractProofStates source
   let rows ← IO.ofExcept (states.getObjValAs? (Array Json) "proof_states")
@@ -556,6 +556,20 @@ def proofStatesAtLineEnds (base : BaseEnv) : IO Unit := do
       let truncated ← IO.ofExcept (result.getObjValAs? Bool "truncated")
       unless messages.errors.isEmpty && !truncated && actual == expected do
         throw <| IO.userError s!"wrong proof states at line ends: {result}"
+
+def proofStatesAtEndOfFile (base : BaseEnv) : IO Unit := do
+  let body := "import Init\ntheorem pending (n : Nat) : n = n := by\n" ++
+    "  have h : True := by\n    trivial\n"
+  for ending in ["\n", "\r\n"] do
+    for close in [false, true] do
+      let source := (body ++ (if close then "  rfl\n" else "")).replace "\n" ending
+      let result ← extractResult base extractProofStates source
+      let rows ← IO.ofExcept (result.getObjValAs? (Array Json) "proof_states")
+      let last := if close then 6 else 5
+      let goal := if close then "no goals" else "n : Nat\nh : True\n⊢ n = n"
+      let expected := Json.mkObj [("line", toJson last), ("proof_state", toJson goal)]
+      unless rows.back? == some expected do
+        throw <| IO.userError s!"wrong goal on empty line {last} at EOF: {result}"
 
 def proofStateLookupMatchesEditor (base : BaseEnv) : IO Unit := do
   let source := r#"import Init

@@ -14,8 +14,8 @@ def lineEnds (src : String) : Array Nat := Id.run do
     if bytes[i]! == 10 then
       let endPos := if i > 0 && bytes[i - 1]! == 13 then i - 1 else i
       out := out.push endPos
-  if bytes.size == 0 || bytes[bytes.size - 1]! != 10 then out := out.push bytes.size
-  return out
+  -- The editor has a final empty line when the source ends with a newline.
+  return out.push bytes.size
 
 private structure IndexedGoal where
   goal : GoalsAtResult

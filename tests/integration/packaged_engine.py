@@ -52,6 +52,18 @@ class PackagedEngine(unittest.TestCase):
         self.assertIn("⊢ True", states[first_line + 3])
         self.assertEqual(states[first_line + 4], "no goals")
 
+    def test_mathlib_proof_states_show_the_outer_goal_at_eof(self):
+        source = (f"{self.imports}\ntheorem pending : False → False := by\n"
+                  "  have h : True := by\n    trivial\n")
+        result = self.run_tool("extract_proof_states", content=source, ignore_imports=False)
+        self.assertTrue(any("unsolved goals" in message for message in result["lean_messages"]["errors"]), result)
+        self.assertFalse(result["truncated"], result)
+        last_line = len(source.split("\n"))
+        self.assertEqual(result["proof_states"][-2:], [
+            {"line": last_line - 1, "proof_state": "no goals"},
+            {"line": last_line, "proof_state": "h : True\n⊢ False → False"},
+        ], result)
+
     def test_packaged_check_reports_shared_and_remaining_goals(self):
         contracts = ROOT / "tests/contracts"
         tools = json.loads((contracts / "tool-results.json").read_text())["additional_cases"]

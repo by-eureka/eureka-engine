@@ -63,7 +63,7 @@ def sourceEdits : IO Unit := do
   eqValue "position at a multibyte insertion moves with its original text" (editedPosition? edits 4) (some 6)
   eqValue "surviving position after a skipped edit" (editedPosition? edits 5) (some 7)
 
-  eqValue "line ends are byte offsets" (lineEnds src) #[4, 13]
+  eqValue "line ends are byte offsets including the final empty line" (lineEnds src) #[4, 13, 14]
   eqValue "unterminated final line" (lineEnds "a\nβ") #[1, 4]
   eqValue "empty file" (lineEnds "") #[0]
   eqValue "preserve field after short identifier" (rewrittenIdent `item.proof `A.item `A.renamed) "renamed.proof"
