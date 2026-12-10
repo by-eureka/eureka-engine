@@ -232,6 +232,23 @@ class CompiledWorkerProtocol(unittest.TestCase):
                 self.assertEqual(result.stdout, "")
                 self.assertIn(diagnostic, result.stderr)
 
+    def test_expired_strict_worker_leaves_its_reply_file_untouched(self):
+        request = {"id": "expired", "tool": "check", "args": {
+            "content": "example : True := trivial", "ignore_imports": False,
+        }}
+        with tempfile.TemporaryDirectory() as directory:
+            reply = Path(directory) / "reply"
+            with patch.dict(os.environ, {"EUREKA_STRICT_REPLY_FILE": str(reply)}):
+                for requests in ([], [request]):
+                    with self.subTest(complete_request=bool(requests)):
+                        reply.write_text("untouched")
+                        result = self.start(["--strict-request", "0"], requests, imports="import Init",
+                                            terminate_last=bool(requests))
+                        self.assertEqual(result.returncode, 124, result.stderr)
+                        self.assertEqual(result.stdout, "")
+                        self.assertTrue(reply.is_file(), "the expired worker removed its reply file")
+                        self.assertEqual(reply.read_text(), "untouched")
+
     def test_standalone_strict_worker_does_not_fall_back_when_the_reply_file_cannot_open(self):
         with tempfile.TemporaryDirectory(prefix="eureka-strict-reply-") as directory:
             reply = Path(directory) / "reply-file"

@@ -112,6 +112,32 @@ def workerRequests (base : BaseEnv) : IO Unit := do
     let verdict := Json.mkObj [("id", id), ("result", Json.mkObj [("user_error", toJson expected)])]
     unless actual == verdict do throw <| IO.userError s!"wrong error for an invalid strict deadline: {actual}"
 
+def expiredRequestDispatch (base : BaseEnv) : IO Unit := do
+  let request (id : Nat) (ignoreImports : Bool) (timeout : Float) : String :=
+    let args := Json.mkObj [("content", toJson "example : True := trivial"),
+      ("ignore_imports", toJson ignoreImports), ("timeout_seconds", toJson timeout)]
+    (Json.mkObj [("id", toJson id), ("tool", "check"), ("args", args)]).compress
+  let requests := request 12 true 0.0001 ++ "\n" ++ request 13 false 0.0001 ++ "\n" ++
+    request 14 false 0.001 ++ "\n"
+  let input ← IO.mkRef ({ data := requests.toUTF8 } : IO.FS.Stream.Buffer)
+  let output ← IO.mkRef ({} : IO.FS.Stream.Buffer)
+  let dispatched ← IO.mkRef (#[] : Array Json)
+  let accepted := Json.mkObj [("dispatched", toJson true)]
+  Worker.serve base 0 (.ofBuffer input) (.ofBuffer output) fun _ id timeout => do
+    dispatched.modify (·.push id)
+    unless (timeout * 1000).toUInt32 == 1 do
+      throw <| IO.userError s!"unexpected budget at strict dispatch: {timeout}"
+    return accepted
+  unless (← dispatched.get) == #[toJson 14] do
+    throw <| IO.userError "an expired request reached strict dispatch or prevented the next dispatch"
+  let some text := String.fromUTF8? (← output.get).data | throw <| IO.userError "invalid worker reply"
+  let [_, cached, strict, boundary, ""] := text.splitOn "\n" | throw <| IO.userError text
+  let timedOut := (deadlineError 0.0001).toJson
+  for (line, id, result) in [(cached, 12, timedOut), (strict, 13, timedOut), (boundary, 14, accepted)] do
+    let actual ← IO.ofExcept (Json.parse line)
+    unless actual == Json.mkObj [("id", toJson (id : Nat)), ("result", result)] do
+      throw <| IO.userError s!"unexpected worker response: {actual}"
+
 /-- Echo the supervisor's request through the production strict reader and exit path. -/
 def strictPeer (argv : List String) : IO Unit := do
   match argv with

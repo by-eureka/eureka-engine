@@ -105,6 +105,29 @@ class WorkerRecovery(unittest.TestCase):
                 first, replacement = starts.read_text().splitlines()
                 self.assertNotEqual(first, replacement)
 
+    def test_expired_budgets_keep_the_same_worker_ready_for_a_followup(self):
+        with TemporaryDirectory() as directory:
+            command = (sys.executable, "-c", WORKER_PROBE, directory, "observe")
+            with core_gateway(worker_prefix=command, reuse_worker=True) as url:
+                def check(ignore_imports, timeout):
+                    payload = {"content": "import Init\ntheorem readyAgain : True := trivial\n",
+                               "environment": ENVIRONMENT, "ignore_imports": ignore_imports,
+                               "timeout_seconds": timeout}
+                    req = Request(url + "/api/v1/check", data=json.dumps(payload).encode(),
+                                  headers={"Content-Type": "application/json"})
+                    with urlopen(req, timeout=15) as response:
+                        return json.load(response)
+
+                for ignore_imports in (True, False):
+                    with self.subTest(ignore_imports=ignore_imports):
+                        expired = check(ignore_imports, 0.0001)
+                        self.assertEqual(expired.get("error_type"), "LeanTimeout", expired)
+                        following = check(ignore_imports, 5)
+                        self.assertIs(following.get("okay"), True, following)
+                        self.assertEqual(following["failed_declarations"], [])
+                        self.assertFalse(following["info"]["cached_response"])
+                self.assertEqual(len((Path(directory) / "starts").read_text().splitlines()), 1)
+
     def test_a_late_final_command_times_out_without_recycling_the_warm_worker(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)
