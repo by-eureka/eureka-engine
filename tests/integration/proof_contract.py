@@ -1697,9 +1697,7 @@ end Other"""
             + "axiom extraAssumption : True\ntheorem unchecked : True := extraAssumption\n"
         )
         formal = f"import Lean\ntheorem claim{count - 1} : True := sorry\n"
-        with tempfile.TemporaryDirectory() as folder, core_gateway(
-            imports="import Lean", reuse_worker=True, timeout_grace=1.5
-        ) as base:
+        with tempfile.TemporaryDirectory() as folder, core_gateway(imports="import Lean", reuse_worker=True) as base:
             pid_path = Path(folder) / "worker-pid"
             pid_probe = (
                 "#eval (do\n"
@@ -1712,13 +1710,14 @@ end Other"""
                 with self.subTest(tool=tool):
                     expired = self.run_tool(base, tool, source, timeout_seconds=2, **options)
                     self.assertEqual(expired.get("error_type"), "LeanTimeout", expired)
+                    self.assertEqual(expired.get("error"), "lean worker timeout after 2.0s", expired)
                     self.assertNotIn("failed_declarations", expired)
 
                     pid_path.unlink()
                     ready = f"import Lean\ntheorem after_{tool} : True := trivial\n"
                     recovered = self.run_tool(base, "verify_proof", ready + pid_probe, formal_statement=ready)
                     self.assertIs(recovered["okay"], True, recovered)
-                    self.assertEqual(pid_path.read_text(), worker_pid, "the gateway replaced the timed-out worker")
+                    self.assertEqual(pid_path.read_text(), worker_pid, f"the gateway replaced the timed-out worker: {expired}")
 
             retried = self.run_tool(base, "verify_proof", source, formal_statement=formal, timeout_seconds=35)
             self.assertIs(retried["okay"], False, retried)
@@ -1951,6 +1950,20 @@ end Other"""
         self.assertEqual(goals[1:], [
             f"-:{2 * index + 4}:19: info: unsolved goals at sorry:\n⊢ True" for index in range(count)
         ])
+
+    def test_proof_states_cover_a_long_tactic_sequence(self):
+        count = 1536
+        source = ("import Init\nset_option maxHeartbeats 0\ntheorem long : True := by\n"
+                  + "  skip\n" * count + "  trivial\n")
+        expected = [{"line": line, "proof_state": "⊢ True"} for line in range(3, count + 4)]
+        expected.append({"line": count + 4, "proof_state": "no goals"})
+        with core_gateway() as base:
+            for ignore_imports in (True, False):
+                with self.subTest(ignore_imports=ignore_imports):
+                    result = self.run_tool(base, "extract_proof_states", source, ignore_imports=ignore_imports)
+                    self.assertEqual(result["lean_messages"]["errors"], [])
+                    self.assertIs(result["truncated"], False)
+                    self.assertEqual(result["proof_states"], expected)
 
     def test_bulk_selection_reports_only_the_selected_goals_and_errors(self):
         count = 80

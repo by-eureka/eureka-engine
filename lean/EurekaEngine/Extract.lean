@@ -1,5 +1,5 @@
 /-
-Eureka Engine: `extract_decls`, `extract_theorems` and `extract_proof_states`.
+Eureka Engine: `extract_decls` and `extract_theorems`.
 -/
 import Lean
 import EurekaEngine.Compat
@@ -7,6 +7,7 @@ import EurekaEngine.Util
 import EurekaEngine.Frontend
 import EurekaEngine.Decls
 import EurekaEngine.Check
+import EurekaEngine.ProofStates
 
 open Lean Elab Meta
 
@@ -468,63 +469,5 @@ def extractImpl (base : BaseEnv) (args : Json) (cancelTk? : Option IO.CancelToke
 
 def extractDecls : Tool := fun base args tk => extractImpl base args tk false
 def extractTheorems : Tool := fun base args tk => extractImpl base args tk true
-
-/-! ## extract_proof_states -/
-
-/-- Byte offsets of the end of each line (1-based line index in the result's position). -/
-def lineEnds (src : String) : Array Nat := Id.run do
-  let bytes := src.toUTF8
-  let mut out := #[]
-  for i in [:bytes.size] do
-    if bytes[i]! == 10 then
-      let endPos := if i > 0 && bytes[i - 1]! == 13 then i - 1 else i
-      out := out.push endPos
-  if bytes.size == 0 || bytes[bytes.size - 1]! != 10 then out := out.push bytes.size
-  return out
-
-def extractProofStates : Tool := fun base args cancelTk? => do
-  let t0 ← tryIO nowMs
-  let content ← Args.str args "content"
-  let common ← CommonArgs.parse args
-  let p ← runProcess base (common.toConfig cancelTk?) content common.timeoutSeconds
-  tryLeanIO common.timeoutSeconds do
-    let fm := p.inputCtx.fileMap
-    let ends := lineEnds p.content
-    let cap := 10000000
-    let mut states : Array Json := #[]
-    let mut total := 0
-    let mut truncated := false
-    let mut tool : Msgs := {}
-    let mut cmdIndex := 0
-    for i in [:ends.size] do
-      checkCancellation cancelTk?
-      let line := i + 1
-      let hover : RawPos := RawPos.ofIdx ends[i]!
-      while true do
-        let some next := p.cmds[cmdIndex + 1]? | break
-        if hover.idx < next.startPos.idx then break
-        cmdIndex := cmdIndex + 1
-      let some cmd := p.cmds[cmdIndex]? | break
-      -- The editor can show goals throughout whitespace and comments after the last tactic.
-      let stop := (cmd.stx.getTrailingTailPos?.getD cmd.endPos).idx
-      if hover.idx < cmd.startPos.idx || hover.idx > stop then continue
-      let results := cmd.trees.toList.flatMap (·.goalsAt? fm hover)
-      if results.isEmpty then continue
-      let blocks ← results.filterMapM fun r => do
-        checkCancellation cancelTk?
-        let goals := if r.useAfter then r.tacticInfo.goalsAfter else r.tacticInfo.goalsBefore
-        if goals.isEmpty then return none
-        let ctx := { r.ctxInfo with mctx := if r.useAfter then r.tacticInfo.mctxAfter else r.tacticInfo.mctxBefore }
-        return some (← ppGoals ctx goals common.ppOptions)
-      let text := if blocks.isEmpty then "no goals" else "\n".intercalate blocks
-      if total + text.length > cap then
-        truncated := true
-        tool := tool.warning s!"proof_states truncated at line {line}: the 10,000,000-character cap was reached"
-        break
-      total := total + text.length
-      states := states.push (Json.mkObj [("line", line), ("proof_state", text)])
-    checkCancellation cancelTk?
-    let fields ← baseResponse p tool t0 #[("parse_ms", p.elabMs)] cancelTk?
-    return Json.mkObj <| fields.toList ++ [("proof_states", Json.arr states), ("truncated", truncated)]
 
 end EurekaEngine

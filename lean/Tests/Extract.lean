@@ -538,6 +538,53 @@ def proofStatesAtLineEnds (base : BaseEnv) : IO Unit := do
       unless messages.errors.isEmpty && !truncated && actual == expected do
         throw <| IO.userError s!"wrong proof states at line ends: {result}"
 
+def proofStateLookupMatchesEditor (base : BaseEnv) : IO Unit := do
+  let source := r#"import Init
+macro "hold" : tactic => `(tactic| skip)
+theorem mixed (n : Nat) : n = n ∧ True := by
+  have localProof : True := by
+    exact (by trivial)
+  constructor
+  all_goals
+    hold
+    first | rfl | exact localProof
+  -- α follows the completed proof
+
+theorem nested : True ∧ True := by
+  constructor
+  · skip
+    trivial
+  · (try skip; trivial)
+/- final comment for this command
+   with a second line -/
+def value := 3
+theorem incomplete : True := by
+"#
+  for ending in ["\n", "\r\n"] do
+    let source := source.replace "\n" ending
+    let result ← extractResult base extractProofStates source
+    let processed ← process base {} source
+    let fm := processed.inputCtx.fileMap
+    let ends := lineEnds processed.content
+    let mut expected := #[]
+    for i in [:ends.size] do
+      let hover := RawPos.ofIdx ends[i]!
+      let some cmd := processed.cmds.toList.reverse.find? (·.startPos.idx ≤ hover.idx) | continue
+      let stop := cmd.stx.getTrailingTailPos?.getD cmd.endPos
+      if hover > stop then continue
+      let found := cmd.trees.toList.flatMap fun tree => tree.goalsAt? fm hover
+      if found.isEmpty then continue
+      let states ← found.filterMapM fun row => do
+        let goals := if row.useAfter then row.tacticInfo.goalsAfter else row.tacticInfo.goalsBefore
+        if goals.isEmpty then return none
+        let mctx := if row.useAfter then row.tacticInfo.mctxAfter else row.tacticInfo.mctxBefore
+        some <$> ppGoals { row.ctxInfo with mctx } goals
+      let text := if states.isEmpty then "no goals" else "\n".intercalate states
+      expected := expected.push (Json.mkObj [("line", toJson (i + 1)), ("proof_state", toJson text)])
+    let actual ← IO.ofExcept (result.getObjValAs? (Array Json) "proof_states")
+    unless !actual.isEmpty && actual == expected do
+      throw <| IO.userError s!"proof states differ from the editor lookup: {actual}"
+
 def proofStateOutputLimit (base : BaseEnv) : IO Unit := do
   let literal := String.join (List.replicate 2000 "xxxxxxxxxx")
   let skips := String.join (List.replicate 280 "  skip\n")
