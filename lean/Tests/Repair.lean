@@ -337,16 +337,26 @@ def batchedOpenGoalLookups (env : Environment) : IO Unit := do
     unless empty.isEmpty do throw <| IO.userError "a lookup outside the syntax selected a node"
 
   let base := repairBase env
-  let source := "import Init\ntheorem pending : True := by\n" ++
-    String.join (List.replicate 24 ("  have h : True := by skip\n  clear h\n" ++
-      "  have h : True ∧ True := by constructor\n  clear h\n")) ++ "  trivial\n"
-  let processed ← process base {} source
-  let some pending := (← collectDecls processed).find? (·.userName == `pending)
-    | throw <| IO.userError "missing unfinished proof"
-  let blocks ← openGoalBlocks processed pending
-  let counts := (blocks.qsort (fun a b => a.1.getPos?.getD 0 < b.1.getPos?.getD 0)).map (·.2)
-  unless counts == (Array.range 48).map (fun i => i % 2 + 1) do
-    throw <| IO.userError s!"the batched lookup returned the wrong goal counts: {counts}"
+  let measureLookup (pairs : Nat) : IO (Nat × Processed × Decl) := do
+    let source := "import Init\ntheorem pending : True := by\n" ++
+      String.join (List.replicate pairs ("  have h : True := by skip\n  clear h\n" ++
+        "  have h : True ∧ True := by constructor\n  clear h\n")) ++ "  trivial\n"
+    let processed ← process base {} source
+    let some pending := (← collectDecls processed).find? (·.userName == `pending)
+      | throw <| IO.userError "missing unfinished proof"
+    let start ← IO.getNumHeartbeats
+    let blocks ← openGoalBlocks processed pending
+    let cost := (← IO.getNumHeartbeats) - start
+    let counts := (blocks.qsort (fun a b => a.1.getPos?.getD 0 < b.1.getPos?.getD 0)).map (·.2)
+    unless counts == (Array.range (2 * pairs)).map (fun i => i % 2 + 1) do
+      throw <| IO.userError s!"the batched lookup returned the wrong goal counts: {counts}"
+    return (cost, processed, pending)
+  let (smallCost, processed, pending) ← measureLookup 24
+  let (largeCost, _, _) ← measureLookup 96
+  -- Count allocations inside the lookup. Quadrupling the inputs should stay well
+  -- below the sixteenfold growth of one full traversal per diagnostic.
+  unless largeCost < 8 * smallCost do
+    throw <| IO.userError s!"open goal lookup allocations grew from {smallCost} to {largeCost}"
   let token ← IO.CancelToken.new
   token.set
   let .error (.runtime "lean worker timeout after 0.25s" (some "LeanTimeout")) ←
