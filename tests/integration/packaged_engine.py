@@ -8,6 +8,7 @@ from urllib.request import Request, urlopen
 from uuid import uuid4
 
 from tests.integration.core_gateway import MODULE_HEADER, MODULE_PROBE, ROOT, gateway_process
+from tests.integration.plausible import MUTUAL_SAMPLE_SOURCE, assert_mutual_sample_outcomes
 
 
 class PackagedEngine(unittest.TestCase):
@@ -161,6 +162,11 @@ class PackagedEngine(unittest.TestCase):
         self.assertEqual(result["disproof_outcomes"], {"certain": "inconclusive", "impossible": "counterexample"})
         self.assertEqual(result["disproved_theorems"], ["impossible"])
         self.assertIn("Found a counter-example!\nx := ()", result["results"]["impossible"])
+
+    def test_packaged_plausible_keeps_mutual_disproofs_in_scope(self):
+        source = MUTUAL_SAMPLE_SOURCE.replace("import Plausible", self.imports, 1)
+        result = self.run_tool("disprove", content=source, terminal_tactics=[], ignore_imports=False)
+        assert_mutual_sample_outcomes(self, result)
 
     def test_strict_mathlib_import_from_the_candidate_image(self):
         source = ("import Mathlib.Tactic.Ring\n"

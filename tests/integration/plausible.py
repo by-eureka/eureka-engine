@@ -18,6 +18,30 @@ LOCAL_SAMPLE_GENERATOR = (
     "  interp _ := .only\n"
 )
 
+MUTUAL_SAMPLE_SOURCE = (
+    LOCAL_SAMPLE_GENERATOR +
+    "mutual\n"
+    "  theorem localFirst (x : Sample) : x ≠ x := sorry\n"
+    "  theorem localSecond (x : Sample) : x ≠ x := sorry\n"
+    "end\nend\n"
+    "mutual\n"
+    "  theorem outsideFirst (x : Sample) : x ≠ x := sorry\n"
+    "  theorem outsideSecond (x : Sample) : x ≠ x := sorry\n"
+    "end\n"
+)
+
+
+def assert_mutual_sample_outcomes(test, result):
+    test.assertEqual(result["lean_messages"]["errors"], [], result)
+    test.assertEqual(result["disproof_outcomes"], {
+        "localFirst": "counterexample", "localSecond": "counterexample",
+        "outsideFirst": "inconclusive", "outsideSecond": "inconclusive",
+    }, result)
+    test.assertEqual(result["disproved_theorems"], ["localFirst", "localSecond"])
+    for theorem in result["disproved_theorems"]:
+        test.assertIn("Found a counter-example!", result["results"][theorem])
+        test.assertIn("x := ()", result["results"][theorem])
+
 
 class PlausibleContract(unittest.TestCase):
     def setUp(self):
@@ -77,24 +101,7 @@ class PlausibleContract(unittest.TestCase):
         self.assertIn("x := ()", result["results"]["localClaim"])
 
     def test_mutual_disproofs_keep_the_sample_generator_inside_its_section(self):
-        source = (LOCAL_SAMPLE_GENERATOR +
-                  "mutual\n"
-                  "  theorem localFirst (x : Sample) : x ≠ x := sorry\n"
-                  "  theorem localSecond (x : Sample) : x ≠ x := sorry\n"
-                  "end\nend\n"
-                  "mutual\n"
-                  "  theorem outsideFirst (x : Sample) : x ≠ x := sorry\n"
-                  "  theorem outsideSecond (x : Sample) : x ≠ x := sorry\n"
-                  "end\n")
         for cached_imports in (True, False):
             with self.subTest(cached_imports=cached_imports):
-                result = self.disprove(source, ignore_imports=cached_imports)
-                self.assertEqual(result["lean_messages"]["errors"], [], result)
-                self.assertEqual(result["disproof_outcomes"], {
-                    "localFirst": "counterexample", "localSecond": "counterexample",
-                    "outsideFirst": "inconclusive", "outsideSecond": "inconclusive",
-                }, result)
-                self.assertEqual(result["disproved_theorems"], ["localFirst", "localSecond"])
-                for theorem in result["disproved_theorems"]:
-                    self.assertIn("Found a counter-example!", result["results"][theorem])
-                    self.assertIn("x := ()", result["results"][theorem])
+                result = self.disprove(MUTUAL_SAMPLE_SOURCE, ignore_imports=cached_imports)
+                assert_mutual_sample_outcomes(self, result)
