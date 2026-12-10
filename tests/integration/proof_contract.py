@@ -1688,14 +1688,38 @@ end Other"""
             ])
             self.assertEqual({marker.name for marker in markers.iterdir()}, {str(i) for i in range(count)})
 
+    def test_linked_declarations_finish_auditing_before_the_deadline(self):
+        names = [f"claim{i}" for i in range(3200)]
+        declarations = ["axiom premise : True\ntheorem claim0 : True := premise\n"]
+        declarations.extend(
+            f"theorem {name} : True := {previous}\n" for previous, name in zip(names, names[1:])
+        )
+        source = "import Init\n" + "".join(declarations)
+        formal = f"import Init\ntheorem {names[-1]} : True := sorry\n"
+        expected = [f"In '{name}': Axiom 'premise' is not in the allowed set of standard axioms" for name in names]
+        with core_gateway(reuse_worker=True) as base:
+            for ignore_imports in (True, False):
+                for tool, options, messages in (
+                    ("check", {}, "warnings"),
+                    ("verify_proof", {"formal_statement": formal}, "errors"),
+                ):
+                    with self.subTest(tool=tool, ignore_imports=ignore_imports):
+                        result = self.run_tool(base, tool, source, ignore_imports=ignore_imports,
+                                               timeout_seconds=3, **options)
+                        self.assertNotIn("error_type", result)
+                        self.assertIs(result["okay"], tool == "check")
+                        self.assertEqual(result["lean_messages"]["errors"], [])
+                        self.assertEqual(result["failed_declarations"], names)
+                        self.assertEqual(result["tool_messages"][messages], expected)
+
     def test_deadline_during_declaration_audit_preserves_worker(self):
         count = 3200
-        declarations = ["theorem claim0 : True := trivial\n"]
-        declarations.extend(f"theorem claim{i} : True := claim{i - 1}\n" for i in range(1, count))
-        source = (
-            "import Lean\n" + "".join(declarations)
-            + "axiom extraAssumption : True\ntheorem unchecked : True := extraAssumption\n"
-        )
+        premises = [f"premise{i}" for i in range(96)]
+        # Many distinct assumptions still require substantial audit work, even with reuse.
+        source = "import Lean\n" + "".join(f"axiom {name} : True\n" for name in premises)
+        binders = " ".join("(_ : True)" for _ in premises)
+        source += f"theorem claim0 : True := (fun {binders} => True.intro) {' '.join(premises)}\n"
+        source += "".join(f"theorem claim{i} : True := claim{i - 1}\n" for i in range(1, count))
         formal = f"import Lean\ntheorem claim{count - 1} : True := sorry\n"
         with tempfile.TemporaryDirectory() as folder, core_gateway(imports="import Lean", reuse_worker=True) as base:
             pid_path = Path(folder) / "worker-pid"
@@ -1708,7 +1732,9 @@ end Other"""
             worker_pid = pid_path.read_text()
             for tool, options in (("verify_proof", {"formal_statement": formal}), ("check", {})):
                 with self.subTest(tool=tool):
-                    expired = self.run_tool(base, tool, source, timeout_seconds=2, **options)
+                    pid_path.unlink()
+                    expired = self.run_tool(base, tool, source + pid_probe, timeout_seconds=2, **options)
+                    self.assertTrue(pid_path.is_file(), "deadline fired before the final command")
                     self.assertEqual(expired.get("error_type"), "LeanTimeout", expired)
                     self.assertEqual(expired.get("error"), "lean worker timeout after 2.0s", expired)
                     self.assertNotIn("failed_declarations", expired)
@@ -1718,14 +1744,6 @@ end Other"""
                     recovered = self.run_tool(base, "verify_proof", ready + pid_probe, formal_statement=ready)
                     self.assertIs(recovered["okay"], True, recovered)
                     self.assertEqual(pid_path.read_text(), worker_pid, f"the gateway replaced the timed-out worker: {expired}")
-
-            retried = self.run_tool(base, "verify_proof", source, formal_statement=formal, timeout_seconds=35)
-            self.assertIs(retried["okay"], False, retried)
-            self.assertEqual(retried["failed_declarations"], ["unchecked"])
-            self.assertEqual(retried["lean_messages"]["errors"], [])
-            self.assertEqual(retried["tool_messages"]["errors"], [
-                "In 'unchecked': Axiom 'extraAssumption' is not in the allowed set of standard axioms"
-            ])
 
     def test_deadline_during_environment_linting(self):
         with tempfile.TemporaryDirectory() as folder, core_gateway(imports="import Lean") as base:

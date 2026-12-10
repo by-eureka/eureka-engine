@@ -139,6 +139,7 @@ jobs:
             .["Repair.c"].summary as $repair | .["Verify.c"].summary as $verify |
             .["Check.c"].summary as $check | .["Worker.c"].summary as $worker |
             .["Frontend.c"].summary as $frontend | .["Decls.c"].summary as $decls |
+            .["AxiomAudit.c"].summary as $axiomAudit |
             .["ElaboratedDecls.c"].summary as $elaborated |
             .["Compat.c"].summary as $compat | .["Util.c"].summary as $util |
             .["StrictProcess.c"].summary as $strict | .["Deadline.c"].summary as $deadline |
@@ -155,6 +156,7 @@ jobs:
             $disprove.lines.percent >= 51.25 and $disprove.branches.percent >= 47.25 and
             $frontend.lines.percent >= 57.5 and $frontend.branches.percent >= 51.5 and
             $decls.lines.percent >= 62 and $decls.branches.percent >= 56 and
+            $axiomAudit.lines.percent >= 60 and $axiomAudit.branches.percent >= 58.5 and
             $elaborated.lines.percent >= 61.5 and $elaborated.branches.percent >= 57.5 and
             $compat.lines.percent >= 55 and $compat.branches.percent >= 66 and
             $util.lines.percent >= 53 and $util.branches.percent >= 55 and
