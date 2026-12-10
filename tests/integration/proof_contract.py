@@ -3739,6 +3739,23 @@ end Other"""
                         self.assert_importable(body, f"example : True := {name}\n"
                                                "example : Library.Nested.entry = 8 := rfl\n", "ProofLocalOpen")
 
+    def test_extraction_preserves_declarations_named_by_term_local_opens(self):
+        cases = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())["additional_cases"]
+        case, = (row for row in cases if row["name"] == "extract a proof with declarations named by term-local opens")
+        with core_gateway() as base:
+            for tool in ("extract_decls", "extract_theorems"):
+                for ignore_imports in (True, False):
+                    with self.subTest(tool=tool, ignore_imports=ignore_imports):
+                        result = self.run_tool(base, tool, case["args"]["content"], ignore_imports=ignore_imports)
+                        self.assertEqual(result["lean_messages"]["errors"], [], result)
+                        document = result["documents"][case["document"]]
+                        self.assertEqual(document["local_type_dependencies"], [])
+                        self.assertEqual(document["local_value_dependencies"], [])
+                        body = document["content"]
+                        self.assertIn("def extractionScopeSeed := 7", body)
+                        self.assertNotIn("def unrelated", body)
+                        self.assert_importable(body, case["consumer"], "TermOpenExtraction")
+
     def test_extraction_replays_scope_commands_produced_by_macros(self):
         cases = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())["additional_cases"]
         case, = (row for row in cases if row["name"] == "extract a declaration in a namespace opened by a macro")

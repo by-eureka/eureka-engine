@@ -1038,6 +1038,21 @@ class PackagedEngine(unittest.TestCase):
                 self.assertIs(checked["okay"], True, checked)
                 self.assertEqual(checked["failed_declarations"], [])
 
+    def test_mathlib_extraction_preserves_declarations_named_by_term_local_opens(self):
+        cases = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())["additional_cases"]
+        case, = (row for row in cases if row["name"] == "extract a proof with declarations named by term-local opens")
+        source = case["args"]["content"].replace("import Init", self.imports, 1)
+        extracted = self.run_tool(case["tool"], content=source, ignore_imports=False)
+        self.assertEqual(extracted["lean_messages"]["errors"], [], extracted)
+        document = extracted["documents"][case["document"]]
+        self.assertEqual(document["local_type_dependencies"], [])
+        self.assertEqual(document["local_value_dependencies"], [])
+        content = document["content"]
+        self.assertNotIn("def unrelated", content)
+        checked = self.run_tool("check", content=content + "\n" + case["consumer"], ignore_imports=False)
+        self.assertIs(checked["okay"], True, checked)
+        self.assertEqual(checked["failed_declarations"], [])
+
     def test_mathlib_extraction_respects_local_shadowing(self):
         identity = "(coefficient + add_comm)^2 = coefficient^2 + 2*coefficient*add_comm + add_comm^2"
         statement = f"theorem expanded (coefficient add_comm : ℚ) : {identity}"

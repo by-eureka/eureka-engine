@@ -955,6 +955,24 @@
     },
     {
       "tool": "extract_theorems",
+      "name": "extract a proof with declarations named by term-local opens",
+      "args": {
+        "content": "import Init\ndef extractionScopeSeed := 7\nnamespace OpenFixture.Inner\ndef selected := extractionScopeSeed\ndef renamed := 8\ndef hidden := 9\ndef unrelated := 10\nend OpenFixture.Inner\ntheorem OpenFixture.replayOpen : True :=\n  open Inner (selected) in\n  open Inner renaming renamed -> nickname in\n  open Inner hiding hidden in\n  by trivial\n"
+      },
+      "expected": {
+        "documents": {
+          "OpenFixture.replayOpen": {
+            "kind": "theorem",
+            "local_type_dependencies": [],
+            "local_value_dependencies": []
+          }
+        }
+      },
+      "document": "OpenFixture.replayOpen",
+      "consumer": "example : True := OpenFixture.replayOpen\nexample : OpenFixture.Inner.selected = 7 := rfl\nexample : OpenFixture.Inner.renamed = 8 := rfl\nexample : OpenFixture.Inner.hidden = 9 := rfl"
+    },
+    {
+      "tool": "extract_theorems",
       "name": "extract a declaration in a namespace opened by a macro",
       "args": {
         "content": "import Init\nmacro \"enter \" name:ident : command => `(namespace $name)\nmacro \"leave \" name:ident : command => `(end $name)\nmacro \"activateNat\" : command => `(open Nat)\nmacro \"activateNumbers\" : command => `(activateNat)\nmacro \"emit \" n:ident : command => `(def $n := 19)\nenter Trial.Inner\nopen Nat in def spare := succ 1\nemit unused\ntheorem inside : True := trivial\nleave Trial.Inner\ntheorem outside : True := trivial\nactivateNumbers\ntheorem withOpen : succ 0 = 1 := rfl\n"
