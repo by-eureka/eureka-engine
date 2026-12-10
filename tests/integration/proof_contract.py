@@ -643,6 +643,28 @@ end Other"""
             parsed = self.run_tool(base, "extract_decls", source + "\n#check doesNotExist", elaborate=False)
             self.assertEqual(parsed["lean_messages"]["errors"], [])
 
+    def test_large_named_selection_checks_only_requested_proofs_in_source_order(self):
+        count = 128
+        bodies = ("sorry", "by exact Nat.zero", "trivial", "by exact Nat.zero")
+        source = (
+            "import Init\nnamespace Batch.Inner\n"
+            + "".join(f"theorem «claim.{i}» : True := {bodies[i % 4]}\n" for i in range(count))
+            + "theorem tail : True := sorry\nend Batch.Inner\n"
+        )
+        names = [
+            f"{'Batch.' if i % 4 == 2 else ''}Inner.«claim.{i}»"
+            for i in reversed(range(0, count, 2))
+        ]
+        failed = [f"Batch.Inner.«claim.{i}»" for i in range(0, count, 4)] + ["Batch.Inner.tail"]
+        with core_gateway() as base:
+            for ignore_imports in (True, False):
+                with self.subTest(ignore_imports=ignore_imports):
+                    checked = self.run_tool(base, "check", source, names=names, indices=[-1],
+                                            ignore_imports=ignore_imports)
+                    self.assertIs(checked["okay"], True, checked)
+                    self.assertEqual(checked["lean_messages"]["errors"], [])
+                    self.assertEqual(checked["failed_declarations"], failed)
+
     def test_crlf_edits_keep_the_source_and_parser_positions_in_sync(self):
         with core_gateway() as base:
             lines = ["namespace Ω", "theorem α₁ : True := by", "  skip", "  trivial", "end Ω", ""]
