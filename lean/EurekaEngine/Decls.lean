@@ -744,83 +744,89 @@ private def errorReplays (tactics : List ErrorTactic) : List ErrorTactic := Id.r
     (caller.mctxAfter.eAssignment.find? goal).any Expr.isSyntheticSorry
   return if recovered.isEmpty then tactics else recovered
 
+private def commandGoalInfos (cmd : CmdInfo) (fm : FileMap)
+    (visible : RawPos → Bool) (owners? : Option (Std.HashSet Name))
+    (cancelTk? : Option IO.CancelToken) (out : Array String) : IO (Array String) := do
+  let visibleContext (ctx : ContextInfo) := owners?.all fun owners => ctx.parentDecl?.all owners.contains
+  let location (ctx : ContextInfo) (pos : RawPos) :=
+    Name.num ((owners?.bind fun _ => ctx.parentDecl?).getD .anonymous) pos.idx
+  let mut out := out
+  let mut errorSites : Array (Nat × Position) := #[]
+  let mut errorTactics : Std.HashMap Nat (List ErrorTactic) := {}
+  for message in cmd.messages do
+    checkCancellation cancelTk?
+    if message.severity != .error then continue
+    let pos := fm.ofPosition message.pos
+    if !visible pos || errorTactics.contains pos.idx then continue
+    errorSites := errorSites.push (pos.idx, message.pos)
+    errorTactics := errorTactics.insert pos.idx []
+  let mut tacticPositions : Std.HashSet Name := {}
+  let mut tacticSorries : Array SorryGoal := #[]
+  let mut termSorries : Array SorryGoal := #[]
+  let trackParents := if errorSites.isEmpty then none else some []
+  let infos := cmd.trees.foldl (fun acc tree =>
+    foldInfoTree tree id (fun ctx info parents acc => acc.push (ctx, info, parents))
+      acc none trackParents) (#[] : Array (ContextInfo × Info × List TacticInfo))
+  for (ctx, info, parents) in infos do
+    checkCancellation cancelTk?
+    match info with
+    | .ofTacticInfo tactic =>
+      let some pos := tactic.stx.getPos? | continue
+      tacticPositions := tacticPositions.insert (location ctx pos)
+      if tactic.stx.isOfKind ``Parser.Tactic.tacticSorry then
+        tacticSorries := tacticSorries.push { ctx, pos, render := ppGoals ctx tactic.goalsBefore }
+      if let some current := errorTactics[pos.idx]? then
+        if !visibleContext ctx then continue
+        let entry : ErrorTactic := { ctx, tactic, parents }
+        let mut updated := [entry]
+        if let some best := current.head? then
+          let previous := best.tactic
+          if !narrowerTactic pos tactic previous then
+            if tactic.stx.getKind != previous.stx.getKind || narrowerTactic pos previous tactic then continue
+            -- One tactic syntax can be elaborated separately for several goals.
+            updated := entry :: current
+        errorTactics := errorTactics.insert pos.idx updated
+    | .ofTermInfo term =>
+      if let some goal := termSorryGoal ctx term then
+        termSorries := termSorries.push goal
+    | _ => pure ()
+  let mut sorrySites : Array (Name × RawPos) := #[]
+  let mut sorryRenders : Std.HashMap Name (List (IO String)) := {}
+  -- A term-level `sorry` nested in the `sorry` tactic shares its position.
+  let standaloneTermSorries :=
+    termSorries.filter fun goal => !tacticPositions.contains (location goal.ctx goal.pos)
+  for goal in tacticSorries ++ standaloneTermSorries do
+    checkCancellation cancelTk?
+    if !visible goal.pos || !visibleContext goal.ctx then continue
+    let key := location goal.ctx goal.pos
+    let group := sorryRenders[key]?
+    if group.isNone then
+      sorrySites := sorrySites.push (key, goal.pos)
+    sorryRenders := sorryRenders.insert key (goal.render :: group.getD [])
+  for (key, pos) in sorrySites do
+    checkCancellation cancelTk?
+    let lc := fm.toPosition pos
+    let goals ← renderGoalSnapshots (sorryRenders.getD key []).reverse cancelTk?
+    out := out.push s!"-:{lc.line}:{lc.column}: info: unsolved goals at sorry:\n{goals}"
+  for (offset, pos) in errorSites do
+    checkCancellation cancelTk?
+    let renders := (errorReplays (errorTactics.getD offset [])).reverse.map fun entry =>
+      ppGoals entry.ctx entry.tactic.goalsBefore
+    let goals ← renderGoalSnapshots renders cancelTk?
+    let goals := if goals == "no goals" then "" else goals
+    out := out.push s!"-:{pos.line}:{pos.column}: info: unsolved goals at error:\n{goals}"
+  return out
+
 /-- Report the distinct goal states for each location with a sorry or tactic error. -/
 def goalInfos (p : Processed) (onlyCmds : Option (Std.HashSet Nat) := none)
     (visible : RawPos → Bool := fun _ => true) (owners? : Option (Std.HashSet Name) := none)
     (cancelTk? : Option IO.CancelToken := none) : IO (Array String) := do
-  let fm := p.inputCtx.fileMap
-  let visibleContext (ctx : ContextInfo) := owners?.all fun owners => ctx.parentDecl?.all owners.contains
-  let location (ctx : ContextInfo) (pos : RawPos) :=
-    Name.num ((owners?.bind fun _ => ctx.parentDecl?).getD .anonymous) pos.idx
   let mut out := #[]
   for cmd in p.cmds do
     checkCancellation cancelTk?
     if let some only := onlyCmds then
       if !only.contains cmd.index then continue
-    let mut errorSites : Array (Nat × Position) := #[]
-    let mut errorTactics : Std.HashMap Nat (List ErrorTactic) := {}
-    for message in cmd.messages do
-      checkCancellation cancelTk?
-      if message.severity != .error then continue
-      let pos := fm.ofPosition message.pos
-      if !visible pos || errorTactics.contains pos.idx then continue
-      errorSites := errorSites.push (pos.idx, message.pos)
-      errorTactics := errorTactics.insert pos.idx []
-    let mut tacticPositions : Std.HashSet Name := {}
-    let mut tacticSorries : Array SorryGoal := #[]
-    let mut termSorries : Array SorryGoal := #[]
-    let trackParents := if errorSites.isEmpty then none else some []
-    let infos := cmd.trees.foldl (fun acc tree =>
-      foldInfoTree tree id (fun ctx info parents acc => acc.push (ctx, info, parents))
-        acc none trackParents) (#[] : Array (ContextInfo × Info × List TacticInfo))
-    for (ctx, info, parents) in infos do
-      checkCancellation cancelTk?
-      match info with
-      | .ofTacticInfo tactic =>
-        let some pos := tactic.stx.getPos? | continue
-        tacticPositions := tacticPositions.insert (location ctx pos)
-        if tactic.stx.isOfKind ``Parser.Tactic.tacticSorry then
-          tacticSorries := tacticSorries.push { ctx, pos, render := ppGoals ctx tactic.goalsBefore }
-        if let some current := errorTactics[pos.idx]? then
-          if !visibleContext ctx then continue
-          let entry : ErrorTactic := { ctx, tactic, parents }
-          if let some best := current.head? then
-            let previous := best.tactic
-            if narrowerTactic pos tactic previous then
-              errorTactics := errorTactics.insert pos.idx [entry]
-            else if tactic.stx.getKind == previous.stx.getKind && !narrowerTactic pos previous tactic then
-              -- One tactic syntax can be elaborated separately for several goals.
-              errorTactics := errorTactics.insert pos.idx (entry :: current)
-          else
-            errorTactics := errorTactics.insert pos.idx [entry]
-      | .ofTermInfo term =>
-        if let some goal := termSorryGoal ctx term then
-          termSorries := termSorries.push goal
-      | _ => pure ()
-    let mut sorrySites : Array (Name × RawPos) := #[]
-    let mut sorryRenders : Std.HashMap Name (List (IO String)) := {}
-    -- A term-level `sorry` nested in the `sorry` tactic shares its position.
-    let standaloneTermSorries :=
-      termSorries.filter fun goal => !tacticPositions.contains (location goal.ctx goal.pos)
-    for goal in tacticSorries ++ standaloneTermSorries do
-      checkCancellation cancelTk?
-      if !visible goal.pos || !visibleContext goal.ctx then continue
-      let key := location goal.ctx goal.pos
-      if !sorryRenders.contains key then
-        sorrySites := sorrySites.push (key, goal.pos)
-      sorryRenders := sorryRenders.alter key fun group => some (goal.render :: group.getD [])
-    for (key, pos) in sorrySites do
-      checkCancellation cancelTk?
-      let lc := fm.toPosition pos
-      let goals ← renderGoalSnapshots (sorryRenders.getD key []).reverse cancelTk?
-      out := out.push s!"-:{lc.line}:{lc.column}: info: unsolved goals at sorry:\n{goals}"
-    for (offset, pos) in errorSites do
-      checkCancellation cancelTk?
-      let renders := (errorReplays (errorTactics.getD offset [])).reverse.map fun entry =>
-        ppGoals entry.ctx entry.tactic.goalsBefore
-      let goals ← renderGoalSnapshots renders cancelTk?
-      let goals := if goals == "no goals" then "" else goals
-      out := out.push s!"-:{pos.line}:{pos.column}: info: unsolved goals at error:\n{goals}"
+    out ← commandGoalInfos cmd p.inputCtx.fileMap visible owners? cancelTk? out
   checkCancellation cancelTk?
   return out
 
