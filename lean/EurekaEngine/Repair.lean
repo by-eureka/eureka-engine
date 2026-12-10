@@ -668,7 +668,9 @@ def runRepairs (base : BaseEnv) (cfg : ProcessConfig) (s0 : RepairState)
         let generatedEdits := orderedEdits (← extraneousTacticEdits s d cfg.cancelTk?)
         s ← applyGeneratedProofRepair s base cfg d generatedEdits pass generatedEdits.size
     | "apply_terminal_tactics" =>
-      for slot in [:s.selectedLocations.size] do s ← terminalRepairs base cfg s slot terminalTactics
+      -- The parser measures offsets in LF-normalized source, including newly inserted tactic text.
+      let tactics := terminalTactics.map String.crlfToLf
+      for slot in [:s.selectedLocations.size] do s ← terminalRepairs base cfg s slot tactics
     | "replace_unsafe_tactics" =>
       for slot in [:s.selectedLocations.size] do
         let mut next := 0

@@ -239,6 +239,20 @@ def terminalRepairBoundaries (env : Environment) : IO Unit := do
   run (s!"theorem answer : {statement} := by\n  have h : {statement} := by\n    sorry\n  exact h\n")
     tactic tactic s!"example : {statement} := answer\n"
 
+def terminalRepairLineEndings (env : Environment) : IO Unit := do
+  let base := repairBase env
+  let source := "import Init\ntheorem first : True ∧ True := ⟨sorry, sorry⟩\n" ++
+    "theorem second : True := sorry\n"
+  let expected := source.replace "sorry" "by (\nskip\ntrivial\n)"
+  let p ← process base {} source
+  let original : RepairState := { content := p.content, p, decls := ← collectDecls p }
+  for tactic in #["skip\ntrivial", "skip\r\ntrivial"] do
+    let result ← runRepairs base {} (original.select original.decls) #["apply_terminal_tactics"] #[tactic]
+    unless result.content == expected && result.p.content == expected && result.tool.errors.isEmpty &&
+        (result.stats.find? (·.1 == "apply_terminal_tactics")).any (·.2 == 3) &&
+        result.decls.all (fun decl => (declHealth result.p decl).clean) do
+      throw <| IO.userError s!"multiline terminal tactic lost a repair: {repr result.content}"
+
 def terminalRepairMacroProofs (env : Environment) : IO Unit := do
   let base := repairBase env
   let pass := "apply_terminal_tactics"

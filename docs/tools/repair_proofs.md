@@ -90,7 +90,7 @@ The first `rfl` closes the goal. Engine removes the remaining tactics and return
     If not specified, all repairs are applied. See below for available repairs.
 
 ??? "`terminal_tactics` · list · default: `['grind']` · Tactics to try for closing goals"
-    Used when `apply_terminal_tactics` repair is applied. Tactics tried in order; stops on first success. Defaults to `grind`.
+    The `apply_terminal_tactics` repair tries these tactics in order and stops at the first success. Multiline tactics accept LF and CRLF. The edited source keeps the input file’s line endings. Defaults to `grind`.
 
 ??? "`mathlib_options` · bool · default: `False` · Enable Mathlib options"
     If true, enables conventional Mathlib options. This toggle sets `linter.mathlibStandardSet` to true, `autoImplicit` to false, `relaxedAutoImplicit` to false, and `pp.unicode.fun` to true. It also runs the `#lint` environment linters and reports their findings in `lean_messages`.

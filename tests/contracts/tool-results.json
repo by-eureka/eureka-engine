@@ -1696,6 +1696,28 @@
     },
     {
       "tool": "repair_proofs",
+      "name": "repair multiple holes with a multiline CRLF tactic",
+      "args": {
+        "content": "import Init\ntheorem repaired : True ∧ True := ⟨sorry, sorry⟩\n-- Preserve the comment on the next theorem.\ntheorem following : True := sorry\n",
+        "repairs": [
+          "apply_terminal_tactics"
+        ],
+        "terminal_tactics": [
+          "skip\r\ntrivial"
+        ]
+      },
+      "expected": {
+        "okay": true,
+        "repair_stats": {
+          "apply_terminal_tactics": 3
+        }
+      },
+      "contains": "import Init\ntheorem repaired : True ∧ True := ⟨by (\nskip\ntrivial\n), by (\nskip\ntrivial\n)⟩\n-- Preserve the comment on the next theorem.\ntheorem following : True := by (\nskip\ntrivial\n)\n",
+      "formal_statement": "import Init\ntheorem repaired : True ∧ True := ⟨sorry, sorry⟩\n-- Preserve the comment on the next theorem.\ntheorem following : True := sorry\n",
+      "consumer": "example : True ∧ True ∧ True := ⟨repaired.1, repaired.2, following⟩"
+    },
+    {
+      "tool": "repair_proofs",
       "name": "count one source edit for a tactic repeated across closed goals",
       "args": {
         "content": "import Init\ntheorem both : True ∧ True := by\n  constructor\n  all_goals\n    trivial -- keep the proof note\n    exact True.intro\n",
