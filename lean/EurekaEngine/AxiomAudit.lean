@@ -87,8 +87,8 @@ private def Traversal.step (state : Traversal) (env importEnv : Environment) (ro
   state := { state with visited := state.visited.insert name }
   let isRoot := name == root
   let cached? := if isRoot then none else summaries?.bind (·[name]?)
-  let deps := match cached? with
-    | some axioms => { axioms }
+  let deps : Dependencies := match cached? with
+    | some axioms => { axioms := axioms }
     | none => axiomDependencies env importEnv isRoot name
   for axiomName in deps.axioms do
     unless state.seenAxioms.contains axiomName do
