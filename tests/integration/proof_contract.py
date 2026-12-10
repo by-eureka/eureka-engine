@@ -816,6 +816,36 @@ end Other"""
             self.assertIs(unrelated["okay"], False)
             self.assertEqual(unrelated["failed_declarations"], ["claim"])
 
+    def test_verifier_keeps_assumptions_and_generated_proofs_in_large_documents(self):
+        count = 128
+        header = (
+            "import Init\n"
+            'macro "emitClaim" name:ident "from" proof:term : command =>\n'
+            "  `(theorem $name : True := $proof)\n"
+            "namespace Premises\nabbrev Claim := True\n"
+            + "".join(f"axiom premise{i} : Claim\n" for i in range(count))
+        )
+        formal = header + "theorem earlier : True := sorry\nemitClaim generated from (by sorry)\nend Premises\n"
+        candidate = (
+            header + f"theorem earlier : True := premise0\nemitClaim generated from premise{count - 1}\n"
+            "end Premises\n"
+        )
+        changed = candidate.replace(f"axiom premise{count - 1} : Claim", f"axiom premise{count - 1} : True")
+        with core_gateway() as base:
+            for ignore_imports in (True, False):
+                with self.subTest(ignore_imports=ignore_imports):
+                    options = {"formal_statement": formal, "ignore_imports": ignore_imports,
+                               "allow_statement_axioms": True}
+                    accepted = self.run_tool(base, "verify_proof", candidate, **options)
+                    self.assertIs(accepted["okay"], True, accepted)
+                    self.assertEqual(accepted["failed_declarations"], [])
+                    rejected = self.run_tool(base, "verify_proof", changed, **options)
+                    self.assertIs(rejected["okay"], False, rejected)
+                    self.assertEqual(rejected["lean_messages"]["errors"], [])
+                    self.assertEqual(rejected["failed_declarations"], ["Premises.generated"])
+                    self.assertTrue(any(f"Axiom 'Premises.premise{count - 1}'" in error
+                                        for error in rejected["tool_messages"]["errors"]))
+
     def test_extracted_type_hashes_deduplicate_polymorphic_matches_across_files(self):
         def theorem(name, u, v, alternative="b = b"):
             return (f"theorem {name}.{{{u},{v}}} (α : Type {u}) (β : Type {v}) (a : α) (b : β) (p : Bool) : "
