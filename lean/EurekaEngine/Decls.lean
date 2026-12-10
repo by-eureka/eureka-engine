@@ -307,13 +307,47 @@ def ResolvedSelection.includesStart (selection : ResolvedSelection) (start : Raw
 def ResolvedSelection.includes (selection : ResolvedSelection) (d : SynDecl) : Bool :=
   selection.includesStart d.startPos
 
-private def findNamedDecls (pool : Array ((SynDecl × Name) × Nat)) (reportedNames : Std.HashMap Nat Name)
-    (accept : Name → Bool) : Array (Nat × Name) :=
-  pool.filterMap fun ((decl, written), index) =>
-    if let some reported := reportedNames[decl.startPos.idx]?.filter accept then
-      some (index, reported)
-    else if accept written then some (index, written)
-    else none
+private abbrev NameMatches := List (Nat × Name)
+
+private structure DeclarationNameMatches where
+  exact : Std.HashMap Name NameMatches
+  rendered : Std.HashMap String NameMatches
+  suffix : Std.HashMap Name NameMatches
+
+/-- Enumerate nonempty suffixes without conflating numeric and quoted string components. -/
+private def selectionSuffixes : Name → Array Name
+  | .anonymous => #[]
+  | .str parent last =>
+    (selectionSuffixes parent).map (fun suffix => .str suffix last) |>.push (.str .anonymous last)
+  | .num parent last =>
+    (selectionSuffixes parent).map (fun suffix => .num suffix last) |>.push (.num .anonymous last)
+
+private def recordNameMatch [BEq α] [Hashable α] (groups : Std.HashMap α NameMatches)
+    (key : α) (index : Nat) (name : Name) : Std.HashMap α NameMatches := Id.run do
+  let some entries := groups[key]? | return groups
+  if let (previous, _) :: _ := entries then
+    if previous == index then return groups
+  -- Prepend so a large ambiguous group can be collected in linear time.
+  return groups.insert key ((index, name) :: entries)
+
+private def indexDeclarationNames (names : Array String) (targets : Array Name)
+    (pool : Array ((SynDecl × Name) × Nat)) (reportedNames : Std.HashMap Nat Name) :
+    DeclarationNameMatches := Id.run do
+  let mut exact : Std.HashMap Name NameMatches :=
+    targets.foldl (fun groups key => groups.insert key []) (Std.HashMap.emptyWithCapacity targets.size)
+  let mut rendered : Std.HashMap String NameMatches :=
+    names.foldl (fun groups key => groups.insert key []) (Std.HashMap.emptyWithCapacity names.size)
+  let mut suffix := exact
+  for ((decl, written), index) in pool do
+    -- When both aliases match at the same priority, report the elaborated name.
+    for name in reportedNames[decl.startPos.idx]?.toArray.push written do
+      exact := recordNameMatch exact name index name
+      rendered := recordNameMatch rendered name.toString index name
+      let unscoped := name.eraseMacroScopes
+      let keys := if unscoped.isAnonymous then #[unscoped] else selectionSuffixes unscoped
+      for key in keys do
+        suffix := recordNameMatch suffix key index name
+  return { exact, rendered, suffix }
 
 /-- Resolve names and indices against the source order. Reported names add selectors for the
 same declarations. Return input indices so declarations can share a source position. -/
@@ -322,22 +356,22 @@ def resolveSelectionIndices (sel : Selection) (decls : Array (SynDecl × Name))
     Except String (Array Nat) := do
   let pool := decls.zipIdx.filter fun ((d, _), _) => !sel.theoremsOnly || d.isTheorem
   let mut chosen := #[]
-  if let some names := sel.names? then
-    for n in names do
-      let target := n.toName
-      let exact := findNamedDecls pool reportedNames (· == target)
+  if let some names := sel.names?.filter (!·.isEmpty) then
+    let targets := names.map String.toName
+    let lookup := indexDeclarationNames names targets pool reportedNames
+    for (n, target) in names.zip targets do
+      let exact := lookup.exact[target]?.getD []
       -- The rendered keys of hygienic names can contain numeric Name components.
-      let exact := if exact.isEmpty then findNamedDecls pool reportedNames (fun name => name.toString == n) else exact
-      let found := if exact.isEmpty then
-        findNamedDecls pool reportedNames (fun name => nameEndsWith name.eraseMacroScopes target)
-        else exact
-      if found.size != 1 && deferName target then continue
-      if found.isEmpty then
-        throw s!"No declaration named '{n}' found"
-      if found.size > 1 then
-        let cands := ", ".intercalate (found.map (toString ·.2)).toList
+      let rendered := if exact.isEmpty then lookup.rendered[n]?.getD [] else exact
+      let found := if rendered.isEmpty then lookup.suffix[target]?.getD [] else rendered
+      match found with
+      | [(index, _)] => chosen := chosen.push index
+      | _ =>
+        if deferName target then continue
+        if found.isEmpty then
+          throw s!"No declaration named '{n}' found"
+        let cands := ", ".intercalate (found.reverse.map (toString ·.2))
         throw s!"Ambiguous name '{n}': matches {cands}"
-      chosen := chosen.push found[0]!.1
   if let some idxs := sel.indices? then
     for i in idxs do
       let j : Int := if i < 0 then (pool.size : Int) + i else i

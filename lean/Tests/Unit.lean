@@ -216,6 +216,7 @@ def main (args : List String) : IO Unit := do
     run_test Tests.deadlines
     run_test Tests.warmDeadlines
     run_test Tests.selection
+    run_test Tests.indexedNameSelection
     run_test Tests.sourceEdits
     run_test Tests.indexedSourceRanges
   Lean.initSearchPath (← Lean.findSysroot)
