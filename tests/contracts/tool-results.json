@@ -2018,6 +2018,16 @@
     },
     {
       "tool": "rename",
+      "name": "move an opened declaration into another namespace",
+      "args": {
+        "content": "import Init\nnamespace Fixture.Values\ndef moved : Nat := 7\ndef retained : Nat := 11\ndef extra : Nat := 13\nend Fixture.Values\ndef Fixture.termRead : Nat :=\n  open Values (moved /- keep α -/ retained) in\n  open Values renaming extra -> chosen in\n  by exact moved + retained + chosen\n",
+        "declarations": { "Fixture.Values.moved": "Destination.fresh" }
+      },
+      "contains": "/- keep α -/",
+      "consumer": "example : Fixture.termRead = 31 := rfl\nexample : Destination.fresh = 7 := rfl"
+    },
+    {
+      "tool": "rename",
       "name": "rename a declaration under local Lean notation",
       "args": {
         "content": "import Init\nnamespace Fixture\nsection\nlocal notation \"widget\" => (42 : Nat)\ndef old := 7\ndef read := old\nend\nsection\nlocal notation \"_root_.Fixture.widget\" => (99 : Nat)\ndef rooted := _root_.Fixture.old\nend\nend Fixture\n",

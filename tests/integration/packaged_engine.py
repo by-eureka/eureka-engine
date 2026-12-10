@@ -656,6 +656,19 @@ class PackagedEngine(unittest.TestCase):
                 self.assertIs(checked["okay"], True, checked)
                 self.assertEqual(checked["failed_declarations"], [])
 
+    def test_mathlib_renames_through_term_local_opens(self):
+        contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        case = next(row for row in contract["additional_cases"]
+                    if row["name"] == "move an opened declaration into another namespace")
+        args = dict(case["args"], content=case["args"]["content"].replace("import Init", self.imports, 1))
+        renamed = self.run_tool("rename", ignore_imports=False, **args)
+        self.assertEqual(renamed["tool_messages"]["errors"], [], renamed)
+        self.assertEqual(renamed["lean_messages"]["errors"], [], renamed)
+        self.assertIn(case["contains"], renamed["content"])
+        checked = self.run_tool("check", content=renamed["content"] + "\n" + case["consumer"], ignore_imports=False)
+        self.assertIs(checked["okay"], True, checked)
+        self.assertEqual(checked["failed_declarations"], [], checked)
+
     def test_mathlib_expands_aliases_and_quotes_local_notation(self):
         source = (f"{self.imports}\nnamespace NamedProof\n"
                   "def gift : ℤ × ℤ := (7, 9)\nend NamedProof\nsection\nopen NamedProof (gift)\n"

@@ -48,6 +48,7 @@ private def runTransformTests (env : Lean.Environment) : IO Unit := do
   run_test Tests.commandLocalOpens env
   run_test Tests.namespaceOpens env
   run_test Tests.declarationRenames env
+  run_test Tests.renameOpenSelectors env
   run_test Tests.generatedDeclarationRenames env
 
 private def runFrontendAndWorkerTests (base : EurekaEngine.BaseEnv) : IO Unit := do

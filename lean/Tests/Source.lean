@@ -117,6 +117,22 @@ private def renameSource (base : BaseEnv) (body : String) (mapping : List (Strin
   let errors ← IO.ofExcept (messages.getObjValAs? (Array String) "errors")
   return (source, errors)
 
+def renameOpenSelectors (env : Environment) : IO Unit := do
+  let base : BaseEnv :=
+    { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
+  let source := "namespace Outer.Values\ndef old := 7\ndef keep := 11\nend Outer.Values\n" ++
+    "def read : Nat :=\n  open Outer Values in\n" ++
+    "  open _root_.Outer.Values (old /- keep this -/ keep) in by exact old + keep\n" ++
+    "def Outer.aliased : Nat := open Values renaming old -> chosen in by exact chosen\n"
+  let consumer := "example : read = 18 := rfl\nexample : Outer.aliased = 7 := rfl\n"
+  for dest in ["Outer.Values.fresh", "rootName"] do
+    let (rewritten, errors) ← renameSource base source [("Outer.Values.old", dest)]
+    eqValue "rename open selector diagnostics" errors #[]
+    eqValue "open selector trivia" (rewritten.splitOn "/- keep this -/").length 2
+    let checked ← process base {} (rewritten ++ consumer ++ s!"example : {dest} = 7 := rfl\n")
+    if checked.hasErrors then
+      throw <| IO.userError s!"renaming broke an open clause: {rewritten}\n{(← checked.leanMessages).errors}"
+
 def generatedDeclarationRenames (env : Environment) : IO Unit := do
   let base : BaseEnv := { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
   let invocation := r#"macro "emitClaim " claim:ident : command =>
