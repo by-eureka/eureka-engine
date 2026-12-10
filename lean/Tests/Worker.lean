@@ -122,6 +122,7 @@ def strictPeer (argv : List String) : IO Unit := do
   let some deadline ← IO.ofExcept (Worker.strictDeadline? argv)
     | throw <| IO.userError "strict peer started without a deadline"
   let line ← StrictProcess.readOwnedRequest deadline
+  if argv[3]? == some "exit-after-read" then return ← exitStrictWorker 17
   if argv[3]? == some "await-owner" then
     IO.sleep 30000
     throw <| IO.userError "the strict peer outlived its request"
@@ -136,9 +137,9 @@ def strictPeer (argv : List String) : IO Unit := do
 
 def strictReaderLifetimes : IO Unit := do
   let executable ← IO.appPath
-  let start (deadline : String) := IO.Process.spawn {
+  let start (deadline : String) (name := "await-owner") := IO.Process.spawn {
     cmd := executable.toString
-    args := #["--strict-request", deadline, "--name", "await-owner"]
+    args := #["--strict-request", deadline, "--name", name]
     stdin := .piped, stdout := .null }
   let finish {cfg : IO.Process.StdioConfig} (peer : IO.Process.Child cfg) : IO UInt32 := do
     let limit := (← IO.monoMsNow) + 5000
@@ -157,6 +158,19 @@ def strictReaderLifetimes : IO Unit := do
     pure child
   unless (← finish disconnected) == 1 do
     throw <| IO.userError "the strict reader did not exit when the parent closed its pipe"
+  for incomplete in ["", "{}"] do
+    let disconnected ← do
+      let (stdin, child) ← (← start "30000" "exit-after-read").takeStdin
+      stdin.putStr incomplete
+      stdin.flush
+      pure child
+    unless (← finish disconnected) == 1 do
+      throw <| IO.userError "the strict reader returned before receiving a complete line"
+  let complete ← start "30000" "exit-after-read"
+  complete.stdin.putStrLn "{}"
+  complete.stdin.flush
+  unless (← finish complete) == 17 do
+    throw <| IO.userError "the strict reader did not return the complete line"
 
 def strictRequests (base : BaseEnv) : IO Unit := do
   let send (tool : String) (fields : List (String × Json)) (runner : Option Worker.StrictRunner := none) := do

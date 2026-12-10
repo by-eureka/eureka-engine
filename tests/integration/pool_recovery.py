@@ -37,6 +37,12 @@ elif mode == "before-reading":
     time.sleep(2)
     req = json.loads(sys.stdin.readline())
     print(json.dumps({"id": req["id"], "result": {"okay": True}}), flush=True)
+elif mode in ("close-before-ready", "close-before-reply"):
+    if mode == "close-before-reply":
+        print(json.dumps({"event": "ready", "environment": args[-1]}), flush=True)
+        sys.stdin.readline()
+    os.close(1)
+    time.sleep(20)
 else:
     print(json.dumps({"event": "ready", "environment": args[-1]}), flush=True)
     line = sys.stdin.readline()
@@ -45,6 +51,24 @@ else:
 
 
 class WorkerRecovery(unittest.TestCase):
+
+    def test_closed_stdout_retries_before_the_old_process_exits(self):
+        source = "import Lean\n#check Lean.Environment\ntheorem recovered : True := trivial\n"
+        payload = {"content": source, "environment": ENVIRONMENT, "ignore_imports": False, "timeout_seconds": 3}
+        for mode in ("close-before-ready", "close-before-reply"):
+            with self.subTest(mode=mode), TemporaryDirectory() as directory:
+                command = (sys.executable, "-c", WORKER_PROBE, directory, mode)
+                with core_gateway(worker_prefix=command, worker_start_timeout=1, reuse_worker=True) as url:
+                    request = Request(url + "/api/v1/check", data=json.dumps(payload).encode(),
+                                      headers={"Content-Type": "application/json"})
+                    with urlopen(request, timeout=12) as response:
+                        result = json.load(response)
+                    self.assertIs(result.get("okay"), True, result)
+                    self.assertEqual(result["content"], source)
+                    self.assertEqual(result["lean_messages"]["errors"], [])
+                    self.assertFalse(result["info"]["cached_response"])
+                    first, replacement = (Path(directory) / "starts").read_text().splitlines()
+                    self.assertNotEqual(first, replacement)
 
     def test_request_transfer_deadline_replaces_a_worker_that_stops_reading(self):
         with TemporaryDirectory() as directory:

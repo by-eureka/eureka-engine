@@ -33,6 +33,7 @@ from .config import Environment, Settings
 
 log = logging.getLogger("pool")
 MAX_LINE = 64 * 1024 * 1024  # responses can be tens of MB; larger ones are treated as invalid
+EOF_EXIT_GRACE = 1.0  # let a worker's exit status arrive without waiting on a closed stream
 WORKER_LABEL = "eureka-engine.worker=1"
 WORKER_CHECKOUT_LABEL = f"eureka-engine.checkout={Path(__file__).resolve().parents[1]}"
 
@@ -83,19 +84,25 @@ class Worker:
 
     def start(self, timeout: float) -> None:
         """Run the process and wait for its ready line."""
-        self.proc = subprocess.Popen(self.command(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                     stderr=subprocess.PIPE,
-                                     env={**os.environ, "EUREKA_ENVIRONMENT": self.env.name})
+        deadline = time.monotonic() + timeout
+        with self._stdin_lock:
+            if self.killed:
+                raise WorkerStartError("stopped before starting")
+            self.proc = subprocess.Popen(self.command(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                         stderr=subprocess.PIPE,
+                                         env={**os.environ, "EUREKA_ENVIRONMENT": self.env.name})
         threading.Thread(target=self._read_stdout, name=f"{self.name}-stdout", daemon=True).start()
         threading.Thread(target=self._read_stderr, name=f"{self.name}-stderr", daemon=True).start()
         try:
-            line = self.lines.get(timeout=timeout)
+            line = self.lines.get(timeout=max(0, deadline - time.monotonic()))
         except queue.Empty:
             self.kill()
             raise WorkerStartError(f"no ready line within {timeout:.0f}s")
         if line is None:
-            code = self.wait_exit()
+            code = self.wait_exit(max(0, min(EOF_EXIT_GRACE, deadline - time.monotonic())))
             self.kill()
+            if code is None:
+                raise WorkerStartError("closed stdout before becoming ready")
             raise WorkerStartError(f"exited with code {code} before becoming ready")
         try:
             event = json.loads(line)
@@ -148,9 +155,11 @@ class Worker:
     def kill(self) -> None:
         """Stop the worker for good. Safe to call more than once and from any thread."""
         with self._stdin_lock:
-            if self.killed or self.proc is None:
+            if self.killed:
                 return
             self.killed = True
+            if self.proc is None:
+                return
         if self.settings.backend == "docker" and self.proc.poll() is None:
             # `docker run` is only the client; the container must be killed by name.
             subprocess.run(["docker", "kill", self.name], capture_output=True, timeout=60)
@@ -160,15 +169,15 @@ class Worker:
                 pass
         if self.proc.poll() is None:
             self.proc.kill()
-        self.wait_exit()
+        if self.wait_exit() is None:
+            log.error("%s: process did not exit", self.name)
         self.proc.stdin.close()
 
-    def wait_exit(self) -> int:
+    def wait_exit(self, timeout: float = 60) -> int | None:
         try:
-            return self.proc.wait(timeout=60)
+            return self.proc.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
-            log.error("%s: process did not exit", self.name)
-            return -1
+            return None
 
     def oom_killed(self) -> bool:
         """Whether the worker died of its memory limit; call once the process has exited."""
@@ -382,12 +391,13 @@ class Pool:
                 self.total_wait_ms += waited
             request_id = str(uuid.uuid4())
             started = time.monotonic()
+            request_timeout = timeout + self.settings.timeout_grace
             try:
-                line = worker.request(request_id, tool, args, timeout + self.settings.timeout_grace)
+                line = worker.request(request_id, tool, args, request_timeout)
             except TimeoutError:
                 exec_ms += int((time.monotonic() - started) * 1000)
                 log.warning("%s: request did not finish within %.0fs, killing", worker.name,
-                            timeout + self.settings.timeout_grace)
+                            request_timeout)
                 pool.release(worker, reusable=False)
                 return Outcome({"error": f"lean worker timeout after {timeout:g}s",
                                 "error_type": "LeanTimeout"}, queue_ms, exec_ms)
@@ -396,17 +406,22 @@ class Pool:
                 log.warning("%s: worker I/O failed (attempt %d): %s", worker.name, attempts, error)
                 pool.release(worker, reusable=False)
                 continue
-            exec_ms += int((time.monotonic() - started) * 1000)
             if line is None:
-                code = worker.wait_exit()
-                oom = worker.oom_killed()
+                remaining = started + request_timeout - time.monotonic()
+                code = worker.wait_exit(max(0, min(EOF_EXIT_GRACE, remaining)))
+                oom = code is not None and worker.oom_killed()
+                exec_ms += int((time.monotonic() - started) * 1000)
                 pool.release(worker, reusable=False)
                 if oom:
                     log.warning("%s: killed by the memory limit", worker.name)
                     return Outcome({"error": "signal: killed (memory limit exceeded)",
                                     "error_type": "LeanResourceExceeded"}, queue_ms, exec_ms)
-                log.warning("%s: exited with code %s mid-request (attempt %d)", worker.name, code, attempts)
+                if code is None:
+                    log.warning("%s: closed stdout mid-request (attempt %d)", worker.name, attempts)
+                else:
+                    log.warning("%s: exited with code %s mid-request (attempt %d)", worker.name, code, attempts)
                 continue
+            exec_ms += int((time.monotonic() - started) * 1000)
             result = _parse_response(line, request_id)
             if result is None:
                 log.warning("%s: invalid response line (attempt %d): %r", worker.name, attempts, line[:200])
