@@ -203,6 +203,15 @@ end Args
 def sliceStr (s : String) (b e : RawPos) : String :=
   byteSlice s b.idx e.idx
 
+/-- Hash syntax without positions, as in Lean's structural equality.
+The map still compares the complete syntax, including raw and pre-resolved identifiers. -/
+partial def syntaxStructureHash : Syntax → UInt64
+  | .missing => 0
+  | .atom _ value => mixHash 1 (hash value)
+  | .ident _ _ name _ => mixHash 2 (hash name)
+  | .node _ kind args =>
+    args.foldl (fun acc arg => mixHash acc (syntaxStructureHash arg)) (mixHash 3 (hash kind))
+
 /-- The source text covered by a syntax node (without leading/trailing whitespace). -/
 def stxText (src : String) (stx : Syntax) : String :=
   match stx.getPos?, stx.getTailPos? with

@@ -37,6 +37,9 @@ def DisproofOutcome.describe : DisproofOutcome → String × String
     ("counterexample", s!"Disprove: Plausible reported a counterexample.\n\n{report}")
   | .inconclusive => ("inconclusive", "Disprove: failed to prove negation.")
 
+private def matchesDeclarationName (decl : SynDecl) (name : Name) (ctx : ContextInfo) : Bool :=
+  decl.shortName?.all (fun short => qualifyDeclName ctx.currNamespace short == userFacingName name)
+
 /-- Find the context at the declaration, including any command-local opens or options. -/
 private partial def declarationContext? (decl : SynDecl) (name : Name) (tree : InfoTree)
     (ctx? : Option ContextInfo := none) : Option ContextInfo := do
@@ -46,14 +49,49 @@ private partial def declarationContext? (decl : SynDecl) (name : Name) (tree : I
     if let some ctx := ctx? then
       let isDeclaration := match info with
         | .ofCommandInfo command =>
-          command.stx == decl.decl &&
-          decl.shortName?.all (fun short => qualifyDeclName ctx.currNamespace short == userFacingName name)
+          command.stx == decl.decl && matchesDeclarationName decl name ctx
         -- The members of a mutual block have term contexts and share a command node.
         | .ofTermInfo _ => ctx.parentDecl? == some name
         | _ => false
       if isDeclaration then return ctx
     children.findSome? fun child => declarationContext? decl name child ctx?
   | .hole _ => none
+
+private structure CommandContextKey where
+  stx : Syntax
+  deriving BEq
+
+private instance : Hashable CommandContextKey where
+  hash key := syntaxStructureHash key.stx
+
+private structure DeclarationContexts where
+  commands : Std.HashMap CommandContextKey (Array (Nat × ContextInfo)) := {}
+  terms : Std.HashMap Name (Nat × ContextInfo) := {}
+  next : Nat := 0
+
+private def indexDeclarationContexts (cmd : CmdInfo) : DeclarationContexts :=
+  cmd.trees.foldl (fun index tree => foldInfos tree (fun ctx info index =>
+    match info with
+    | .ofCommandInfo command =>
+      let order := index.next
+      let commands := index.commands.alter ⟨command.stx⟩ fun bucket =>
+        some ((bucket.getD #[]).push (order, ctx))
+      { index with commands, next := order + 1 }
+    | .ofTermInfo _ =>
+      if let some name := ctx.parentDecl? then
+        if index.terms.contains name then index
+        else { index with terms := index.terms.insert name (index.next, ctx), next := index.next + 1 }
+      else index
+    | _ => index) index) {}
+
+private def DeclarationContexts.find? (index : DeclarationContexts) (decl : SynDecl)
+    (name : Name) : Option ContextInfo :=
+  let term? := index.terms[name]?
+  let commands := index.commands.getD ⟨decl.decl⟩ #[]
+  -- The first matching node wins, even when a term precedes a matching command.
+  let command? := commands.findSome? fun (order, ctx) =>
+    if term?.all (order < ·.1) && matchesDeclarationName decl name ctx then some ctx else none
+  command?.orElse (fun _ => term?.map (·.2))
 
 private def runTacticOnWithImports (p : Processed) (auditedImports? : Option Environment)
     (type : Expr) (tac : String) (cancelTk? : Option IO.CancelToken) (context? : Option ContextInfo)
@@ -160,14 +198,25 @@ def disprove : Tool := fun base args cancelTk? => do
   let mut negated : Array (String × Json) := #[]
   let mut disproved : Array String := #[]
   let mut tool : Msgs := {}
-  for d in chosen do
+  let mut cached : Option (Nat × DeclarationContexts) := none
+  for (d, i) in chosen.zipIdx do
     if !d.syn.isTheorem then continue
     let some n := d.name? | continue
     let some ci := d.env.find? n | continue
     let negType := mkNot ci.type
     let negStr ← tryIO <| ppIn readerEnv ppOpts negType
     negated := negated.push (toString d.userName, Json.str negStr)
-    let scope? := d.cmd.trees.findSome? (declarationContext? d.syn n ·)
+    cached := cached.filter (·.1 == d.cmd.index)
+    if cached.isNone && chosen[i + 1]?.any (·.cmd.index == d.cmd.index) then
+      let index ← tryLeanIO common.timeoutSeconds do
+        checkCancellation cancelTk?
+        let index := indexDeclarationContexts d.cmd
+        checkCancellation cancelTk?
+        pure index
+      cached := some (d.cmd.index, index)
+    let scope? := match cached with
+      | some (_, index) => index.find? d.syn n
+      | none => d.cmd.trees.findSome? (declarationContext? d.syn n ·)
     let contexts := none :: scope?.toList.map some
     -- The tactic can use universes from the theorem or section even when the goal cannot.
     let scopeLevels := ci.levelParams ++ d.cmd.levelNames

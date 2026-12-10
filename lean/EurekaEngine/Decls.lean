@@ -160,13 +160,19 @@ def isAuxiliaryName (env : Environment) (n : Name) : Bool :=
         s == "mk.injEq" || s == "mk.inj" || s == "mk.sizeOf_spec"
     | _ => false)
 
-/-- The constant introduced by this command under the declaration's written name. -/
-def resolveWrittenDecl? (cmd : CmdInfo) (d : SynDecl) (scope : Name := cmd.currNamespace) :
+/-- Look up a command's public name before its private spelling. -/
+def resolveWrittenDeclFrom? (cmd : CmdInfo) (d : SynDecl) (contains : Name → Bool)
+    (scope : Name := cmd.currNamespace) :
     Option Name := do
   let short ← d.shortName?
   let base := qualifyDeclName scope short
   let candidates := [base, mkPrivateName cmd.envAfter base]
-  candidates.find? cmd.newConsts.contains
+  candidates.find? contains
+
+/-- The constant introduced by this command under the declaration's written name. -/
+def resolveWrittenDecl? (cmd : CmdInfo) (d : SynDecl) (scope : Name := cmd.currNamespace) :
+    Option Name :=
+  resolveWrittenDeclFrom? cmd d cmd.newConsts.contains scope
 
 /-- The constant a declaration defines, by declaration ranges (auto-named instances). -/
 def resolveByRanges (p : Processed) (cmd : CmdInfo) (d : SynDecl) : IO (Option Name) := do
@@ -221,8 +227,14 @@ def collectDecls (p : Processed) : IO (Array Decl) := do
   let fm := p.inputCtx.fileMap
   let mut out := #[]
   for cmd in p.cmds do
+    let written := declsInCommand cmd.index cmd.stx
+    let resolve : SynDecl → Option Name :=
+      if written.size ≤ 1 then fun d => resolveWrittenDecl? cmd d
+      else
+        let names := Std.HashSet.ofArray cmd.newConsts
+        fun d => resolveWrittenDeclFrom? cmd d names.contains
     let mut decls := #[]
-    for d in declsInCommand cmd.index cmd.stx do
+    for d in written do
       if d.kind == "example" then
         let pos := fm.toPosition (d.core.getPos?.getD d.startPos)
         let userName := Name.mkSimple s!"_example_{pos.line}_{pos.column}"
@@ -230,7 +242,7 @@ def collectDecls (p : Processed) : IO (Array Decl) := do
         | some (n, env) => decls := decls.push { syn := d, cmd, name? := some n, userName, env }
         | none => decls := decls.push { syn := d, cmd, name? := none, userName, env := cmd.envAfter }
         continue
-      let name? ← match resolveWrittenDecl? cmd d with
+      let name? ← match resolve d with
         | some n => pure (some n)
         | none => resolveByRanges p cmd d
       let userName ← match name? with

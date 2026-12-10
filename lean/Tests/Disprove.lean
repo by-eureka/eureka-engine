@@ -308,6 +308,34 @@ def disproofDeclarationScope (env : Environment) : IO Unit := do
     unless lean.errors.isEmpty && proved == expected do
       throw <| IO.userError s!"disproof with {tactic} returned {result}"
 
+def disproofLargeMutualScopes (env : Environment) : IO Unit := do
+  let base : BaseEnv :=
+    { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
+  let header := r#"import Init
+namespace Evidence
+scoped syntax "refute_local" : tactic
+macro_rules | `(tactic| refute_local) => `(tactic| exact id)
+end Evidence
+"#
+  let targets (stem : String) := (List.range 128).toArray.map fun n => s!"{stem}{n}"
+  let block (names : Array String) := "mutual\n" ++
+    "\n".intercalate (names.toList.map fun name => s!"  theorem {name} : False := sorry") ++ "\nend\n"
+  let localNames := targets "localClaim"
+  let ambientNames := targets "ambientClaim"
+  let source := header ++ "open scoped Evidence in\n" ++ block localNames ++ block ambientNames
+  let args := Json.mkObj [("content", toJson source),
+    ("terminal_tactics", toJson #["refute_local"])]
+  let .ok result ← (disprove base args none).run
+    | throw <| IO.userError "disproof failed for the mutual blocks"
+  let messages ← IO.ofExcept (result.getObjValAs? Msgs "lean_messages")
+  let disproved ← IO.ofExcept (result.getObjValAs? (Array String) "disproved_theorems")
+  let outcomes ← IO.ofExcept (result.getObjVal? "disproof_outcomes")
+  let fields (names : Array String) (verdict : String) :=
+    names.toList.map fun name => (name, toJson verdict)
+  unless messages.errors.isEmpty && disproved == localNames &&
+      outcomes == Json.mkObj (fields localNames "negation_proved" ++ fields ambientNames "inconclusive") do
+    throw <| IO.userError s!"mutual disproofs lost a declaration scope: {result}"
+
 def disproofProofOnlyUniverses (env : Environment) : IO Unit := do
   let base : BaseEnv :=
     { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
