@@ -68,6 +68,7 @@ def readOwnedRequest (milliseconds : UInt32) : IO String := do
     exitStrictWorker 124
   let stdin ← IO.getStdin
   let line ← stdin.getLine
+  unless line.endsWith "\n" do exitStrictWorker 1
   -- The parent holds its end open for the lifetime of this request.
   let _ ← IO.asTask (prio := .dedicated) do
     discard <| stdin.read 1

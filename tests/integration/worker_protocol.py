@@ -290,6 +290,32 @@ class CompiledWorkerProtocol(unittest.TestCase):
                             pass
                         worker.wait(timeout=5)
 
+    def test_strict_worker_skips_runtime_discovery_when_its_owner_sends_no_complete_line(self):
+        sysroot = subprocess.check_output(["lean", "--print-prefix"], cwd=ROOT / "lean", text=True).strip()
+        request = json.dumps({"id": "partial", "tool": "check", "args": {
+            "content": "example : True := trivial", "ignore_imports": False,
+        }})
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            started = root / "discovery-started"
+            launcher = root / "lean"
+            launcher.write_text(f"#!{sys.executable}\nfrom pathlib import Path\n"
+                                f"Path({str(started)!r}).touch()\nprint({sysroot!r})\n")
+            launcher.chmod(0o700)
+            env = dict(os.environ, PATH=f"{root}{os.pathsep}{os.environ['PATH']}", ENGINE_IMPORTS="import Init")
+            env.pop("LEAN_SYSROOT", None)
+            env.pop("EUREKA_STRICT_REPLY_FILE", None)
+            for payload in ("", request):
+                with self.subTest(empty=not payload):
+                    # Exercise both disconnects many times so starting the runtime
+                    # speculatively cannot hide behind the owner thread's exit.
+                    for _ in range(8):
+                        process = subprocess.run([WORKER, "--strict-request", "2000"], cwd=root, env=env,
+                                                 input=payload, text=True, capture_output=True, timeout=5)
+                        self.assertEqual(process.returncode, 1, process.stderr)
+                        self.assertEqual(process.stdout, "")
+                        self.assertFalse(started.exists(), "an unfinished frame started runtime discovery")
+
     def test_strict_import_replies_keep_the_parent_stream_and_environment_intact(self):
         ready, replies = self.exchange(["--name", "core", "--imports", "import Init"], [
             {"id": "isolated", "tool": "check", "args": {

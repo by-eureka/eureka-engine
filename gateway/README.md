@@ -119,6 +119,8 @@ gateway shutdown still reaps its own workers started before this label was intro
    request body minus `environment`, with `timeout_seconds` always present (the worker's
    cooperative budget). The frontend checks the budget before and after commands. Diagnostic
    formatting checks it between messages, and the worker checks it again after encoding the response.
+   A strict-import child exits before Lean runtime discovery if its owner closes stdin before
+   sending the terminating newline.
 3. The response is one line: `{"id": "<uuid>", "result": {...}}`, where `result` is the response
    body or a fatal envelope. Lines may be tens of megabytes.
 
@@ -130,6 +132,9 @@ What the gateway does when things go wrong:
 | exit 137 or `.State.OOMKilled` | `{"error": "signal: killed (memory limit exceeded)", "error_type": "LeanResourceExceeded"}` | gone; not retried |
 | any other exit, or a line that is not `{"id": <ours>, "result": {...}}` | retried on a fresh worker, then `{"error": "All executors failed after N attempt(s)"}` | killed, never reused |
 | no worker ready within `QUEUE_TIMEOUT` (600 s) | `{"error": "No executor became available for <env> within Ns"}` | |
+
+When stdout closes, the gateway waits up to one second for an exit code, within the remaining
+startup or request budget. If the process is still running, the gateway retires it and retries.
 
 After every request the worker is recycled (`RECYCLE_WORKERS=always`): killed, and a fresh one
 started in the background so the warm count is restored. With `RECYCLE_WORKERS=never`, the warm

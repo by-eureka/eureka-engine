@@ -27,7 +27,7 @@ def worker_binary():
 @contextmanager
 def core_gateway(*, supabase_url=None, publishable_key=None, service_key_file=None, worker_prefix=(),
                  imports="import Init", lean_path=None, anon_rate_limit=None, reuse_worker=False,
-                 timeout_grace=None):
+                 timeout_grace=None, worker_start_timeout=None):
     worker = worker_binary()
     if not worker.is_file():
         raise RuntimeError(f"Engine worker missing at {worker}. Build with: (cd lean && lake build)")
@@ -45,6 +45,8 @@ def core_gateway(*, supabase_url=None, publishable_key=None, service_key_file=No
         settings["RECYCLE_WORKERS"] = "never"
     if timeout_grace is not None:
         settings["TIMEOUT_GRACE_SECONDS"] = str(timeout_grace)
+    if worker_start_timeout is not None:
+        settings["WORKER_START_TIMEOUT"] = str(worker_start_timeout)
     if lean_path is not None:
         settings["LEAN_PATH"] = str(lean_path)
     if supabase_url is not None:

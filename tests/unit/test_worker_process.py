@@ -1,4 +1,5 @@
 """Worker wire protocol and process cleanup, with in-memory pipes and no Docker daemon."""
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import io
 import json
@@ -6,6 +7,7 @@ import os
 from pathlib import Path
 import queue
 import subprocess
+import threading
 import unittest
 from unittest.mock import Mock, patch
 
@@ -87,6 +89,56 @@ class WorkerProcess(unittest.TestCase):
                 self.worker.start(2)
         self.assertTrue(process.stdin.closed)
 
+    def test_startup_eof_does_not_extend_the_ready_deadline(self):
+        process = self.pipes(b"")
+        process.poll.return_value = None
+        process.wait.side_effect = [subprocess.TimeoutExpired("worker", 0.2), 0]
+        with (patch("gateway.pool.subprocess.Popen", return_value=process),
+              self.assertRaisesRegex(WorkerStartError, "closed stdout before becoming ready")):
+            self.worker.start(0.2)
+        self.assertLessEqual(process.wait.call_args_list[0].kwargs["timeout"], 0.2)
+        process.kill.assert_called_once()
+        self.assertTrue(process.stdin.closed)
+
+    def test_stopping_before_start_prevents_process_creation(self):
+        self.worker.kill()
+        with patch("gateway.pool.subprocess.Popen") as launch:
+            with self.assertRaisesRegex(WorkerStartError, "stopped before starting"):
+                self.worker.start(2)
+        launch.assert_not_called()
+
+    def test_stopping_during_spawn_reaps_the_process(self):
+        process = self.pipes(b'{"event":"ready"}\n')
+        process.poll.return_value = None
+        starting = threading.Event()
+        may_publish = threading.Event()
+        stopping = threading.Event()
+
+        def spawn(*_args, **_kwargs):
+            starting.set()
+            if not may_publish.wait(5):
+                raise RuntimeError("test did not finish the spawn")
+            return process
+
+        def stop():
+            stopping.set()
+            self.worker.kill()
+
+        with patch("gateway.pool.subprocess.Popen", side_effect=spawn), ThreadPoolExecutor(2) as threads:
+            startup = threads.submit(self.worker.start, 3)
+            try:
+                self.assertTrue(starting.wait(3))
+                shutdown = threads.submit(stop)
+                self.assertTrue(stopping.wait(3))
+                with self.assertRaises(TimeoutError):
+                    shutdown.result(timeout=0.1)
+            finally:
+                may_publish.set()
+            shutdown.result(timeout=3)
+            startup.result(timeout=3)
+        process.kill.assert_called_once()
+        self.assertTrue(process.stdin.closed)
+
     def test_no_reply_and_closed_input_have_different_outcomes(self):
         process = self.pipes(b"")
         self.worker.proc = process
@@ -150,7 +202,6 @@ class WorkerProcess(unittest.TestCase):
             self.assertEqual(cmd[cmd.index(flag) + 1], value)
 
     def test_stop_reaps_a_stuck_docker_client_only_once(self):
-        self.worker.kill()  # A cold worker has no process.
         self.settings.backend = "docker"
         process = self.pipes(b"")
         process.poll.return_value = None
@@ -171,9 +222,14 @@ class WorkerProcess(unittest.TestCase):
         with patch("gateway.pool.subprocess.run"):
             self.worker.kill()
         process.kill.assert_not_called()
+        worker = Worker(self.env, self.settings)
+        process = self.pipes(b"")
+        process.poll.return_value = 0
         process.wait.side_effect = subprocess.TimeoutExpired("worker", 60)
+        worker.proc = process
         with self.assertLogs("pool", "ERROR"):
-            self.assertEqual(self.worker.wait_exit(), -1)
+            worker.kill()
+        self.assertTrue(process.stdin.closed)
 
     def test_memory_exit_uses_inspect_or_the_process_exit_code(self):
         process = self.pipes(b"")

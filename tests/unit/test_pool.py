@@ -157,12 +157,14 @@ class PoolTest(unittest.TestCase):
 
     def test_process_failure_retries_and_timeout_or_memory_limit_stops_early(self):
         for mode, calls, error in [("crash", 2, "All executors failed"), ("io", 2, "All executors failed"),
+                                   ("closed-stdout", 2, "All executors failed"),
                                    ("timeout", 1, "LeanTimeout"), ("oom", 1, "LeanResourceExceeded")]:
             with self.subTest(mode=mode):
                 workers = [Mock(spec=Worker) for _ in range(calls)]
                 for worker in workers:
                     worker.name = "test-worker"
                     worker.request.return_value = None
+                    worker.wait_exit.return_value = None if mode == "closed-stdout" else 17
                     worker.oom_killed.return_value = mode == "oom"
                     if mode == "timeout":
                         worker.request.side_effect = TimeoutError
@@ -172,6 +174,10 @@ class PoolTest(unittest.TestCase):
                     outcome = self.manager.run(self.env, "check", {}, 3)
                 self.assertIn(error, outcome.result.get("error_type", outcome.result["error"]))
                 self.assertEqual(release.call_args_list, [call(w, reusable=False) for w in workers])
+                if mode == "closed-stdout":
+                    for worker in workers:
+                        self.assertLessEqual(worker.wait_exit.call_args.args[0], 1.0)
+                        worker.oom_killed.assert_not_called()
 
     def test_invalid_worker_responses_exhaust_the_attempts(self):
         replies = {
