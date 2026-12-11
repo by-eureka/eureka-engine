@@ -2043,6 +2043,54 @@ end Other"""
             f"-:{2 * index + 4}:19: info: unsolved goals at sorry:\n⊢ True" for index in range(count)
         ])
 
+    def test_async_proofs_report_diagnostics_and_states(self):
+        header = "import Init\n"
+        body = (
+            "theorem finished : True := by\n  trivial\n"
+            "theorem pending : False := by\n  skip\n"
+            "#check finished\n"
+            "theorem after : True := by\n  exact finished"
+        )
+        with core_gateway(reuse_worker=True) as base:
+            for setting in ("source", "request"):
+                prefix = "set_option Elab.async true\n" if setting == "source" else ""
+                source = header + prefix + body
+                options = {"global_options": {"Elab.async": True}} if setting == "request" else {}
+                for ignore_imports in (True, False):
+                    with self.subTest(setting=setting, ignore_imports=ignore_imports):
+                        checked = self.run_tool(base, "check", source, ignore_imports=ignore_imports, **options)
+                        self.assertIs(checked["okay"], False, checked)
+                        self.assertEqual(checked["failed_declarations"], ["pending"])
+                        messages = checked["lean_messages"]
+                        self.assertEqual(len(messages["errors"]), 1, messages)
+                        self.assertIn("unsolved goals\n⊢ False", messages["errors"][0])
+                        self.assertEqual(len(messages["infos"]), 1, messages)
+                        self.assertIn("finished : True", messages["infos"][0])
+                        self.assertEqual(messages["warnings"], [])
+                        goals = checked["tool_messages"]["infos"]
+                        self.assertEqual(len(goals), 1, goals)
+                        self.assertIn("unsolved goals at error:\n⊢ False", goals[0])
+
+                        for name in ("finished", "pending"):
+                            selected = self.run_tool(base, "check", source, ignore_imports=ignore_imports,
+                                                     names=[name], **options)
+                            self.assertIs(selected["okay"], name == "finished", selected)
+                            self.assertEqual(selected["failed_declarations"], [name] if name == "pending" else [])
+                            self.assertEqual(selected["lean_messages"]["errors"],
+                                             messages["errors"] if name == "pending" else [])
+
+                        states = self.run_tool(base, "extract_proof_states", source,
+                                               ignore_imports=ignore_imports, **options)
+                        self.assertEqual(states["lean_messages"], messages)
+                        self.assertEqual(states["content"], source)
+                        self.assertIs(states["truncated"], False)
+                        first = 3 if prefix else 2
+                        self.assertEqual(states["proof_states"], [
+                            {"line": first + offset, "proof_state": goal}
+                            for offset, goal in ((0, "⊢ True"), (1, "no goals"), (2, "⊢ False"),
+                                                 (3, "⊢ False"), (5, "⊢ True"), (6, "no goals"))
+                        ])
+
     def test_proof_states_use_the_returned_source_at_eof(self):
         contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
         for_name = {case["name"]: case for case in contract["additional_cases"]}

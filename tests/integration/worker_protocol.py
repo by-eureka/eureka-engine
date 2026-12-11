@@ -172,6 +172,38 @@ class CompiledWorkerProtocol(unittest.TestCase):
         self.assertLess(elapsed_ms, deadline_ms + extraction_ms / 2 + 80,
                         f"the worker kept extracting after the {deadline_ms:.0f}ms deadline")
 
+    def test_warm_worker_cancels_an_async_proof_before_reusing_the_worker(self):
+        with tempfile.TemporaryDirectory() as folder:
+            marker = Path(folder) / "proof"
+            path = json.dumps(str(marker))
+            source = (
+                "import Lean\nopen Lean Elab Tactic\n"
+                'elab "waitForRequestCancellation" : tactic => do\n'
+                "  let some token := (← readThe Core.Context).cancelTk?\n"
+                '    | throwError "missing cancellation token"\n'
+                f'  IO.FS.writeFile {path} "started"\n'
+                "  let limit := (← IO.monoMsNow) + 10000\n"
+                "  while !(← token.isSet) && (← IO.monoMsNow) < limit do\n"
+                "    IO.sleep 10\n"
+                "  if ← token.isSet then\n"
+                f'    IO.FS.writeFile {path} "cancelled"\n'
+                "    Lean.throwInterruptException\n"
+                '  throwError "request cancellation did not reach the proof"\n'
+                "set_option Elab.async true in\n"
+                "theorem pending : True := by waitForRequestCancellation\n"
+            )
+            request = {"id": "async", "tool": "extract_proof_states",
+                       "args": {"content": source, "timeout_seconds": 2}}
+            followup = {"id": "next", "tool": "check",
+                        "args": {"content": "import Lean\ntheorem ready : True := trivial\n"}}
+            _, [timed, checked] = self.exchange([], [request, followup], imports="import Lean")
+            self.assertEqual(timed["id"], "async")
+            self.assertEqual(timed["result"].get("error_type"), "LeanTimeout", timed)
+            self.assertEqual(marker.read_text(), "cancelled")
+            self.assertEqual(checked["id"], "next")
+            self.assertIs(checked["result"]["okay"], True, checked)
+            self.assertEqual(checked["result"]["lean_messages"], {"errors": [], "warnings": [], "infos": []})
+
     def test_worker_validates_deadlines_in_both_import_modes(self):
         invalid = "invalid args: timeout_seconds: must be positive and fit in an unsigned 32-bit millisecond deadline"
         cases = [
