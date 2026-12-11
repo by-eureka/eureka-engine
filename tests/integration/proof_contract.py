@@ -4140,6 +4140,22 @@ end Other"""
                         self.assertIn("\ndisableRule\n", after)
                         self.assertNotIn("def spare", after)
 
+    def test_extraction_replays_aliases_exported_by_custom_commands(self):
+        cases = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())["additional_cases"]
+        case, = (row for row in cases if row["name"] == "extract an alias exported by a custom command")
+        source = case["args"]["content"]
+        name = case["document"]
+        consumer = 'example : True := picked\nexample : payload = 7 := rfl\n'
+        with core_gateway(imports="import Lean") as base:
+            for tool in ("extract_decls", "extract_theorems"):
+                for ignore_imports in (True, False):
+                    with self.subTest(tool=tool, ignore_imports=ignore_imports):
+                        result = self.run_tool(base, tool, source, ignore_imports=ignore_imports)
+                        self.assertEqual(result["lean_messages"]["errors"], [], result)
+                        content = result["documents"][name]["content"]
+                        self.assert_importable(content + "\n", consumer, "ExportedAlias")
+                        self.assertEqual(content, case["expected"]["documents"][name]["content"])
+
     def test_extraction_replays_scoped_notation_activated_by_a_command_elaborator(self):
         cases = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())["additional_cases"]
         case, = (row for row in cases

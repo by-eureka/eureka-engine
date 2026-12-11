@@ -309,6 +309,33 @@ theorem afterRemoval : True := by
           !replay.state.env.contains `spare do
         throw <| IO.userError s!"extracted source lost an attribute change: {content}"
 
+def extractionCommandExports (base : BaseEnv) : IO Unit := do
+  let source := r#"import Lean
+namespace Source
+def payload : Nat := 7
+def spare : Nat := 18
+end Source
+elab "expose" : command => do
+  let name := Lean.mkIdent `payload
+  Lean.Elab.Command.elabCommand (← `(command| export Source ($name)))
+expose
+theorem picked : True := trivial
+"#
+  let consumer := "\nexample : True := picked\nexample : payload = 7 := rfl\n"
+  let base ← loadStrictHeaders base {} #["import Lean\n"]
+  let cfg : ProcessConfig := { ignoreImports := false }
+  let original ← process base cfg (source ++ consumer)
+  if original.hasErrors then
+    throw <| IO.userError s!"export fixture did not elaborate: {(← original.leanMessages).errors}"
+  for tool in [extractDecls, extractTheorems] do
+    let result ← extractResult base tool source [("ignore_imports", toJson false)]
+    let doc ← IO.ofExcept ((result.getObjVal? "documents").bind (·.getObjVal? "picked"))
+    let content ← IO.ofExcept (doc.getObjValAs? String "content")
+    let replay ← process base cfg (content ++ consumer)
+    unless !replay.hasErrors && replay.state.env.contains `Source.payload &&
+        !replay.state.env.contains `Source.spare && (content.splitOn "\n").contains "expose" do
+      throw <| IO.userError s!"extracted source lost an exported alias: {content}"
+
 def extractionGeneratedDeclarations (base : BaseEnv) : IO Unit := do
   let source := r#"import Init
 open Lean

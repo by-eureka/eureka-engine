@@ -1107,6 +1107,23 @@
     },
     {
       "tool": "extract_decls",
+      "name": "extract an alias exported by a custom command",
+      "args": {
+        "content": "import Lean\nnamespace Source\ndef payload : Nat := 7\ndef spare : Nat := 18\nend Source\nelab \"expose\" : command => do\n  let name := Lean.mkIdent `payload\n  Lean.Elab.Command.elabCommand (← `(command| export Source ($name)))\nexpose\ntheorem picked : True := trivial\n",
+        "ignore_imports": false
+      },
+      "document": "picked",
+      "expected": {
+        "documents": {
+          "picked": {
+            "kind": "theorem",
+            "content": "import Lean\n\nnamespace Source\n\ndef payload : Nat := 7\n\nend Source\n\nelab \"expose\" : command => do\n  let name := Lean.mkIdent `payload\n  Lean.Elab.Command.elabCommand (← `(command| export Source ($name)))\n\nexpose\n\ntheorem picked : True := trivial"
+          }
+        }
+      }
+    },
+    {
+      "tool": "extract_decls",
       "name": "extract a theorem using scoped notation activated by a command elaborator",
       "args": {
         "content": "import Lean\nopen Lean Elab Command\nnotation (priority := low) \"SCORE\" => (2 : Nat)\nnamespace Bonus\nscoped notation (priority := high) \"SCORE\" => (7 : Nat)\nend Bonus\nelab \"activateBonus\" : command => Lean.activateScoped `Bonus\ndef unrelated : Nat := 9\nactivateBonus\ntheorem extracted : SCORE = SCORE := rfl\n",

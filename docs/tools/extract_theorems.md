@@ -3,7 +3,7 @@
 !!! warning "Deprecated"
     `extract_theorems` is deprecated and will be removed in a future release. Use [`extract_decls`](extract_decls.md) instead, which supports all declaration kinds (def, theorem, lemma, abbrev, instance, structure, etc.).
 
-Split a file containing one or more theorems into smaller units, each containing a single theorem along with any required dependencies. The returned source keeps custom commands that leave scoped notation active or run an attribute command. Declarations targeted by those attribute commands are included.
+Split a file containing one or more theorems into smaller units, each containing a single theorem along with any required dependencies. The returned source keeps custom commands that leave scoped notation active or run an attribute or export command. It includes declarations targeted by those commands.
 
 ## HTTP API
 

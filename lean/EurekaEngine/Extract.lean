@@ -194,17 +194,17 @@ private def sameActiveParserScopes (before after : NameSet) : Bool :=
   parserScopeNames before == parserScopeNames after
 
 -- Walk command elaboration only. A tactic or term's info does not establish a source command.
-private partial def elaboratedAttributeCommand : InfoTree → Bool
-  | .context _ tree => elaboratedAttributeCommand tree
+private partial def elaboratedReplayCommand : InfoTree → Bool
+  | .context _ tree => elaboratedReplayCommand tree
   | .node (.ofCommandInfo command) children =>
     let stx := command.stx
-    if stx.isOfKind ``Parser.Command.attribute then true
+    if stx.isOfKind ``Parser.Command.attribute || stx.isOfKind ``Parser.Command.«export» then true
     else if stx.isOfKind ``Parser.Command.declaration then false
     -- An explicit attribute prefix of a declaration has only command-local scope.
     else if stx.isOfKind ``Parser.Command.in && stx[0].isOfKind ``Parser.Command.attribute &&
         (innerCommand stx).isOfKind ``Parser.Command.declaration then false
-    else children.any elaboratedAttributeCommand
-  | .node (.ofMacroExpansionInfo _) children => children.any elaboratedAttributeCommand
+    else children.any elaboratedReplayCommand
+  | .node (.ofMacroExpansionInfo _) children => children.any elaboratedReplayCommand
   | _ => false
 
 private def preservesSourceScope (cmd : CmdInfo) (infos : Array (ContextInfo × Info)) : Bool := Id.run do
@@ -225,7 +225,7 @@ private def preservesSourceScope (cmd : CmdInfo) (infos : Array (ContextInfo × 
         if commands.any changesContext then return true
         expanded := expanded.eraseIdxIfInBounds i ++ commands
   -- A custom command can call `elabCommand` directly, without emitting a macro expansion.
-  return cmd.trees.any elaboratedAttributeCommand
+  return cmd.trees.any elaboratedReplayCommand
 
 /-- Earlier commands needed to replay each source command. Compute this once
 per full extraction, including references erased from the kernel expression. -/
