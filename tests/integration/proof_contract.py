@@ -4111,6 +4111,23 @@ end Other"""
                         content = result["documents"][case["document"]]["content"]
                         self.assert_importable(content, case["consumer"] + "\n", "ExtractionScope")
 
+    def test_extraction_replays_scoped_notation_activated_by_a_command_elaborator(self):
+        cases = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())["additional_cases"]
+        case, = (row for row in cases
+                 if row["name"] == "extract a theorem using scoped notation activated by a command elaborator")
+        source = case["args"]["content"]
+        name = case["document"]
+        consumer = "example : (7 : Nat) = 7 := extracted\n"
+        with core_gateway(imports="import Lean") as base:
+            for tool in ("extract_decls", "extract_theorems"):
+                for ignore_imports in (True, False):
+                    with self.subTest(tool=tool, ignore_imports=ignore_imports):
+                        result = self.run_tool(base, tool, source, ignore_imports=ignore_imports)
+                        self.assertEqual(result["lean_messages"]["errors"], [], result)
+                        content = result["documents"][name]["content"]
+                        self.assert_importable(content + "\n", consumer, "ScopedNotationReplay")
+                        self.assertEqual(content, case["expected"]["documents"][name]["content"])
+
     def test_scoped_merge_compiles_for_a_separate_consumer(self):
         cases = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())["additional_cases"]
         quoted = next(row for row in cases if row["name"] == "merge declarations in a namespace named with a quoted keyword")

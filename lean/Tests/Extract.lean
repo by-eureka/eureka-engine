@@ -239,6 +239,34 @@ def extractionMacroScopes (base : BaseEnv) : IO Unit := do
           (content.splitOn "\nactivateNumbers\n").length == (if keepOpen then 2 else 1) do
         throw <| IO.userError s!"the extracted source for {name} lost its macro scope: {content}"
 
+def extractionCommandScopedNotation (base : BaseEnv) : IO Unit := do
+  let base ← loadStrictHeaders base {} #["import Lean\n"]
+  let config : ProcessConfig := { ignoreImports := false }
+  let setup := "import Lean\nopen Lean Elab Command\n" ++
+    "notation (priority := low) \"SCORE\" => (2 : Nat)\n" ++
+    "namespace Bonus\nscoped notation (priority := high) \"SCORE\" => (7 : Nat)\nend Bonus\n" ++
+    "elab \"temporaryBonus\" : command => withoutModifyingEnv (Lean.activateScoped `Bonus)\n"
+  let body := "temporaryBonus\nopen scoped Bonus in def localOnly : Nat := SCORE\n" ++
+    "theorem ambient : SCORE = SCORE := rfl\ndef unrelated : Nat := 9\n" ++
+    "activateBonus\nactivateBonus\ntheorem extracted : SCORE = SCORE := rfl\n"
+  let consumer := "\nexample : (7 : Nat) = 7 := extracted\n"
+  for activation in ["Lean.activateScoped `Bonus", "do elabCommand (← `(command| open scoped Bonus))"] do
+    let source := setup ++ s!"elab \"activateBonus\" : command => {activation}\n" ++ body
+    let original ← process base config (source ++ "\nexample : (2 : Nat) = 2 := ambient\n" ++ consumer)
+    unless !original.hasErrors do
+      throw <| IO.userError s!"invalid scoped notation fixture: {(← original.leanMessages).errors}"
+    for tool in [extractDecls, extractTheorems] do
+      let result ← extractResult base tool source [("ignore_imports", toJson false)]
+      let docs ← IO.ofExcept (result.getObjVal? "documents")
+      let doc ← IO.ofExcept (docs.getObjVal? "extracted")
+      let content ← IO.ofExcept (doc.getObjValAs? String "content")
+      let replay ← process base config (content ++ consumer)
+      let lines := content.splitOn "\n"
+      unless !replay.hasErrors && (lines.filter (· == "activateBonus")).length == 1 &&
+          !lines.contains "temporaryBonus" && !replay.state.env.contains `localOnly &&
+          !replay.state.env.contains `ambient && !replay.state.env.contains `unrelated do
+        throw <| IO.userError s!"extracted source changed the active notation: {content}"
+
 def extractionGeneratedDeclarations (base : BaseEnv) : IO Unit := do
   let source := r#"import Init
 open Lean
