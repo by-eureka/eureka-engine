@@ -1763,9 +1763,12 @@ end Other"""
                 with self.subTest(tool=tool):
                     pid_path.unlink()
                     expired = self.run_tool(base, tool, source + pid_probe, timeout_seconds=2, **options)
-                    self.assertTrue(pid_path.is_file(), "deadline fired before the final command")
+                    self.assertTrue(pid_path.is_file(), f"deadline fired before the final command: {expired}")
+                    self.assertEqual(pid_path.read_text(), worker_pid, expired)
                     self.assertEqual(expired.get("error_type"), "LeanTimeout", expired)
                     self.assertEqual(expired.get("error"), "lean worker timeout after 2.0s", expired)
+                    self.assertFalse(expired["info"]["cached_response"])
+                    self.assertNotIn("okay", expired)
                     self.assertNotIn("failed_declarations", expired)
 
                     pid_path.unlink()
