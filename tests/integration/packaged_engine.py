@@ -84,6 +84,17 @@ class PackagedEngine(unittest.TestCase):
         self.assertIn("x : ℤ", result["proof_states"][0]["proof_state"])
         self.assertEqual(result["proof_states"][-1]["proof_state"], "no goals")
 
+    def test_packaged_async_proof_states_keep_crlf_source(self):
+        contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        case, = (row for row in contract["additional_cases"]
+                 if row["name"] == "read nested goals with asynchronous elaboration")
+        content = case["args"]["content"].replace("\n", "\r\n")
+        result = self.run_tool(case["tool"], content=content, ignore_imports=False)
+        self.assertEqual(result["content"], content)
+        for field, expected in case["expected"].items():
+            self.assertEqual(result[field], expected, field)
+        self.assertTrue(any(case["leanError"] in message for message in result["lean_messages"]["errors"]), result)
+
     def test_packaged_check_reports_shared_and_remaining_goals(self):
         contracts = ROOT / "tests/contracts"
         tools = json.loads((contracts / "tool-results.json").read_text())["additional_cases"]
