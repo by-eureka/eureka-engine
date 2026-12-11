@@ -85,7 +85,7 @@ Look at `proof_states` for line 2 to see the goal `n + 0 = n`. Lines 4 and 5 eac
 ## Output Fields
 
 ??? "`proof_states` · list · Per-line proof states"
-    List of `{line, proof_state}` objects, one per line that has a tactic proof state, in file order. `line` is the 1-based line number in `content`. `proof_state` is the pretty-printed goal state at the end of that line — what an editor's goal panel shows with the cursor there.
+    List of `{line, proof_state}` objects, one per line that has a tactic proof state, in file order. `line` is the 1-based line number in `content`. `proof_state` is the pretty-printed goal state at the end of that line. Lean 4.33's incremental editor can show the enclosing goal on an indented blank line after a completed nested proof.
 
     The total size of this field is capped at 10,000,000 characters. When the cap is reached, proof states for the remaining lines are omitted, `truncated` is set to `true`, and a warning is added to `tool_messages`.
 
@@ -93,7 +93,7 @@ Look at `proof_states` for line 2 to see the goal `n + 0 = n`. Lines 4 and 5 eac
     Returns `true` if `proof_states` hit the 10,000,000-character cap and states for the remaining lines were omitted. A warning in `tool_messages` reports the line where truncation occurred.
 
 ??? "`content` · string · Processed Lean code"
-    The Lean code used to look up proof states. Engine normalizes CRLF to LF and preserves whether the source ends in a newline. With `ignore_imports=true`, Engine may substitute the header.
+    The Lean code used to look up proof states. Engine preserves LF and CRLF line endings, including a final newline when present. With `ignore_imports=true`, Engine may substitute the header.
 
 ??? "`source_map` · dict · optional · Body coordinates after import substitution"
     Present when the default header replaced the input header. The same Lean body starts at `input` in the request and at `content` in the processed result. Each position has a 1-based `line` and a 0-based `column` counted in Unicode characters. Positions before the body in the processed header cannot be mapped to the input.

@@ -788,7 +788,7 @@
     "name": "proof_states",
     "type": "list",
     "description": "Per-line proof states",
-    "details": "List of `{line, proof_state}` objects, one per line that has a tactic proof state, in file order. `line` is the 1-based line number in `content`. `proof_state` is the pretty-printed goal state at the end of that line — what an editor's goal panel shows with the cursor there.\n\nThe total size of this field is capped at 10,000,000 characters. When the cap is reached, proof states for the remaining lines are omitted, `truncated` is set to `true`, and a warning is added to `tool_messages`."
+    "details": "List of `{line, proof_state}` objects, one per line that has a tactic proof state, in file order. `line` is the 1-based line number in `content`. `proof_state` is the pretty-printed goal state at the end of that line. Lean 4.33's incremental editor can show the enclosing goal on an indented blank line after a completed nested proof.\n\nThe total size of this field is capped at 10,000,000 characters. When the cap is reached, proof states for the remaining lines are omitted, `truncated` is set to `true`, and a warning is added to `tool_messages`."
    },
    {
     "name": "truncated",
@@ -800,7 +800,7 @@
     "name": "content",
     "type": "string",
     "description": "Processed Lean code",
-    "details": "The Lean code used to look up proof states. Engine normalizes CRLF to LF and preserves whether the source ends in a newline. With `ignore_imports=true`, Engine may substitute the header."
+    "details": "The Lean code used to look up proof states. Engine preserves LF and CRLF line endings, including a final newline when present. With `ignore_imports=true`, Engine may substitute the header."
    },
    {
     "name": "source_map",

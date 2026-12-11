@@ -1834,6 +1834,32 @@
     },
     {
       "tool": "extract_proof_states",
+      "name": "read nested goals with asynchronous elaboration",
+      "args": {
+        "content": "import Init\nset_option Elab.async true\nmacro \"hold\" : tactic => `(tactic| skip)\ntheorem constructed (P Q : Prop) (p : P) (q : Q) : P ∧ Q := by\n  have copied : P := by\n    exact p\n  constructor\n  · hold -- 😀\n    exact copied\n  · exact q\n-- trailing comment\n\ntheorem unfinished : False := by\n  have inner : True := by\n    trivial\n  skip"
+      },
+      "leanError": "unsolved goals",
+      "expected": {
+        "truncated": false,
+        "proof_states": [
+          {"line": 4, "proof_state": "P Q : Prop\np : P\nq : Q\n⊢ P ∧ Q"},
+          {"line": 5, "proof_state": "P Q : Prop\np : P\nq : Q\n⊢ P"},
+          {"line": 6, "proof_state": "no goals"},
+          {"line": 7, "proof_state": "case left\nP Q : Prop\np : P\nq : Q\ncopied : P\n⊢ P\ncase right\nP Q : Prop\np : P\nq : Q\ncopied : P\n⊢ Q"},
+          {"line": 8, "proof_state": "case left\nP Q : Prop\np : P\nq : Q\ncopied : P\n⊢ P"},
+          {"line": 9, "proof_state": "no goals"},
+          {"line": 10, "proof_state": "no goals"},
+          {"line": 11, "proof_state": "no goals"},
+          {"line": 12, "proof_state": "no goals"},
+          {"line": 13, "proof_state": "⊢ False"},
+          {"line": 14, "proof_state": "⊢ True"},
+          {"line": 15, "proof_state": "no goals"},
+          {"line": 16, "proof_state": "inner : True\n⊢ False"}
+        ]
+      }
+    },
+    {
+      "tool": "extract_proof_states",
       "name": "show the outer goal on the final empty line",
       "args": {
         "content": "import Init\ntheorem pending (n : Nat) : n = n := by\n  have h : True := by\n    trivial\n",
