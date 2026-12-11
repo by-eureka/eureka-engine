@@ -1096,11 +1096,30 @@
         "ignore_imports": false
       },
       "document": "picked",
+      "consumer": "example : key = true := picked\n",
       "expected": {
         "documents": {
           "picked": {
             "kind": "theorem",
             "content": "import Lean\n\ndef key : Bool := true\n\ntheorem key_true : key = true := rfl\n\nelab \"enableRule\" : command => do\n  Lean.Elab.Command.elabCommand (← `(command| attribute [simp] key_true))\n\nset_option pp.universes true in\nenableRule\n\ntheorem picked : key = true := by simp"
+          }
+        }
+      }
+    },
+    {
+      "tool": "extract_decls",
+      "name": "extract an alias added directly by a custom command",
+      "args": {
+        "content": "import Lean\nopen Lean\ndef Source.number : Nat := 7\ndef spare : Nat := 18\nelab \"numberAlias\" : command =>\n  modifyEnv fun env => Lean.addAlias env `aliasValue `Source.number\nnumberAlias\nnumberAlias\ntheorem picked : True := trivial\n",
+        "ignore_imports": false
+      },
+      "document": "picked",
+      "consumer": "example : True := picked\nexample : (aliasValue : Nat) = 7 := rfl\n",
+      "expected": {
+        "documents": {
+          "picked": {
+            "kind": "theorem",
+            "content": "import Lean\n\nopen Lean\n\ndef Source.number : Nat := 7\n\nelab \"numberAlias\" : command =>\n  modifyEnv fun env => Lean.addAlias env `aliasValue `Source.number\n\nnumberAlias\n\ntheorem picked : True := trivial"
           }
         }
       }
@@ -1113,6 +1132,7 @@
         "ignore_imports": false
       },
       "document": "picked",
+      "consumer": "example : True := picked\nexample : payload = 7 := rfl\n",
       "expected": {
         "documents": {
           "picked": {
@@ -1130,6 +1150,7 @@
         "ignore_imports": false
       },
       "document": "extracted",
+      "consumer": "example : (7 : Nat) = 7 := extracted\n",
       "expected": {
         "documents": {
           "extracted": {

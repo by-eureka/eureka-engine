@@ -193,6 +193,26 @@ private unsafe def sameActiveParserScopesFast (before after : NameSet) : Bool :=
 private def sameActiveParserScopes (before after : NameSet) : Bool :=
   parserScopeNames before == parserScopeNames after
 
+private unsafe def addedAliasEntriesFast (before after : List AliasEntry) : List AliasEntry :=
+  go after []
+where
+  -- Adding an entry prepends it to the persistent list of entries in this file.
+  go (remaining reversed : List AliasEntry) : List AliasEntry :=
+    if ptrEq remaining before then reversed.reverse
+    else match remaining with
+      | entry :: tail => go tail (entry :: reversed)
+      | [] => after.take (after.length - before.length)
+
+@[implemented_by addedAliasEntriesFast]
+private def addedAliasEntries (before after : List AliasEntry) : List AliasEntry :=
+  after.take (after.length - before.length)
+
+private def addedAliasTargets (before after : Environment) : List Name :=
+  let entriesBefore := Lean.aliasExtension.getEntries before
+  let entriesAfter := Lean.aliasExtension.getEntries after
+  (addedAliasEntries entriesBefore entriesAfter).filterMap fun (aliasName, target) =>
+    if (getAliases before aliasName false).contains target then none else some target
+
 -- Walk command elaboration only. A tactic or term's info does not establish a source command.
 private partial def elaboratedReplayCommand : InfoTree → Bool
   | .context _ tree => elaboratedReplayCommand tree
@@ -237,7 +257,8 @@ def sourceDependencies (p : Processed) (cancelTk? : Option IO.CancelToken := non
   for cmd in p.cmds do
     checkCancellation cancelTk?
     let infos := allInfos cmd
-    scopeCommands := scopeCommands.push (preservesSourceScope cmd infos)
+    let aliasTargets := addedAliasTargets cmd.envBefore cmd.envAfter
+    scopeCommands := scopeCommands.push (!aliasTargets.isEmpty || preservesSourceScope cmd infos)
     let mut refs : Array Name := #[]
     let constants := cmd.newConsts.map (fun n => (n, cmd.envAfter)) ++ cmd.exampleEnv?.toList.toArray
     for (n, env) in constants do
@@ -245,6 +266,8 @@ def sourceDependencies (p : Processed) (cancelTk? : Option IO.CancelToken := non
         refs := refs ++ ci.type.getUsedConstants
         if let some v := constValue? ci then refs := refs ++ v.getUsedConstants
     let mut required : Std.HashSet Nat := {}
+    for n in aliasTargets do
+      refs := refs.push n
     for n in refs do
       if let some i := producer[n]? then required := required.insert i
     unless producer.isEmpty && namespaceProducer.isEmpty do

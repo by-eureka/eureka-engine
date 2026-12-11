@@ -72,7 +72,7 @@ To find a test gap, open the LCOV report at the module's `SF:` record. `FNDA:` g
 
 To check the [HTTP proof result cases](tests/contracts/proof-results.json), run `(cd lean && lake build)` and `python3 -m unittest tests.integration.proof_contract -v`. This starts a loopback gateway with a real Lean worker, private temporary state and the compiler's core library. It checks complete, incomplete, invalid and changed statements. To run a consumer against the same provider, use `python3 -m tests.integration.core_gateway COMMAND [ARGS...]`. The command receives `EUREKA_ENGINE_URL` and `EUREKA_ENGINE_ENVIRONMENT`.
 
-In a [shared tool result case](tests/contracts/tool-results.json), add a compilable `formal_statement` beside `args` when testing a repair of invalid source. The provider, Workbench and CLI verify the repaired source against that statement. If the case supplies a `consumer`, they append it to the source before verification.
+In a [shared tool result case](tests/contracts/tool-results.json), add a compilable `formal_statement` beside `args` when testing a repair of invalid source. The provider, Workbench and CLI verify the repaired source against that statement. If the case supplies a `consumer`, they append it to the source before verification. Follow-up checks use the import policy of the original request.
 
 For a `disprove` case, include `disproved_theorems`, `disproof_outcomes`, `results` and `negated` in `expected` so the Workbench can check the displayed verdict, message and goal for each theorem.
 

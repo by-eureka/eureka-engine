@@ -1163,6 +1163,28 @@ class PackagedEngine(unittest.TestCase):
                 self.assertIs(checked["okay"], True, checked)
                 self.assertEqual(checked["failed_declarations"], [])
 
+    def test_packaged_extraction_replays_custom_command_effects(self):
+        contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        cases = {case["name"]: case for case in contract["additional_cases"]}
+        for name in (
+            "extract a theorem using a simp rule registered by a custom command",
+            "extract an alias exported by a custom command",
+            "extract an alias added directly by a custom command",
+            "extract a theorem using scoped notation activated by a command elaborator",
+        ):
+            with self.subTest(case=name):
+                case = cases[name]
+                extracted = self.run_tool(case["tool"], **case["args"])
+                self.assertEqual(extracted["lean_messages"]["errors"], [], extracted)
+                document = case["document"]
+                content = extracted["documents"][document]["content"]
+                self.assertEqual(content, case["expected"]["documents"][document]["content"])
+                checked = self.run_tool("check", content=content + "\n" + case["consumer"],
+                                        ignore_imports=case["args"]["ignore_imports"])
+                self.assertIs(checked["okay"], True, checked)
+                self.assertEqual(checked["failed_declarations"], [])
+                self.assertEqual(checked["lean_messages"]["errors"], [])
+
     def test_mathlib_extraction_preserves_declarations_named_by_term_local_opens(self):
         cases = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())["additional_cases"]
         case, = (row for row in cases if row["name"] == "extract a proof with declarations named by term-local opens")
