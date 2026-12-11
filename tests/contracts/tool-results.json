@@ -299,6 +299,36 @@
       }
     },
     {
+      "tool": "check",
+      "name": "check resolves a selected proof's nested where helper",
+      "args": {
+        "content": "import Init\ntheorem enclosing (n : Nat) : n = n := by exact True.intro\nwhere innerProof := Eq.refl n\ntheorem target : (1 : Nat) = 1 := enclosing.innerProof 1\n",
+        "names": ["target"]
+      },
+      "expected": {
+        "okay": true,
+        "failed_declarations": [],
+        "tool_messages": {
+          "warnings": []
+        }
+      }
+    },
+    {
+      "tool": "check",
+      "name": "check resolves a selected proof's nested where assumption",
+      "args": {
+        "content": "import Init\naxiom extra : True\ntheorem enclosing : True := innerProof\nwhere innerProof : True := extra\ntheorem target : True := enclosing.innerProof\n",
+        "indices": [-1]
+      },
+      "expected": {
+        "okay": true,
+        "failed_declarations": ["target"],
+        "tool_messages": {
+          "warnings": ["In 'target': Axiom 'extra' is not in the allowed set of standard axioms"]
+        }
+      }
+    },
+    {
       "tool": "merge",
       "name": "merge complete proofs from the same command macro",
       "args": {

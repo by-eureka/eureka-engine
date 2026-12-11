@@ -134,6 +134,8 @@ structure ProcessConfig where
   skipExpandedProofs : SkipProofs := .none
   /-- Preserve skipped theorem bodies and their scopes for a selected check's dependency audit. -/
   deferredProofs? : Option (IO.Ref (Option DeferredProofs)) := none
+  /-- Keep the supporting declarations attached to skipped proofs. -/
+  keepWhereDecls : Bool := false
   /-- Leave `#eval` and `#eval!` to the final elaboration pass when discovering declarations. -/
   skipEvaluations : Bool := false
   /-- `false` parses declarations and tracks scope commands without elaborating the declarations. -/
@@ -193,19 +195,27 @@ def parseSorryDeclVal (env : Environment) : Option Syntax :=
   let s := Parser.Command.declVal.fn.run ictx pmctx (Parser.getTokenTable env) (Parser.mkParserState ictx.input)
   if s.hasError || s.stxStack.size == 0 then none else some s.stxStack.back
 
+/-- The optional `where` syntax and the endpoint of the preceding declaration value. -/
+def attachedWherePart? (body : Syntax) : Option (Syntax × RawPos) := do
+  let parts := (if body.isOfKind ``Parser.Command.declValEqns then body[0] else body).getArgs
+  let i ← parts.findIdx? (fun part => part[0].isOfKind ``Parser.Term.whereDecls)
+  let prior ← (parts.extract 0 i).reverse.findSome? (·.getTailPos?)
+  return (parts[i]!, prior)
+
 /-- Replace the proof of the theorem command `stx` by `sorry`. -/
 partial def sorryTheoremProof (env : Environment) (stx : Syntax)
     (skip : Syntax → Bool := fun _ => true)
-    (mark : Syntax → Syntax → Syntax := fun _ val => val) : Option Syntax :=
+    (mark : Syntax → Syntax → Syntax := fun _ val => val)
+    (keepWhereDecls : Bool := false) : Option Syntax :=
   if stx.isOfKind ``Parser.Command.in then
-    (sorryTheoremProof env stx[2] skip mark).map (stx.setArg 2 ·)
+    (sorryTheoremProof env stx[2] skip mark keepWhereDecls).map (stx.setArg 2 ·)
   else if stx.isOfKind ``Parser.Command.mutual then
     match stx[1] with
     | .node info kind decls => Id.run do
       let mut updated := decls
       let mut changed := false
       for i in [:decls.size] do
-        if let some decl := sorryTheoremProof env decls[i]! skip mark then
+        if let some decl := sorryTheoremProof env decls[i]! skip mark keepWhereDecls then
           updated := updated.set! i decl
           changed := true
       return if changed then some (stx.setArg 1 (.node info kind updated)) else none
@@ -216,10 +226,13 @@ partial def sorryTheoremProof (env : Environment) (stx : Syntax)
     let core := stx[1]
     let bodyIdx := core.getNumArgs - 1
     let body := core[bodyIdx]
+    let wherePart? := if keepWhereDecls then attachedWherePart? body else none
     let b := body.getPos?.getD (stx.getPos?.getD 0)
-    let e := body.getTailPos?.getD b
+    let e := (wherePart?.map Prod.snd <|> body.getTailPos?).getD b
     (parseSorryDeclVal env).map fun val =>
-      stx.setArg 1 (core.setArg bodyIdx (mark body (setSyntheticRange val b e)))
+      let val := mark body (setSyntheticRange val b e)
+      let val := wherePart?.elim val fun part => val.setArg (val.getNumArgs - 1) part.1
+      stx.setArg 1 (core.setArg bodyIdx val)
   else none
 
 private def skippedProofKind : Name := `EurekaEngine.skippedProof
@@ -239,8 +252,6 @@ private def withCommandOverride (env : Environment) (kind : Name) (elaborate : C
   | none => env
   | some entry => Command.commandElabAttribute.ext.addEntry env { entry with value := elaborate }
 
-/-- Insert elaborators in this request's environment, leaving the base environment available
-for later requests. The proof marker distinguishes a skipped body from a written sorry. -/
 private def runElabCommand (ctx : Command.Context) (state : Command.State)
     (action : Command.CommandElabM α) : IO (Except Exception (α × Command.State)) := do
   checkCancellation ctx.cancelTk?
@@ -264,7 +275,8 @@ private def newLocalConstants (before after : Environment) : Array Name :=
   addedMapKeys before.constants.map₂ after.constants.map₂
 
 private def recordDeferredProofs (proofs : IO.Ref (Option DeferredProofs)) (stx : Syntax)
-    (elaborate : Command.CommandElab) (ctx : Command.Context) (before : Command.State) :
+    (elaborate : Command.CommandElab) (ctx : Command.Context) (before : Command.State)
+    (keepWhereDecls : Bool) :
     Command.CommandElabM Unit := do
   let some pending ← proofs.get | return
   let after ← getEnv
@@ -281,7 +293,8 @@ private def recordDeferredProofs (proofs : IO.Ref (Option DeferredProofs)) (stx 
   -- A replay restores one body per mutual block. The other constants are still in the
   -- selected proof's environment and can be followed independently by the audit.
   let template := if isMutual then
-    (sorryTheoremProof before.env stx (mark := fun _ => markSkippedProof none)).getD stx
+    (sorryTheoremProof before.env stx (mark := fun _ => markSkippedProof none)
+      (keepWhereDecls := keepWhereDecls)).getD stx
     else stx
   let checkpoint := { before with messages := {}, infoState := { enabled := false } }
   let mut pending := pending
@@ -306,8 +319,10 @@ private def recordDeferredProofs (proofs : IO.Ref (Option DeferredProofs)) (stx 
     pending := pending.insert name replay
   proofs.set (some pending)
 
+/-- Install proof-skipping elaborators in this request's environment. The marker
+distinguishes an omitted body from a written sorry. -/
 private def withExpandedProofSkipping (env : Environment) (mode : SkipProofs)
-    (proofs? : Option (IO.Ref (Option DeferredProofs))) : Environment := Id.run do
+    (proofs? : Option (IO.Ref (Option DeferredProofs))) (keepWhereDecls : Bool) : Environment := Id.run do
   if let .none := mode then
     if proofs?.isNone then return env
   let skip : Name → Syntax → Bool := match mode with
@@ -327,7 +342,7 @@ private def withExpandedProofSkipping (env : Environment) (mode : SkipProofs)
     withCommandOverride env kind fun stx => do
       let scope ← Command.getScope
       let revised := sorryTheoremProof (← getEnv) stx (skip scope.currNamespace)
-        (fun body => markSkippedProof (proofs?.map fun _ => body))
+        (fun body => markSkippedProof (proofs?.map fun _ => body)) keepWhereDecls
       let marked := revised.getD stx
       let wasDeferred := if marked.isOfKind ``Parser.Command.mutual then
         marked[1].getArgs.any (fun decl => (restoreSkippedProof? decl).isSome)
@@ -338,7 +353,7 @@ private def withExpandedProofSkipping (env : Environment) (mode : SkipProofs)
       let before ← get
       elaborate marked
       if let some proofs := proofs? then
-        recordDeferredProofs proofs marked elaborate (← read) before) env
+        recordDeferredProofs proofs marked elaborate (← read) before keepWhereDecls) env
 
 /-- The `example` declaration node in a command, if any (through `in` wrappers). -/
 partial def exampleDecl? (stx : Syntax) : Option Syntax :=
@@ -461,7 +476,8 @@ def process (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO Proce
   let readerExtensions ← if cfg.captureReaderEnv then scopedEnvExtensionsRef.get else pure #[]
   -- Global extension entries reach the saved scope as well as the active one.
   let commandEnv := readerExtensions.foldl (fun env ext => ext.pushScope env) env0
-  let commandEnv := withExpandedProofSkipping commandEnv cfg.skipExpandedProofs cfg.deferredProofs?
+  let commandEnv := withExpandedProofSkipping commandEnv cfg.skipExpandedProofs
+    cfg.deferredProofs? cfg.keepWhereDecls
   let commandEnv := if cfg.skipEvaluations then
     [``Parser.Command.eval, ``Parser.Command.evalBang].foldl
       (fun env kind => withCommandOverride env kind (fun _ => pure ())) commandEnv
@@ -497,8 +513,8 @@ def process (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO Proce
       if cfg.deferredProofs?.isSome then markSkippedProof (some body) val else val
     let skipped? := match cfg.skipProofs with
       | .none => none
-      | .all => sorryTheoremProof st.env cmd (mark := mark)
-      | .some p => sorryTheoremProof st.env cmd (p scope.currNamespace) mark
+      | .all => sorryTheoremProof st.env cmd (mark := mark) (keepWhereDecls := cfg.keepWhereDecls)
+      | .some p => sorryTheoremProof st.env cmd (p scope.currNamespace) mark cfg.keepWhereDecls
     let elabStx := skipped?.getD cmd
     let envBefore := st.env
     let hb0 ← IO.getNumHeartbeats

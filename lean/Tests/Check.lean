@@ -405,6 +405,69 @@ def checkSharedGoalDiagnostics (base : BaseEnv) : IO Unit := do
         lean.errors.isEmpty == (kind == "sorry") do
       throw <| IO.userError s!"wrong goals for {proof}: {failed}, {repr tool}, {repr lean}"
 
+def checkSelectedWhereDeclarations (base : BaseEnv) : IO Unit := do
+  let written := r#"import Init
+theorem enclosing (n : Nat) : n = n := by exact True.intro
+where innerProof := Eq.refl n
+theorem target : (1 : Nat) = 1 := enclosing.innerProof 1
+"#
+  let generated := r#"import Init
+macro "provide " name:ident inner:ident " from " proof:term : command =>
+  `(theorem $name : True := $inner:ident
+    where $inner:ident : True := $proof)
+provide enclosing innerProof from trivial
+theorem target : True := enclosing.innerProof
+"#
+  let equation := r#"import Init
+theorem enclosing : (n : Nat) → n = n
+  | n => innerProof n
+where innerProof (n : Nat) : n = n := rfl
+theorem target : (1 : Nat) = 1 := enclosing.innerProof 1
+"#
+  let siblings := r#"import Init
+open Lean
+macro "provideTwo " ignored:term " and " selected:term : command => do
+  let enclosing := mkIdent `enclosing
+  let inner := mkIdent `innerProof
+  let target := mkIdent `target
+  let a ← `(command| theorem $enclosing : True := $inner:ident
+    where $inner:ident : True := $ignored)
+  let b ← `(command| theorem $target : True := $selected)
+  return ⟨mkNullNode #[a, b]⟩
+provideTwo (by exact Nat.zero) and trivial
+"#
+  let incomplete := "Declaration 'target' is incomplete (uses 'sorry' or has errors)"
+  let cases : List (String × Array String) :=
+    [(written, #[]), (generated, #[]), (equation, #[]), (siblings, #[]),
+      (generated.replace "from trivial" "from (by sorry)", #[incomplete]),
+      (generated.replace "from trivial" "from (by exact Nat.zero)", #[incomplete]),
+      (generated.replace "from trivial" "from (by exact Nat.zero)"
+        |>.replace ":= enclosing.innerProof" ":= trivial", #[])]
+  for (content, warnings) in cases do
+    for selector in [("names", toJson #["target"]), ("indices", toJson (#[-1] : Array Int))] do
+      let args := Json.mkObj [("content", toJson content), selector]
+      let .ok row ← (check base args none).run
+        | throw <| IO.userError s!"selected where check rejected {args}"
+      let okay ← IO.ofExcept (row.getObjValAs? Bool "okay")
+      let failed ← IO.ofExcept (row.getObjValAs? (Array String) "failed_declarations")
+      let tool ← IO.ofExcept (row.getObjValAs? Msgs "tool_messages")
+      let lean ← IO.ofExcept (row.getObjValAs? Msgs "lean_messages")
+      let expected := if warnings.isEmpty then #[] else #["target"]
+      unless okay && failed == expected && lean.isEmpty && tool.warnings == warnings &&
+          tool.infos.isEmpty do
+        throw <| IO.userError s!"incorrect result for a selected where dependency: {row}"
+
+  let broken := siblings.replace "and trivial" "and (by exact Nat.succ)"
+  let args := Json.mkObj [("content", toJson broken), ("names", toJson #["target"])]
+  let .ok row ← (check base args none).run
+    | throw <| IO.userError "checking the selected generated proof failed"
+  let lean ← IO.ofExcept (row.getObjValAs? Msgs "lean_messages")
+  let failed ← IO.ofExcept (row.getObjValAs? (Array String) "failed_declarations")
+  let okay ← IO.ofExcept (row.getObjValAs? Bool "okay")
+  unless !okay && failed == #["target"] && lean.errors.size == 1 &&
+      (lean.errors[0]!.splitOn "Nat.succ").length > 1 do
+    throw <| IO.userError s!"the selected proof lost its error in a shared macro invocation: {row}"
+
 def checkRemainingGoals (base : BaseEnv) : IO Unit := do
   let run (source : String) (names failed : Array String) (pos goals : String) := do
     let fields := [("content", toJson source)]

@@ -1983,6 +1983,23 @@ end Other"""
                             for location, goals in expected
                         ])
 
+    def test_check_resolves_where_declarations_from_unselected_theorems(self):
+        catalog = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        cases = [case for case in catalog["additional_cases"]
+                 if case["name"].startswith("check resolves a selected proof's nested where")]
+        self.assertEqual(len(cases), 2)
+        with core_gateway(reuse_worker=True) as base:
+            for ignore_imports in (True, False):
+                for case in cases:
+                    with self.subTest(case=case["name"], ignore_imports=ignore_imports):
+                        args = dict(case["args"], ignore_imports=ignore_imports)
+                        expected = case["expected"]
+                        result = self.run_tool(base, "check", args.pop("content"), **args)
+                        self.assertIs(result["okay"], expected["okay"], result)
+                        self.assertEqual(result["failed_declarations"], expected["failed_declarations"], result)
+                        self.assertEqual(result["tool_messages"]["warnings"], expected["tool_messages"]["warnings"])
+                        self.assertEqual(result["lean_messages"]["errors"], [], result)
+
     def test_check_reports_each_goal_in_a_wide_proof(self):
         count = 1024
         source = (
