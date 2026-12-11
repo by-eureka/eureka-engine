@@ -3,7 +3,7 @@
 !!! warning "Deprecated"
     `extract_theorems` is deprecated and will be removed in a future release. Use [`extract_decls`](extract_decls.md) instead, which supports all declaration kinds (def, theorem, lemma, abbrev, instance, structure, etc.).
 
-Split a file containing one or more theorems into smaller units, each containing a single theorem along with any required dependencies. The returned source keeps custom commands that leave scoped notation active, run an attribute or export command, or register a declaration alias. It includes declarations targeted by those commands.
+Split a file containing one or more theorems into smaller units, each containing a single theorem along with any required dependencies. The returned source keeps custom commands that leave scoped notation active, run an attribute or export command, register a declaration alias, or change a rule directly in Lean’s default simp set. It includes declarations targeted by those commands.
 
 ## HTTP API
 

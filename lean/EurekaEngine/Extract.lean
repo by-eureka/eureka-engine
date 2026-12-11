@@ -193,25 +193,92 @@ private unsafe def sameActiveParserScopesFast (before after : NameSet) : Bool :=
 private def sameActiveParserScopes (before after : NameSet) : Bool :=
   parserScopeNames before == parserScopeNames after
 
-private unsafe def addedAliasEntriesFast (before after : List AliasEntry) : List AliasEntry :=
+private unsafe def prependedEntriesFast {α : Type} (before after : List α) : List α :=
   go after []
 where
   -- Adding an entry prepends it to the persistent list of entries in this file.
-  go (remaining reversed : List AliasEntry) : List AliasEntry :=
+  go (remaining reversed : List α) : List α :=
     if ptrEq remaining before then reversed.reverse
     else match remaining with
       | entry :: tail => go tail (entry :: reversed)
       | [] => after.take (after.length - before.length)
 
-@[implemented_by addedAliasEntriesFast]
-private def addedAliasEntries (before after : List AliasEntry) : List AliasEntry :=
+@[implemented_by prependedEntriesFast]
+private def prependedEntries {α : Type} (before after : List α) : List α :=
   after.take (after.length - before.length)
 
 private def addedAliasTargets (before after : Environment) : List Name :=
   let entriesBefore := Lean.aliasExtension.getEntries before
   let entriesAfter := Lean.aliasExtension.getEntries after
-  (addedAliasEntries entriesBefore entriesAfter).filterMap fun (aliasName, target) =>
+  (prependedEntries entriesBefore entriesAfter).filterMap fun (aliasName, target) =>
     if (getAliases before aliasName false).contains target then none else some target
+
+private def pushSimpRuleTargets (targets : Array Name) (rule : SimpTheorem) : Array Name :=
+  targets.push rule.origin.key ++ rule.proof.getUsedConstants
+
+private def sameSimpRule (old new : SimpTheorem) : Bool :=
+  old.proof == new.proof && old.origin == new.origin && old.priority == new.priority &&
+    old.levelParams == new.levelParams && old.post == new.post && old.perm == new.perm &&
+    old.rfl == new.rfl
+
+private def simpTrieContents : DiscrTree.Trie SimpTheorem →
+    Array SimpTheorem × Array (DiscrTree.Key × DiscrTree.Trie SimpTheorem) := by
+  run_tac
+    if (← getEnv).contains `Lean.Meta.DiscrTree.Trie.chain then
+      Lean.Elab.Tactic.evalTactic (← `(tactic| exact fun
+        | .node values children => (values, children)
+        | .chain key child => (#[], #[(key, child)])))
+    else
+      Lean.Elab.Tactic.evalTactic (← `(tactic| exact fun
+        | .node values children => (values, children)))
+
+private partial def simpTrieTargetsCore
+    (shared : DiscrTree.Trie SimpTheorem → DiscrTree.Trie SimpTheorem → Bool)
+    (old new : DiscrTree.Trie SimpTheorem) (targets : Array Name) : Array Name := Id.run do
+  if shared old new then return targets
+  let (oldRules, oldChildren) := simpTrieContents old
+  let (newRules, newChildren) := simpTrieContents new
+  let mut targets := targets
+  for rule in newRules do
+    unless oldRules.any (sameSimpRule rule) do
+      targets := pushSimpRuleTargets targets rule
+  for (key, child) in newChildren do
+    let empty := DiscrTree.Trie.node #[] #[]
+    let oldChild := oldChildren.binSearch (key, empty) (fun a b => a.1 < b.1)
+    targets := simpTrieTargetsCore shared ((oldChild.map (·.2)).getD empty) child targets
+  return targets
+
+private unsafe def simpTrieTargetsFast := simpTrieTargetsCore ptrEq
+
+@[implemented_by simpTrieTargetsFast]
+private def simpTrieTargets := simpTrieTargetsCore (fun _ _ => false)
+
+private def activeSimpRuleTargets (old new : SimpTheoremTree) (targets : Array Name) : Array Name :=
+  foldMapEntryChanges old.root new.root targets fun targets _ oldTrie newTrie =>
+    simpTrieTargets (oldTrie.getD (.node #[] #[])) newTrie targets
+
+private def simpRegistrationTargets (before after : Environment) : Array Name := Id.run do
+  let old := simpExtension.ext.getState (asyncMode := .local) before
+  let new := simpExtension.ext.getState (asyncMode := .local) after
+  let mut targets := #[]
+  -- Scoped registrations can be inactive until a later `open scoped`.
+  for entry in prependedEntries old.newEntries new.newEntries do
+    let rule := match entry with
+      | .global rule | .scoped _ rule => rule
+    match rule with
+    | .thm thm => targets := pushSimpRuleTargets targets thm
+    | .toUnfold name => targets := targets.push name
+    | .toUnfoldThms name thms => targets := targets.push name ++ thms
+  -- Local registrations can replace a rule's priority or phase without changing its origin.
+  let oldActive := (old.stateStack.head?.map (·.state)).getD {}
+  let newActive := (new.stateStack.head?.map (·.state)).getD {}
+  targets := activeSimpRuleTargets oldActive.pre newActive.pre targets
+  targets := activeSimpRuleTargets oldActive.post newActive.post targets
+  targets := foldMapEntryChanges oldActive.toUnfoldThms newActive.toUnfoldThms targets
+    fun targets name previous thms => if previous == some thms then targets else targets.push name ++ thms
+  targets := targets ++ addedMapKeys oldActive.toUnfold.set newActive.toUnfold.set
+  targets := targets ++ (addedMapKeys oldActive.erased.set newActive.erased.set).map Origin.key
+  return targets ++ (addedMapKeys newActive.erased.set oldActive.erased.set).map Origin.key
 
 -- Walk command elaboration only. A tactic or term's info does not establish a source command.
 private partial def elaboratedReplayCommand : InfoTree → Bool
@@ -257,17 +324,15 @@ def sourceDependencies (p : Processed) (cancelTk? : Option IO.CancelToken := non
   for cmd in p.cmds do
     checkCancellation cancelTk?
     let infos := allInfos cmd
-    let aliasTargets := addedAliasTargets cmd.envBefore cmd.envAfter
-    scopeCommands := scopeCommands.push (!aliasTargets.isEmpty || preservesSourceScope cmd infos)
-    let mut refs : Array Name := #[]
+    let mut refs := (addedAliasTargets cmd.envBefore cmd.envAfter).toArray ++
+      simpRegistrationTargets cmd.envBefore cmd.envAfter
+    scopeCommands := scopeCommands.push (!refs.isEmpty || preservesSourceScope cmd infos)
     let constants := cmd.newConsts.map (fun n => (n, cmd.envAfter)) ++ cmd.exampleEnv?.toList.toArray
     for (n, env) in constants do
       if let some ci := env.find? n then
         refs := refs ++ ci.type.getUsedConstants
         if let some v := constValue? ci then refs := refs ++ v.getUsedConstants
     let mut required : Std.HashSet Nat := {}
-    for n in aliasTargets do
-      refs := refs.push n
     for n in refs do
       if let some i := producer[n]? then required := required.insert i
     unless producer.isEmpty && namespaceProducer.isEmpty do

@@ -419,38 +419,48 @@ def applyEdits (src : String) (edits : Array Edit) : String := Id.run do
 
 /-! ## Persistent maps -/
 
-universe u v
+universe u v w
 
-private unsafe def collectAddedMapKeys {α : Type u} {β : Type v} [BEq α] [Hashable α]
-    (before : PHashMap α β) (oldNode newNode : PersistentHashMap.Node α β)
-    (keys : Array α) : Array α := Id.run do
-  if ptrEq oldNode newNode then return keys
-  let add (keys : Array α) (key : α) (_ : β) := if before.contains key then keys else keys.push key
-  let scan node keys := ({ root := node } : PHashMap α β).foldl add keys
-  let .entries oldEntries := oldNode | return scan newNode keys
-  let .entries newEntries := newNode | return scan newNode keys
-  let mut keys := keys
+private unsafe def foldMapNodeChanges {α : Type u} {β : Type v} {σ : Type w}
+    [BEq α] [Hashable α] (before : PHashMap α β)
+    (visit : σ → α → Option β → β → σ) (oldNode newNode : PersistentHashMap.Node α β)
+    (result : σ) : σ := Id.run do
+  if ptrEq oldNode newNode then return result
+  let add acc key value := visit acc key (before.find? key) value
+  let scan node acc := ({ root := node } : PHashMap α β).foldl add acc
+  let .entries oldEntries := oldNode | return scan newNode result
+  let .entries newEntries := newNode | return scan newNode result
+  let mut result := result
   for i in [:newEntries.size] do
     let entry := newEntries[i]!
     let previous := oldEntries[i]?.getD .null
     if ptrEq previous entry then continue
     match entry, previous with
-    | .entry key value, _ => keys := add keys key value
-    | .ref current, .ref old => keys := collectAddedMapKeys before old current keys
+    | .entry key value, _ => result := add result key value
+    | .ref current, .ref old => result := foldMapNodeChanges before visit old current result
     -- A collision can turn one entry into a subtree with old and new keys.
-    | .ref current, _ => keys := scan current keys
+    | .ref current, _ => result := scan current result
     | .null, _ => continue
-  return keys
+  return result
 
-private unsafe def addedMapKeysFast {α : Type u} {β : Type v} [BEq α] [Hashable α]
-    (before after : PHashMap α β) : Array α :=
-  collectAddedMapKeys before before.root after.root #[]
+private unsafe def foldMapEntryChangesFast {α : Type u} {β : Type v} {σ : Type w}
+    [BEq α] [Hashable α] (before after : PHashMap α β) (initial : σ)
+    (visit : σ → α → Option β → β → σ) : σ :=
+  foldMapNodeChanges before visit before.root after.root initial
+
+/-- Fold over entries in the new map with their previous values. The visitor must leave
+the accumulator unchanged for equal old and new values, so shared nodes can be skipped. -/
+@[implemented_by foldMapEntryChangesFast]
+def foldMapEntryChanges {α : Type u} {β : Type v} {σ : Type w} [BEq α] [Hashable α]
+    (before after : PHashMap α β) (initial : σ)
+    (visit : σ → α → Option β → β → σ) : σ :=
+  after.foldl (fun acc key value => visit acc key (before.find? key) value) initial
 
 /-- Keys added to a persistent map, in the traversal order of the new map.
 The compiled implementation skips identical immutable nodes shared by the maps. -/
-@[implemented_by addedMapKeysFast]
 def addedMapKeys {α : Type u} {β : Type v} [BEq α] [Hashable α]
     (before after : PHashMap α β) : Array α :=
-  after.foldl (fun keys name _ => if before.contains name then keys else keys.push name) #[]
+  foldMapEntryChanges before after #[] fun keys name previous _ =>
+    if previous.isSome then keys else keys.push name
 
 end EurekaEngine
