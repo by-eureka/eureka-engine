@@ -39,6 +39,7 @@ private def runTransformTests (env : Lean.Environment) : IO Unit := do
   run_test Tests.eraseWrittenMacroHaves env
   run_test Tests.rewrittenNumeralTypes env
   run_test Tests.normalization env
+  run_test Tests.normalizationNotationCancellation env
   run_test Tests.normalizationNameScopes env
   run_test Tests.normalizationScopes env
   run_test Tests.normalizationLocalSettings env
