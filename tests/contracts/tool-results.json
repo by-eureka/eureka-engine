@@ -1970,6 +1970,23 @@
     },
     {
       "tool": "simplify_theorems",
+      "name": "simplification preserves proof assumptions",
+      "args": {
+        "content": "import Init\naxiom extra : True\ntheorem target : True := by\n  first\n  | have h : True := True.intro\n    exact h\n  | exact extra\ntheorem dependent : True := target\ntheorem spare : True := by\n  have unused : Nat := 3\n  exact True.intro\n",
+        "names": ["target", "spare"],
+        "simplifications": ["remove_unused_haves"]
+      },
+      "expected": {
+        "content": "import Init\naxiom extra : True\ntheorem target : True := by\n  first\n  | have h : True := True.intro\n    exact h\n  | exact extra\ntheorem dependent : True := target\ntheorem spare : True := by\n  exact True.intro\n",
+        "simplification_stats": {
+          "remove_unused_haves": 1
+        }
+      },
+      "formal_statement": "import Init\ntheorem target : True := by sorry\ntheorem dependent : True := by sorry\ntheorem spare : True := by sorry\n",
+      "consumer": "example : True ∧ True := ⟨dependent, spare⟩"
+    },
+    {
+      "tool": "simplify_theorems",
       "name": "nested inline tactic and its comment",
       "args": {
         "content": "import Init\ntheorem nested : True := by { skip /- keep this note -/; focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus exact True.intro }\n",

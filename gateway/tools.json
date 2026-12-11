@@ -1385,7 +1385,7 @@
  },
  "simplify_theorems": {
   "title": "Simplify Theorems",
-  "details": "Simplify theorem proofs by removing unnecessary tactics and cleaning up code. Each accepted edit preserves the types of the affected declarations and the values of named definitions, including later callers in the file. Existing Lean errors can remain in the output. A generated theorem can be selected by name or index to simplify a proof written in its command macro invocation. Shared or generated proof syntax stays in place.",
+  "details": "Simplify theorem proofs by removing unnecessary tactics and cleaning up code. Each accepted edit preserves the types of affected declarations, the values of named definitions, and the completeness of finished proofs, including later callers in the file. Proofs can keep or shed existing nonstandard axiom dependencies. Existing Lean errors can remain in the output. A generated theorem can be selected by name or index to simplify a proof written in its command macro invocation. Shared or generated proof syntax stays in place.",
   "description": "simplify theorem proofs",
   "cli_output": {
    "mode": "lean_stdout",
