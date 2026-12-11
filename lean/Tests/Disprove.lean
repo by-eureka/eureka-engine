@@ -399,6 +399,44 @@ def disproofProofOnlyUniverses (env : Environment) : IO Unit := do
     unless lean.errors.isEmpty && proved == expected do
       throw <| IO.userError s!"unexpected disproofs with universe {level}: {result}"
 
+def disproofCommandLocalUniverses (env : Environment) : IO Unit := do
+  let base : BaseEnv :=
+    { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
+  let source := r#"import Init
+open Lean
+macro "claims " level:ident first:ident second:ident : command => do
+  let scopedClaim ← `(command| universe $level in theorem $first : False := sorry)
+  let sibling ← `(command| theorem $second : False := sorry)
+  return ⟨mkNullNode #[scopedClaim, sibling]⟩
+macro "localLevel " level:ident : command => `(command| universe $level)
+universe u in
+set_option pp.universes true in
+universe v w in
+mutual
+  theorem insideA : False := sorry
+  theorem insideB : False := sorry
+end
+claims u generated sibling
+localLevel u in
+theorem fromMacro : False := sorry
+theorem outside : False := sorry
+"#
+  for (level, names, expected) in [
+      ("u", #[], #["insideA", "insideB", "generated", "fromMacro"]),
+      ("(max u v w)", #[], #["insideA", "insideB"]),
+      ("(max u v w)", #["insideB"], #["insideB"]),
+      ("u", #["generated"], #["generated"]),
+      ("u", #["sibling"], #[])] do
+    let tactic := s!"exact (by let T := Type {level}; exact id)"
+    let selection := if names.isEmpty then [] else [("names", toJson names)]
+    let args := Json.mkObj (selection ++ [("content", toJson source), ("terminal_tactics", toJson #[tactic])])
+    let .ok result ← (disprove base args none).run
+      | throw <| IO.userError "disproof with a command-local universe failed"
+    let messages ← IO.ofExcept (result.getObjValAs? Msgs "lean_messages")
+    let proved ← IO.ofExcept (result.getObjValAs? (Array String) "disproved_theorems")
+    unless messages.errors.isEmpty && proved == expected do
+      throw <| IO.userError s!"unexpected disproofs with universe {level}: {result}"
+
 def disproofGeneratedDeclarations (env : Environment) : IO Unit := do
   let base : BaseEnv :=
     { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }

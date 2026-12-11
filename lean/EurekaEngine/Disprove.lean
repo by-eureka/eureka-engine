@@ -40,22 +40,70 @@ def DisproofOutcome.describe : DisproofOutcome → String × String
 private def matchesDeclarationName (decl : SynDecl) (name : Name) (ctx : ContextInfo) : Bool :=
   decl.shortName?.all (fun short => qualifyDeclName ctx.currNamespace short == userFacingName name)
 
-/-- Find the context at the declaration, including any command-local opens or options. -/
-private partial def declarationContext? (decl : SynDecl) (name : Name) (tree : InfoTree)
-    (ctx? : Option ContextInfo := none) : Option ContextInfo := do
+private structure DisproofScope where
+  context : ContextInfo
+  levelNames : List Name
+
+private partial def expandedUniverseCommand? (stx : Syntax) (tree : InfoTree) : Option Syntax :=
   match tree with
-  | .context inner child => declarationContext? decl name child (inner.mergeIntoOuter? ctx?)
+  | .context _ child => expandedUniverseCommand? stx child
+  | .node (.ofCommandInfo cmd) children =>
+    if cmd.stx == stx then children.findSome? (expandedUniverseCommand? stx ·) else none
+  | .node (.ofMacroExpansionInfo expansion) children =>
+    if expansion.stx != stx then none
+    else if expansion.output.isOfKind ``Parser.Command.universe then some expansion.output
+    else children.findSome? (expandedUniverseCommand? expansion.output ·)
+  | _ => none
+
+/-- Lean expands `in` to a section, but its recorded contexts omit universe names. -/
+private def extendUniverseScope (info : Info) (children : PersistentArray InfoTree)
+    (levels : List Name) : List Name := Id.run do
+  let .ofMacroExpansionInfo expansion := info | return levels
+  unless expansion.stx.isOfKind ``Parser.Command.in do return levels
+  let left := expansion.stx[0]
+  let universe? := if left.isOfKind ``Parser.Command.universe then some left
+    else children.findSome? (expandedUniverseCommand? left ·)
+  let some command := universe? | return levels
+  let mut levels := levels
+  for id in command[1].getArgs do
+    let name := id.getId
+    if levels.contains name then break
+    levels := name :: levels
+  return levels
+
+private partial def visitDisproofScopes (tree : InfoTree)
+    (visit : DisproofScope → Info → α → ForInStep α) (acc : α) (levels : List Name)
+    (ctx? : Option ContextInfo := none) : ForInStep α := Id.run do
+  match tree with
+  | .context inner child =>
+    return visitDisproofScopes child visit acc levels (inner.mergeIntoOuter? ctx?)
   | .node info children =>
+    let levels := extendUniverseScope info children levels
+    let mut acc := acc
     if let some ctx := ctx? then
+      match visit ⟨ctx, levels⟩ info acc with
+      | .done result => return .done result
+      | .yield result => acc := result
+    for child in children do
+      match visitDisproofScopes child visit acc levels ctx? with
+      | .done result => return .done result
+      | .yield result => acc := result
+    return .yield acc
+  | .hole _ => return .yield acc
+
+/-- Find the context at the declaration, including command-local opens, options and universes. -/
+private def declarationScope? (cmd : CmdInfo) (decl : SynDecl) (name : Name) : Option DisproofScope :=
+  cmd.trees.findSome? fun tree =>
+    match visitDisproofScopes tree (fun scope info _ =>
       let isDeclaration := match info with
         | .ofCommandInfo command =>
-          command.stx == decl.decl && matchesDeclarationName decl name ctx
+          command.stx == decl.decl && matchesDeclarationName decl name scope.context
         -- The members of a mutual block have term contexts and share a command node.
-        | .ofTermInfo _ => ctx.parentDecl? == some name
+        | .ofTermInfo _ => scope.context.parentDecl? == some name
         | _ => false
-      if isDeclaration then return ctx
-    children.findSome? fun child => declarationContext? decl name child ctx?
-  | .hole _ => none
+      if isDeclaration then .done (some scope) else .yield none) none cmd.levelNames with
+    | .done scope => scope
+    | .yield _ => none
 
 private structure CommandContextKey where
   stx : Syntax
@@ -65,32 +113,34 @@ private instance : Hashable CommandContextKey where
   hash key := syntaxStructureHash key.stx
 
 private structure DeclarationContexts where
-  commands : Std.HashMap CommandContextKey (Array (Nat × ContextInfo)) := {}
-  terms : Std.HashMap Name (Nat × ContextInfo) := {}
+  commands : Std.HashMap CommandContextKey (Array (Nat × DisproofScope)) := {}
+  terms : Std.HashMap Name (Nat × DisproofScope) := {}
   next : Nat := 0
 
 private def indexDeclarationContexts (cmd : CmdInfo) : DeclarationContexts :=
-  cmd.trees.foldl (fun index tree => foldInfos tree (fun ctx info index =>
-    match info with
-    | .ofCommandInfo command =>
-      let order := index.next
-      let commands := index.commands.alter ⟨command.stx⟩ fun bucket =>
-        some ((bucket.getD #[]).push (order, ctx))
-      { index with commands, next := order + 1 }
-    | .ofTermInfo _ =>
-      if let some name := ctx.parentDecl? then
-        if index.terms.contains name then index
-        else { index with terms := index.terms.insert name (index.next, ctx), next := index.next + 1 }
-      else index
-    | _ => index) index) {}
+  cmd.trees.foldl (fun index tree =>
+    match visitDisproofScopes tree (fun scope info index => .yield <|
+      match info with
+      | .ofCommandInfo command =>
+        let order := index.next
+        let commands := index.commands.alter ⟨command.stx⟩ fun bucket =>
+          some ((bucket.getD #[]).push (order, scope))
+        { index with commands, next := order + 1 }
+      | .ofTermInfo _ =>
+        if let some name := scope.context.parentDecl? then
+          if index.terms.contains name then index
+          else { index with terms := index.terms.insert name (index.next, scope), next := index.next + 1 }
+        else index
+      | _ => index) index cmd.levelNames with
+    | .yield index | .done index => index) {}
 
 private def DeclarationContexts.find? (index : DeclarationContexts) (decl : SynDecl)
-    (name : Name) : Option ContextInfo :=
+    (name : Name) : Option DisproofScope :=
   let term? := index.terms[name]?
   let commands := index.commands.getD ⟨decl.decl⟩ #[]
   -- The first matching node wins, even when a term precedes a matching command.
-  let command? := commands.findSome? fun (order, ctx) =>
-    if term?.all (order < ·.1) && matchesDeclarationName decl name ctx then some ctx else none
+  let command? := commands.findSome? fun (order, scope) =>
+    if term?.all (order < ·.1) && matchesDeclarationName decl name scope.context then some scope else none
   command?.orElse (fun _ => term?.map (·.2))
 
 private def runTacticOnWithImports (p : Processed) (auditedImports? : Option Environment)
@@ -216,10 +266,10 @@ def disprove : Tool := fun base args cancelTk? => do
       cached := some (d.cmd.index, index)
     let scope? := match cached with
       | some (_, index) => index.find? d.syn n
-      | none => d.cmd.trees.findSome? (declarationContext? d.syn n ·)
-    let contexts := none :: scope?.toList.map some
-    -- The tactic can use universes from the theorem or section even when the goal cannot.
-    let scopeLevels := ci.levelParams ++ d.cmd.levelNames
+      | none => declarationScope? d.cmd d.syn n
+    let contexts := none :: scope?.toList.map (some ∘ DisproofScope.context)
+    -- The tactic can use the theorem's universes and local names even when the goal does not.
+    let scopeLevels := ci.levelParams ++ (scope?.map (·.levelNames)).getD d.cmd.levelNames
     let mut outcome := DisproofOutcome.inconclusive
     -- A counterexample search first, then the terminal tactics on the negation.
     if let some report ← tryLeanIO common.timeoutSeconds (contexts.findSomeM? fun context =>

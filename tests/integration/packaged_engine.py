@@ -866,6 +866,15 @@ class PackagedEngine(unittest.TestCase):
         self.assertEqual(result["disproof_outcomes"], {"inside": "negation_proved", "outside": "inconclusive"},
                          result)
 
+    def test_packaged_disproof_keeps_command_local_universes(self):
+        contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        case, = (case for case in contract["additional_cases"]
+                 if case["name"] == "disproof keeps universes local to the selected command")
+        result = self.run_tool(case["tool"], **case["args"])
+        self.assertEqual(result["lean_messages"]["errors"], [], result)
+        for field, expected in case["expected"].items():
+            self.assertEqual(result[field], expected, field)
+
     def test_disproof_checks_the_proof_from_the_candidate_image(self):
         contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
         case, = (case for case in contract["additional_cases"] if case["name"] == "kernel-checked disproof fallback")
