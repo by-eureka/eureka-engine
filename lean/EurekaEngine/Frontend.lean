@@ -148,6 +148,8 @@ structure ProcessConfig where
   elaborateExamples : Bool := false
   /-- Retain an environment for printing terms that can be read after importing this file. -/
   captureReaderEnv : Bool := false
+  /-- Record the universe names in scope when each declaration is elaborated. -/
+  captureDeclarationUniverses : Bool := false
 
 /-- The options Mathlib conventionally uses (`mathlib_options=true`). -/
 def mathlibPreset (opts : Options) : Options :=
@@ -252,6 +254,23 @@ private def withCommandOverride (env : Environment) (kind : Name) (elaborate : C
   match (Command.commandElabAttribute.getEntries env kind).head? with
   | none => env
   | some entry => Command.commandElabAttribute.ext.addEntry env { entry with value := elaborate }
+
+structure DeclarationUniverseInfo where
+  levelNames : List Name
+  deriving TypeName
+
+private def withDeclarationUniverses (env : Environment) : Environment :=
+  Command.commandElabAttribute.ext.modifyState env fun state =>
+    let table := [``Parser.Command.declaration, ``Parser.Command.mutual].foldl
+      (fun table kind => match table.find? kind with
+        | none => table
+        | some entries => table.insert kind (entries.map fun entry =>
+          { entry with value := fun stx => do
+            let levelNames ← Command.getLevelNames
+            let info : DeclarationUniverseInfo := { levelNames }
+            withInfoContext (entry.value stx) (pure (.ofCustomInfo { stx, value := Dynamic.mk info })) }))
+      state.table
+    { state with table }
 
 private def printAxiomsWithDeferredProofs (deferred : IO.Ref (Option DeferredProofs)) :
     Command.CommandElab := fun stx =>
@@ -561,6 +580,8 @@ def process (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO Proce
   let commandEnv := if cfg.skipEvaluations then
     [``Parser.Command.eval, ``Parser.Command.evalBang].foldl
       (fun env kind => withCommandOverride env kind (fun _ => pure ())) commandEnv
+    else commandEnv
+  let commandEnv := if cfg.captureDeclarationUniverses then withDeclarationUniverses commandEnv
     else commandEnv
   let mut st := Command.mkState commandEnv {} opts
   trace "process: state made"
