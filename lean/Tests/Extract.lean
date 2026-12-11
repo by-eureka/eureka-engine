@@ -631,10 +631,37 @@ theorem incomplete : True := by
     unless !actual.isEmpty && actual == expected do
       throw <| IO.userError s!"proof states differ from the editor lookup: {actual}"
 
+def proofStatesReuseRendering (base : BaseEnv) : IO Unit := IO.FS.withTempDir fun dir => do
+  let rendered := dir / "rendered"
+  let path := (toJson rendered.toString).compress
+  let notes := String.join (List.replicate 12 "    -- The current goal is still pending.\n")
+  let blanks := String.join (List.replicate 12 "\n")
+  let source := "import Lean\nopen Lean PrettyPrinter.Delaborator\n" ++
+    "def RenderTarget (_ : Nat) : Prop := True\n" ++
+    "@[delab app.RenderTarget] def countRenders : Delab := do\n" ++
+    "  let some n := ← Meta.getNatValue? (← SubExpr.getExpr).appArg! | failure\n" ++
+    s!"  IO.FS.withFile {path} .append fun handle => handle.putStrLn (toString n)\n" ++
+    "  let name := mkIdent `RenderTarget\n  let index := Syntax.mkNumLit (toString n)\n" ++
+    "  `($name:ident $index:num)\n" ++
+    "theorem review : RenderTarget 0 := by\n  all_goals\n" ++ notes ++
+    "    change RenderTarget 1\n" ++ blanks ++ "  exact True.intro\n" ++
+    "theorem second : RenderTarget 2 := by\n  skip\n" ++ notes ++ "  exact True.intro\n"
+  let base ← loadStrictHeaders base {} #[source]
+  let result ← extractResult base extractProofStates source [("ignore_imports", toJson false)]
+  let messages ← IO.ofExcept (result.getObjValAs? Msgs "lean_messages")
+  let rows ← IO.ofExcept (result.getObjValAs? (Array Json) "proof_states")
+  let expected := List.replicate 14 "⊢ RenderTarget 0" ++ List.replicate 13 "⊢ RenderTarget 1" ++
+    ["no goals"] ++ List.replicate 14 "⊢ RenderTarget 2" ++ ["no goals", "no goals"]
+  let expected := expected.zipIdx.toArray.map fun (text, index) =>
+    Json.mkObj [("line", toJson (index + 10)), ("proof_state", toJson text)]
+  let calls := (← IO.FS.readFile rendered).splitOn "\n" |>.filter (!·.isEmpty)
+  unless messages.errors.isEmpty && rows == expected && calls == ["0", "0", "1", "1", "2", "2"] do
+    throw <| IO.userError s!"rendered the wrong snapshots or repeated a render: {calls}\n{result}"
+
 def proofStateOutputLimit (base : BaseEnv) : IO Unit := do
   let literal := String.join (List.replicate 2000 "xxxxxxxxxx")
-  let skips := String.join (List.replicate 280 "  skip\n")
-  let source := s!"import Init\ntheorem bounded : \"{literal}\" = \"{literal}\" := by\n{skips}  rfl\n"
+  let notes := String.join (List.replicate 280 "  -- The goal is still pending.\n")
+  let source := s!"import Init\ntheorem bounded : \"{literal}\" = \"{literal}\" := by\n  skip\n{notes}  rfl\n"
   let result ← extractResult base extractProofStates source
   let messages ← IO.ofExcept (result.getObjValAs? Msgs "lean_messages")
   let tool ← IO.ofExcept (result.getObjValAs? Msgs "tool_messages")
