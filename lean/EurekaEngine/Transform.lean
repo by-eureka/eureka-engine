@@ -1440,8 +1440,9 @@ private def normalizationScopes (p : Processed) : Std.HashSet Nat := Id.run do
   return keep
 
 /-- One normalization pass over a processed file. Returns the edits and how many changes were made. -/
-def normalizePass (p : Processed) (decls : Array Decl) (pass : String) (ppOpts : Options) :
-    IO (Array Edit × Nat × Array String) := do
+def normalizePass (p : Processed) (decls : Array Decl) (pass : String) (ppOpts : Options)
+    (cancelTk? : Option IO.CancelToken := none) : IO (Array Edit × Nat × Array String) := do
+  checkCancellation cancelTk?
   let src := p.content
   let mut edits : Array Edit := #[]
   let mut warnings : Array String := #[]
@@ -1521,14 +1522,17 @@ def normalizePass (p : Processed) (decls : Array Decl) (pass : String) (ppOpts :
   | "expand_scoped_notations" =>
     let kinds := scopedSyntaxKinds p.state.env
     for cmd in p.cmds do
+      checkCancellation cancelTk?
       let infos := termInfos cmd
       for node in scopedNotationNodes kinds cmd.stx do
+        checkCancellation cancelTk?
         let (some b, some e) := (node.getPos?, node.getTailPos?) | continue
         let some (ctx, ti) := infos.find? (fun (_, ti) => ti.stx.getPos? == some b && ti.stx.getTailPos? == some e) | continue
         let text ← ctx.runMetaM ti.lctx do
           let expr ← instantiateMVars ti.expr
           let opts := (mergeOptions ctx.options ppOpts).setBool `pp.notation false |>.setBool `pp.fullNames true
           return (← withOptions (fun _ => opts) (ppExpr (annotateNumeralTypes expr))).pretty
+        checkCancellation cancelTk?
         -- Already parenthesized in the source? Then no extra parentheses.
         let mut i := b.idx
         while i > 0 && byteAt? src (i - 1) == some 32 do i := i - 1
@@ -1646,7 +1650,8 @@ def normalize : Tool := fun base args cancelTk? => do
   for pass in normalizations do
     if !passes.contains pass then continue
     let decls ← tryIO (collectDecls current)
-    let (edits, count, warnings) ← tryIO (normalizePass current decls pass common.ppOptions)
+    let (edits, count, warnings) ← tryLeanIO common.timeoutSeconds
+      (normalizePass current decls pass common.ppOptions cancelTk?)
     for w in warnings do tool := tool.warning w
     if edits.isEmpty then continue
     stats := stats.bump pass count

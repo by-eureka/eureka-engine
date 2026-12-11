@@ -761,6 +761,17 @@
       "consumer": "example : answer = (-1 : Int) := rfl"
     },
     {
+      "tool": "normalize",
+      "name": "expand several scoped notations in one Lean declaration",
+      "args": {
+        "content": "import Init\nnamespace Increment\nscoped prefix:max \"◇ \" => Nat.succ\nend Increment\nopen scoped Increment\ntheorem expanded : [(◇ 0), ◇ 2, ◇ (◇ 4)] = ([1, 3, 6] : List Nat) := rfl\n",
+        "normalizations": ["expand_scoped_notations", "expand_decl_names", "remove_opens"]
+      },
+      "expected": {"normalize_stats": {"expand_scoped_notations": 3, "remove_opens": 1}},
+      "formal_statement": "import Init\ntheorem expanded : ([1, 3, 6] : List Nat) = [1, 3, 6] := by sorry\n",
+      "consumer": "example : ([1, 3, 6] : List Nat) = [1, 3, 6] := expanded"
+    },
+    {
       "tool": "disprove",
       "name": "negated goal with integer numerals",
       "args": {

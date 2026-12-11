@@ -2484,6 +2484,53 @@ end Other"""
                     self.assertEqual(result["content"].count(eol), result["content"].count("\n"))
                     self.assert_importable(result["content"], reader, "Normalized")
 
+    def test_normalization_deadline_stops_pending_notation_rendering(self):
+        count = 16
+        passes = ["expand_scoped_notations"]
+        with tempfile.TemporaryDirectory() as folder, core_gateway(imports="import Lean", reuse_worker=True) as base:
+            markers = Path(folder)
+            ready = "import Lean\ntheorem ready : True := trivial\n"
+            self.assertIs(self.run_tool(base, "check", ready)["okay"], True)
+            source = (
+                "import Lean\nopen Lean PrettyPrinter.Delaborator\n"
+                "def ExpansionTarget (n : Nat) : Nat := n\n"
+                "@[delab app.ExpansionTarget] def traceExpansion : Delab := do\n"
+                "  let some n := ← Meta.getNatValue? (← SubExpr.getExpr).appArg! | failure\n"
+                f"  let dir : System.FilePath := {json.dumps(folder)}\n"
+                "  IO.FS.writeFile (dir / toString n) (toString (← IO.Process.getPID))\n"
+                "  IO.sleep 125\n"
+                "  let name := mkIdent `ExpansionTarget\n"
+                "  let literal := Syntax.mkNumLit (toString n)\n"
+                "  `($name:ident $literal:num)\n"
+                'namespace TracedNotation\nscoped prefix:max "◇ " => ExpansionTarget\n'
+                "end TracedNotation\nopen scoped TracedNotation\n"
+                "def values : List Nat := [" + ", ".join(f"◇ {i}" for i in range(count)) + "]\n"
+            )
+            expired = self.run_tool(base, "normalize", source, normalizations=passes, timeout_seconds=1)
+            self.assertEqual(expired.get("error_type"), "LeanTimeout", expired)
+            self.assertEqual(expired.get("error"), "lean worker timeout after 1.0s", expired)
+            self.assertNotIn("content", expired)
+            first = markers / "0"
+            self.assertTrue(first.is_file(), "deadline fired before scoped notation rendering began")
+            self.assertFalse((markers / str(count - 1)).is_file(), "a pending notation rendered after the deadline")
+
+            pid_file = markers / "worker-pid"
+            probe = (
+                "import Lean\ntheorem recovered : True := trivial\n"
+                "#eval (do\n"
+                f"  IO.FS.writeFile {json.dumps(str(pid_file))} (toString (← IO.Process.getPID)) : IO Unit)\n"
+            )
+            self.assertIs(self.run_tool(base, "check", probe)["okay"], True)
+            self.assertEqual(pid_file.read_text(), first.read_text())
+            for marker in markers.glob("[0-9]*"):
+                marker.unlink()
+            retried = self.run_tool(base, "normalize", source, normalizations=passes, timeout_seconds=15)
+            self.assertEqual(retried["normalize_stats"], {"expand_scoped_notations": count}, retried)
+            self.assertIs(retried["info"]["cached_response"], False)
+            self.assertEqual({marker.name for marker in markers.glob("[0-9]*")}, {str(i) for i in range(count)})
+            values = ", ".join(map(str, range(count)))
+            self.assert_importable(retried["content"], f"example : values = [{values}] := rfl\n", "ExpandedDeadline")
+
     def test_normalization_failsafe_rejects_a_replacement_diagnostic(self):
         scope = "namespace Ω\ndef present := 7\n"
         invalid_open = "open MissingNormalizeNamespace\n"
