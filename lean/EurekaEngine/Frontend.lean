@@ -7,6 +7,7 @@ messages, info trees, timing and the constants it added. Theorem proofs can be
 replaced by `sorry` before elaboration (declaration selection, `elaborate_proofs`).
 -/
 import Lean
+import EurekaEngine.AxiomAudit
 import EurekaEngine.Compat
 import EurekaEngine.Util
 
@@ -120,6 +121,9 @@ inductive SkipProofs where
   /-- Skip a theorem using its enclosing namespace and declaration syntax. -/
   | some (skip : Name → Syntax → Bool)
 
+/-- Request-local elaborations of skipped proofs, keyed by their constants. -/
+abbrev DeferredProofs := Std.HashMap Name (IO (Option ProofReplay))
+
 structure ProcessConfig where
   ignoreImports : Bool := true
   mathlibOptions : Bool := false
@@ -128,6 +132,8 @@ structure ProcessConfig where
   skipProofs : SkipProofs := .none
   /-- Replace theorem bodies at declaration elaboration, including after macro expansion. -/
   skipExpandedProofs : SkipProofs := .none
+  /-- Preserve skipped theorem bodies and their scopes for a selected check's dependency audit. -/
+  deferredProofs? : Option (IO.Ref (Option DeferredProofs)) := none
   /-- Leave `#eval` and `#eval!` to the final elaboration pass when discovering declarations. -/
   skipEvaluations : Bool := false
   /-- `false` parses declarations and tracks scope commands without elaborating the declarations. -/
@@ -189,7 +195,8 @@ def parseSorryDeclVal (env : Environment) : Option Syntax :=
 
 /-- Replace the proof of the theorem command `stx` by `sorry`. -/
 partial def sorryTheoremProof (env : Environment) (stx : Syntax)
-    (skip : Syntax → Bool := fun _ => true) (mark : Syntax → Syntax := id) : Option Syntax :=
+    (skip : Syntax → Bool := fun _ => true)
+    (mark : Syntax → Syntax → Syntax := fun _ val => val) : Option Syntax :=
   if stx.isOfKind ``Parser.Command.in then
     (sorryTheoremProof env stx[2] skip mark).map (stx.setArg 2 ·)
   else if stx.isOfKind ``Parser.Command.mutual then
@@ -211,15 +218,19 @@ partial def sorryTheoremProof (env : Environment) (stx : Syntax)
     let body := core[bodyIdx]
     let b := body.getPos?.getD (stx.getPos?.getD 0)
     let e := body.getTailPos?.getD b
-    (parseSorryDeclVal env).map fun val => stx.setArg 1 (core.setArg bodyIdx (mark (setSyntheticRange val b e)))
+    (parseSorryDeclVal env).map fun val =>
+      stx.setArg 1 (core.setArg bodyIdx (mark body (setSyntheticRange val b e)))
   else none
 
 private def skippedProofKind : Name := `EurekaEngine.skippedProof
 
-private partial def markSkippedProof (stx : Syntax) : Syntax :=
-  if stx.isOfKind ``Parser.Term.sorry then stx.setKind skippedProofKind
+private partial def markSkippedProof (original? : Option Syntax) (stx : Syntax) : Syntax :=
+  if stx.isOfKind ``Parser.Term.sorry then
+    if let some original := original? then
+      .node stx.getHeadInfo skippedProofKind #[original]
+    else stx.setKind skippedProofKind
   else match stx with
-  | .node info kind args => .node info kind (args.map markSkippedProof)
+  | .node info kind args => .node info kind (args.map (markSkippedProof original?))
   | _ => stx
 
 private def withCommandOverride (env : Environment) (kind : Name) (elaborate : Command.CommandElab) :
@@ -230,12 +241,79 @@ private def withCommandOverride (env : Environment) (kind : Name) (elaborate : C
 
 /-- Insert elaborators in this request's environment, leaving the base environment available
 for later requests. The proof marker distinguishes a skipped body from a written sorry. -/
-private def withExpandedProofSkipping (env : Environment) (mode : SkipProofs) : Environment := Id.run do
-  let skip? : Option (Name → Syntax → Bool) := match mode with
-    | .none => none
-    | .all => some (fun _ _ => true)
-    | .some skip => some skip
-  let some skip := skip? | return env
+private def runElabCommand (ctx : Command.Context) (state : Command.State)
+    (action : Command.CommandElabM α) : IO (Except Exception (α × Command.State)) := do
+  checkCancellation ctx.cancelTk?
+  let outcome ← (action.run ctx |>.run state).toIO'
+  checkCancellation ctx.cancelTk?
+  if let .error e := outcome then
+    if e.isInterrupt then throw (IO.userError timeoutMarker)
+  return outcome
+
+/-- The marker carries the original declaration value through command macro expansion. -/
+private def restoreSkippedProof? (decl : Syntax) : Option Syntax := do
+  let decl ← theoremCommand? decl
+  let core := decl[1]
+  let bodyIdx := core.getNumArgs - 1
+  let marker := core[bodyIdx][1]
+  guard (marker.isOfKind skippedProofKind)
+  let original ← marker.getArgs[0]?
+  return decl.setArg 1 (core.setArg bodyIdx original)
+
+private def newLocalConstants (before after : Environment) : Array Name :=
+  addedMapKeys before.constants.map₂ after.constants.map₂
+
+private def recordDeferredProofs (proofs : IO.Ref (Option DeferredProofs)) (stx : Syntax)
+    (elaborate : Command.CommandElab) (ctx : Command.Context) (before : Command.State) :
+    Command.CommandElabM Unit := do
+  let some pending ← proofs.get | return
+  let after ← getEnv
+  let ns := before.scopes.head!.currNamespace
+  let isMutual := stx.isOfKind ``Parser.Command.mutual
+  let decls := if isMutual then stx[1].getArgs else #[stx]
+  let memberName? (decl : Syntax) : Option Name := do
+    let id := decl[1][1][0]
+    guard id.isIdent
+    let written := qualifyDeclName ns id.getId
+    [written, mkPrivateName after written].find? fun name =>
+      !before.env.contains name && after.contains name
+  let members := Std.HashSet.ofArray (decls.filterMap memberName?)
+  -- A replay restores one body per mutual block. The other constants are still in the
+  -- selected proof's environment and can be followed independently by the audit.
+  let template := if isMutual then
+    (sorryTheoremProof before.env stx (mark := fun _ => markSkippedProof none)).getD stx
+    else stx
+  let checkpoint := { before with messages := {}, infoState := { enabled := false } }
+  let mut pending := pending
+  for i in [:decls.size] do
+    let decl := decls[i]!
+    let some original := restoreSkippedProof? decl | continue
+    let some name := memberName? decl | continue
+    let some (.thmInfo signature) := after.find? name | continue
+    let cached ← IO.mkRef (none : Option (Option ProofReplay))
+    let replay : IO (Option ProofReplay) := do
+      if let some result ← cached.get then return result
+      let revised := if isMutual then template.setArg 1 (template[1].setArg i original) else original
+      let result ← match ← runElabCommand ctx checkpoint (elaborate revised) with
+        | .error _ => pure none
+        | .ok (_, replayed) => pure do
+          let .thmInfo actual ← replayed.env.find? name | none
+          guard (actual.levelParams == signature.levelParams && actual.type == signature.type)
+          let auxiliaries := newLocalConstants checkpoint.env replayed.env |>.filter (!members.contains ·)
+          return { root := name, env := replayed.env, auxiliaries := Std.HashSet.ofArray auxiliaries }
+      cached.set (some result)
+      return result
+    pending := pending.insert name replay
+  proofs.set (some pending)
+
+private def withExpandedProofSkipping (env : Environment) (mode : SkipProofs)
+    (proofs? : Option (IO.Ref (Option DeferredProofs))) : Environment := Id.run do
+  if let .none := mode then
+    if proofs?.isNone then return env
+  let skip : Name → Syntax → Bool := match mode with
+    | .none => fun _ _ => false
+    | .all => fun _ _ => true
+    | .some skip => skip
   let env := match (Term.termElabAttribute.getEntries env ``Parser.Term.sorry).head? with
     | none => env
     | some entry =>
@@ -248,10 +326,19 @@ private def withExpandedProofSkipping (env : Environment) (mode : SkipProofs) : 
   return [``Parser.Command.declaration, ``Parser.Command.mutual].foldl (fun env kind =>
     withCommandOverride env kind fun stx => do
       let scope ← Command.getScope
-      let some revised := sorryTheoremProof (← getEnv) stx (skip scope.currNamespace) markSkippedProof
-        | throwUnsupportedSyntax
-      if kind == ``Parser.Command.mutual then Command.elabMutual revised
-      else Command.elabDeclaration revised) env
+      let revised := sorryTheoremProof (← getEnv) stx (skip scope.currNamespace)
+        (fun body => markSkippedProof (proofs?.map fun _ => body))
+      let marked := revised.getD stx
+      let wasDeferred := if marked.isOfKind ``Parser.Command.mutual then
+        marked[1].getArgs.any (fun decl => (restoreSkippedProof? decl).isSome)
+        else (restoreSkippedProof? marked).isSome
+      if revised.isNone && !(proofs?.isSome && wasDeferred) then
+        throwUnsupportedSyntax
+      let elaborate := if kind == ``Parser.Command.mutual then Command.elabMutual else Command.elabDeclaration
+      let before ← get
+      elaborate marked
+      if let some proofs := proofs? then
+        recordDeferredProofs proofs marked elaborate (← read) before) env
 
 /-- The `example` declaration node in a command, if any (through `in` wrappers). -/
 partial def exampleDecl? (stx : Syntax) : Option Syntax :=
@@ -325,15 +412,6 @@ private def prepare (base : BaseEnv) (cfg : ProcessConfig) (content : String) :
   let (env, msgs') ← processHeader header opts msgs ictx
   return (content, ictx, header, ps, allMessages msgs', env, none)
 
-private def runElabCommand (ctx : Command.Context) (state : Command.State)
-    (action : Command.CommandElabM α) : IO (Except Exception (α × Command.State)) := do
-  checkCancellation ctx.cancelTk?
-  let outcome ← (action.run ctx |>.run state).toIO'
-  checkCancellation ctx.cancelTk?
-  if let .error e := outcome then
-    if e.isInterrupt then throw (IO.userError timeoutMarker)
-  return outcome
-
 /-- Elaborate one extra command (given as text) on top of a state, returning its messages.
 Used for `#lint`. -/
 def runExtraCommand (st : Command.State) (text : String)
@@ -372,9 +450,6 @@ private def sameSourceScope (before after : Command.Scope) : Bool :=
   before.varDecls.isEqv after.varDecls (fun a b => a.raw == b.raw) &&
   before.attrs.isEqv after.attrs (fun a b => a.raw == b.raw)
 
-private def newLocalConstants (before after : Environment) : Array Name :=
-  addedMapKeys before.constants.map₂ after.constants.map₂
-
 /-- Process `content` on top of `base`. Throws an `IO.userError timeoutMarker` on cancellation. -/
 def process (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO Processed := do
   checkCancellation cfg.cancelTk?
@@ -386,7 +461,7 @@ def process (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO Proce
   let readerExtensions ← if cfg.captureReaderEnv then scopedEnvExtensionsRef.get else pure #[]
   -- Global extension entries reach the saved scope as well as the active one.
   let commandEnv := readerExtensions.foldl (fun env ext => ext.pushScope env) env0
-  let commandEnv := withExpandedProofSkipping commandEnv cfg.skipExpandedProofs
+  let commandEnv := withExpandedProofSkipping commandEnv cfg.skipExpandedProofs cfg.deferredProofs?
   let commandEnv := if cfg.skipEvaluations then
     [``Parser.Command.eval, ``Parser.Command.evalBang].foldl
       (fun env kind => withCommandOverride env kind (fun _ => pure ())) commandEnv
@@ -418,10 +493,12 @@ def process (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO Proce
           messages := allMessages pmsgs, trees := #[], wallMs := 0, heartbeats := 0
           envBefore := st.env, envAfter := st.env, newConsts := #[] }
       continue
+    let mark := fun body val =>
+      if cfg.deferredProofs?.isSome then markSkippedProof (some body) val else val
     let skipped? := match cfg.skipProofs with
       | .none => none
-      | .all => sorryTheoremProof st.env cmd
-      | .some p => sorryTheoremProof st.env cmd (p scope.currNamespace)
+      | .all => sorryTheoremProof st.env cmd (mark := mark)
+      | .some p => sorryTheoremProof st.env cmd (p scope.currNamespace) mark
     let elabStx := skipped?.getD cmd
     let envBefore := st.env
     let hb0 ← IO.getNumHeartbeats

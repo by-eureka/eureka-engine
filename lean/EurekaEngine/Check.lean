@@ -231,6 +231,7 @@ def discoverExpandedDeclarations (base : BaseEnv) (cfg : ProcessConfig) (parsed 
     return none
   let discoveryCfg := { cfg with
     skipExpandedProofs := .all
+    deferredProofs? := none
     skipEvaluations := true
     elaborateExamples := false
     mathlibOptions := false
@@ -316,7 +317,8 @@ def processDeclarations (base : BaseEnv) (cfg : ProcessConfig) (content : String
     let p ← runProcess base cfg content timeout
     let decls ← stableGeneratedNames <$> tryIO (collectElaboratedDecls p)
     return { processed := p, declarations := decls, generatedAliases := generatedAliases decls }
-  let parsed ← runProcess base { cfg with elaborate := false, skipProofs := .none, skipExpandedProofs := .none }
+  let parsed ← runProcess base { cfg with
+    elaborate := false, skipProofs := .none, skipExpandedProofs := .none, deferredProofs? := none }
     content timeout
   let mut discoveryMs := 0
   if let some (discovered, decls) ← discoverExpandedDeclarations base cfg parsed content timeout then
@@ -341,12 +343,24 @@ def check (base : BaseEnv) (args : Json) (cancelTk? : Option IO.CancelToken) : E
   let content ← Args.str args "content"
   let common ← CommonArgs.parse args
   let sel ← Selection.parse args
-  let cfg := common.toConfig cancelTk?
+  let deferred? ← if sel.isActive then some <$> IO.mkRef (some ({} : DeferredProofs)) else pure none
+  let cfg := { common.toConfig cancelTk? with deferredProofs? := deferred? }
   tryIO (trace "check: args parsed")
-  let { processed := p, declarations := decls, expandedSelection, .. } ←
-    processDeclarations base cfg content sel common.timeoutSeconds
+  let (selected, deferred) ← try
+    let selected ← processDeclarations base cfg content sel common.timeoutSeconds
+    let deferred ← match deferred? with
+      | some ref => (·.getD {}) <$> tryIO ref.get
+      | none => pure {}
+    pure (selected, deferred)
+  finally
+    -- Captured environments contain the elaborator that originally collected the proofs.
+    -- Break that reference cycle even if processing timed out or the selection failed.
+    if let some ref := deferred? then tryIO (ref.set none)
+  let { processed := p, declarations := decls, expandedSelection, .. } := selected
   tryIO (trace "check: decls collected")
-  let reports ← tryLeanIO common.timeoutSeconds (reportDecls p decls (cancelTk? := cancelTk?))
+  let replay? := if deferred.isEmpty then none else
+    some fun name => deferred[name]?.getD (pure none)
+  let reports ← tryLeanIO common.timeoutSeconds (reportDecls p decls (cancelTk? := cancelTk?) (replay? := replay?))
   tryIO (trace "check: decls reported")
   let mut tool : Msgs := {}
   for w in validationMessages reports do

@@ -268,7 +268,12 @@ end Claims
     |>.replace "#[a, b, c]" "#[c, a, b]"
   let (okay, failed, _, lean) ← run base usesPending [("names", toJson #["good"])]
   unless okay && failed == #["Claims.good"] && lean.isEmpty do
-    throw <| IO.userError s!"a selected declaration lost its dependency on a skipped proof: {failed}, {repr lean}"
+    throw <| IO.userError s!"a generated dependency's authored sorry was missed: {failed}, {repr lean}"
+  let usesComplete := usesPending.replace "False.elim $pending" "$pending"
+    |>.replace "$pending : False := by sorry" "$pending : True := trivial"
+  let (okay, failed, tool, lean) ← run base usesComplete [("names", toJson #["good"])]
+  unless okay && failed.isEmpty && tool.isEmpty && lean.isEmpty do
+    throw <| IO.userError s!"a complete generated dependency failed: {failed}, {repr tool}, {repr lean}"
   let (okay, failed, tool, lean) ← run base source
     [("names", toJson #["Claims.good.pending"]), ("indices", toJson (#[-2, -2] : Array Int))]
   unless okay && failed == #["Claims.good.pending"] && lean.warnings.size == 1 && lean.errors.isEmpty &&
@@ -350,6 +355,13 @@ emitTwo
     | throw <| IO.userError "the selected generated proof did not run"
   unless ← token.isSet do throw <| IO.userError "the selected tactic never set the cancellation token"
 
+  let dependent := cancellable.replace "theorem $second : True := trivial" "theorem $second : True := $first"
+  let token ← IO.CancelToken.new
+  let args := Json.mkObj ([("content", toJson dependent), ("names", toJson #["second"])] ++ strict)
+  let .error (.runtime _ (some "LeanTimeout")) ← (check strictBase args (some token)).run
+    | throw <| IO.userError "the audit ignored cancellation from a required proof"
+  unless ← token.isSet do throw <| IO.userError "the required proof never set the cancellation token"
+
   let changing := r#"import Lean
 open Lean Elab Command
 elab "emitDependent" : command => do
@@ -430,6 +442,61 @@ unfinishedPair firstWork secondWork
   run generated #[] #["firstWork", "secondWork"] "11:0" (first ++ "\n\n" ++ second)
   run generated #["firstWork"] #["firstWork"] "11:0" first
   run generated #["secondWork"] #["secondWork"] "11:0" second
+
+def checkSelectedDependencies (base : BaseEnv) : IO Unit := do
+  let source := r#"import Init
+namespace Scoped
+axiom foreignProof : True
+section
+variable {P : Prop} (h : P)
+include h in
+private theorem contextual : P := h
+end
+theorem actual : True := WITNESS
+mutual
+  theorem helper : True := contextual actual
+  theorem unrelated : False := by exact Nat.zero
+end
+theorem target : True := helper
+end Scoped
+"#
+  let target := "Scoped.target"
+  let incomplete := s!"Declaration '{target}' is incomplete (uses 'sorry' or has errors)"
+  let disallowed := s!"In '{target}': Axiom 'Scoped.foreignProof' is not in the allowed set of standard axioms"
+  let cases : List (String × Array String) :=
+    [("trivial", #[]), ("sorry", #[incomplete]), ("by exact Nat.zero", #[incomplete]),
+      ("foreignProof", #[disallowed])]
+  let selectors := [[("names", toJson #[target])], [("indices", toJson (#[-1] : Array Int))]]
+  for (witness, warnings) in cases do
+    for selector in selectors do
+      let content := source.replace "WITNESS" witness
+      let args := Json.mkObj (("content", toJson content) :: selector)
+      let .ok row ← (check base args none).run
+        | throw <| IO.userError s!"dependency check rejected {args}"
+      let actual ← IO.ofExcept (row.getObjValAs? (Array String) "failed_declarations")
+      let okay ← IO.ofExcept (row.getObjValAs? Bool "okay")
+      let lean ← IO.ofExcept (row.getObjValAs? Msgs "lean_messages")
+      let tool ← IO.ofExcept (row.getObjValAs? Msgs "tool_messages")
+      let expected := if warnings.isEmpty then #[] else #[target]
+      unless okay && actual == expected && lean.isEmpty && tool.warnings == warnings &&
+          tool.infos.isEmpty do
+        throw <| IO.userError s!"incorrect dependency verdict with {witness}: {row}"
+
+  let auxiliary := r#"import Init
+axiom foreignProof : True
+theorem helper : True := innerProof
+where innerProof : True := foreignProof
+theorem target : True := helper
+"#
+  let args := Json.mkObj [("content", toJson auxiliary), ("names", toJson #["target"])]
+  let .ok row ← (check base args none).run
+    | throw <| IO.userError "dependency check rejected a helper with a nested declaration"
+  let actual ← IO.ofExcept (row.getObjValAs? (Array String) "failed_declarations")
+  let lean ← IO.ofExcept (row.getObjValAs? Msgs "lean_messages")
+  let tool ← IO.ofExcept (row.getObjValAs? Msgs "tool_messages")
+  unless actual == #["target"] && lean.isEmpty &&
+      tool.warnings == #["In 'target': Axiom 'foreignProof' is not in the allowed set of standard axioms"] do
+    throw <| IO.userError s!"the helper's nested assumption was missed: {row}"
 
 def checkDiagnostics (base : BaseEnv) : IO Unit := do
   let run (src : String) (options : List (String × Json) := []) := do
