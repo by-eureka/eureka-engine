@@ -44,6 +44,28 @@
     "tool_errors": ["Definition 'Settings' does not match expected signature: default value for field 'count' has changed"]
   },
   {
+    "name": "verification compares defaults with the same field inputs",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "import Init\nstructure Settings where\n  count : Nat\n  value : Nat := 0\ntheorem keeps (n : Nat) : ({count := n} : Settings).value = 0 := by sorry\n",
+      "content": "import Init\nstructure Settings where\n  count : Nat\n  value : Nat := count * 0\ntheorem keeps (n : Nat) : ({count := n} : Settings).value = 0 := rfl\n"
+    },
+    "okay": true,
+    "failed_declarations": [],
+    "tool_errors": []
+  },
+  {
+    "name": "verification rejects switching the field used by a default",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "import Init\nstructure Settings where\n  left : Nat\n  right : Nat\n  value : Nat := left\ntheorem keeps (s : Settings) : s.value = s.value := by sorry\n",
+      "content": "import Init\nstructure Settings where\n  left : Nat\n  right : Nat\n  value : Nat := right\ntheorem keeps (s : Settings) : s.value = s.value := rfl\n"
+    },
+    "okay": false,
+    "failed_declarations": ["Settings"],
+    "tool_errors": ["Definition 'Settings' does not match expected signature: default value for field 'value' has changed"]
+  },
+  {
     "name": "verification rejects a changed default on an inherited field",
     "tool": "verify_proof",
     "args": {

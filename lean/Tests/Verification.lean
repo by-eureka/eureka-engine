@@ -739,6 +739,9 @@ def verifyStructureDefaults (env : Environment) : IO Unit := do
   let withTactic := "structure TacticField where\n  count : Nat := by exact 1\n"
   let requiredTacticField := withTactic.replace " := by exact 1" ""
   let dependent := "universe u\nstructure Sample (α : Type u) where\n  item : α\n  samples : List α := [item]\n"
+  let fieldDefault := "structure Choice where\n  left : Nat\n  right : Nat\n  value : Nat := left\n"
+  let independent := fieldDefault.replace ":= left" ":= 0"
+  let fieldExpression := fieldDefault.replace ":= left" ":= left * 0"
   for (formal, candidate, name, detail, defEq) in [
       (settings, settings, "Settings", "", false),
       (settings, equivalent, "Settings", "", true),
@@ -757,7 +760,14 @@ def verifyStructureDefaults (env : Environment) : IO Unit := do
       (requiredTacticField, withTactic, "TacticField", "default tactic for field 'count' was added", true),
       (dependent, dependent.replace "Type u" "Type v" |>.replace "universe u" "universe v", "Sample", "", true),
       (dependent, dependent.replace "[item]" "[item, item]", "Sample",
-        "default value for field 'samples' has changed", true)] do
+        "default value for field 'samples' has changed", true),
+      (fieldDefault, fieldDefault.replace ":= left" ":= right", "Choice",
+        "default value for field 'value' has changed", true),
+      (fieldDefault, fieldDefault.replace ":= left" ":= right", "Choice",
+        "default value for field 'value' has changed", false),
+      (independent, fieldExpression, "Choice", "", true),
+      (independent, fieldExpression, "Choice", "default value for field 'value' has changed", false),
+      (fieldExpression, fieldExpression.replace "left * 0" "right * 0", "Choice", "", true)] do
     let result ← verifySources env formal candidate [("use_def_eq", toJson defEq)]
     expectVerdict result detail.isEmpty (if detail.isEmpty then #[] else #[name])
     let lean ← IO.ofExcept (result.getObjValAs? Msgs "lean_messages")

@@ -144,21 +144,52 @@ private partial def translateConstants (names : Std.HashMap Name Name) (expressi
 private def structureProjections (info : StructureInfo) : Array Name :=
   info.fieldInfo.map (·.projFn) ++ info.parentInfo.map (·.projFn)
 
+private partial def applyDefaultFields (fields : Std.HashMap Name Expr) (value : Expr) :
+    MetaM (Option Expr) := do
+  let .lam name type body _ := value | return some value
+  let some arg := fields[name]? | return none
+  unless ← isDefEq (← inferType arg) type do return none
+  applyDefaultFields fields (body.instantiate1 arg)
+
+private partial def defaultArgumentNames : Expr → List Name
+  | .lam name _ body _ => name :: defaultArgumentNames body
+  | _ => []
+
 private def defaultValuesMatch (env : Environment) (opts : Options) (useDefEq : Bool)
     (sorried : Array Name) (generatedNames : Std.HashMap Name Name)
-    (original candidate : Environment) (before after : Name) : IO Bool := do
-  let (some (.defnInfo expected), some (.defnInfo actual)) := (original.find? before, candidate.find? after)
+    (req cand : Required) (before after : Name) : IO Bool := do
+  let (some (.defnInfo expected), some (.defnInfo actual)) :=
+    (req.decl.env.find? before, cand.decl.env.find? after)
     | return false
   -- The structure already checks the field type. Like a definition body, a default
   -- left as a hole can be filled, even when the result uses additional field arguments.
   if expected.value.hasNonSyntheticSorry then return true
   if expected.levelParams.length != actual.levelParams.length then return false
   let levels := expected.levelParams.map Level.param
-  let sameTerm (lhs rhs : Expr) :=
-    typesMatch env opts useDefEq sorried (translateConstants generatedNames lhs)
-      (rhs.instantiateLevelParams actual.levelParams levels)
-  if !(← sameTerm expected.type actual.type) then return false
-  sameTerm expected.value actual.value
+  let expectedType := translateConstants generatedNames expected.type
+  let actualType := actual.type.instantiateLevelParams actual.levelParams levels
+  let expectedBody := translateConstants generatedNames expected.value
+  let actualBody := actual.value.instantiateLevelParams actual.levelParams levels
+  let ctor := getStructureCtor cand.decl.env cand.name
+  let fieldsIn (body : Expr) := (defaultArgumentNames body).drop ctor.numParams
+  if fieldsIn expectedBody == fieldsIn actualBody &&
+      (← typesMatch env opts useDefEq sorried expectedType actualType) &&
+      (← typesMatch env opts useDefEq sorried expectedBody actualBody) then return true
+  if !useDefEq then return false
+  -- Lean's default functions take only the fields mentioned by their bodies.
+  -- Compare their values at the same field arguments when those parameter lists differ.
+  let some flat := cand.decl.env.find? (mkFlatCtorOfStructCtorName ctor.name) | return false
+  let shared ← (runMetaIn env opts do
+    forallTelescope (flat.instantiateTypeLevelParams levels) fun args _ => do
+      let params := args.extract 0 ctor.numParams
+      let mut fields : Std.HashMap Name Expr := {}
+      for arg in args[ctor.numParams:] do
+        fields := fields.insert (← arg.fvarId!.getDecl).userName arg
+      let some lhs ← applyDefaultFields fields (expectedBody.beta params) | return none
+      let some rhs ← applyDefaultFields fields (actualBody.beta params) | return none
+      return some (← mkLambdaFVars args lhs, ← mkLambdaFVars args rhs)).toBaseIO
+  let .ok (some (lhs, rhs)) := shared | return false
+  typesMatch env opts useDefEq sorried lhs rhs
 
 private def defaultTacticsMatch (req cand : Required) (generatedNames : Std.HashMap Name Name)
     (before after : Name) : Bool := Id.run do
@@ -213,7 +244,7 @@ private def structureDefaultMismatch (env : Environment) (opts : Options) (useDe
       let declaredAfter := (getDefaultFnForField? candidate cand.name field).isSome
       if declaredBefore != declaredAfter then
         return some s!"{value} changed between declared and inherited"
-      if !(← defaultValuesMatch env opts useDefEq sorried generatedNames original candidate before after) then
+      if !(← defaultValuesMatch env opts useDefEq sorried generatedNames req cand before after) then
         return some s!"{value} has changed"
     let tactic := s!"default tactic for field '{field}'"
     match getAutoParamFnForField? original req.name field, getAutoParamFnForField? candidate cand.name field with

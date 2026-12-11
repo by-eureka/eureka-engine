@@ -113,12 +113,12 @@ class PackagedEngine(unittest.TestCase):
                     self.assertEqual(result["failed_declarations"], failed)
 
     def test_mathlib_verification_preserves_structure_defaults(self):
-        structure = (f"{self.imports}\nstructure Settings where\n  count : ℤ := 3\n")
+        structure = f"{self.imports}\nstructure Settings where\n  size : ℕ\n  count : ℕ := 0\n"
         theorem = "theorem keeps (n : ℤ) : (n + 1) ^ 2 = n ^ 2 + 2 * n + 1 := by "
         formal = structure + theorem + "sorry\n"
-        for value, okay in [("1 + 2", True), ("4", False)]:
+        for value, okay in [("size * 0", True), ("size", False)]:
             with self.subTest(default=value):
-                candidate = structure.replace(":= 3", f":= {value}") + theorem + "ring\n"
+                candidate = structure.replace(":= 0", f":= {value}") + theorem + "ring\n"
                 result = self.run_tool("verify_proof", content=candidate, formal_statement=formal)
                 self.assertEqual(result["lean_messages"]["errors"], [], result)
                 self.assertIs(result["okay"], okay, result)
