@@ -391,11 +391,8 @@ def have2sorry : Tool := fun base args cancelTk? => do
 
 /-! ## theorem2sorry -/
 
-private def attachedWhere? (body : Syntax) : Option (Syntax × RawPos) := do
-  let parts := (if body.isOfKind ``Parser.Command.declValEqns then body[0] else body).getArgs
-  let i ← parts.findIdx? (fun part => part[0].isOfKind ``Parser.Term.whereDecls)
-  let prior ← (parts.extract 0 i).reverse.findSome? (·.getTailPos?)
-  return (parts[i]![0], prior)
+private def attachedWhere? (body : Syntax) : Option (Syntax × RawPos) :=
+  (attachedWherePart? body).map fun (part, prior) => (part[0], prior)
 
 /-- Edit replacing the body of a declaration by `:= sorry`. -/
 def sorryBodyEdit (src : String) (d : Decl) : Option Edit := do
