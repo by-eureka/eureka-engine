@@ -108,12 +108,15 @@ jobs:
           verify_engine([".lake/build/bin/engine-worker", "--name", "core", "--imports", "import Init"],
                         "import Init", "core", 120)
           PYTHON
+      - name: Build the native test driver
+        working-directory: lean
+        run: timeout --verbose --kill-after=15s 300s lake build unitTests
       - name: Run native worker and transformation tests
         working-directory: lean
-        run: timeout --kill-after=15s 300s lake test -- --suite engine
+        run: timeout --verbose --kill-after=15s 300s lake env .lake/build/bin/unitTests --suite engine
       - name: Run native verification and disproof tests
         working-directory: lean
-        run: timeout --kill-after=15s 300s lake test -- --suite proof-checks
+        run: timeout --verbose --kill-after=15s 300s lake env .lake/build/bin/unitTests --suite proof-checks
       - name: Measure native unit and compiled worker coverage
         id: native_coverage
         if: matrix.coverage != ''
