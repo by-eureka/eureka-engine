@@ -252,6 +252,32 @@ private def withCommandOverride (env : Environment) (kind : Name) (elaborate : C
   | none => env
   | some entry => Command.commandElabAttribute.ext.addEntry env { entry with value := elaborate }
 
+private def printAxiomsWithDeferredProofs (deferred : IO.Ref (Option DeferredProofs)) :
+    Command.CommandElab := fun stx =>
+  match stx with
+  | `(#print%$tk axioms $id) => withRef tk do
+    let env ← getEnv
+    -- The native command rejects module headers before Lean began exporting proof axioms.
+    if Lean.version.minor < 30 && env.header.isModule then
+      return ← Command.elabPrintAxioms stx
+    let some proofs ← deferred.get | return ← Command.elabPrintAxioms stx
+    if proofs.isEmpty then return ← Command.elabPrintAxioms stx
+    let consts ← Command.liftCoreM <| realizeGlobalConstWithInfos id
+    let cancelTk? := (← readThe Command.Context).cancelTk?
+    for name in consts do
+      let original ← Lean.collectAxioms name
+      let actual? ← if original.contains ``sorryAx then
+        auditPrintedAxioms env name (fun dep => proofs[dep]?.getD (pure none)) cancelTk?
+        else pure none
+      let axioms := ((actual?.getD original).qsort Name.lt).toList
+      if axioms.isEmpty then
+        logInfo m!"'{name}' does not depend on any axioms"
+      else if Lean.version.minor < 29 then
+        logInfo m!"'{name}' depends on axioms: {axioms}"
+      else
+        logInfo m!"'{name}' depends on axioms: {axioms.map MessageData.ofConstName}"
+  | _ => throwUnsupportedSyntax
+
 private def runElabCommand (ctx : Command.Context) (state : Command.State)
     (action : Command.CommandElabM α) : IO (Except Exception (α × Command.State)) := do
   checkCancellation ctx.cancelTk?
@@ -478,6 +504,8 @@ def process (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO Proce
   let commandEnv := readerExtensions.foldl (fun env ext => ext.pushScope env) env0
   let commandEnv := withExpandedProofSkipping commandEnv cfg.skipExpandedProofs
     cfg.deferredProofs? cfg.keepWhereDecls
+  let commandEnv := cfg.deferredProofs?.elim commandEnv fun proofs =>
+    withCommandOverride commandEnv ``Parser.Command.printAxioms (printAxiomsWithDeferredProofs proofs)
   let commandEnv := if cfg.skipEvaluations then
     [``Parser.Command.eval, ``Parser.Command.evalBang].foldl
       (fun env kind => withCommandOverride env kind (fun _ => pure ())) commandEnv

@@ -678,6 +678,7 @@ class CompiledWorkerProtocol(unittest.TestCase):
                         source = (
                             f"import Lean\n#eval {record('evaluation')}\n{proofs}"
                             "theorem secondTarget : True := helper\n"
+                            "#print axioms target\n"
                         )
                         request = {"id": "check", "tool": "check", "args": {
                             "content": source, "names": ["target", "secondTarget"],
@@ -688,6 +689,8 @@ class CompiledWorkerProtocol(unittest.TestCase):
                         self.assertIs(result["okay"], True, result)
                         self.assertEqual(result["failed_declarations"], [], result)
                         self.assertEqual(result["tool_messages"]["warnings"], [], result)
+                        self.assertTrue(any("'target' does not depend on any axioms" in info
+                                            for info in result["lean_messages"]["infos"]), result)
                         for name in ("evaluation", "helper", "target"):
                             self.assertEqual(markers[name].read_text(), "run\n", result)
                         self.assertFalse(markers["unrelated"].exists(), result)

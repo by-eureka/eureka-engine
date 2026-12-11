@@ -561,6 +561,45 @@ theorem target : True := helper
       tool.warnings == #["In 'target': Axiom 'foreignProof' is not in the allowed set of standard axioms"] do
     throw <| IO.userError s!"the helper's nested assumption was missed: {row}"
 
+def checkPrintedAxioms (base : BaseEnv) : IO Unit := do
+  let source := r#"import Init
+namespace Claims
+axiom extra : True
+private theorem helper : True := WITNESS
+#print axioms helper
+theorem target : True := helper
+axiom relation : helper = helper
+#print axioms target
+#print axioms relation
+end Claims
+"#
+  for (witness, expected) in [("trivial", #[]), ("by sorry", #["Claims.target"]),
+      ("extra", #["Claims.target"])] do
+    let args := [("content", toJson (source.replace "WITNESS" witness))]
+    let .ok full ← (check base (Json.mkObj args) none).run
+      | throw <| IO.userError "the full-file axiom command was rejected"
+    let .ok selected ← (check base (Json.mkObj (("names", toJson #["target"]) :: args)) none).run
+      | throw <| IO.userError "the selected axiom command was rejected"
+    let fullMsgs ← IO.ofExcept (full.getObjValAs? Msgs "lean_messages")
+    let selectedMsgs ← IO.ofExcept (selected.getObjValAs? Msgs "lean_messages")
+    let okay ← IO.ofExcept (selected.getObjValAs? Bool "okay")
+    let failed ← IO.ofExcept (selected.getObjValAs? (Array String) "failed_declarations")
+    unless okay && failed == expected && selectedMsgs.errors.isEmpty &&
+        fullMsgs.infos.size == 3 && selectedMsgs.infos == fullMsgs.infos do
+      throw <| IO.userError s!"selected axiom output disagreed for {witness}: {selected}"
+  let moduleSource := "module\n" ++ (source.replace "WITNESS" "trivial")
+  let strict ← loadStrictHeaders base {} #[moduleSource]
+  let args := [("content", toJson moduleSource), ("ignore_imports", toJson false)]
+  let .ok full ← (check strict (Json.mkObj args) none).run
+    | throw <| IO.userError "the module axiom command was rejected"
+  let .ok selected ← (check strict (Json.mkObj (("names", toJson #["target"]) :: args)) none).run
+    | throw <| IO.userError "the selected module axiom command was rejected"
+  let fullMsgs ← IO.ofExcept (full.getObjValAs? Msgs "lean_messages")
+  let selectedMsgs ← IO.ofExcept (selected.getObjValAs? Msgs "lean_messages")
+  unless selectedMsgs.errors == fullMsgs.errors && selectedMsgs.infos == fullMsgs.infos &&
+      (if Lean.version.minor < 30 then fullMsgs.errors.size == 3 else fullMsgs.infos.size == 3) do
+    throw <| IO.userError s!"the selected result changed Lean's module axiom command: {selected}"
+
 def checkDiagnostics (base : BaseEnv) : IO Unit := do
   let run (src : String) (options : List (String × Json) := []) := do
     let args := Json.mkObj (("content", toJson src) :: options)

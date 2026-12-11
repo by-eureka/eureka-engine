@@ -2000,6 +2000,31 @@ end Other"""
                         self.assertEqual(result["tool_messages"]["warnings"], expected["tool_messages"]["warnings"])
                         self.assertEqual(result["lean_messages"]["errors"], [], result)
 
+    def test_check_prints_the_actual_axioms_of_a_selected_proof(self):
+        source = (
+            "import Init\naxiom extra : True\ntheorem helper : True := WITNESS\n"
+            "theorem target : True := helper\n#print axioms target\n"
+        )
+        cases = (
+            ("trivial", "does not depend on any axioms", []),
+            ("sorry", "depends on axioms: [sorryAx]", ["target"]),
+            ("extra", "depends on axioms: [extra]", ["target"]),
+        )
+        with core_gateway(reuse_worker=True) as base:
+            for ignore_imports in (True, False):
+                for witness, message, failed in cases:
+                    with self.subTest(witness=witness, ignore_imports=ignore_imports):
+                        content = source.replace("WITNESS", witness)
+                        full = self.run_tool(base, "check", content, ignore_imports=ignore_imports)
+                        selected = self.run_tool(
+                            base, "check", content, names=["target"], ignore_imports=ignore_imports,
+                        )
+                        self.assertIs(selected["okay"], True, selected)
+                        self.assertEqual(selected["failed_declarations"], failed, selected)
+                        self.assertEqual(selected["lean_messages"]["infos"], full["lean_messages"]["infos"])
+                        self.assertEqual(len(selected["lean_messages"]["infos"]), 1, selected)
+                        self.assertIn(message, selected["lean_messages"]["infos"][0])
+
     def test_check_reports_each_goal_in_a_wide_proof(self):
         count = 1024
         source = (

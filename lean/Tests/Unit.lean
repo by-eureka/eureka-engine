@@ -60,6 +60,7 @@ private def runFrontendAndWorkerTests (base : EurekaEngine.BaseEnv) : IO Unit :=
   run_test Tests.checkRemainingGoals base
   run_test Tests.checkSelectedDependencies base
   run_test Tests.checkSelectedWhereDeclarations base
+  run_test Tests.checkPrintedAxioms base
   run_test Tests.checkGeneratedDeclarations base
   run_test Tests.checkGeneratedMutualDeclarations base
   run_test Tests.checkGeneratedSelection base
