@@ -4181,6 +4181,40 @@ end Other"""
                         self.assertEqual(content, case["expected"]["documents"][name]["content"])
                         self.assert_importable(content + "\n", case["consumer"], "LocalSimpOverride")
 
+    def test_extraction_replays_registrations_in_imported_simp_sets(self):
+        source = (
+            'import ReaderSimpRules\n'
+            'open Lean Elab Command Meta\n'
+            'def key : Bool := true\n'
+            'theorem key_true : key = true := rfl\n'
+            'elab "enableRule" : command =>\n'
+            '  liftTermElabM do\n'
+            '    let some rules ← getSimpExtension? `reader_simp_rules | throwError "missing simp set"\n'
+            '    addSimpTheorem rules `key_true true false .global 1000\n'
+            'enableRule\n'
+            'theorem picked : key = true := by\n'
+            '  fail_if_success simp\n'
+            '  simp only [reader_simp_rules]\n'
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            fixture = Path(folder) / "ReaderSimpRules.lean"
+            fixture.write_text("import Lean\nregister_simp_attr reader_simp_rules\n", encoding="utf-8")
+            env = dict(os.environ, LEAN_PATH=folder)
+            env.setdefault("ELAN_TOOLCHAIN", (ROOT / "lean/lean-toolchain").read_text().strip())
+            compiled = subprocess.run(["lean", "-o", "ReaderSimpRules.olean", fixture.name], cwd=folder,
+                                      env=env, capture_output=True, text=True, timeout=30)
+            self.assertEqual(compiled.returncode, 0, compiled.stdout + compiled.stderr)
+            with core_gateway(imports="import ReaderSimpRules", lean_path=folder) as base:
+                for tool in ("extract_decls", "extract_theorems"):
+                    for ignore_imports in (True, False):
+                        with self.subTest(tool=tool, ignore_imports=ignore_imports):
+                            result = self.run_tool(base, tool, source, ignore_imports=ignore_imports)
+                            self.assertEqual(result["lean_messages"]["errors"], [], result)
+                            content = result["documents"]["picked"]["content"]
+                            self.assertIn("\nenableRule\n", content)
+                            self.assert_importable(content + "\n", "example : key = true := picked\n",
+                                                   "NamedSimpRule", dependency_path=folder)
+
     def test_extraction_replays_aliases_added_directly_by_custom_commands(self):
         cases = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())["additional_cases"]
         case, = (row for row in cases if row["name"] == "extract an alias added directly by a custom command")

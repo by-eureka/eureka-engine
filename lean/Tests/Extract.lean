@@ -469,6 +469,35 @@ example : P key := by
       if replay.hasErrors then
         throw <| IO.userError s!"extracted source lost a local simp override: {(← replay.leanMessages).errors}"
 
+def extractionNamedSimpSet (base : BaseEnv) : IO Unit := do
+  let source := r#"import Lean
+open Lean Elab Command Meta
+def key : Bool := true
+def unrelated : Nat := 10
+theorem key_true : key = true := rfl
+elab "enableRule" : command =>
+  liftTermElabM do
+    let some rules ← getSimpExtension? `seval | throwError "missing simp set"
+    addSimpTheorem rules `key_true true false .global 1000
+enableRule
+theorem picked : key = true := by
+  fail_if_success simp
+  simp only [seval]
+"#
+  let base ← loadStrictHeaders base {} #[source]
+  let cfg : ProcessConfig := { ignoreImports := false }
+  let original ← process base cfg source
+  if original.hasErrors then
+    throw <| IO.userError s!"named simp set fixture did not elaborate: {(← original.leanMessages).errors}"
+  for tool in [extractDecls, extractTheorems] do
+    let result ← extractResult base tool source [("ignore_imports", toJson false)]
+    let doc ← IO.ofExcept ((result.getObjVal? "documents").bind (·.getObjVal? "picked"))
+    let content ← IO.ofExcept (doc.getObjValAs? String "content")
+    let replay ← process base cfg (content ++ "\nexample : key = true := picked\n")
+    unless !replay.hasErrors && (content.splitOn "\n").contains "enableRule" &&
+        !replay.state.env.contains `unrelated do
+      throw <| IO.userError s!"extracted source lost a named simp registration: {content}"
+
 def extractionGeneratedDeclarations (base : BaseEnv) : IO Unit := do
   let source := r#"import Init
 open Lean

@@ -1108,6 +1108,24 @@
     },
     {
       "tool": "extract_decls",
+      "name": "extract a theorem using a rule installed directly into an imported simp set",
+      "args": {
+        "content": "import Lean\nopen Lean Elab Command Meta\n\ndef key : Bool := true\ntheorem key_true : key = true := rfl\n\nelab \"enableRule\" : command =>\n  liftTermElabM do\n    let some rules ← getSimpExtension? `seval | throwError \"missing simp set\"\n    addSimpTheorem rules `key_true true false .global 1000\n\nenableRule\n\ntheorem picked : key = true := by simp only [seval]\n",
+        "ignore_imports": false
+      },
+      "document": "picked",
+      "consumer": "example : key = true := picked\n",
+      "expected": {
+        "documents": {
+          "picked": {
+            "kind": "theorem",
+            "content": "import Lean\n\nopen Lean Elab Command Meta\n\ndef key : Bool := true\n\ntheorem key_true : key = true := rfl\n\nelab \"enableRule\" : command =>\n  liftTermElabM do\n    let some rules ← getSimpExtension? `seval | throwError \"missing simp set\"\n    addSimpTheorem rules `key_true true false .global 1000\n\nenableRule\n\ntheorem picked : key = true := by simp only [seval]"
+          }
+        }
+      }
+    },
+    {
+      "tool": "extract_decls",
       "name": "extract a theorem with a local override of an existing simp rule",
       "args": {
         "content": "import Lean\nopen Lean Elab Command Meta\n\ndef key : Nat := 0\ndef chosen : Nat := 0\ndef fallback : Nat := 0\ninductive P (n : Nat) : Prop where\n  | intro : P n\ntheorem accept (n : Nat) : P n := P.intro\n\n@[simp 1000] theorem key_chosen : key = chosen := rfl\n@[simp 2000] theorem key_fallback : key = fallback := rfl\n\nelab \"promoteRule\" : command =>\n  liftTermElabM do addSimpTheorem simpExtension `key_chosen false false .local 1000\n\nsection\npromoteRule\ntheorem picked : P key := by\n  simp\n  guard_target = P chosen\n  exact accept _\nend\n",
