@@ -157,6 +157,47 @@ class WorkerRecovery(unittest.TestCase):
                 self.assertEqual(following["content"], next_source)
                 self.assertEqual(len((root / "starts").read_text().splitlines()), 1)
 
+    def test_gateway_replaces_a_real_lean_worker_that_outlives_the_deadline_grace(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            started = root / "started"
+            starts = root / "starts"
+            command = (sys.executable, "-c", WORKER_PROBE, directory, "observe")
+            header = "import Init.System.IO\n"
+            blocked = (header + "#eval (do\n"
+                       f"  IO.FS.writeFile {json.dumps(str(started))} \"started\"\n"
+                       "  IO.sleep 30000 : IO Unit)\n")
+            with core_gateway(worker_prefix=command, imports=header.strip(), reuse_worker=True,
+                              timeout_grace=2) as url:
+                def check(content, timeout):
+                    payload = {"content": content, "environment": ENVIRONMENT, "timeout_seconds": timeout}
+                    request = Request(url + "/api/v1/check", data=json.dumps(payload).encode(),
+                                      headers={"Content-Type": "application/json"})
+                    with urlopen(request, timeout=15) as response:
+                        return json.load(response)
+
+                first = header + "theorem beforeBlock : True := trivial\n"
+                warmed = check(first, 5)
+                self.assertIs(warmed.get("okay"), True, warmed)
+                original_pid, = starts.read_text().splitlines()
+
+                expired = check(blocked, 1)
+                self.assertTrue(started.is_file(), expired)
+                self.assertEqual(expired.get("error_type"), "LeanTimeout", expired)
+                self.assertEqual(expired.get("error"), "lean worker timeout after 1s", expired)
+                self.assertNotIn("okay", expired)
+                self.assertFalse(expired["info"]["cached_response"])
+                self.assertEqual(starts.read_text().splitlines(), [original_pid])
+
+                next_source = header + "theorem afterBlock : True := trivial\n"
+                following = check(next_source, 5)
+                self.assertIs(following.get("okay"), True, following)
+                self.assertEqual(following["content"], next_source)
+                self.assertFalse(following["info"]["cached_response"])
+                old_pid, replacement_pid = starts.read_text().splitlines()
+                self.assertEqual(old_pid, original_pid)
+                self.assertNotEqual(replacement_pid, original_pid)
+
     def test_strict_import_reuses_the_runtime_discovered_at_warm_startup(self):
         sysroot = subprocess.check_output(["lean", "--print-prefix"], cwd=ROOT / "lean", text=True).strip()
         with TemporaryDirectory() as directory:
