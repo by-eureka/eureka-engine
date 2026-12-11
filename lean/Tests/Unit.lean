@@ -231,14 +231,8 @@ private def runDisproofTests (env : Lean.Environment) : IO Unit := do
   run_test Tests.disproofCommandLocalUniverses env
   run_test Tests.disproofMacroUniverseScopes env
 
-def main (args : List String) : IO Unit := do
-  if args.head? == some "--strict-request" then return ← Tests.strictPeer args
-  let (engine, proofs) ← match args with
-    | [] => pure (true, true)
-    | ["--suite", "engine"] => pure (true, false)
-    | ["--suite", "proof-checks"] => pure (false, true)
-    | _ => throw <| IO.userError "expected --suite engine or --suite proof-checks"
-  if engine then
+private def runTestGroup (group : String) : IO Unit := do
+  if group == "transform" then
     run_test Tests.arguments
     run_test Tests.checkOptions
     run_test Tests.deadlines
@@ -252,14 +246,40 @@ def main (args : List String) : IO Unit := do
   Lean.initSearchPath (← Lean.findSysroot)
   unsafe Lean.enableInitializersExecution
   let env ← EurekaEngine.importModulesCompat #[{ module := `Init }] {}
-  if engine then runTransformTests env
-  let (header, _, _) ← Lean.Parser.parseHeader (Lean.Parser.mkInputContext "import Init\n" "-")
-  let base : EurekaEngine.BaseEnv := { env, name := "core", headerText := "import Init", imports := Lean.Elab.headerToImports header }
-  if engine then runFrontendAndWorkerTests base
-  if proofs then runVerificationTests env
-  if engine then
-    runRepairTests env
+  match group with
+  | "transform" => runTransformTests env
+  | "frontend" | "extract" => do
+    let (header, _, _) ← Lean.Parser.parseHeader (Lean.Parser.mkInputContext "import Init\n" "-")
+    let base : EurekaEngine.BaseEnv := {
+      env, name := "core", headerText := "import Init", imports := Lean.Elab.headerToImports header
+    }
+    if group == "frontend" then runFrontendAndWorkerTests base else runExtractionTests base
+  | "verification" => runVerificationTests env
+  | "repair" => runRepairTests env
+  | "merge-and-lift" => do
     runMergeTests env
     runLemmaTests env
-    runExtractionTests base
-  if proofs then runDisproofTests env
+  | "disproof" => runDisproofTests env
+  | _ => throw <| IO.userError s!"unknown native test group '{group}'"
+
+/-- Exit between groups so each run releases the Lean environments it loaded. -/
+private def runTestGroups (groups : List String) : IO Unit := do
+  let executable ← IO.appPath
+  for group in groups do
+    let child ← IO.Process.spawn {
+      cmd := executable.toString, args := #["--group", group], stdin := .null
+    }
+    let status ← child.wait
+    unless status == 0 do
+      throw <| IO.userError s!"native test group '{group}' exited with status {status}"
+
+def main (args : List String) : IO Unit := do
+  let sourceTests := ["transform", "frontend"]
+  let proofTools := ["repair", "merge-and-lift", "extract"]
+  match args with
+  | "--strict-request" :: _ => Tests.strictPeer args
+  | ["--group", group] => runTestGroup group
+  | [] => runTestGroups (sourceTests ++ ["verification"] ++ proofTools ++ ["disproof"])
+  | ["--suite", "engine"] => runTestGroups (sourceTests ++ proofTools)
+  | ["--suite", "proof-checks"] => runTestGroups ["verification", "disproof"]
+  | _ => throw <| IO.userError "expected --suite engine or --suite proof-checks"
