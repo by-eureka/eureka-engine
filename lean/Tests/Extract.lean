@@ -433,8 +433,9 @@ open Lean Elab Command Meta
 def key : Nat := 0
 def chosen : Nat := 0
 def fallback : Nat := 0
-opaque P : Nat → Prop
-axiom accept (n : Nat) : P n
+inductive P (n : Nat) : Prop where
+  | intro : P n
+theorem accept (n : Nat) : P n := P.intro
 @[simp 1000] theorem key_chosen : key = chosen := rfl
 @[simp 2000] theorem key_fallback : key = fallback := rfl
 "#
