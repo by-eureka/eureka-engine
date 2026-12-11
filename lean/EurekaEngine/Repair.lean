@@ -812,15 +812,29 @@ private def trySimplification (s : RepairState) (base : BaseEnv) (cfg : ProcessC
     let after := Std.HashSet.ofArray #[changed.cmd.index]
     if (← generatedDeclarationChange s.p trial.p s.decls before false after).isSome then return none
   let affected := s.decls.filter (fun old => old.cmd.index ≥ d.cmd.index)
-  let candidates ← requiredDecls trial.p (trial.decls.filter (fun newDecl => newDecl.cmd.index ≥ changed.cmd.index))
-  let key (item : Required) := if item.decl.generated then item.decl.userName else item.name
+  let edited := trial.decls.filter (fun newDecl => newDecl.cmd.index ≥ changed.cmd.index)
+  let candidates ← requiredDecls trial.p edited
+  let key (decl : Decl) := if decl.generated then decl.userName else decl.name?.getD decl.userName
   let mut byName : Std.HashMap Name Required := {}
-  for cand in candidates do byName := byName.insert (key cand) cand
+  for cand in candidates do byName := byName.insert (key cand.decl) cand
   for req in ← requiredDecls s.p affected do
-    let some cand := byName.get? (key req) | return none
+    checkCancellation cfg.cancelTk?
+    let some cand := byName.get? (key req.decl) | return none
     -- Even an incomplete definition must retain the value it currently computes.
     let errors ← compareDecl cand.decl.env trial.p.opts true #[] { req with sorriedDef := false } (some cand) false
     if !errors.isEmpty then return none
+  -- A different fallback can close the same goal with a stronger assumption.
+  let reports ← reportDecls trial.p edited (cancelTk? := cfg.cancelTk?)
+  let withDependencies := reports.filter (fun r => r.usesSorry || !r.badAxioms.isEmpty)
+  unless withDependencies.isEmpty do
+    let original ← reportDecls s.p affected (cancelTk? := cfg.cancelTk?)
+    let beforeByName := original.foldl
+      (fun (found : Std.HashMap Name DeclReport) r => found.insert (key r.decl) r) {}
+    for r in withDependencies do
+      checkCancellation cfg.cancelTk?
+      let some before := beforeByName[key r.decl]? | return none
+      if (r.usesSorry && !before.usesSorry) || !r.badAxioms.all before.badAxioms.contains then
+        return none
   return some trial
 
 /-- A binder unused in its own declaration can still be supplied by name later in the file. -/

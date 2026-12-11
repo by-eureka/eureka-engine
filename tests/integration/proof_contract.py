@@ -4401,6 +4401,43 @@ end Other"""
             self.assertIs(following["okay"], True, following)
             self.assert_importable(result["content"], "example : True := deep\n", "DeepSimplified")
 
+    def test_simplifier_preserves_proof_dependencies(self):
+        cases = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())["additional_cases"]
+        case = next(row for row in cases if row["name"] == "simplification preserves proof assumptions")
+        source = case["args"]["content"]
+        expected = case["expected"]["content"]
+        with core_gateway(reuse_worker=True) as base:
+            for ignore_imports in (True, False):
+                for simplification in ("remove_unused_haves", "remove_unused_tactics"):
+                    with self.subTest(ignore_imports=ignore_imports, simplification=simplification):
+                        options = dict(case["args"], ignore_imports=ignore_imports,
+                                       simplifications=[simplification])
+                        options.pop("content")
+                        result = self.run_tool(base, "simplify_theorems", source, **options)
+                        self.assertEqual(result["content"], expected, result)
+                        self.assertEqual(result["simplification_stats"][simplification], 1, result)
+                        verified = self.run_tool(base, "verify_proof", result["content"],
+                                                 formal_statement=case["formal_statement"],
+                                                 ignore_imports=ignore_imports)
+                        self.assertIs(verified["okay"], True, verified)
+                        self.assertEqual(verified["failed_declarations"], [])
+
+    def test_simplifier_audits_linked_proofs_within_the_request_deadline(self):
+        declarations = ["theorem link0 : True := target\n"]
+        declarations.extend(f"theorem link{i} : True := link{i - 1}\n" for i in range(1, 1400))
+        source = ("import Init\ntheorem target : True := by\n"
+                  "  have unused : Nat := 3\n  exact True.intro\n" + "".join(declarations))
+        expected = source.replace("  have unused : Nat := 3\n", "")
+        with core_gateway() as base:
+            for ignore_imports in (True, False):
+                with self.subTest(ignore_imports=ignore_imports):
+                    result = self.run_tool(base, "simplify_theorems", source, names=["target"],
+                                           simplifications=["remove_unused_haves"], timeout_seconds=5,
+                                           ignore_imports=ignore_imports)
+                    self.assertEqual(result.get("content"), expected, result)
+                    self.assertEqual(result["simplification_stats"]["remove_unused_haves"], 1)
+                    self.assertEqual(result["lean_messages"]["errors"], [])
+
     def test_simplifier_removes_first_inline_tactics_and_keeps_comments(self):
         cases = (
             ("skip; skip; exact True.intro", "exact True.intro", 2),

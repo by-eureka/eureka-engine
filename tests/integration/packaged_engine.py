@@ -658,6 +658,22 @@ class PackagedEngine(unittest.TestCase):
         self.assertIs(checked["okay"], True, checked)
         self.assertEqual(checked["failed_declarations"], [])
 
+    def test_mathlib_simplification_preserves_proof_dependencies(self):
+        goal = "(x + 1)^2 = x^2 + 2*x + 1"
+        source = (f"{self.imports}\naxiom alternate (x : ℤ) : {goal}\n"
+                  f"theorem target (x : ℤ) : {goal} := by\n"
+                  f"  first\n  | have h : {goal} := by ring\n    exact h\n  | exact alternate x\n"
+                  f"theorem dependent (x : ℤ) : {goal} := target x\n"
+                  "theorem spare : True := by\n  have unused : Nat := 3\n  exact True.intro\n")
+        result = self.run_tool("simplify_theorems", content=source, names=["target", "spare"],
+                               simplifications=["remove_unused_haves"], ignore_imports=False)
+        self.assertEqual(result["content"], source.replace("  have unused : Nat := 3\n", ""), result)
+        self.assertEqual(result["simplification_stats"]["remove_unused_haves"], 1, result)
+        verified = self.run_tool("verify_proof", content=result["content"], formal_statement=source,
+                                 ignore_imports=False)
+        self.assertIs(verified["okay"], True, verified)
+        self.assertEqual(verified["failed_declarations"], [])
+
     def test_mathlib_simp_hints_preserve_comments_between_arguments(self):
         declaration = "theorem keepsTrivia (n : ℤ) : n + 0 = n := "
         source = (f"{self.imports}\nset_option linter.unusedSimpArgs true\n{declaration}by\n"

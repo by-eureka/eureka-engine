@@ -632,6 +632,48 @@ def simplifyAlternatives (env : Environment) : IO Unit := do
       !(← process base {} (text ++ "example : useIt = 7 := rfl\n")).hasErrors do
     throw <| IO.userError s!"renaming a binder changed a caller's value: {renamed}"
 
+def simplifyProofDependencies (env : Environment) : IO Unit := do
+  let base := repairBase env
+  let preamble := "import Init\naxiom existing : True\naxiom extra : True\n" ++
+    "theorem indirect : True := extra\ntheorem unfinished : True := by sorry\n"
+  let cases : List (String × String × Nat × Array Name × Bool) := [
+    ("True.intro", "extra", 0, #[], false),
+    ("True.intro", "indirect", 0, #[], false),
+    ("True.intro", "unfinished", 0, #[], false),
+    ("existing", "extra", 0, #[`existing], false),
+    ("existing", "existing", 1, #[`existing], false),
+    ("existing", "True.intro", 1, #[], false),
+    ("unfinished", "unfinished", 1, #[], true),
+    ("unfinished", "True.intro", 1, #[], false)]
+  for (first, fallback, count, expectedAxioms, usesSorry) in cases do
+    let haveLine := s!"  | have h : True := {first}\n    exact h\n"
+    let source := preamble ++ "theorem target : True := by\n  first\n" ++ haveLine ++
+      s!"  | exact {fallback}\ntheorem dependent : True := target\n"
+    for simplification in ["remove_unused_haves", "remove_unused_tactics"] do
+      let result ← runProofTool simplifyTheorems base source [
+        ("names", toJson #["target"]), ("simplifications", toJson #[simplification])]
+      let edited ← IO.ofExcept (result.getObjValAs? String "content")
+      let keptExpected := if count == 0 then edited == source else !hasText edited "have h"
+      unless keptExpected &&
+          (← passCount result "simplification_stats" simplification) == count do
+        throw <| IO.userError s!"unexpected proof edit for {first}, {fallback}: {result}"
+      let p ← process base {} edited
+      let declarations ← collectElaboratedDecls p
+      let reports ← reportDecls p (declarations.filter fun d => #[`target, `dependent].contains d.userName)
+      unless !p.hasErrors && reports.size == 2 &&
+          reports.all (fun r => r.usesSorry == usesSorry && r.badAxioms == expectedAxioms) do
+        throw <| IO.userError s!"the edit changed the audited proof dependencies: {edited}"
+
+  let callers := "import Init\nset_option linter.unusedVariables true\naxiom extra : True\n" ++
+    "theorem saved (arg unused : Nat) : True := True.intro\n" ++
+    "theorem caller : True := by first | exact saved (arg := 1) 2 | exact extra\n"
+  let renamed ← runProofTool simplifyTheorems base callers [
+    ("names", toJson #["saved"]), ("simplifications", toJson #["rename_unused_vars"])]
+  unless (← IO.ofExcept (renamed.getObjValAs? String "content")) ==
+      callers.replace "arg unused" "arg _" &&
+      (← passCount renamed "simplification_stats" "rename_unused_vars") == 1 do
+    throw <| IO.userError s!"a binder edit introduced an axiom in its caller: {renamed}"
+
 def suggestedProofEdits (env : Environment) : IO Unit := do
   let base := repairBase env
   let opening := "import Init\nnamespace Ω\ntheorem sum («🪶» : Nat) : «🪶» + 0 = «🪶» := by "
