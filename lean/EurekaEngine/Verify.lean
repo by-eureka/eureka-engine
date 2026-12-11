@@ -191,6 +191,24 @@ private def defaultValuesMatch (env : Environment) (opts : Options) (useDefEq : 
   let .ok (some (lhs, rhs)) := shared | return false
   typesMatch env opts useDefEq sorried lhs rhs
 
+private def resolvedNamesMatch (rename : Name → Name) :
+    Syntax.Preresolved → Syntax.Preresolved → Bool
+  | .namespace before, .namespace after => rename before == after
+  | .decl before beforeFields, .decl after afterFields =>
+    rename before == after && beforeFields == afterFields
+  | _, _ => false
+
+/-- Compare quoted tactics without rebuilding either tree. Lean records a derived raw
+identifier spelling for these syntax constants, so compare its name and resolutions. -/
+private partial def tacticSyntaxMatches (rename : Name → Name) : Syntax → Syntax → Bool
+  | .missing, .missing => true
+  | .atom _ lhs, .atom _ rhs => lhs == rhs
+  | .ident _ _ lhs lhsResolved, .ident _ _ rhs rhsResolved =>
+    rename lhs == rhs && lhsResolved.isEqv rhsResolved (resolvedNamesMatch rename)
+  | .node _ lhs lhsChildren, .node _ rhs rhsChildren =>
+    rename lhs == rhs && lhsChildren.isEqv rhsChildren (tacticSyntaxMatches rename)
+  | _, _ => false
+
 private def defaultTacticsMatch (req cand : Required) (generatedNames : Std.HashMap Name Name)
     (before after : Name) : Bool := Id.run do
   let original := req.decl.env
@@ -214,15 +232,7 @@ private def defaultTacticsMatch (req cand : Required) (generatedNames : Std.Hash
       if !fromScope.scopes.isEmpty && scope.equalScope fromScope then
         { toScope with name := scope.name }.review
       else name
-  let normalize (rename : Name → Name) (stx : Syntax) := stx.rewriteBottomUp fun
-    | .ident info _ name resolved =>
-      let resolved := resolved.map fun
-        | .namespace ns => Syntax.Preresolved.namespace (rename ns)
-        | .decl decl fields => Syntax.Preresolved.decl (rename decl) fields
-      .ident info default (rename name) resolved
-    | .node info kind children => .node info (rename kind) children
-    | other => other
-  return normalize nameInCandidate lhs == normalize id rhs
+  return tacticSyntaxMatches nameInCandidate lhs rhs
 
 /-- Structure literals use elaborator defaults that do not appear in constructor types. -/
 private def structureDefaultMismatch (env : Environment) (opts : Options) (useDefEq : Bool)

@@ -783,24 +783,35 @@ def verifyStructureDefaults (env : Environment) : IO Unit := do
   let tool ← IO.ofExcept (pending.getObjValAs? Msgs "tool_messages")
   unless tool.errors == #["Declaration 'Settings' is incomplete (uses 'sorry' or has errors)"] do
     throw <| IO.userError s!"a candidate field default kept its placeholder: {pending}"
+  let answer := "def answer : Nat := sorry\nstructure Settings where\n  count : Nat := answer\n"
+  let answered := answer.replace ":= sorry" ":= 7"
+  expectVerdict (← verifySources env answer answered) true #[]
+  let specialized ← verifySources env answer (answered.replace "count : Nat := answer" "count : Nat := 7")
+  expectVerdict specialized false #["Settings"]
+  let tool ← IO.ofExcept (specialized.getObjValAs? Msgs "tool_messages")
+  unless tool.errors == #["Definition 'Settings' does not match expected signature: default value for field 'count' has changed"] do
+    throw <| IO.userError s!"verification unfolded the answer while comparing a field default: {specialized}"
 
 def verifyGeneratedStructureDefaults (env : Environment) : IO Unit := do
   let header := r#"open Lean
 macro "emitRecord " claim:ident " from " body:term : command => do
   let seed ← `(command| def seed : Nat := 7)
+  let .ident info raw name _ := (mkIdent `Nat.succ).raw | Macro.throwError "expected an identifier"
+  let step : Ident := ⟨Syntax.ident info raw name [.namespace `Nat, .decl `Nat.succ []]⟩
   let record ← `(command| structure Box where
     size : Nat := by
       have named : Nat := seed
-      exact named)
+      exact $step:ident named)
   let theoremCommand ← `(command| theorem $claim (box : Box) : box.size = box.size := $body)
   return ⟨mkNullNode #[seed, record, theoremCommand]⟩
 "#
-  let valueHeader := header.replace "by\n      have named : Nat := seed\n      exact named" "seed"
+  let valueHeader := header.replace "by\n      have named : Nat := seed\n      exact $step:ident named" "seed"
   let formal := "emitRecord left from (by sorry)\nemitRecord right from (by sorry)\n"
   let reordered := "emitRecord right from rfl\nemitRecord left from rfl\n"
   let failures := #["Box._generated_1", "Box"]
   for (original, changed, detail) in [
-      (header, header.replace "exact named" "exact 9", "default tactic for field 'size' has changed"),
+      (header, header.replace ".decl `Nat.succ []" ".decl `Nat.pred []",
+        "default tactic for field 'size' has changed"),
       (valueHeader, valueHeader.replace "size : Nat := seed" "size : Nat := seed + 1",
         "default value for field 'size' has changed")] do
     let unchanged ← verifySources env (original ++ formal) (original ++ reordered) [("use_def_eq", toJson false)]
@@ -812,6 +823,10 @@ macro "emitRecord " claim:ident " from " body:term : command => do
     unless lean.errors.isEmpty && tool.errors == failures.map (fun name =>
         s!"Definition '{name}' does not match expected signature: {detail}") do
       throw <| IO.userError s!"unexpected generated field default comparison: {result}"
+  let indices := (List.range 48)
+  let input := String.join (indices.map fun i => s!"emitRecord proof{i} from (by sorry)\n")
+  let output := String.join (indices.reverse.map fun i => s!"emitRecord proof{i} from rfl\n")
+  expectVerdict (← verifySources env (header ++ input) (header ++ output)) true #[]
 
 def verifyDependentNegation (env : Environment) : IO Unit := do
   let formal := "def Answer : Type := sorry\ndef witness : Answer := sorry\n" ++
