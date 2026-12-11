@@ -1169,6 +1169,7 @@ class PackagedEngine(unittest.TestCase):
         for name in (
             "extract a theorem using a simp rule registered by a custom command",
             "extract a theorem using a simp rule installed directly by a command elaborator",
+            "extract a theorem using a rule installed directly into an imported simp set",
             "extract a theorem with a local override of an existing simp rule",
             "extract an alias exported by a custom command",
             "extract an alias added directly by a custom command",

@@ -204,6 +204,7 @@ private def runExtractionTests (base : EurekaEngine.BaseEnv) : IO Unit := do
   run_test Tests.extractionDirectAliases base
   run_test Tests.extractionDirectSimpRules base
   run_test Tests.extractionLocalSimpOverrides base
+  run_test Tests.extractionNamedSimpSet base
   run_test Tests.extractionGeneratedDeclarations base
   run_test Tests.extractionGeneratedDependencies base
   run_test Tests.extractionInferredTacticDependencies base

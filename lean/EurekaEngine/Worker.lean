@@ -125,7 +125,10 @@ private def loadConfiguredEnvironment (args : WorkerArgs) (err : IO.FS.Stream) :
     err.putStrLn (← m.toString)
   if diagnostics.hasErrors then
     throw <| IO.userError "could not load worker import header"
-  return { name := args.name, headerText := args.headerText, imports := Elab.headerToImports header, env }
+  let simpExtensions ← importedSimpExtensions
+  return {
+    name := args.name, headerText := args.headerText, imports := Elab.headerToImports header
+    env, simpExtensions }
 
 /-- Announce the loaded environment, then handle requests until EOF. -/
 def serve (base : BaseEnv) (importMs : Nat) (stdin out : IO.FS.Stream)

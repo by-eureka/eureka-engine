@@ -257,10 +257,10 @@ private def activeSimpRuleTargets (old new : SimpTheoremTree) (targets : Array N
   foldMapEntryChanges old.root new.root targets fun targets _ oldTrie newTrie =>
     simpTrieTargets (oldTrie.getD (.node #[] #[])) newTrie targets
 
-private def simpRegistrationTargets (before after : Environment) : Array Name := Id.run do
-  let old := simpExtension.ext.getState (asyncMode := .local) before
-  let new := simpExtension.ext.getState (asyncMode := .local) after
-  let mut targets := #[]
+private abbrev SimpExtensionState := ScopedEnvExtension.StateStack SimpEntry SimpEntry SimpTheorems
+
+private def simpStateTargets (old new : SimpExtensionState) (targets : Array Name) : Array Name := Id.run do
+  let mut targets := targets
   -- Scoped registrations can be inactive until a later `open scoped`.
   for entry in prependedEntries old.newEntries new.newEntries do
     let rule := match entry with
@@ -279,6 +279,18 @@ private def simpRegistrationTargets (before after : Environment) : Array Name :=
   targets := targets ++ addedMapKeys oldActive.toUnfold.set newActive.toUnfold.set
   targets := targets ++ (addedMapKeys oldActive.erased.set newActive.erased.set).map Origin.key
   return targets ++ (addedMapKeys newActive.erased.set oldActive.erased.set).map Origin.key
+
+private unsafe def simpRegistrationTargetsFast (ext : SimpExtension) (before after : Environment)
+    (targets : Array Name) : Array Name :=
+  let old := ext.ext.getState (asyncMode := .local) before
+  let new := ext.ext.getState (asyncMode := .local) after
+  if ptrEq old new then targets else simpStateTargets old new targets
+
+@[implemented_by simpRegistrationTargetsFast]
+private def simpRegistrationTargets (ext : SimpExtension) (before after : Environment)
+    (targets : Array Name) : Array Name :=
+  simpStateTargets (ext.ext.getState (asyncMode := .local) before)
+    (ext.ext.getState (asyncMode := .local) after) targets
 
 -- Walk command elaboration only. A tactic or term's info does not establish a source command.
 private partial def elaboratedReplayCommand : InfoTree → Bool
@@ -324,8 +336,9 @@ def sourceDependencies (p : Processed) (cancelTk? : Option IO.CancelToken := non
   for cmd in p.cmds do
     checkCancellation cancelTk?
     let infos := allInfos cmd
-    let mut refs := (addedAliasTargets cmd.envBefore cmd.envAfter).toArray ++
-      simpRegistrationTargets cmd.envBefore cmd.envAfter
+    let mut refs := (addedAliasTargets cmd.envBefore cmd.envAfter).toArray
+    for ext in p.simpExtensions do
+      refs := simpRegistrationTargets ext cmd.envBefore cmd.envAfter refs
     scopeCommands := scopeCommands.push (!refs.isEmpty || preservesSourceScope cmd infos)
     let constants := cmd.newConsts.map (fun n => (n, cmd.envAfter)) ++ cmd.exampleEnv?.toList.toArray
     for (n, env) in constants do

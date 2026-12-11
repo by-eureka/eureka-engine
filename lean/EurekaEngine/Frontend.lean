@@ -22,6 +22,7 @@ structure LoadedHeader where
   text : String
   env : Environment
   messages : Array Message
+  simpExtensions : Array Meta.SimpExtension
 
 def LoadedHeader.matches (entry : LoadedHeader) (header : Syntax) (text : String) : Bool :=
   -- Reparsed bodies can add trailing space after exactly the same header and diagnostics.
@@ -34,7 +35,13 @@ structure BaseEnv where
   headerText : String
   imports : Array Import
   env : Environment
+  simpExtensions : Array Meta.SimpExtension := #[Meta.simpExtension]
   strictHeaders : Array LoadedHeader := #[]
+
+/-- Snapshot the simp sets immediately after loading an environment. An extension registered
+by a later import may have no slot in an environment loaded earlier. -/
+def importedSimpExtensions : IO (Array Meta.SimpExtension) := do
+  return (← Meta.simpExtensionMapRef.get).toArray.map (·.2)
 
 /-- Match the ordered import entries. Import order can change the active instance. -/
 def BaseEnv.matches (base : BaseEnv) (imports : Array Import) : Bool :=
@@ -98,6 +105,7 @@ structure Processed where
   bodyPos : RawPos
   /-- Environment right after the imports, before any command. -/
   importEnv : Environment
+  simpExtensions : Array Meta.SimpExtension
   cmds : Array CmdInfo
   /-- The command state after the last command. -/
   state : Command.State
@@ -485,12 +493,14 @@ def loadStrictHeaders (base : BaseEnv) (opts : Options) (sources : Array String)
     -- Lean clears this flag after each import. No elaboration is running during this phase.
     unsafe Lean.enableInitializersExecution
     let (env, msgs) ← processHeader header opts {} ictx
-    return loaded.push { syntaxTree := header, text, env, messages := allMessages msgs }
+    let simpExtensions ← importedSimpExtensions
+    return loaded.push { syntaxTree := header, text, env, messages := allMessages msgs, simpExtensions }
   return { base with strictHeaders := ← sources.foldlM load #[] }
 
 /-- Parse the header of `content` and decide which environment to use. -/
 private def prepare (base : BaseEnv) (cfg : ProcessConfig) (content : String) :
-    IO (String × Parser.InputContext × Syntax × Parser.ModuleParserState × Array Message × Environment × Option SourceMap) := do
+    IO (String × Parser.InputContext × Syntax × Parser.ModuleParserState × Array Message ×
+      Environment × Array Meta.SimpExtension × Option SourceMap) := do
   let ictx := Parser.mkInputContext content "-"
   -- Lean's syntax offsets index its LF-normalized source, including when slicing a header.
   let content := ictx.fileMap.source
@@ -501,10 +511,10 @@ private def prepare (base : BaseEnv) (cfg : ProcessConfig) (content : String) :
   trace s!"prepare: {imports.size} imports"
   if !cfg.ignoreImports then
     if let some entry := base.strictHeaders.find? (·.matches header (byteSlice content 0 ps.pos.idx)) then
-      return (content, ictx, header, ps, allMessages msgs ++ entry.messages, entry.env, none)
+      return (content, ictx, header, ps, allMessages msgs ++ entry.messages, entry.env, entry.simpExtensions, none)
   if HeaderSyntax.isModule header == base.env.header.isModule && base.matches imports then
     trace "prepare: header matches"
-    return (content, ictx, header, ps, allMessages msgs, base.env, none)
+    return (content, ictx, header, ps, allMessages msgs, base.env, base.simpExtensions, none)
   if cfg.ignoreImports then
     -- Substitute the environment's default header, keeping the body as written.
     let headerText := cfg.headerText?.getD base.headerText
@@ -518,11 +528,11 @@ private def prepare (base : BaseEnv) (cfg : ProcessConfig) (content : String) :
       input := ictx.fileMap.toPosition ps.pos
       content := ictx'.fileMap.toPosition bodyStart }
     trace "prepare: substituted header parsed"
-    return (ictx'.fileMap.source, ictx', header', ps', allMessages msgs', base.env, some sourceMap)
+    return (ictx'.fileMap.source, ictx', header', ps', allMessages msgs', base.env, base.simpExtensions, some sourceMap)
   -- Process the imports as written: slow, and the module may be missing.
   let opts := buildOptions cfg
   let (env, msgs') ← processHeader header opts msgs ictx
-  return (content, ictx, header, ps, allMessages msgs', env, none)
+  return (content, ictx, header, ps, allMessages msgs', env, ← importedSimpExtensions, none)
 
 /-- Elaborate one extra command (given as text) on top of a state, returning its messages.
 Used for `#lint`. -/
@@ -566,7 +576,7 @@ private def sameSourceScope (before after : Command.Scope) : Bool :=
 def process (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO Processed := do
   checkCancellation cfg.cancelTk?
   trace "process: start"
-  let (content, ictx, header, ps0, headerMsgs, env0, sourceMap?) ← prepare base cfg content
+  let (content, ictx, header, ps0, headerMsgs, env0, simpExtensions, sourceMap?) ← prepare base cfg content
   trace "process: prepared"
   let opts := buildOptions cfg
   let t0 ← IO.monoMsNow
@@ -689,7 +699,7 @@ def process (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO Proce
   else none
   return {
     content, inputCtx := ictx, header, headerMessages := headerMsgs, bodyPos := ps0.pos
-    importEnv := env0, cmds, state := st, readerEnv?, opts, elabMs := t1 - t0
+    importEnv := env0, simpExtensions, cmds, state := st, readerEnv?, opts, elabMs := t1 - t0
     envLinterMessages := lintMsgs, sourceMap? }
 
 /-- All Lean messages of a processed file, in order. -/
