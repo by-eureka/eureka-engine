@@ -103,6 +103,8 @@ private def runVerificationTests (env : Lean.Environment) : IO Unit := do
   run_test Tests.verifyQuantifiedNegations env
   run_test Tests.verifyIndexedConstructors env
   run_test Tests.verifyStructureProjections env
+  run_test Tests.verifyStructureDefaults env
+  run_test Tests.verifyGeneratedStructureDefaults env
   run_test Tests.verifyDependentNegation env
   run_test Tests.verifyNegationWithAnswerAliases env
   run_test Tests.verifyNegationWithUnquantifiedAnswers env

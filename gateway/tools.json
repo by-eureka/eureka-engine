@@ -1,7 +1,7 @@
 {
  "verify_proof": {
   "title": "Verify Proof",
-  "details": "Validate a candidate Lean theorem and check that it conforms to the given formal statement.",
+  "details": "Validate a candidate Lean theorem and check that it conforms to the given formal statement. Structure declarations preserve field defaults, including inherited values and the syntax of default tactics. A default value left with a `sorry` can be filled. With `use_def_eq=true`, Lean can verify equivalent default value expressions by reduction.",
   "description": "validate a Lean proof against a formal statement",
   "cli_output": {
    "mode": "json_stdout",

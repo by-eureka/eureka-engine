@@ -1,6 +1,6 @@
 # verify_proof
 
-Validate a candidate Lean theorem and check that it conforms to the given formal statement.
+Validate a candidate Lean theorem and check that it conforms to the given formal statement. Structure declarations preserve field defaults, including inherited values and the syntax of default tactics. A default value left with a `sorry` can be filled. With `use_def_eq=true`, Lean can verify equivalent default value expressions by reduction.
 
 ## HTTP API
 

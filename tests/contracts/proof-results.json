@@ -11,6 +11,83 @@
     "tool_infos": ["-:2:34: info: unsolved goals at error:\ncase right\n⊢ 1 = 1"]
   },
   {
+    "name": "verification accepts a definitionally equal structure default",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "import Init\nstructure Settings where\n  count : Nat := 1\ntheorem initial : ({} : Settings).count = 1 := by sorry\n",
+      "content": "import Init\nstructure Settings where\n  count : Nat := 0 + 1\ntheorem initial : ({} : Settings).count = 1 := rfl\n"
+    },
+    "okay": true,
+    "failed_declarations": [],
+    "tool_errors": []
+  },
+  {
+    "name": "verification accepts filling a placeholder in a structure default",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "import Init\nstructure Settings where\n  count : Nat\n  next : Nat := (by sorry)\ntheorem keeps (s : Settings) : s.count = s.count := by sorry\n",
+      "content": "import Init\nstructure Settings where\n  count : Nat\n  next : Nat := count + 1\ntheorem keeps (s : Settings) : s.count = s.count := rfl\n"
+    },
+    "okay": true,
+    "failed_declarations": [],
+    "tool_errors": []
+  },
+  {
+    "name": "verification rejects a changed structure default",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "import Init\nstructure Settings where\n  count : Nat := 1\ntheorem keeps (s : Settings) : s.count = s.count := by sorry\n",
+      "content": "import Init\nstructure Settings where\n  count : Nat := 2\ntheorem keeps (s : Settings) : s.count = s.count := rfl\n"
+    },
+    "okay": false,
+    "failed_declarations": ["Settings"],
+    "tool_errors": ["Definition 'Settings' does not match expected signature: default value for field 'count' has changed"]
+  },
+  {
+    "name": "verification compares defaults with the same field inputs",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "import Init\nstructure Settings where\n  count : Nat\n  value : Nat := 0\ntheorem keeps (n : Nat) : ({count := n} : Settings).value = 0 := by sorry\n",
+      "content": "import Init\nstructure Settings where\n  count : Nat\n  value : Nat := count * 0\ntheorem keeps (n : Nat) : ({count := n} : Settings).value = 0 := rfl\n"
+    },
+    "okay": true,
+    "failed_declarations": [],
+    "tool_errors": []
+  },
+  {
+    "name": "verification rejects switching the field used by a default",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "import Init\nstructure Settings where\n  left : Nat\n  right : Nat\n  value : Nat := left\ntheorem keeps (s : Settings) : s.value = s.value := by sorry\n",
+      "content": "import Init\nstructure Settings where\n  left : Nat\n  right : Nat\n  value : Nat := right\ntheorem keeps (s : Settings) : s.value = s.value := rfl\n"
+    },
+    "okay": false,
+    "failed_declarations": ["Settings"],
+    "tool_errors": ["Definition 'Settings' does not match expected signature: default value for field 'value' has changed"]
+  },
+  {
+    "name": "verification rejects a changed default on an inherited field",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "import Init\nstructure Parent where\n  count : Nat := 1\nstructure Child extends Parent where\n  count := 3\ntheorem keeps (s : Child) : s.count = s.count := by sorry\n",
+      "content": "import Init\nstructure Parent where\n  count : Nat := 1\nstructure Child extends Parent where\n  count := 4\ntheorem keeps (s : Child) : s.count = s.count := rfl\n"
+    },
+    "okay": false,
+    "failed_declarations": ["Child"],
+    "tool_errors": ["Definition 'Child' does not match expected signature: default value for field 'count' has changed"]
+  },
+  {
+    "name": "verification rejects a changed structure field tactic",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "import Init\nstructure Settings where\n  count : Nat := by exact 1\ntheorem keeps (s : Settings) : s.count = s.count := by sorry\n",
+      "content": "import Init\nstructure Settings where\n  count : Nat := by exact 2\ntheorem keeps (s : Settings) : s.count = s.count := rfl\n"
+    },
+    "okay": false,
+    "failed_declarations": ["Settings"],
+    "tool_errors": ["Definition 'Settings' does not match expected signature: default tactic for field 'count' has changed"]
+  },
+  {
     "name": "verification accepts reordered macro-generated structures and their proofs",
     "tool": "verify_proof",
     "args": {

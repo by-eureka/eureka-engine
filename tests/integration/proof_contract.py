@@ -61,6 +61,22 @@ class ProviderContract(unittest.TestCase):
             self.assertEqual(response.status, 200)
             return json.load(response)
 
+    def test_verified_structure_defaults_keep_client_code_compilable(self):
+        cases = json.loads((ROOT / "tests/contracts/proof-results.json").read_text())
+        changed = next(row for row in cases if row["name"] == "verification rejects a changed structure default")
+        original = changed["args"]["formal_statement"].replace("by sorry", "rfl")
+        candidate = changed["args"]["content"]
+        consumer = "example : ({} : Settings).count = 1 := rfl\n"
+        with core_gateway() as base:
+            for content, okay in [(original, True), (candidate, False)]:
+                checked = self.run_tool(base, "check", content + consumer)
+                self.assertIs(checked["okay"], okay, checked)
+                result = self.run_tool(base, "verify_proof", content,
+                                       formal_statement=changed["args"]["formal_statement"])
+                self.assertIs(result["okay"], okay, result)
+                self.assertEqual(result["failed_declarations"], [] if okay else changed["failed_declarations"])
+                self.assertEqual(result["tool_messages"]["errors"], [] if okay else changed["tool_errors"])
+
     def test_verification_includes_generated_members_of_a_mixed_mutual_block(self):
         cases = json.loads((ROOT / "tests/contracts/proof-results.json").read_text())
         case = next(row for row in cases if row["name"] ==

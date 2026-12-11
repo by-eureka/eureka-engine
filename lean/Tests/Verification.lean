@@ -729,6 +729,105 @@ def verifyStructureProjections (env : Environment) : IO Unit := do
   let alias ← verifySources env point (point.replace "x : Nat" "x : Id Nat")
   expectVerdict alias true #[]
 
+def verifyStructureDefaults (env : Environment) : IO Unit := do
+  let settings := "structure Settings where\n  count : Nat := 1\n"
+  let requiredCount := settings.replace " := 1" ""
+  let equivalent := settings.replace " := 1" " := 0 + 1"
+  let parent := "structure Base where\n  count : Nat := 1\n"
+  let child := parent ++ "structure Child extends Base where\n  size : Nat\n"
+  let overrideDefault := child ++ "  count := 1\n"
+  let withTactic := "structure TacticField where\n  count : Nat := by exact 1\n"
+  let requiredTacticField := withTactic.replace " := by exact 1" ""
+  let dependent := "universe u\nstructure Sample (α : Type u) where\n  item : α\n  samples : List α := [item]\n"
+  let fieldDefault := "structure Choice where\n  left : Nat\n  right : Nat\n  value : Nat := left\n"
+  let independent := fieldDefault.replace ":= left" ":= 0"
+  let fieldExpression := fieldDefault.replace ":= left" ":= left * 0"
+  for (formal, candidate, name, detail, defEq) in [
+      (settings, settings, "Settings", "", false),
+      (settings, equivalent, "Settings", "", true),
+      (settings, equivalent, "Settings", "default value for field 'count' has changed", false),
+      (settings, settings.replace " := 1" " := 2", "Settings", "default value for field 'count' has changed", true),
+      (settings, requiredCount, "Settings", "default value for field 'count' was removed", true),
+      (requiredCount, settings, "Settings", "default value for field 'count' was added", true),
+      (child, child, "Child", "", false),
+      (overrideDefault, child, "Child", "default value for field 'count' changed between declared and inherited", true),
+      (overrideDefault, overrideDefault.replace "count := 1" "count := 3", "Child",
+        "default value for field 'count' has changed", true),
+      (withTactic, withTactic.replace "by exact" "by\n    exact", "TacticField", "", true),
+      (withTactic, withTactic.replace "exact 1" "exact 2", "TacticField",
+        "default tactic for field 'count' has changed", true),
+      (withTactic, requiredTacticField, "TacticField", "default tactic for field 'count' was removed", true),
+      (requiredTacticField, withTactic, "TacticField", "default tactic for field 'count' was added", true),
+      (dependent, dependent.replace "Type u" "Type v" |>.replace "universe u" "universe v", "Sample", "", true),
+      (dependent, dependent.replace "[item]" "[item, item]", "Sample",
+        "default value for field 'samples' has changed", true),
+      (fieldDefault, fieldDefault.replace ":= left" ":= right", "Choice",
+        "default value for field 'value' has changed", true),
+      (fieldDefault, fieldDefault.replace ":= left" ":= right", "Choice",
+        "default value for field 'value' has changed", false),
+      (independent, fieldExpression, "Choice", "", true),
+      (independent, fieldExpression, "Choice", "default value for field 'value' has changed", false),
+      (fieldExpression, fieldExpression.replace "left * 0" "right * 0", "Choice", "", true)] do
+    let result ← verifySources env formal candidate [("use_def_eq", toJson defEq)]
+    expectVerdict result detail.isEmpty (if detail.isEmpty then #[] else #[name])
+    let lean ← IO.ofExcept (result.getObjValAs? Msgs "lean_messages")
+    let tool ← IO.ofExcept (result.getObjValAs? Msgs "tool_messages")
+    let expected := if detail.isEmpty then #[] else #[s!"Definition '{name}' does not match expected signature: {detail}"]
+    unless lean.errors.isEmpty && tool.errors == expected do
+      throw <| IO.userError s!"unexpected field default comparison for {candidate}: {result}"
+  let hole := "structure Settings where\n  count : Nat\n  next : Nat := (by sorry)\n"
+  let filled := hole.replace "(by sorry)" "count + 1"
+  expectVerdict (← verifySources env hole filled) true #[]
+  let pending ← verifySources env hole hole
+  expectVerdict pending false #["Settings"]
+  let tool ← IO.ofExcept (pending.getObjValAs? Msgs "tool_messages")
+  unless tool.errors == #["Declaration 'Settings' is incomplete (uses 'sorry' or has errors)"] do
+    throw <| IO.userError s!"a candidate field default kept its placeholder: {pending}"
+  let answer := "def answer : Nat := sorry\nstructure Settings where\n  count : Nat := answer\n"
+  let answered := answer.replace ":= sorry" ":= 7"
+  expectVerdict (← verifySources env answer answered) true #[]
+  let specialized ← verifySources env answer (answered.replace "count : Nat := answer" "count : Nat := 7")
+  expectVerdict specialized false #["Settings"]
+  let tool ← IO.ofExcept (specialized.getObjValAs? Msgs "tool_messages")
+  unless tool.errors == #["Definition 'Settings' does not match expected signature: default value for field 'count' has changed"] do
+    throw <| IO.userError s!"verification unfolded the answer while comparing a field default: {specialized}"
+
+def verifyGeneratedStructureDefaults (env : Environment) : IO Unit := do
+  let header := r#"open Lean
+macro "emitRecord " claim:ident " from " body:term : command => do
+  let seed ← `(command| def seed : Nat := 7)
+  let .ident info raw name _ := (mkIdent `Nat.succ).raw | Macro.throwError "expected an identifier"
+  let step : Ident := ⟨Syntax.ident info raw name [.namespace `Nat, .decl `Nat.succ []]⟩
+  let record ← `(command| structure Box where
+    size : Nat := by
+      have named : Nat := seed
+      exact $step:ident named)
+  let theoremCommand ← `(command| theorem $claim (box : Box) : box.size = box.size := $body)
+  return ⟨mkNullNode #[seed, record, theoremCommand]⟩
+"#
+  let valueHeader := header.replace "by\n      have named : Nat := seed\n      exact $step:ident named" "seed"
+  let formal := "emitRecord left from (by sorry)\nemitRecord right from (by sorry)\n"
+  let reordered := "emitRecord right from rfl\nemitRecord left from rfl\n"
+  let failures := #["Box._generated_1", "Box"]
+  for (original, changed, detail) in [
+      (header, header.replace ".decl `Nat.succ []" ".decl `Nat.pred []",
+        "default tactic for field 'size' has changed"),
+      (valueHeader, valueHeader.replace "size : Nat := seed" "size : Nat := seed + 1",
+        "default value for field 'size' has changed")] do
+    let unchanged ← verifySources env (original ++ formal) (original ++ reordered) [("use_def_eq", toJson false)]
+    expectVerdict unchanged true #[]
+    let result ← verifySources env (original ++ formal) (changed ++ reordered)
+    expectVerdict result false failures
+    let lean ← IO.ofExcept (result.getObjValAs? Msgs "lean_messages")
+    let tool ← IO.ofExcept (result.getObjValAs? Msgs "tool_messages")
+    unless lean.errors.isEmpty && tool.errors == failures.map (fun name =>
+        s!"Definition '{name}' does not match expected signature: {detail}") do
+      throw <| IO.userError s!"unexpected generated field default comparison: {result}"
+  let indices := (List.range 48)
+  let input := String.join (indices.map fun i => s!"emitRecord proof{i} from (by sorry)\n")
+  let output := String.join (indices.reverse.map fun i => s!"emitRecord proof{i} from rfl\n")
+  expectVerdict (← verifySources env (header ++ input) (header ++ output)) true #[]
+
 def verifyDependentNegation (env : Environment) : IO Unit := do
   let formal := "def Answer : Type := sorry\ndef witness : Answer := sorry\n" ++
     "theorem claim : witness ≠ witness := sorry"
