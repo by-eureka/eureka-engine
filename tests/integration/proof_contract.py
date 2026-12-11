@@ -4140,6 +4140,47 @@ end Other"""
                         self.assertIn("\ndisableRule\n", after)
                         self.assertNotIn("def spare", after)
 
+    def test_extraction_replays_direct_simp_registrations(self):
+        cases = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())["additional_cases"]
+        case, = (row for row in cases
+                 if row["name"] == "extract a theorem using a simp rule installed directly by a command elaborator")
+        name = case["document"]
+        removal = (
+            'elab "disableRule" : command => liftCoreM <| Attribute.erase `key_true `simp\n'
+            'disableRule\n'
+            'theorem afterRemoval : True := by\n'
+            '  fail_if_success have : key = true := by simp\n'
+            '  trivial\n'
+        )
+        with core_gateway(imports="import Lean") as base:
+            for tool in ("extract_decls", "extract_theorems"):
+                for ignore_imports in (True, False):
+                    with self.subTest(tool=tool, ignore_imports=ignore_imports):
+                        source = case["args"]["content"] + removal
+                        result = self.run_tool(base, tool, source, ignore_imports=ignore_imports)
+                        self.assertEqual(result["lean_messages"]["errors"], [], result)
+                        documents = result["documents"]
+                        picked = documents[name]["content"]
+                        after = documents["afterRemoval"]["content"]
+                        self.assert_importable(picked + "\n", case["consumer"], "DirectSimp")
+                        self.assert_importable(after + "\n", "example : True := afterRemoval\n", "AfterDirectErase")
+                        self.assertEqual(picked, case["expected"]["documents"][name]["content"])
+                        self.assertIn("\ndisableRule\n", after)
+
+    def test_extraction_replays_local_simp_overrides(self):
+        cases = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())["additional_cases"]
+        case, = (row for row in cases if row["name"] == "extract a theorem with a local override of an existing simp rule")
+        name = case["document"]
+        with core_gateway(imports="import Lean") as base:
+            for tool in ("extract_decls", "extract_theorems"):
+                for ignore_imports in (True, False):
+                    with self.subTest(tool=tool, ignore_imports=ignore_imports):
+                        result = self.run_tool(base, tool, case["args"]["content"], ignore_imports=ignore_imports)
+                        self.assertEqual(result["lean_messages"]["errors"], [], result)
+                        content = result["documents"][name]["content"]
+                        self.assertEqual(content, case["expected"]["documents"][name]["content"])
+                        self.assert_importable(content + "\n", case["consumer"], "LocalSimpOverride")
+
     def test_extraction_replays_aliases_added_directly_by_custom_commands(self):
         cases = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())["additional_cases"]
         case, = (row for row in cases if row["name"] == "extract an alias added directly by a custom command")

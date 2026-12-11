@@ -1168,6 +1168,8 @@ class PackagedEngine(unittest.TestCase):
         cases = {case["name"]: case for case in contract["additional_cases"]}
         for name in (
             "extract a theorem using a simp rule registered by a custom command",
+            "extract a theorem using a simp rule installed directly by a command elaborator",
+            "extract a theorem with a local override of an existing simp rule",
             "extract an alias exported by a custom command",
             "extract an alias added directly by a custom command",
             "extract a theorem using scoped notation activated by a command elaborator",

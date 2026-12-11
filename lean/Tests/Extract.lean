@@ -371,6 +371,104 @@ theorem picked : True := trivial
         !lines.contains "previewAlias" && !replay.state.env.contains `unused do
       throw <| IO.userError s!"extracted source lost direct aliases: {content}"
 
+def extractionDirectSimpRules (base : BaseEnv) : IO Unit := do
+  let setup := r#"import Lean
+open Lean Elab Command Meta
+def key : Bool := true
+theorem key_true : key = true := rfl
+def unused : Bool := false
+theorem unused_false : unused = false := rfl
+elab "previewRule" : command =>
+  withoutModifyingEnv <| liftTermElabM do
+    addSimpTheorem simpExtension `unused_false true false .global 1000
+previewRule
+"#
+  let proof := "theorem picked : key = true := by simp\n"
+  let remove := r#"elab "disableRule" : command =>
+  liftCoreM <| Attribute.erase `key_true `simp
+disableRule
+theorem afterRemoval : True := by
+  fail_if_success have : key = true := by simp
+  trivial
+"#
+  let base ← loadStrictHeaders base {} #["import Lean\n"]
+  let cfg : ProcessConfig := { ignoreImports := false }
+  for (mode, scopeBefore, scopeAfter) in [
+      ("global", "enableRule\n", ""),
+      ("local", "section\nenableRule\n", "end\n"),
+      ("scoped", "namespace Rules\nenableRule\nend Rules\nopen scoped Rules\n", ""),
+      ("unfold", "enableRule\n", "")] do
+    let action := if mode == "unfold" then "simpExtension.add (.toUnfold `key) .global"
+      else "addSimpTheorem simpExtension `key_true true false ." ++ mode ++ " 1000"
+    let registration := "elab \"enableRule\" : command =>\n  liftTermElabM do " ++ action ++ "\n"
+    let source := setup ++ registration ++ scopeBefore ++ proof ++ scopeAfter ++
+      (if mode == "global" then remove else "")
+    let original ← process base cfg source
+    if original.hasErrors then
+      throw <| IO.userError s!"{mode} simp fixture did not elaborate: {(← original.leanMessages).errors}"
+    for tool in [extractDecls, extractTheorems] do
+      let result ← extractResult base tool source [("ignore_imports", toJson false)]
+      let docs ← IO.ofExcept (result.getObjVal? "documents")
+      let checks := if mode == "global" then
+        [("picked", "example : key = true := picked"), ("afterRemoval", "example : True := afterRemoval")]
+        else [("picked", "example : key = true := picked")]
+      for (name, consumer) in checks do
+        let doc ← IO.ofExcept (docs.getObjVal? name)
+        let content ← IO.ofExcept (doc.getObjValAs? String "content")
+        let scopeCheck := if mode == "local" then
+          "example : True := by\n  fail_if_success have : key = true := by simp\n  trivial\n"
+          else ""
+        let replay ← process base cfg (content ++ "\n" ++ consumer ++ "\n" ++ scopeCheck)
+        let lines := content.splitOn "\n"
+        unless !replay.hasErrors && lines.contains "enableRule" &&
+            lines.contains "disableRule" == (name == "afterRemoval") &&
+            !lines.contains "previewRule" && !replay.state.env.contains `unused_false do
+          throw <| IO.userError s!"{mode} extraction lost a simp registration: {content}"
+
+def extractionLocalSimpOverrides (base : BaseEnv) : IO Unit := do
+  let base ← loadStrictHeaders base {} #["import Lean\n"]
+  let cfg : ProcessConfig := { ignoreImports := false }
+  let setup := r#"import Lean
+open Lean Elab Command Meta
+def key : Nat := 0
+def chosen : Nat := 0
+def fallback : Nat := 0
+inductive P (n : Nat) : Prop where
+  | intro : P n
+theorem accept (n : Nat) : P n := P.intro
+@[simp 1000] theorem key_chosen : key = chosen := rfl
+@[simp 2000] theorem key_fallback : key = fallback := rfl
+"#
+  let proof := r#"section
+promoteRule
+theorem picked : P key := by
+  simp
+  guard_target = P chosen
+  exact accept _
+end
+"#
+  let consumer := r#"
+example : P key := picked
+example : P key := by
+  simp
+  guard_target = P fallback
+  exact accept _
+"#
+  for (phase, prio) in [("false", "1000"), ("true", "3000")] do
+    let source := setup ++ "elab \"promoteRule\" : command =>\n" ++
+      "  liftTermElabM do addSimpTheorem simpExtension `key_chosen " ++ phase ++
+      " false .local " ++ prio ++ "\n" ++ proof
+    let original ← process base cfg (source ++ consumer)
+    if original.hasErrors then
+      throw <| IO.userError s!"local simp override fixture did not elaborate: {(← original.leanMessages).errors}"
+    for tool in [extractDecls, extractTheorems] do
+      let result ← extractResult base tool source [("ignore_imports", toJson false)]
+      let doc ← IO.ofExcept ((result.getObjVal? "documents").bind (·.getObjVal? "picked"))
+      let content ← IO.ofExcept (doc.getObjValAs? String "content")
+      let replay ← process base cfg (content ++ consumer)
+      if replay.hasErrors then
+        throw <| IO.userError s!"extracted source lost a local simp override: {(← replay.leanMessages).errors}"
+
 def extractionGeneratedDeclarations (base : BaseEnv) : IO Unit := do
   let source := r#"import Init
 open Lean

@@ -1090,6 +1090,42 @@
     },
     {
       "tool": "extract_decls",
+      "name": "extract a theorem using a simp rule installed directly by a command elaborator",
+      "args": {
+        "content": "import Lean\nopen Lean Elab Command Meta\n\ndef key : Bool := true\ntheorem key_true : key = true := rfl\n\nelab \"enableRule\" : command =>\n  liftTermElabM do addSimpTheorem simpExtension `key_true true false .global 1000\n\nenableRule\n\ntheorem picked : key = true := by simp\n",
+        "ignore_imports": false
+      },
+      "document": "picked",
+      "consumer": "example : key = true := picked\n",
+      "expected": {
+        "documents": {
+          "picked": {
+            "kind": "theorem",
+            "content": "import Lean\n\nopen Lean Elab Command Meta\n\ndef key : Bool := true\n\ntheorem key_true : key = true := rfl\n\nelab \"enableRule\" : command =>\n  liftTermElabM do addSimpTheorem simpExtension `key_true true false .global 1000\n\nenableRule\n\ntheorem picked : key = true := by simp"
+          }
+        }
+      }
+    },
+    {
+      "tool": "extract_decls",
+      "name": "extract a theorem with a local override of an existing simp rule",
+      "args": {
+        "content": "import Lean\nopen Lean Elab Command Meta\n\ndef key : Nat := 0\ndef chosen : Nat := 0\ndef fallback : Nat := 0\ninductive P (n : Nat) : Prop where\n  | intro : P n\ntheorem accept (n : Nat) : P n := P.intro\n\n@[simp 1000] theorem key_chosen : key = chosen := rfl\n@[simp 2000] theorem key_fallback : key = fallback := rfl\n\nelab \"promoteRule\" : command =>\n  liftTermElabM do addSimpTheorem simpExtension `key_chosen false false .local 1000\n\nsection\npromoteRule\ntheorem picked : P key := by\n  simp\n  guard_target = P chosen\n  exact accept _\nend\n",
+        "ignore_imports": false
+      },
+      "document": "picked",
+      "consumer": "example : P key := picked\nexample : P key := by\n  simp\n  guard_target = P fallback\n  exact accept _\n",
+      "expected": {
+        "documents": {
+          "picked": {
+            "kind": "theorem",
+            "content": "import Lean\n\nopen Lean Elab Command Meta\n\ndef key : Nat := 0\n\ndef chosen : Nat := 0\n\ndef fallback : Nat := 0\n\ninductive P (n : Nat) : Prop where\n  | intro : P n\n\ntheorem accept (n : Nat) : P n := P.intro\n\n@[simp 1000] theorem key_chosen : key = chosen := rfl\n\n@[simp 2000] theorem key_fallback : key = fallback := rfl\n\nelab \"promoteRule\" : command =>\n  liftTermElabM do addSimpTheorem simpExtension `key_chosen false false .local 1000\n\nsection\n\npromoteRule\n\ntheorem picked : P key := by\n  simp\n  guard_target = P chosen\n  exact accept _\n\nend"
+          }
+        }
+      }
+    },
+    {
+      "tool": "extract_decls",
       "name": "extract a theorem using a simp rule registered by a custom command",
       "args": {
         "content": "import Lean\ndef key : Bool := true\ntheorem key_true : key = true := rfl\ndef spare : Nat := 12\nelab \"enableRule\" : command => do\n  Lean.Elab.Command.elabCommand (← `(command| attribute [simp] key_true))\nset_option pp.universes true in\nenableRule\ntheorem picked : key = true := by simp\n",
