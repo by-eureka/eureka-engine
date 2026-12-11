@@ -204,6 +204,18 @@ class CompiledWorkerProtocol(unittest.TestCase):
             self.assertIs(checked["result"]["okay"], True, checked)
             self.assertEqual(checked["result"]["lean_messages"], {"errors": [], "warnings": [], "infos": []})
 
+    def test_warm_worker_finishes_many_async_proofs_within_the_deadline(self):
+        count = 1600
+        source = "import Init\nset_option Elab.async true\n" + "".join(
+            f"theorem claim{number} : True := by trivial\n" for number in range(count)
+        )
+        request = {"id": "batch", "tool": "check", "args": {"content": source, "timeout_seconds": 5}}
+        _, [reply] = self.exchange([], [request], imports="import Init")
+        self.assertEqual(reply["id"], "batch")
+        self.assertIs(reply["result"].get("okay"), True, reply)
+        self.assertEqual(reply["result"]["failed_declarations"], [])
+        self.assertEqual(reply["result"]["lean_messages"]["errors"], [])
+
     def test_worker_validates_deadlines_in_both_import_modes(self):
         invalid = "invalid args: timeout_seconds: must be positive and fit in an unsigned 32-bit millisecond deadline"
         cases = [
