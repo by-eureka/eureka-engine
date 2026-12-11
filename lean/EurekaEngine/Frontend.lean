@@ -278,14 +278,43 @@ private def printAxiomsWithDeferredProofs (deferred : IO.Ref (Option DeferredPro
         logInfo m!"'{name}' depends on axioms: {axioms.map MessageData.ofConstName}"
   | _ => throwUnsupportedSyntax
 
+/-- Finish asynchronously elaborated proof bodies before recording the command's results. -/
+private def completeCommand (state : Command.State) (cancelTk? : Option IO.CancelToken) :
+    IO Command.State := do
+  let mut state := state
+  if !state.snapshotTasks.isEmpty then
+    let snapshots : Lean.Language.SnapshotTree := .mk { diagnostics := .empty } state.snapshotTasks
+    let finished ← snapshots.waitAll
+    if let some token := cancelTk? then
+      while !(← IO.hasFinished finished) do
+        if ← token.isSet then
+          -- Lean gives proof tasks their own tokens. Cancel them and wait for them to exit
+          -- before handing the worker to another request.
+          state.snapshotTasks.forM (·.cancelRec)
+          break
+        IO.sleep 5
+    IO.wait finished
+    checkCancellation cancelTk?
+    let messages := snapshots.getAll.foldl (fun messages snapshot =>
+      -- Reported messages were inherited from the parent command or snapshot.
+      snapshot.diagnostics.msgLog.toArray.foldl (fun log msg => log.add msg) messages) state.messages
+    state := { state with messages, snapshotTasks := #[] }
+  if state.infoState.lazyAssignment.isEmpty then return state
+  let infoState ← IO.wait state.infoState.substituteLazy
+  return { state with infoState }
+
 private def runElabCommand (ctx : Command.Context) (state : Command.State)
     (action : Command.CommandElabM α) : IO (Except Exception (α × Command.State)) := do
   checkCancellation ctx.cancelTk?
-  let outcome ← (action.run ctx |>.run state).toIO'
-  checkCancellation ctx.cancelTk?
-  if let .error e := outcome then
+  match ← (action.run ctx |>.run state).toIO' with
+  | .ok (value, state) =>
+    let state ← completeCommand state ctx.cancelTk?
+    checkCancellation ctx.cancelTk?
+    return .ok (value, state)
+  | .error e =>
+    checkCancellation ctx.cancelTk?
     if e.isInterrupt then throw (IO.userError timeoutMarker)
-  return outcome
+    return .error e
 
 /-- The marker carries the original declaration value through command macro expansion. -/
 private def restoreSkippedProof? (decl : Syntax) : Option Syntax := do

@@ -86,6 +86,47 @@ def diagnosticDeadlines : IO Unit := do
     unless (← token.isSet) && !(← pendingRendered.get) do
       throw <| IO.userError "cancellation did not stop at the active diagnostic"
 
+def asyncProofDiagnostics (base : BaseEnv) : IO Unit := do
+  let source := "import Init\nset_option Elab.async true\n" ++
+    "theorem finished : True := by trivial\n" ++
+    "theorem pending : False := by skip\n" ++
+    "#check finished\n" ++
+    "theorem after : True := by exact finished\n"
+  let token ← IO.CancelToken.new
+  let p ← process base { cancelTk? := some token } source
+  let messages ← p.leanMessages
+  let some pending := p.cmds[2]? | throw <| IO.userError "missing pending declaration"
+  unless pending.messages.size == 1 && pending.messages[0]!.severity == .error &&
+      messages.errors.size == 1 && (rtrim messages.errors[0]!).endsWith "unsolved goals\n⊢ False" &&
+      messages.infos.size == 1 && (rtrim messages.infos[0]!).endsWith "finished : True" do
+    throw <| IO.userError s!"incorrect asynchronous proof diagnostics: {toJson messages}"
+  let fm := p.inputCtx.fileMap
+  let hover := pending.stx.getTailPos?.getD pending.endPos
+  unless pending.trees.any fun tree => !(tree.goalsAt? fm hover).isEmpty do
+    throw <| IO.userError "the asynchronous command lost its tactic info"
+  unless p.state.snapshotTasks.isEmpty && p.state.infoState.lazyAssignment.isEmpty do
+    throw <| IO.userError "finished command tasks were kept in the final state"
+
+def asyncCommandCancellation (base : BaseEnv) : IO Unit := do
+  let p ← process base {} "import Init\n"
+  let request ← IO.CancelToken.new
+  let proof ← IO.CancelToken.new
+  let proofCancelled ← IO.mkRef false
+  let action := p.runCmd (cancelTk? := some request) do
+    let task ← BaseIO.asTask (prio := .dedicated) do
+      let limit := (← IO.monoMsNow) + 2000
+      while !(← proof.isSet) && (← IO.monoMsNow) < limit do
+        IO.sleep 5
+      proofCancelled.set (← proof.isSet)
+      return (default : Language.SnapshotTree)
+    Elab.Command.logSnapshotTask { stx? := none, cancelTk? := some proof, task }
+    request.set
+  let .error (.runtime "lean worker timeout after 1.0s" (some "LeanTimeout")) ←
+    (tryLeanIO 1 action).run
+    | throw <| IO.userError "the cancelled command did not report a timeout"
+  unless ← proofCancelled.get do
+    throw <| IO.userError "the command returned before its proof observed cancellation"
+
 def diagnosticTiming (base : BaseEnv) : IO Unit := do
   let processed ← process base {} "import Init\n"
   let renderedAt ← IO.mkRef 0
