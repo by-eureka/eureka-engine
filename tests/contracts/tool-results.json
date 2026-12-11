@@ -2156,6 +2156,25 @@
       "consumer": "example : True := nested"
     },
     {
+      "tool": "simplify_theorems",
+      "name": "simplify unused tactics without changing proof layout",
+      "args": {
+        "content": "import Init\ntheorem pair : True ∧ True := by\n  constructor\n  · skip   \n    skip   \n    skip -- keep α with its proof\n    exact True.intro\n  · have spare : Nat := 7  \n    exact True.intro\n",
+        "ignore_imports": false,
+        "simplifications": [
+          "remove_unused_tactics"
+        ]
+      },
+      "expected": {
+        "content": "import Init\ntheorem pair : True ∧ True := by\n  constructor\n  ·\n    -- keep α with its proof\n    exact True.intro\n  ·\n    exact True.intro\n",
+        "simplification_stats": {
+          "remove_unused_tactics": 4
+        }
+      },
+      "formal_statement": "import Init\ntheorem pair : True ∧ True := by sorry\n",
+      "consumer": "example : True := pair.2"
+    },
+    {
       "tool": "normalize",
       "name": "command-local scoped notation",
       "args": {
