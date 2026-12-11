@@ -177,10 +177,29 @@ private def usedNamespaces (ctx : ContextInfo) (stx : Syntax) : List Name :=
 private partial def unpackCommands (stx : Syntax) : Array Syntax :=
   if stx.isOfKind nullKind then stx.getArgs.flatMap unpackCommands else #[stx]
 
+private def activeParserScopes (env : Environment) : NameSet :=
+  let state := Parser.parserExtension.ext.getState (asyncMode := .local) env
+  (state.stateStack.head?.map (·.activeScopes)).getD {}
+
+private def parserScopeNames (scopes : NameSet) : Array Name := Id.run do
+  let mut result := #[]
+  for name in scopes do result := result.push name
+  return result
+
+private unsafe def sameActiveParserScopesFast (before after : NameSet) : Bool :=
+  ptrEq before after || parserScopeNames before == parserScopeNames after
+
+@[implemented_by sameActiveParserScopesFast]
+private def sameActiveParserScopes (before after : NameSet) : Bool :=
+  parserScopeNames before == parserScopeNames after
+
 private def preservesSourceScope (cmd : CmdInfo) (infos : Array (ContextInfo × Info)) : Bool := Id.run do
   let changesContext (stx : Syntax) :=
     isScopingCommand stx || (innerCommand stx).isOfKind ``Parser.Command.«export»
   if cmd.scopeChanged || changesContext cmd.stx then return true
+  -- Command elaborators can leave scoped notation active without changing the command scope stack.
+  if !sameActiveParserScopes (activeParserScopes cmd.envBefore) (activeParserScopes cmd.envAfter) then
+    return true
   let mut expanded := #[cmd.stx]
   for (_, info) in infos do
     -- Track only expansions of commands emitted by the outer macro.

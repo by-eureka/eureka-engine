@@ -1089,6 +1089,23 @@
       "consumer": "example : True := marked"
     },
     {
+      "tool": "extract_decls",
+      "name": "extract a theorem using scoped notation activated by a command elaborator",
+      "args": {
+        "content": "import Lean\nopen Lean Elab Command\nnotation (priority := low) \"SCORE\" => (2 : Nat)\nnamespace Bonus\nscoped notation (priority := high) \"SCORE\" => (7 : Nat)\nend Bonus\nelab \"activateBonus\" : command => Lean.activateScoped `Bonus\ndef unrelated : Nat := 9\nactivateBonus\ntheorem extracted : SCORE = SCORE := rfl\n",
+        "ignore_imports": false
+      },
+      "document": "extracted",
+      "expected": {
+        "documents": {
+          "extracted": {
+            "kind": "theorem",
+            "content": "import Lean\n\nopen Lean Elab Command\n\nnotation (priority := low) \"SCORE\" => (2 : Nat)\n\nnamespace Bonus\n\nscoped notation (priority := high) \"SCORE\" => (7 : Nat)\n\nend Bonus\n\nelab \"activateBonus\" : command => Lean.activateScoped `Bonus\n\nactivateBonus\n\ntheorem extracted : SCORE = SCORE := rfl"
+          }
+        }
+      }
+    },
+    {
       "tool": "extract_theorems",
       "name": "extract a theorem in a namespace named with a quoted keyword",
       "args": {
