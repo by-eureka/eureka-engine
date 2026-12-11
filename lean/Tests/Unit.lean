@@ -141,6 +141,7 @@ private def runRepairTests (env : Lean.Environment) : IO Unit := do
   run_test Tests.selectedOptionRepairs env
   run_test Tests.simplifyBinders env
   run_test Tests.simplifyAlternatives env
+  run_test Tests.simplifyTacticLayout env
   run_test Tests.simplifyProofDependencies env
   run_test Tests.suggestedProofEdits env
   run_test Tests.simplifySelectedProofs env

@@ -744,30 +744,42 @@ adjacent separator. Preserve comments before a following separator. -/
 def deleteTacticEdit (src : String) (t : Syntax) : Option Edit := do
   let b ← t.getPos?
   let e ← t.getTailPos?
-  let lineStart := lineStartIdx src b
-  let onlyOnLine := (trim (byteSlice src lineStart b.idx)).isEmpty &&
-    (let rest := byteSlice src e.idx (src.utf8ByteSize); rest.isEmpty || rest.startsWith "\n" || rest.startsWith "\r")
-  if onlyOnLine then
-    let stop := if byteAt? src e.idx == some 10 then e.idx + 1 else e.idx
-    return { start := lineStart, stop, text := "" }
-  let mut start := b.idx
-  let mut i := b.idx
-  while i > 0 && (byteAt? src (i - 1) == some 32) do i := i - 1
-  if i ≥ 3 && byteSlice src (i - 3) i == "<;>" then start := i - 3
-  else if i ≥ 1 && byteSlice src (i - 1) i == ";" then start := i - 1
-  else
+  let bytes := src.toUTF8
+  guard (b ≤ e && e.idx ≤ bytes.size)
+  let horizontalSpace (pos : Nat) := bytes[pos]? == some 32 || bytes[pos]? == some 9
+  let mut before := b.idx
+  while before > 0 && horizontalSpace (before - 1) do before := before - 1
+  let mut after := e.idx
+  while horizontalSpace after do after := after + 1
+  let firstOnLine := before == 0 || bytes[before - 1]? == some 10
+  let lineEnd? := match bytes[after]? with
+    | none => some after
+    | some 10 => some (after + 1)
+    | some 13 => if bytes[after + 1]? == some 10 then some (after + 2) else none
+    | _ => none
+  if firstOnLine then
+    if let some stop := lineEnd? then return { start := before, stop, text := "" }
+  let separatorWidth :=
+    if before ≥ 3 && bytes[before - 3]? == some 60 &&
+        bytes[before - 2]? == some 59 && bytes[before - 1]? == some 62 then 3
+    else if before ≥ 1 && bytes[before - 1]? == some 59 then 1
+    else 0
+  if separatorWidth == 0 then
     -- The first tactic in an inline sequence has its separator on the right.
     let separator := (t.getTrailingTailPos?.getD e).idx
-    if byteAt? src separator == some 59 then
-      let horizontalSpace (pos : Nat) := byteAt? src pos == some 32 || byteAt? src pos == some 9
-      let mut first := e.idx
-      while horizontalSpace first do first := first + 1
+    if bytes[separator]? == some 59 then
       let mut stop := separator + 1
-      if first == separator then
+      if after == separator then
         while horizontalSpace stop do stop := stop + 1
-      return { start, stop, text := byteSlice src first separator }
-  while start > 0 && byteAt? src (start - 1) == some 32 do start := start - 1
-  return { start, stop := e.idx, text := "" }
+      return { start := b.idx, stop, text := byteSlice src after separator }
+    -- If the tactic leaves a standalone comment, keep its original indentation.
+    if firstOnLine && ((bytes[after]? == some 45 && bytes[after + 1]? == some 45) ||
+        (bytes[after]? == some 47 && bytes[after + 1]? == some 45)) then
+      return { start := b.idx, stop := after, text := "" }
+  let mut start := before - separatorWidth
+  while start > 0 && horizontalSpace (start - 1) do start := start - 1
+  let stop := if lineEnd?.isSome then after else e.idx
+  return { start, stop, text := "" }
 
 /-- Drop a simp argument and its separator, keeping the comments between the tokens. -/
 def deleteSimpArgEdit (src : String) (stx : Syntax) (pos : RawPos) : Option Edit := do

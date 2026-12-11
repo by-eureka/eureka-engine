@@ -1,4 +1,4 @@
-import EurekaEngine.Repair
+import EurekaEngine
 
 open Lean EurekaEngine
 
@@ -39,11 +39,17 @@ def repairEdits (env : Environment) : IO Unit := do
     repaired "append near a comment" source appended (appendTacticEdit source proof "done")
     repaired "keep the retained tactic's comment" source truncated (truncateSeqEdit source seq last)
     repaired "drop comments on removed tactics" source onlySkip (truncateSeqEdit source seq first)
-  let source := "by\n  skip\n  trivial"
-  let proof ← IO.ofExcept (Parser.runParserCategory env `term source)
-  let some seq := proof.getArgs.find? isTacticSeq | throw <| IO.userError "missing multiline sequence"
-  let #[first, _] := seqTactics seq | throw <| IO.userError "expected two lines"
-  repaired "delete whole tactic line" source "by\n  trivial" (deleteTacticEdit source first)
+  for (source, expected) in [
+      ("by\n  skip\n  trivial", "by\n  trivial"),
+      ("by\n  skip   \n  trivial", "by\n  trivial"),
+      ("by\n  skip -- keep α\n  trivial", "by\n  -- keep α\n  trivial"),
+      ("by\n  skip /- keep β -/\n  trivial", "by\n  /- keep β -/\n  trivial"),
+      ("by\n  skip   ", "by\n")] do
+    let proof ← IO.ofExcept (Parser.runParserCategory env `term source)
+    let some seq := proof.getArgs.find? isTacticSeq
+      | throw <| IO.userError "missing multiline sequence"
+    let some first := (seqTactics seq)[0]? | throw <| IO.userError "missing tactic to delete"
+    repaired "delete standalone tactic" source expected (deleteTacticEdit source first)
   for (source, expected) in [
       ("by skip; trivial", "by trivial"),
       ("by skip;trivial", "by trivial"),
@@ -108,6 +114,29 @@ private def runProofTool (tool : Tool) (base : BaseEnv) (source : String)
 private def passCount (result : Json) (stats pass : String) : IO Nat := do
   let counts ← IO.ofExcept (result.getObjVal? stats)
   IO.ofExcept (counts.getObjValAs? Nat pass)
+
+def simplifyTacticLayout (env : Environment) : IO Unit := do
+  let base := repairBase env
+  let some simplify := Tools.find? "simplify_theorems"
+    | throw <| IO.userError "simplify_theorems is not registered"
+  let comment := "-- keep α with its proof"
+  let header := "import Init\ntheorem pair : True ∧ True := by\n  constructor\n"
+  let input := header ++ s!"  · skip   \n    skip   \n    skip {comment}\n    exact True.intro\n" ++
+    "  · have spare : Nat := 7  \n    exact True.intro\n"
+  let output := header ++ s!"  ·\n    {comment}\n    exact True.intro\n  ·\n    exact True.intro\n"
+  let pass := "remove_unused_tactics"
+  let args := [("simplifications", toJson #[pass])]
+  for ending in ["\n", "\r\n"] do
+    let result ← runProofTool simplify base (input.replace "\n" ending) args
+    let content ← IO.ofExcept (result.getObjValAs? String "content")
+    let messages ← IO.ofExcept (result.getObjValAs? Msgs "lean_messages")
+    unless content == output.replace "\n" ending && messages.errors.isEmpty &&
+        (← passCount result "simplification_stats" pass) == 4 do
+      throw <| IO.userError s!"unexpected layout after deleting tactics: {repr content}"
+    let again ← runProofTool simplify base content args
+    unless (← IO.ofExcept (again.getObjValAs? String "content")) == content &&
+        (← passCount again "simplification_stats" pass) == 0 do
+      throw <| IO.userError s!"repeated simplification changed a finished proof: {again}"
 
 private def hasText (source fragment : String) : Bool := (source.splitOn fragment).length > 1
 

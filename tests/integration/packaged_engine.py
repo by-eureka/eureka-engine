@@ -105,6 +105,23 @@ class PackagedEngine(unittest.TestCase):
         for field, expected in case["expected"].items():
             self.assertEqual(result[field], expected, field)
 
+    def test_packaged_simplification_preserves_proof_layout(self):
+        cases = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())["additional_cases"]
+        case, = (row for row in cases if row["name"] == "simplify unused tactics without changing proof layout")
+        for ending in ("\n", "\r\n"):
+            with self.subTest(ending=repr(ending)):
+                args = dict(case["args"], content=case["args"]["content"].replace("\n", ending))
+                result = self.run_tool(case["tool"], **args)
+                self.assertEqual(result["lean_messages"]["errors"], [], result)
+                self.assertEqual(result["content"], case["expected"]["content"].replace("\n", ending))
+                self.assertEqual(result["simplification_stats"]["remove_unused_tactics"],
+                                 case["expected"]["simplification_stats"]["remove_unused_tactics"])
+                candidate = result["content"] + case["consumer"] + ending
+                verdict = self.run_tool("verify_proof", content=candidate,
+                                        formal_statement=case["formal_statement"], ignore_imports=False)
+                self.assertIs(verdict["okay"], True, verdict)
+                self.assertEqual(verdict["failed_declarations"], [])
+
     def test_packaged_check_reports_shared_and_remaining_goals(self):
         contracts = ROOT / "tests/contracts"
         tools = json.loads((contracts / "tool-results.json").read_text())["additional_cases"]
