@@ -227,6 +227,7 @@ private def runDisproofTests (env : Lean.Environment) : IO Unit := do
   run_test Tests.disproofLargeMutualScopes env
   run_test Tests.disproofProofOnlyUniverses env
   run_test Tests.disproofCommandLocalUniverses env
+  run_test Tests.disproofMacroUniverseScopes env
 
 def main (args : List String) : IO Unit := do
   if args.head? == some "--strict-request" then return ← Tests.strictPeer args

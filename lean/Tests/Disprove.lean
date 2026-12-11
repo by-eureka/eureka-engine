@@ -437,6 +437,51 @@ theorem outside : False := sorry
     unless messages.errors.isEmpty && proved == expected do
       throw <| IO.userError s!"unexpected disproofs with universe {level}: {result}"
 
+def disproofMacroUniverseScopes (env : Environment) : IO Unit := do
+  let base : BaseEnv :=
+    { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
+  let source := r#"import Init
+open Lean
+macro "pairUniverses " u:ident v:ident : command => do
+  let first ← `(command| universe $u)
+  let second ← `(command| universe $v)
+  return ⟨mkNullNode #[first, second]⟩
+macro "scopedClaim " u:ident a:ident b:ident : command => do
+  let start ← `(command| section)
+  let levels ← `(command| universe $u)
+  let inside ← `(command| theorem $a : False := sorry)
+  let close ← `(command| end)
+  let outside ← `(command| theorem $b : False := sorry)
+  return ⟨mkNullNode #[start, levels, inside, close, outside]⟩
+macro "closeAndClaim " name:ident a:ident b:ident : command => do
+  let inside ← `(command| theorem $a : False := sorry)
+  let close ← `(command| end $name)
+  let outside ← `(command| theorem $b : False := sorry)
+  return ⟨mkNullNode #[inside, close, outside]⟩
+pairUniverses u v in
+theorem wrapped : False := sorry
+scopedClaim u generated sibling
+section Outer
+universe w
+closeAndClaim Outer beforeClose afterClose
+theorem outside : False := sorry
+"#
+  for (level, names, expected) in [
+      ("(max u v)", #[], #["wrapped"]),
+      ("u", #[], #["wrapped", "generated"]),
+      ("w", #[], #["beforeClose"]),
+      ("u", #["generated"], #["generated"]),
+      ("w", #["afterClose"], #[])] do
+    let tactic := s!"exact (by let T := Type {level}; exact id)"
+    let selection := if names.isEmpty then [] else [("names", toJson names)]
+    let args := Json.mkObj (selection ++ [("content", toJson source), ("terminal_tactics", toJson #[tactic])])
+    let .ok result ← (disprove base args none).run
+      | throw <| IO.userError "disproof with a universe in a command macro failed"
+    let messages ← IO.ofExcept (result.getObjValAs? Msgs "lean_messages")
+    let proved ← IO.ofExcept (result.getObjValAs? (Array String) "disproved_theorems")
+    unless messages.errors.isEmpty && proved == expected do
+      throw <| IO.userError s!"unexpected macro disproofs with universe {level}: {result}"
+
 def disproofGeneratedDeclarations (env : Environment) : IO Unit := do
   let base : BaseEnv :=
     { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }
