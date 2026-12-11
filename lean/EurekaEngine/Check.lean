@@ -163,12 +163,13 @@ private def prepareScannedSelection (cfg : ProcessConfig) (sel : Selection)
 
 /-- The common response fields, with elapsed time measured after formatting diagnostics. -/
 def baseResponse (p : Processed) (toolMsgs : Msgs) (started : Nat) (timings : Array (String × Json))
-    (cancelTk? : Option IO.CancelToken) : IO (Array (String × Json)) := do
+    (cancelTk? : Option IO.CancelToken)
+    (content := if p.content.endsWith "\n" then p.content else p.content ++ "\n") :
+    IO (Array (String × Json)) := do
   let lean ← p.leanMessages cancelTk?
   let tool := if p.headerSubstituted then
     toolMsgs.info "The imports did not match the environment's default header; the default header was substituted (ignore_imports=true)"
     else toolMsgs
-  let content := if p.content.endsWith "\n" then p.content else p.content ++ "\n"
   let fields := #[("content", Json.str content), ("lean_messages", toJson lean), ("tool_messages", toJson tool)]
   let fields := p.sourceMap?.elim fields (fun positions => fields.push ("source_map", toJson positions))
   let total := (← nowMs) - started

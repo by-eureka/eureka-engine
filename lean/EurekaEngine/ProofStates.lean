@@ -185,7 +185,8 @@ def extractProofStates : Tool := fun base args cancelTk? => do
       total := total + text.length
       states := states.push (Json.mkObj [("line", line), ("proof_state", text)])
     checkCancellation cancelTk?
-    let fields ← baseResponse p tool t0 #[("parse_ms", p.elabMs)] cancelTk?
+    -- Return the same line boundaries used to look up the goals.
+    let fields ← baseResponse p tool t0 #[("parse_ms", p.elabMs)] cancelTk? (content := p.content)
     return Json.mkObj <| fields.toList ++ [("proof_states", Json.arr states), ("truncated", truncated)]
 
 end EurekaEngine

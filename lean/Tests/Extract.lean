@@ -559,17 +559,20 @@ def proofStatesAtLineEnds (base : BaseEnv) : IO Unit := do
 
 def proofStatesAtEndOfFile (base : BaseEnv) : IO Unit := do
   let body := "import Init\ntheorem pending (n : Nat) : n = n := by\n" ++
-    "  have h : True := by\n    trivial\n"
-  for ending in ["\n", "\r\n"] do
-    for close in [false, true] do
-      let source := (body ++ (if close then "  rfl\n" else "")).replace "\n" ending
-      let result ← extractResult base extractProofStates source
+    "  have h : True := by\n    trivial"
+  let cases := [
+    (body, 4, "no goals"),
+    (body ++ "\n", 5, "n : Nat\nh : True\n⊢ n = n"),
+    (body ++ "\n  rfl", 5, "no goals"),
+    (body ++ "\n  rfl\n", 6, "no goals")]
+  for (source, last, goal) in cases do
+    for ending in ["\n", "\r\n"] do
+      let result ← extractResult base extractProofStates (source.replace "\n" ending)
+      let content ← IO.ofExcept (result.getObjValAs? String "content")
       let rows ← IO.ofExcept (result.getObjValAs? (Array Json) "proof_states")
-      let last := if close then 6 else 5
-      let goal := if close then "no goals" else "n : Nat\nh : True\n⊢ n = n"
       let expected := Json.mkObj [("line", toJson last), ("proof_state", toJson goal)]
-      unless rows.back? == some expected do
-        throw <| IO.userError s!"wrong goal on empty line {last} at EOF: {result}"
+      unless content == source && rows.back? == some expected do
+        throw <| IO.userError s!"returned source or goal differs at line {last}: {result}"
 
 def proofStateLookupMatchesEditor (base : BaseEnv) : IO Unit := do
   let source := r#"import Init

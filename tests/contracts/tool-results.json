@@ -1781,12 +1781,31 @@
       },
       "leanError": "unsolved goals",
       "expected": {
+        "content": "import Init\ntheorem pending (n : Nat) : n = n := by\n  have h : True := by\n    trivial\n",
         "truncated": false,
         "proof_states": [
           {"line": 2, "proof_state": "n : Nat\n⊢ n = n"},
           {"line": 3, "proof_state": "n : Nat\n⊢ True"},
           {"line": 4, "proof_state": "no goals"},
           {"line": 5, "proof_state": "n : Nat\nh : True\n⊢ n = n"}
+        ]
+      }
+    },
+    {
+      "tool": "extract_proof_states",
+      "name": "keep proof-state source without a final newline",
+      "args": {
+        "content": "import Init\ntheorem pending (n : Nat) : n = n := by\n  have h : True := by\n    trivial",
+        "ignore_imports": false
+      },
+      "leanError": "unsolved goals",
+      "expected": {
+        "content": "import Init\ntheorem pending (n : Nat) : n = n := by\n  have h : True := by\n    trivial",
+        "truncated": false,
+        "proof_states": [
+          {"line": 2, "proof_state": "n : Nat\n⊢ n = n"},
+          {"line": 3, "proof_state": "n : Nat\n⊢ True"},
+          {"line": 4, "proof_state": "no goals"}
         ]
       }
     },
