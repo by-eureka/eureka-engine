@@ -360,7 +360,7 @@
  "extract_theorems": {
   "title": "Extract Theorems",
   "deprecated": "`extract_theorems` is deprecated and will be removed in a future release. Use [`extract_decls`](extract_decls.md) instead, which supports all declaration kinds (def, theorem, lemma, abbrev, instance, structure, etc.).",
-  "details": "Split a file containing one or more theorems into smaller units, each containing a single theorem along with any required dependencies. The returned source keeps commands that leave scoped notation active, including custom command elaborators.",
+  "details": "Split a file containing one or more theorems into smaller units, each containing a single theorem along with any required dependencies. The returned source keeps custom commands that leave scoped notation active or run an attribute command. Declarations targeted by those attribute commands are included.",
   "description": "split file into separate theorems with dependencies (deprecated — use extract_decls)",
   "cli_output": {
    "mode": "multiple_files",
@@ -519,7 +519,7 @@
  },
  "extract_decls": {
   "title": "Extract Declarations",
-  "details": "Split a file containing one or more declarations into smaller units, each containing a single declaration along with any required dependencies. This is the replacement for the deprecated [`extract_theorems`](extract_theorems.md) tool, and works for all declaration kinds (def, theorem, lemma, abbrev, instance, structure, etc.). The returned source keeps commands that leave scoped notation active, including custom command elaborators.\n\nTo build a dependency graph over a file without paying for the pretty-printed types, hashes, and self-contained declaration sources, two inputs trade completeness for speed. `dependencies_only=true` computes only each declaration's kind, position, and dependency lists. `elaborate=false` skips elaboration entirely and reports only the constants named in the source text.",
+  "details": "Split a file containing one or more declarations into smaller units, each containing a single declaration along with any required dependencies. This is the replacement for the deprecated [`extract_theorems`](extract_theorems.md) tool, and works for all declaration kinds (def, theorem, lemma, abbrev, instance, structure, etc.). The returned source keeps custom commands that leave scoped notation active or run an attribute command. Declarations targeted by those attribute commands are included.\n\nTo build a dependency graph over a file without paying for the pretty-printed types, hashes, and self-contained declaration sources, two inputs trade completeness for speed. `dependencies_only=true` computes only each declaration's kind, position, and dependency lists. `elaborate=false` skips elaboration entirely and reports only the constants named in the source text.",
   "description": "split file into separate declarations with dependencies",
   "cli_output": {
    "mode": "multiple_files",

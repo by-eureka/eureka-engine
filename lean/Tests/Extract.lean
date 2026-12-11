@@ -267,6 +267,48 @@ def extractionCommandScopedNotation (base : BaseEnv) : IO Unit := do
           !replay.state.env.contains `ambient && !replay.state.env.contains `unrelated do
         throw <| IO.userError s!"extracted source changed the active notation: {content}"
 
+def extractionCommandAttributes (base : BaseEnv) : IO Unit := do
+  let source := r#"import Lean
+def key : Bool := true
+theorem key_true : key = true := rfl
+def spare : Nat := 12
+attribute [local simp] key_true in
+theorem temporary : key = true := by simp
+elab "enableRule" : command => do
+  Lean.Elab.Command.elabCommand (← `(command| attribute [simp] key_true))
+elab "noChange" : command => pure ()
+noChange
+set_option pp.universes true in
+enableRule
+theorem picked : key = true := by simp
+elab "disableRule" : command => do
+  Lean.Elab.Command.elabCommand (← `(command| attribute [-simp] key_true))
+disableRule
+theorem afterRemoval : True := by
+  fail_if_success have : key = true := by simp
+  trivial
+"#
+  let base ← loadStrictHeaders base {} #["import Lean\n"]
+  let cfg : ProcessConfig := { ignoreImports := false }
+  let original ← process base cfg source
+  if original.hasErrors then
+    throw <| IO.userError s!"attribute fixture did not elaborate: {(← original.leanMessages).errors}"
+  for tool in [extractDecls, extractTheorems] do
+    let result ← extractResult base tool source [("ignore_imports", toJson false)]
+    let docs ← IO.ofExcept (result.getObjVal? "documents")
+    for (name, keepsRemoval, reader) in [
+        ("picked", false, "example : key = true := picked"),
+        ("afterRemoval", true, "example : True := afterRemoval")] do
+      let doc ← IO.ofExcept (docs.getObjVal? name)
+      let content ← IO.ofExcept (doc.getObjValAs? String "content")
+      let replay ← process base cfg (content ++ "\n" ++ reader ++ "\n")
+      let lines := content.splitOn "\n"
+      unless !replay.hasErrors && replay.state.env.contains `key_true &&
+          lines.contains "enableRule" && lines.contains "disableRule" == keepsRemoval &&
+          !lines.contains "noChange" && !replay.state.env.contains `temporary &&
+          !replay.state.env.contains `spare do
+        throw <| IO.userError s!"extracted source lost an attribute change: {content}"
+
 def extractionGeneratedDeclarations (base : BaseEnv) : IO Unit := do
   let source := r#"import Init
 open Lean
