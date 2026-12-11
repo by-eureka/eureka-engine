@@ -1449,22 +1449,27 @@
       "tool": "disprove",
       "name": "disproof keeps universes emitted by command macros",
       "args": {
-        "content": "import Lean\nopen Lean\nmacro \"pairUniverses \" u:ident v:ident : command => do\n  let first ← `(command| universe $u)\n  let second ← `(command| universe $v)\n  return ⟨mkNullNode #[first, second]⟩\nmacro \"scopedClaims \" u:ident v:ident a:ident b:ident : command => do\n  let start ← `(command| section)\n  let levels ← `(command| pairUniverses $u $v)\n  let inside ← `(command| theorem $a : False := sorry)\n  let close ← `(command| end)\n  let outside ← `(command| theorem $b : False := sorry)\n  return ⟨mkNullNode #[start, levels, inside, close, outside]⟩\npairUniverses u v in\ntheorem wrapped : False := sorry\nscopedClaims u v generated sibling\ntheorem outside : False := sorry\n",
+        "content": "import Lean\nopen Lean Elab Command\nmacro \"pairUniverses \" u:ident v:ident : command => do\n  let first ← `(command| universe $u)\n  let second ← `(command| universe $v)\n  return ⟨mkNullNode #[first, second]⟩\nmacro \"scopedClaims \" u:ident v:ident a:ident b:ident : command => do\n  let start ← `(command| section)\n  let levels ← `(command| pairUniverses $u $v)\n  let inside ← `(command| theorem $a : False := sorry)\n  let close ← `(command| end)\n  let outside ← `(command| theorem $b : False := sorry)\n  return ⟨mkNullNode #[start, levels, inside, close, outside]⟩\npairUniverses u v in\ntheorem wrapped : False := sorry\nscopedClaims u v generated sibling\n@[command_elab Lean.Parser.Command.declaration]\ndef passthroughDecl : CommandElab := fun stx => elabDeclaration stx\nuniverse u v in\ntheorem customized : False := sorry\ntheorem outside : False := sorry\n",
         "ignore_imports": false,
         "terminal_tactics": ["exact (by let T := Type (max u v); exact id)"]
       },
       "expected": {
-        "disproved_theorems": ["wrapped", "generated"],
+        "disproved_theorems": ["wrapped", "generated", "customized"],
         "disproof_outcomes": {
           "wrapped": "negation_proved",
           "generated": "negation_proved",
           "sibling": "inconclusive",
+          "customized": "negation_proved",
           "outside": "inconclusive"
         },
-        "negated": {"wrapped": "¬False", "generated": "¬False", "sibling": "¬False", "outside": "¬False"},
+        "negated": {
+          "wrapped": "¬False", "generated": "¬False", "sibling": "¬False",
+          "customized": "¬False", "outside": "¬False"
+        },
         "results": {
           "wrapped": "Disprove: goal is false! Proof of negation by exact (by let T := Type (max u v); exact id).",
           "generated": "Disprove: goal is false! Proof of negation by exact (by let T := Type (max u v); exact id).",
+          "customized": "Disprove: goal is false! Proof of negation by exact (by let T := Type (max u v); exact id).",
           "sibling": "Disprove: failed to prove negation.",
           "outside": "Disprove: failed to prove negation."
         }

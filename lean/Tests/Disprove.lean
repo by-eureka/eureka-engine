@@ -482,6 +482,24 @@ theorem outside : False := sorry
     unless messages.errors.isEmpty && proved == expected do
       throw <| IO.userError s!"unexpected macro disproofs with universe {level}: {result}"
 
+  let customized := r#"import Lean
+open Lean Elab Command
+@[command_elab Lean.Parser.Command.declaration]
+def passthroughDecl : CommandElab := fun stx => elabDeclaration stx
+universe u in
+theorem customized : False := sorry
+theorem outside : False := sorry
+"#
+  let base ← loadStrictHeaders base {} #[customized]
+  let args := Json.mkObj [("content", toJson customized), ("ignore_imports", toJson false),
+    ("terminal_tactics", toJson #["exact (by let T := Type u; exact id)"])]
+  let .ok result ← (disprove base args none).run
+    | throw <| IO.userError "disproof with a custom declaration elaborator failed"
+  let messages ← IO.ofExcept (result.getObjValAs? Msgs "lean_messages")
+  let proved ← IO.ofExcept (result.getObjValAs? (Array String) "disproved_theorems")
+  unless messages.errors.isEmpty && proved == #["customized"] do
+    throw <| IO.userError s!"unexpected disproofs with a custom declaration elaborator: {result}"
+
 def disproofGeneratedDeclarations (env : Environment) : IO Unit := do
   let base : BaseEnv :=
     { name := "core", headerText := "import Init", imports := #[{ module := `Init }], env }

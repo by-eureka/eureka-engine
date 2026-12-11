@@ -51,6 +51,32 @@ private partial def recordedUniverseNames? (tree : InfoTree) : Option (List Name
     (marker.value.get? DeclarationUniverseInfo).map (·.levelNames)
   | _ => none
 
+private partial def expandedUniverseCommand? (stx : Syntax) (tree : InfoTree) : Option Syntax :=
+  match tree with
+  | .context _ child => expandedUniverseCommand? stx child
+  | .node (.ofCommandInfo cmd) children =>
+    if cmd.stx == stx then children.findSome? (expandedUniverseCommand? stx ·) else none
+  | .node (.ofMacroExpansionInfo expansion) children =>
+    if expansion.stx != stx then none
+    else if expansion.output.isOfKind ``Parser.Command.universe then some expansion.output
+    else children.findSome? (expandedUniverseCommand? expansion.output ·)
+  | _ => none
+
+-- Submitted code can install a declaration elaborator after the scope recorder is set up.
+private def inlineUniverseNames (expansion : MacroExpansionInfo) (children : PersistentArray InfoTree)
+    (levels : List Name) : List Name := Id.run do
+  unless expansion.stx.isOfKind ``Parser.Command.in do return levels
+  let left := expansion.stx[0]
+  let universe? := if left.isOfKind ``Parser.Command.universe then some left
+    else children.findSome? (expandedUniverseCommand? left ·)
+  let some command := universe? | return levels
+  let mut levels := levels
+  for id in command[1].getArgs do
+    let name := id.getId
+    if levels.contains name then break
+    levels := name :: levels
+  return levels
+
 private partial def visitDisproofScopes (tree : InfoTree)
     (visit : DisproofScope → Info → α → ForInStep α) (acc : α) (levels : List Name)
     (ctx? : Option ContextInfo := none) : ForInStep α := Id.run do
@@ -61,6 +87,7 @@ private partial def visitDisproofScopes (tree : InfoTree)
     -- The recorder wraps the declaration's infos one level below its command node.
     let levels := match info with
       | .ofCommandInfo _ => (children.findSome? recordedUniverseNames?).getD levels
+      | .ofMacroExpansionInfo expansion => inlineUniverseNames expansion children levels
       | _ => levels
     let mut acc := acc
     if let some ctx := ctx? then
