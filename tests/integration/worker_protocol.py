@@ -16,6 +16,20 @@ from tests.integration.core_gateway import ROOT, worker_binary
 WORKER = worker_binary()
 
 
+def delayed_goal_rendering(markers, milliseconds):
+    return (
+        "import Lean\nopen Lean PrettyPrinter.Delaborator\n"
+        "def StateTarget (_ : Nat) : Prop := True\n"
+        "@[delab app.StateTarget] def traceState : Delab := do\n"
+        "  let some n := ← Meta.getNatValue? (← SubExpr.getExpr).appArg! | failure\n"
+        f'  IO.FS.writeFile ({json.dumps(str(markers) + "/")} ++ toString n) "printed"\n'
+        f"  IO.sleep {milliseconds}\n"
+        "  let target := mkIdent `StateTarget\n"
+        "  let index := Syntax.mkNumLit (toString n)\n"
+        "  `($target:ident $index:num)\n"
+    )
+
+
 class CompiledWorkerProtocol(unittest.TestCase):
     @unittest.skipUnless(Path("/proc/self/task").is_dir(), "requires Linux process thread counts")
     def test_warm_worker_reuses_its_deadline_thread_after_successful_requests(self):
@@ -118,16 +132,8 @@ class CompiledWorkerProtocol(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             markers = Path(folder)
             source = (
-                "import Lean\nopen Lean PrettyPrinter.Delaborator\n"
-                "def StateTarget (_ : Nat) : Prop := True\n"
-                "@[delab app.StateTarget] def traceState : Delab := do\n"
-                "  let some n := ← Meta.getNatValue? (← SubExpr.getExpr).appArg! | failure\n"
-                f'  IO.FS.writeFile ({json.dumps(str(markers) + "/")} ++ toString n) "printed"\n'
-                "  IO.sleep 125\n"
-                "  let target := mkIdent `StateTarget\n"
-                "  let index := Syntax.mkNumLit (toString n)\n"
-                "  `($target:ident $index:num)\n"
-                "theorem ordinary : StateTarget 0 := by\n"
+                delayed_goal_rendering(markers, 125)
+                + "theorem ordinary : StateTarget 0 := by\n"
                 + "".join(f"  change StateTarget {i}\n" for i in range(count))
                 + "  exact True.intro\n"
             )
@@ -143,6 +149,30 @@ class CompiledWorkerProtocol(unittest.TestCase):
             self.assertFalse((markers / str(count - 1)).exists(), "the worker printed the last goal after cancellation")
             self.assertEqual(checked["id"], "next")
             self.assertIs(checked["result"]["okay"], True, checked)
+
+    def test_warm_worker_reuses_rendering_on_proof_comment_lines(self):
+        with tempfile.TemporaryDirectory() as folder:
+            prelude = delayed_goal_rendering(Path(folder), 100)
+            source = (
+                prelude + "theorem draft : StateTarget 0 := by\n  skip\n"
+                + "  -- The goal is still pending.\n" * 48
+                + "  exact True.intro\n"
+            )
+            request = {"id": "review", "tool": "extract_proof_states", "args": {
+                "content": source, "timeout_seconds": 3,
+            }}
+            _, [reply] = self.exchange([], [request], imports="import Lean")
+            self.assertEqual(reply["id"], "review")
+            result = reply["result"]
+            self.assertNotIn("error_type", result, result)
+            self.assertEqual(result["lean_messages"]["errors"], [])
+            self.assertFalse(result["truncated"])
+            first = prelude.count("\n") + 1
+            last = source.count("\n")
+            expected = [{"line": number, "proof_state": "⊢ StateTarget 0"}
+                        for number in range(first, last)]
+            expected.extend({"line": number, "proof_state": "no goals"} for number in (last, last + 1))
+            self.assertEqual(result["proof_states"], expected)
 
     def test_warm_worker_stops_extracting_declaration_documents_at_the_deadline(self):
         count = 900

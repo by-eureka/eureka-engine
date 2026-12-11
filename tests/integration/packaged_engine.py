@@ -95,6 +95,16 @@ class PackagedEngine(unittest.TestCase):
             self.assertEqual(result[field], expected, field)
         self.assertTrue(any(case["leanError"] in message for message in result["lean_messages"]["errors"]), result)
 
+    def test_packaged_proof_states_keep_comment_lines(self):
+        contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        case, = (row for row in contract["additional_cases"]
+                 if row["name"] == "keep proof states across comments and blank lines")
+        result = self.run_tool(case["tool"], **case["args"])
+        self.assertEqual(result["lean_messages"]["errors"], [], result)
+        self.assertEqual(result["content"], case["args"]["content"])
+        for field, expected in case["expected"].items():
+            self.assertEqual(result[field], expected, field)
+
     def test_packaged_check_reports_shared_and_remaining_goals(self):
         contracts = ROOT / "tests/contracts"
         tools = json.loads((contracts / "tool-results.json").read_text())["additional_cases"]

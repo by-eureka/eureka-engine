@@ -1908,6 +1908,27 @@
     },
     {
       "tool": "extract_proof_states",
+      "name": "keep proof states across comments and blank lines",
+      "args": {
+        "content": "import Init\ndef RenderTarget (_ : Nat) : Prop := True\ntheorem draft : RenderTarget 0 := by\n  all_goals\n    -- Keep the goal before the nested tactic.\n    change RenderTarget 1\n\n\n  exact True.intro\n",
+        "ignore_imports": false
+      },
+      "expected": {
+        "truncated": false,
+        "proof_states": [
+          {"line": 3, "proof_state": "⊢ RenderTarget 0"},
+          {"line": 4, "proof_state": "⊢ RenderTarget 0"},
+          {"line": 5, "proof_state": "⊢ RenderTarget 0"},
+          {"line": 6, "proof_state": "⊢ RenderTarget 1"},
+          {"line": 7, "proof_state": "⊢ RenderTarget 1"},
+          {"line": 8, "proof_state": "⊢ RenderTarget 1"},
+          {"line": 9, "proof_state": "no goals"},
+          {"line": 10, "proof_state": "no goals"}
+        ]
+      }
+    },
+    {
+      "tool": "extract_proof_states",
       "name": "show the outer goal on the final empty line",
       "args": {
         "content": "import Init\ntheorem pending (n : Nat) : n = n := by\n  have h : True := by\n    trivial\n",

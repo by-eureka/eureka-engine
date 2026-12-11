@@ -17,9 +17,14 @@ def lineEnds (src : String) : Array Nat := Id.run do
   -- The editor has a final empty line when the source ends with a newline.
   return out.push bytes.size
 
+private structure RenderedGoals where
+  before? : Option String := none
+  after? : Option String := none
+
 private structure IndexedGoal where
   goal : GoalsAtResult
   hangingBy : Bool
+  rendering? : Option (IO.Ref RenderedGoals)
 
 private structure LineGoals where
   rows : Std.HashMap Nat (List IndexedGoal) := {}
@@ -57,7 +62,8 @@ private def LineGoals.resolveIndentation (goals : LineGoals) (lineColumns : Arra
     checkCancellation cancelTk?
     rows := rows.modify index fun line => line.map fun row =>
       if row.hangingBy then
-        { goal := { row.goal with indented := lineColumns[index]! ≤ column }, hangingBy := false }
+        let goal := { row.goal with indented := lineColumns[index]! ≤ column }
+        { row with goal, hangingBy := false }
       else row
   return { rows }
 
@@ -96,6 +102,9 @@ private def goalsByLine (fm : FileMap) (ends lineColumns : Array Nat) (cmd : Cmd
       let begin := firstLineAt ends start.idx
       let endLine :=
         if trailing == sourceEnd then ends.size else firstLineAt ends (max (stop.idx + 1) trailing)
+      -- Only rows from this info node share the cache, with separate before and after states.
+      let rendering? : Option (IO.Ref RenderedGoals) ←
+        if begin + 1 < endLine then some <$> IO.mkRef {} else pure none
       let column := (fm.toPosition start).column
       found ← found.resolveIndentation lineColumns column cancelTk?
       let mut lastNested := none
@@ -115,28 +124,39 @@ private def goalsByLine (fm : FileMap) (ends lineColumns : Array Nat) (cmd : Cmd
           priority := if hover.idx == trailing then 0 else 1
         }
         found := {
-          rows := found.rows.insert index [{ goal, hangingBy }]
+          rows := found.rows.insert index [{ goal, hangingBy, rendering? }]
           hangingLines := if hangingBy then found.hangingLines.insert index else found.hangingLines }
       return found)
     if let some rows := found? then trees := trees.push rows
   return trees
 
-private def indexedLineGoals (trees : Array LineGoals) (index : Nat) : List GoalsAtResult :=
+private def indexedLineGoals (trees : Array LineGoals) (index : Nat) : List IndexedGoal :=
   -- Lean resolves priority separately inside each info tree.
   trees.toList.flatMap fun found =>
-    let goals := (found.rows.getD index []).map (·.goal)
-    let priority := goals.foldl (fun maxPriority goal => max maxPriority goal.priority) 0
-    (goals.filter (·.priority == priority)).reverse
+    let goals := found.rows.getD index []
+    let priority := goals.foldl (fun maxPriority row => max maxPriority row.goal.priority) 0
+    (goals.filter (·.goal.priority == priority)).reverse
 
-private def renderLineGoals (results : List GoalsAtResult) (opts : Options)
+private def renderLineGoals (results : List IndexedGoal) (opts : Options)
     (cancelTk? : Option IO.CancelToken) : IO String := do
   let mut blocks := []
-  for result in results do
+  for row in results do
     checkCancellation cancelTk?
+    let result := row.goal
     let goals := if result.useAfter then result.tacticInfo.goalsAfter else result.tacticInfo.goalsBefore
     if goals.isEmpty then continue
+    if let some cache := row.rendering? then
+      let saved ← cache.get
+      if let some text := (if result.useAfter then saved.after? else saved.before?) then
+        blocks := text :: blocks
+        continue
     let mctx := if result.useAfter then result.tacticInfo.mctxAfter else result.tacticInfo.mctxBefore
-    blocks := (← ppGoals { result.ctxInfo with mctx } goals opts) :: blocks
+    let text ← ppGoals { result.ctxInfo with mctx } goals opts
+    if let some cache := row.rendering? then
+      cache.modify fun saved =>
+        if result.useAfter then { saved with after? := some text }
+        else { saved with before? := some text }
+    blocks := text :: blocks
   return if blocks.isEmpty then "no goals" else "\n".intercalate blocks.reverse
 
 def extractProofStates : Tool := fun base args cancelTk? => do
