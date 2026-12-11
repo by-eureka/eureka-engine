@@ -181,15 +181,17 @@ private def activeParserScopes (env : Environment) : NameSet :=
   let state := Parser.parserExtension.ext.getState (asyncMode := .local) env
   (state.stateStack.head?.map (·.activeScopes)).getD {}
 
+private def parserScopeNames (scopes : NameSet) : Array Name := Id.run do
+  let mut result := #[]
+  for name in scopes do result := result.push name
+  return result
+
+private unsafe def sameActiveParserScopesFast (before after : NameSet) : Bool :=
+  ptrEq before after || parserScopeNames before == parserScopeNames after
+
+@[implemented_by sameActiveParserScopesFast]
 private def sameActiveParserScopes (before after : NameSet) : Bool :=
-  let names (scopes : NameSet) : Array Name := Id.run do
-    let mut result := #[]
-    for name in scopes do result := result.push name
-    return result
-  withPtrEq before after (fun _ => names before == names after) (by
-    intro same
-    subst after
-    simp)
+  parserScopeNames before == parserScopeNames after
 
 private def preservesSourceScope (cmd : CmdInfo) (infos : Array (ContextInfo × Info)) : Bool := Id.run do
   let changesContext (stx : Syntax) :=
