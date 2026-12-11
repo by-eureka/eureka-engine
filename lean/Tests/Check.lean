@@ -107,6 +107,26 @@ def asyncProofDiagnostics (base : BaseEnv) : IO Unit := do
   unless p.state.snapshotTasks.isEmpty && p.state.infoState.lazyAssignment.isEmpty do
     throw <| IO.userError "finished command tasks were kept in the final state"
 
+def asyncCommandCancellation (base : BaseEnv) : IO Unit := do
+  let p ← process base {} "import Init\n"
+  let request ← IO.CancelToken.new
+  let proof ← IO.CancelToken.new
+  let proofCancelled ← IO.mkRef false
+  let action := p.runCmd (cancelTk? := some request) do
+    let task ← BaseIO.asTask (prio := .dedicated) do
+      let limit := (← IO.monoMsNow) + 2000
+      while !(← proof.isSet) && (← IO.monoMsNow) < limit do
+        IO.sleep 5
+      proofCancelled.set (← proof.isSet)
+      return (default : Language.SnapshotTree)
+    Elab.Command.logSnapshotTask { stx? := none, cancelTk? := some proof, task }
+    request.set
+  let .error (.runtime "lean worker timeout after 1.0s" (some "LeanTimeout")) ←
+    (tryLeanIO 1 action).run
+    | throw <| IO.userError "the cancelled command did not report a timeout"
+  unless ← proofCancelled.get do
+    throw <| IO.userError "the command returned before its proof observed cancellation"
+
 def diagnosticTiming (base : BaseEnv) : IO Unit := do
   let processed ← process base {} "import Init\n"
   let renderedAt ← IO.mkRef 0

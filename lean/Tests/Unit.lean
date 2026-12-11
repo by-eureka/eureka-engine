@@ -55,6 +55,7 @@ private def runFrontendAndWorkerTests (base : EurekaEngine.BaseEnv) : IO Unit :=
   run_test Tests.frontendDeadlines base
   run_test Tests.diagnosticDeadlines
   run_test Tests.asyncProofDiagnostics base
+  run_test Tests.asyncCommandCancellation base
   run_test Tests.diagnosticTiming base
   run_test Tests.checkDiagnostics base
   run_test Tests.checkSharedGoalDiagnostics base
