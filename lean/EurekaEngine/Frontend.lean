@@ -79,6 +79,12 @@ structure CmdInfo where
   elaboration as a `def` (discarded otherwise). -/
   exampleEnv? : Option (Name × Environment) := none
 
+/-- The start of the preserved body before and after substituting the import header. -/
+structure SourceMap where
+  input : Position
+  content : Position
+deriving ToJson
+
 /-- The result of processing a source string. -/
 structure Processed where
   /-- The source that was processed (the header may have been substituted). -/
@@ -100,8 +106,10 @@ structure Processed where
   elabMs : Nat
   /-- Messages from the `#lint` environment linters, if they were run. -/
   envLinterMessages : Array String := #[]
-  /-- Whether the header was replaced by the environment's default header. -/
-  headerSubstituted : Bool := false
+  /-- The source coordinates of the unchanged body, when the import header was replaced. -/
+  sourceMap? : Option SourceMap := none
+
+def Processed.headerSubstituted (p : Processed) : Bool := p.sourceMap?.isSome
 
 /-- Which theorem proofs to replace by `sorry` before elaboration. -/
 inductive SkipProofs where
@@ -283,7 +291,7 @@ def loadStrictHeaders (base : BaseEnv) (opts : Options) (sources : Array String)
 
 /-- Parse the header of `content` and decide which environment to use. -/
 private def prepare (base : BaseEnv) (cfg : ProcessConfig) (content : String) :
-    IO (String × Parser.InputContext × Syntax × Parser.ModuleParserState × Array Message × Environment × Bool) := do
+    IO (String × Parser.InputContext × Syntax × Parser.ModuleParserState × Array Message × Environment × Option SourceMap) := do
   let ictx := Parser.mkInputContext content "-"
   -- Lean's syntax offsets index its LF-normalized source, including when slicing a header.
   let content := ictx.fileMap.source
@@ -294,25 +302,28 @@ private def prepare (base : BaseEnv) (cfg : ProcessConfig) (content : String) :
   trace s!"prepare: {imports.size} imports"
   if !cfg.ignoreImports then
     if let some entry := base.strictHeaders.find? (·.matches header (byteSlice content 0 ps.pos.idx)) then
-      return (content, ictx, header, ps, allMessages msgs ++ entry.messages, entry.env, false)
+      return (content, ictx, header, ps, allMessages msgs ++ entry.messages, entry.env, none)
   if HeaderSyntax.isModule header == base.env.header.isModule && base.matches imports then
     trace "prepare: header matches"
-    return (content, ictx, header, ps, allMessages msgs, base.env, false)
+    return (content, ictx, header, ps, allMessages msgs, base.env, none)
   if cfg.ignoreImports then
     -- Substitute the environment's default header, keeping the body as written.
     let headerText := cfg.headerText?.getD base.headerText
     let body := byteSlice content ps.pos.idx content.utf8ByteSize
     trace "prepare: body sliced"
-    let body := if body.startsWith "\n" then body else "\n" ++ body
-    let content' := headerText ++ body
+    let content' := headerText ++ (if body.startsWith "\n" then "" else "\n") ++ body
     let ictx' := Parser.mkInputContext content' "-"
     let (header', ps', msgs') ← Parser.parseHeader ictx'
+    let bodyStart := RawPos.ofIdx (ictx'.fileMap.source.utf8ByteSize - body.utf8ByteSize)
+    let sourceMap : SourceMap := {
+      input := ictx.fileMap.toPosition ps.pos
+      content := ictx'.fileMap.toPosition bodyStart }
     trace "prepare: substituted header parsed"
-    return (ictx'.fileMap.source, ictx', header', ps', allMessages msgs', base.env, true)
+    return (ictx'.fileMap.source, ictx', header', ps', allMessages msgs', base.env, some sourceMap)
   -- Process the imports as written: slow, and the module may be missing.
   let opts := buildOptions cfg
   let (env, msgs') ← processHeader header opts msgs ictx
-  return (content, ictx, header, ps, allMessages msgs', env, false)
+  return (content, ictx, header, ps, allMessages msgs', env, none)
 
 private def runElabCommand (ctx : Command.Context) (state : Command.State)
     (action : Command.CommandElabM α) : IO (Except Exception (α × Command.State)) := do
@@ -368,7 +379,7 @@ private def newLocalConstants (before after : Environment) : Array Name :=
 def process (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO Processed := do
   checkCancellation cfg.cancelTk?
   trace "process: start"
-  let (content, ictx, header, ps0, headerMsgs, env0, substituted) ← prepare base cfg content
+  let (content, ictx, header, ps0, headerMsgs, env0, sourceMap?) ← prepare base cfg content
   trace "process: prepared"
   let opts := buildOptions cfg
   let t0 ← IO.monoMsNow
@@ -485,7 +496,7 @@ def process (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO Proce
   return {
     content, inputCtx := ictx, header, headerMessages := headerMsgs, bodyPos := ps0.pos
     importEnv := env0, cmds, state := st, readerEnv?, opts, elabMs := t1 - t0
-    envLinterMessages := lintMsgs, headerSubstituted := substituted }
+    envLinterMessages := lintMsgs, sourceMap? }
 
 /-- All Lean messages of a processed file, in order. -/
 def Processed.allMessages (p : Processed) : Array Message :=

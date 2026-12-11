@@ -642,6 +642,17 @@ def importHandling (base : BaseEnv) : IO Unit := do
       !substituted.importEnv.contains ``Lean.Environment && substituted.hasErrors do
     throw <| IO.userError "the default import policy used an environment from a previous request"
 
+  let proof := "example : True := trivial\n"
+  let prefixes : List (String × Position) := [
+    ("/- License\r\n  /- nested -/\r\n-/\r\nimport Lean.Environment\r\n\r\n", ⟨6, 0⟩),
+    ("/- α -/ import Lean.Environment ", ⟨1, 32⟩)]
+  for (header, input) in prefixes do
+    let result ← process base {} (header ++ proof)
+    let some positions := result.sourceMap? | throw <| IO.userError "substituted input had no source map"
+    unless positions.input = input ∧ positions.content = ⟨2, 0⟩ ∧
+        result.content = base.headerText ++ "\n" ++ proof ∧ !result.hasErrors do
+      throw <| IO.userError s!"the replaced import header displaced the original body: {toJson positions}"
+
   let rejected ← process loaded { ignoreImports := false } missing
   let messages ← rejected.leanMessages
   unless !rejected.headerSubstituted && rejected.content == missing && rejected.hasErrors &&

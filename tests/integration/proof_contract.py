@@ -199,6 +199,19 @@ class ProviderContract(unittest.TestCase):
                 self.assertEqual(checked["content"], matching)
                 self.assertEqual(checked["tool_messages"]["infos"], [])
 
+    def test_header_substitution_maps_the_body_in_read_only_tool_results(self):
+        source = "/- License -/\nimport Init.Data.Nat.Basic\n\ntheorem ready : True := by trivial\n"
+        formal = "import Init\ntheorem ready : True := by sorry\n"
+        expected = {"input": {"line": 4, "column": 0}, "content": {"line": 2, "column": 0}}
+        tools = ("check", "verify_proof", "extract_decls", "extract_theorems", "disprove", "extract_proof_states")
+        with core_gateway() as base:
+            for tool in tools:
+                with self.subTest(tool=tool):
+                    options = {"formal_statement": formal} if tool == "verify_proof" else {}
+                    result = self.run_tool(base, tool, source, **options)
+                    self.assertEqual(result["source_map"], expected, result)
+                    self.assertEqual(result["content"], "import Init\ntheorem ready : True := by trivial\n")
+
     def test_configured_module_mode_is_used_for_cached_proofs(self):
         module = MODULE_HEADER + "\n" + MODULE_PROBE
         with core_gateway(imports=MODULE_HEADER) as base:

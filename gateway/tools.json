@@ -159,6 +159,13 @@
     "details": "The Lean code that was actually processed. May differ from input if `ignore_imports=true` caused header injection."
    },
    {
+    "name": "source_map",
+    "type": "dict",
+    "optional": true,
+    "description": "Body coordinates after import substitution",
+    "details": "Present when the default header replaced the input header. The same Lean body starts at `input` in the request and at `content` in the processed result. Each position has a 1-based `line` and a 0-based `column` counted in Unicode characters. Positions before the body in the processed header cannot be mapped to the input."
+   },
+   {
     "name": "lean_messages",
     "type": "dict",
     "description": "Messages from Lean compiler",
@@ -318,6 +325,13 @@
     "details": "The Lean code that was actually processed. May differ from input if `ignore_imports=true` caused header injection."
    },
    {
+    "name": "source_map",
+    "type": "dict",
+    "optional": true,
+    "description": "Body coordinates after import substitution",
+    "details": "Present when the default header replaced the input header. The same Lean body starts at `input` in the request and at `content` in the processed result. Each position has a 1-based `line` and a 0-based `column` counted in Unicode characters. Positions before the body in the processed header cannot be mapped to the input."
+   },
+   {
     "name": "lean_messages",
     "type": "dict",
     "description": "Messages from Lean compiler",
@@ -469,6 +483,13 @@
     "type": "string",
     "description": "Processed Lean code",
     "details": "The Lean code that was actually processed. May differ from input if `ignore_imports=true` caused header injection."
+   },
+   {
+    "name": "source_map",
+    "type": "dict",
+    "optional": true,
+    "description": "Body coordinates after import substitution",
+    "details": "Present when the default header replaced the input header. The same Lean body starts at `input` in the request and at `content` in the processed result. Each position has a 1-based `line` and a 0-based `column` counted in Unicode characters. Positions before the body in the processed header cannot be mapped to the input."
    },
    {
     "name": "lean_messages",
@@ -653,6 +674,13 @@
     "details": "The Lean code that was actually processed. May differ from input if `ignore_imports=true` caused header injection."
    },
    {
+    "name": "source_map",
+    "type": "dict",
+    "optional": true,
+    "description": "Body coordinates after import substitution",
+    "details": "Present when the default header replaced the input header. The same Lean body starts at `input` in the request and at `content` in the processed result. Each position has a 1-based `line` and a 0-based `column` counted in Unicode characters. Positions before the body in the processed header cannot be mapped to the input."
+   },
+   {
     "name": "lean_messages",
     "type": "dict",
     "description": "Messages from Lean compiler",
@@ -773,6 +801,13 @@
     "type": "string",
     "description": "Processed Lean code",
     "details": "The Lean code that was actually processed. May differ from input if `ignore_imports=true` caused header injection."
+   },
+   {
+    "name": "source_map",
+    "type": "dict",
+    "optional": true,
+    "description": "Body coordinates after import substitution",
+    "details": "Present when the default header replaced the input header. The same Lean body starts at `input` in the request and at `content` in the processed result. Each position has a 1-based `line` and a 0-based `column` counted in Unicode characters. Positions before the body in the processed header cannot be mapped to the input."
    },
    {
     "name": "lean_messages",
@@ -2365,6 +2400,13 @@
     "type": "string",
     "description": "Processed Lean code",
     "details": "The Lean code that was actually processed. May differ from input if `ignore_imports=true` caused header injection."
+   },
+   {
+    "name": "source_map",
+    "type": "dict",
+    "optional": true,
+    "description": "Body coordinates after import substitution",
+    "details": "Present when the default header replaced the input header. The same Lean body starts at `input` in the request and at `content` in the processed result. Each position has a 1-based `line` and a 0-based `column` counted in Unicode characters. Positions before the body in the processed header cannot be mapped to the input."
    },
    {
     "name": "lean_messages",
