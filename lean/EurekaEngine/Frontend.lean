@@ -7,6 +7,7 @@ messages, info trees, timing and the constants it added. Theorem proofs can be
 replaced by `sorry` before elaboration (declaration selection, `elaborate_proofs`).
 -/
 import Lean
+import Std.Sync.Mutex
 import EurekaEngine.AxiomAudit
 import EurekaEngine.Compat
 import EurekaEngine.Util
@@ -278,6 +279,36 @@ private def printAxiomsWithDeferredProofs (deferred : IO.Ref (Option DeferredPro
         logInfo m!"'{name}' depends on axioms: {axioms.map MessageData.ofConstName}"
   | _ => throwUnsupportedSyntax
 
+private def onCancellation : Option (IO.CancelToken → BaseIO Unit → BaseIO Unit) := by
+  run_tac
+    if (← getEnv).contains `IO.CancelToken.onSet then
+      Lean.Elab.Tactic.evalTactic (← `(tactic| exact some IO.CancelToken.onSet))
+    else
+      Lean.Elab.Tactic.evalTactic (← `(tactic| exact none))
+
+open Lean.Language in
+private def waitForSnapshots (finished : Task Unit)
+    (tasks : Array (SnapshotTask SnapshotTree))
+    (cancelTk? : Option IO.CancelToken) : BaseIO Unit := do
+  if let some token := cancelTk? then
+    if let some notify := onCancellation then
+      let active ← Std.Mutex.new tasks
+      notify token do
+        let pending ← active.atomically get
+        pending.forM (·.cancelRec)
+      IO.wait finished
+      -- The callback can live until the request ends. Release the completed snapshots now.
+      active.atomically (set (#[] : Array (SnapshotTask SnapshotTree)))
+      return
+    -- Older compilers have no cancellation notification. Poll until the tasks finish or
+    -- the request expires, then join the cancelled tasks before handing the worker back.
+    while !(← IO.hasFinished finished) do
+      if ← token.isSet then
+        tasks.forM (·.cancelRec)
+        break
+      IO.sleep 1
+  IO.wait finished
+
 /-- Finish asynchronously elaborated proof bodies before recording the command's results. -/
 private def completeCommand (state : Command.State) (cancelTk? : Option IO.CancelToken) :
     IO Command.State := do
@@ -285,15 +316,7 @@ private def completeCommand (state : Command.State) (cancelTk? : Option IO.Cance
   if !state.snapshotTasks.isEmpty then
     let snapshots : Lean.Language.SnapshotTree := .mk { diagnostics := .empty } state.snapshotTasks
     let finished ← snapshots.waitAll
-    if let some token := cancelTk? then
-      while !(← IO.hasFinished finished) do
-        if ← token.isSet then
-          -- Lean gives proof tasks their own tokens. Cancel them and wait for them to exit
-          -- before handing the worker to another request.
-          state.snapshotTasks.forM (·.cancelRec)
-          break
-        IO.sleep 5
-    IO.wait finished
+    waitForSnapshots finished state.snapshotTasks cancelTk?
     checkCancellation cancelTk?
     let messages := snapshots.getAll.foldl (fun messages snapshot =>
       -- Reported messages were inherited from the parent command or snapshot.
