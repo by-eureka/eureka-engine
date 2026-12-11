@@ -144,6 +144,86 @@ private partial def translateConstants (names : Std.HashMap Name Name) (expressi
 private def structureProjections (info : StructureInfo) : Array Name :=
   info.fieldInfo.map (·.projFn) ++ info.parentInfo.map (·.projFn)
 
+private def defaultValuesMatch (env : Environment) (opts : Options) (useDefEq : Bool)
+    (sorried : Array Name) (generatedNames : Std.HashMap Name Name)
+    (original candidate : Environment) (before after : Name) : IO Bool := do
+  let (some (.defnInfo expected), some (.defnInfo actual)) := (original.find? before, candidate.find? after)
+    | return false
+  -- The structure already checks the field type. Like a definition body, a default
+  -- left as a hole can be filled, even when the result uses additional field arguments.
+  if expected.value.hasNonSyntheticSorry then return true
+  if expected.levelParams.length != actual.levelParams.length then return false
+  let levels := expected.levelParams.map Level.param
+  let sameTerm (lhs rhs : Expr) :=
+    typesMatch env opts useDefEq sorried (translateConstants generatedNames lhs)
+      (rhs.instantiateLevelParams actual.levelParams levels)
+  if !(← sameTerm expected.type actual.type) then return false
+  sameTerm expected.value actual.value
+
+private def defaultTacticsMatch (req cand : Required) (generatedNames : Std.HashMap Name Name)
+    (before after : Name) : Bool := Id.run do
+  let original := req.decl.env
+  let candidate := cand.decl.env
+  let (some (.defnInfo expected), some (.defnInfo actual)) := (original.find? before, candidate.find? after)
+    | return false
+  -- Lean quotes a field tactic without source positions. Most stored syntax compares directly.
+  if expected.value == actual.value then return true
+  if generatedNames.isEmpty && !req.name.hasMacroScopes then return false
+  let (.safe, .safe) := (expected.safety, actual.safety) | return false
+  -- For moved macro invocations, read the quoted syntax and translate its identifiers.
+  -- This decodes the default tactic without invoking it.
+  let some lhs := (evalSyntaxConstant original {} before).toOption | return false
+  let some rhs := (evalSyntaxConstant candidate {} after).toOption | return false
+  let fromScope := extractMacroScopes req.name
+  let toScope := extractMacroScopes cand.name
+  let nameInCandidate (name : Name) : Name :=
+    if let some matched := generatedNames[name]? then matched
+    else
+      let scope := extractMacroScopes name
+      if !fromScope.scopes.isEmpty && scope.equalScope fromScope then
+        { toScope with name := scope.name }.review
+      else name
+  let normalize (rename : Name → Name) (stx : Syntax) := stx.rewriteBottomUp fun
+    | .ident info _ name resolved =>
+      let resolved := resolved.map fun
+        | .namespace ns => Syntax.Preresolved.namespace (rename ns)
+        | .decl decl fields => Syntax.Preresolved.decl (rename decl) fields
+      .ident info default (rename name) resolved
+    | .node info kind children => .node info (rename kind) children
+    | other => other
+  return normalize nameInCandidate lhs == normalize id rhs
+
+/-- Structure literals use elaborator defaults that do not appear in constructor types. -/
+private def structureDefaultMismatch (env : Environment) (opts : Options) (useDefEq : Bool)
+    (sorried : Array Name) (req cand : Required) (generatedNames : Std.HashMap Name Name) :
+    IO (Option String) := do
+  let original := req.decl.env
+  let candidate := cand.decl.env
+  for field in getStructureFieldsFlattened original req.name (includeSubobjectFields := false) do
+    let value := s!"default value for field '{field}'"
+    let before := getEffectiveDefaultFnForField? original req.name field
+    let after := getEffectiveDefaultFnForField? candidate cand.name field
+    match before, after with
+    | none, none => pure ()
+    | some _, none => return some s!"{value} was removed"
+    | none, some _ => return some s!"{value} was added"
+    | some before, some after =>
+      -- Descendants resolve locally supplied defaults differently from inherited ones.
+      let declaredBefore := (getDefaultFnForField? original req.name field).isSome
+      let declaredAfter := (getDefaultFnForField? candidate cand.name field).isSome
+      if declaredBefore != declaredAfter then
+        return some s!"{value} changed between declared and inherited"
+      if !(← defaultValuesMatch env opts useDefEq sorried generatedNames original candidate before after) then
+        return some s!"{value} has changed"
+    let tactic := s!"default tactic for field '{field}'"
+    match getAutoParamFnForField? original req.name field, getAutoParamFnForField? candidate cand.name field with
+    | none, none => pure ()
+    | some _, none => return some s!"{tactic} was removed"
+    | none, some _ => return some s!"{tactic} was added"
+    | some before, some after =>
+      if !defaultTacticsMatch req cand generatedNames before after then return some s!"{tactic} has changed"
+  return none
+
 /-- Preserve projection names, field order, and visibility. Compare parent projection types even
 when overlapping parents contribute no constructor field. -/
 private def structureProjectionMismatch (env : Environment) (opts : Options) (useDefEq : Bool)
@@ -172,7 +252,7 @@ private def structureProjectionMismatch (env : Environment) (opts : Options) (us
     if expected.levelParams.length != actual.levelParams.length ||
         !(← typesMatch env opts useDefEq sorried expectedType (actual.instantiateTypeLevelParams levels)) then
       return some s!"parent projection '{name}' has a different type"
-  return none
+  structureDefaultMismatch env opts useDefEq sorried req cand generatedNames
 
 /-- Compare one required declaration against the candidate. Returns tool errors. -/
 def compareDecl (envC : Environment) (opts : Options) (useDefEq : Bool) (sorried : Array Name)
@@ -360,7 +440,13 @@ private def addGeneratedNames (names : Std.HashMap Name Name) (req cand : Requir
   let names := (expected.ctors.zip actual.ctors).foldl add names
   let some expected := getStructureInfo? req.decl.env req.name | return names
   let some actual := getStructureInfo? cand.decl.env cand.name | return names
-  return ((structureProjections expected).zip (structureProjections actual)).foldl add names
+  let mut names := ((structureProjections expected).zip (structureProjections actual)).foldl add names
+  for field in getStructureFieldsFlattened req.decl.env req.name (includeSubobjectFields := false) do
+    for lookup in [getEffectiveDefaultFnForField?, getAutoParamFnForField?] do
+      let (some before, some after) := (lookup req.decl.env req.name field, lookup cand.decl.env cand.name field)
+        | continue
+      names := add names (before, after)
+  return names
 
 /-- Run the comparison of every statement declaration plus the candidate validation. -/
 def verifyAgainst (pc : Processed) (declarations : Array (Required × Option Required))
