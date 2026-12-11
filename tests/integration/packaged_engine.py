@@ -54,15 +54,19 @@ class PackagedEngine(unittest.TestCase):
 
     def test_mathlib_proof_states_show_the_outer_goal_at_eof(self):
         source = (f"{self.imports}\ntheorem pending : False → False := by\n"
-                  "  have h : True := by\n    trivial\n")
-        result = self.run_tool("extract_proof_states", content=source, ignore_imports=False)
-        self.assertTrue(any("unsolved goals" in message for message in result["lean_messages"]["errors"]), result)
-        self.assertFalse(result["truncated"], result)
-        last_line = len(source.split("\n"))
-        self.assertEqual(result["proof_states"][-2:], [
-            {"line": last_line - 1, "proof_state": "no goals"},
-            {"line": last_line, "proof_state": "h : True\n⊢ False → False"},
-        ], result)
+                  "  have h : True := by\n    trivial")
+        tactic_line = source.count("\n") + 1
+        tactic = {"line": tactic_line, "proof_state": "no goals"}
+        empty_line = {"line": tactic_line + 1, "proof_state": "h : True\n⊢ False → False"}
+        for ending, expected in (("", [tactic]), ("\n", [tactic, empty_line])):
+            with self.subTest(ending=ending):
+                content = source + ending
+                result = self.run_tool("extract_proof_states", content=content, ignore_imports=False)
+                errors = result["lean_messages"]["errors"]
+                self.assertTrue(any("unsolved goals" in message for message in errors), result)
+                self.assertFalse(result["truncated"], result)
+                self.assertEqual(result["content"], content)
+                self.assertEqual(result["proof_states"][-len(expected):], expected, result)
 
     def test_mathlib_proof_states_map_a_proof_after_header_substitution(self):
         body = "theorem square_shift (x : ℤ) : (x + 1)^2 = x^2 + 2*x + 1 := by\n  ring\n"

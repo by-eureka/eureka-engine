@@ -2001,6 +2001,36 @@ end Other"""
             f"-:{2 * index + 4}:19: info: unsolved goals at sorry:\n⊢ True" for index in range(count)
         ])
 
+    def test_proof_states_use_the_returned_source_at_eof(self):
+        contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
+        for_name = {case["name"]: case for case in contract["additional_cases"]}
+        cases = (for_name["keep proof-state source without a final newline"],
+                 for_name["show the outer goal on the final empty line"])
+        base_header = "import Init\n"
+        modes = (("cached", base_header, True), ("strict", base_header, False),
+                 ("substituted", "-- module header\nimport Lean\n", True))
+        with core_gateway(reuse_worker=True) as base:
+            for case in cases:
+                expected = case["expected"]
+                body = case["args"]["content"].removeprefix(base_header)
+                for mode, header, ignore_imports in modes:
+                    with self.subTest(case=case["name"], mode=mode):
+                        result = self.run_tool(base, "extract_proof_states", header + body,
+                                               ignore_imports=ignore_imports)
+                        self.assertEqual(result["content"], expected["content"])
+                        self.assertEqual(result["proof_states"], expected["proof_states"])
+                        self.assertIs(result["truncated"], False, result)
+                        self.assertTrue(any("unsolved goals" in message
+                                            for message in result["lean_messages"]["errors"]), result)
+                        if mode == "substituted":
+                            self.assertEqual(result["source_map"], {
+                                "input": {"line": 3, "column": 0},
+                                "content": {"line": 2, "column": 0},
+                            })
+                        roundtrip = self.run_tool(base, "extract_proof_states", result["content"],
+                                                  ignore_imports=False)
+                        self.assertEqual(roundtrip["proof_states"], result["proof_states"])
+
     def test_proof_states_cover_a_long_tactic_sequence(self):
         count = 1536
         source = ("import Init\nset_option maxHeartbeats 0\ntheorem long : True := by\n"

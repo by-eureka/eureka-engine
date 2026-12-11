@@ -800,7 +800,7 @@
     "name": "content",
     "type": "string",
     "description": "Processed Lean code",
-    "details": "The Lean code that was actually processed. May differ from input if `ignore_imports=true` caused header injection."
+    "details": "The Lean code used to look up proof states. Engine normalizes CRLF to LF and preserves whether the source ends in a newline. With `ignore_imports=true`, Engine may substitute the header."
    },
    {
     "name": "source_map",
