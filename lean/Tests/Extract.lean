@@ -336,6 +336,41 @@ theorem picked : True := trivial
         !replay.state.env.contains `Source.spare && (content.splitOn "\n").contains "expose" do
       throw <| IO.userError s!"extracted source lost an exported alias: {content}"
 
+def extractionDirectAliases (base : BaseEnv) : IO Unit := do
+  let source := r#"import Lean
+open Lean
+def Source.number : Nat := 7
+def Source.flag : Bool := true
+def unused : Nat := 18
+elab "previewAlias" : command =>
+  withoutModifyingEnv (modifyEnv fun env => Lean.addAlias env `aliasValue `unused)
+elab "numberAlias" : command =>
+  modifyEnv fun env => Lean.addAlias env `aliasValue `Source.number
+elab "flagAlias" : command =>
+  modifyEnv fun env => Lean.addAlias env `aliasValue `Source.flag
+previewAlias
+numberAlias
+numberAlias
+flagAlias
+theorem picked : True := trivial
+"#
+  let consumer := "\nexample : True := picked\n" ++
+    "example : (aliasValue : Nat) = 7 := rfl\nexample : (aliasValue : Bool) = true := rfl\n"
+  let base ← loadStrictHeaders base {} #["import Lean\n"]
+  let cfg : ProcessConfig := { ignoreImports := false }
+  let original ← process base cfg (source ++ consumer)
+  if original.hasErrors then
+    throw <| IO.userError s!"direct alias fixture did not elaborate: {(← original.leanMessages).errors}"
+  for tool in [extractDecls, extractTheorems] do
+    let result ← extractResult base tool source [("ignore_imports", toJson false)]
+    let doc ← IO.ofExcept ((result.getObjVal? "documents").bind (·.getObjVal? "picked"))
+    let content ← IO.ofExcept (doc.getObjValAs? String "content")
+    let replay ← process base cfg (content ++ consumer)
+    let lines := content.splitOn "\n"
+    unless !replay.hasErrors && lines.count "numberAlias" == 1 && lines.count "flagAlias" == 1 &&
+        !lines.contains "previewAlias" && !replay.state.env.contains `unused do
+      throw <| IO.userError s!"extracted source lost direct aliases: {content}"
+
 def extractionGeneratedDeclarations (base : BaseEnv) : IO Unit := do
   let source := r#"import Init
 open Lean

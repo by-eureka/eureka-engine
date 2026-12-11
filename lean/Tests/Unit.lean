@@ -201,6 +201,7 @@ private def runExtractionTests (base : EurekaEngine.BaseEnv) : IO Unit := do
   run_test Tests.extractionCommandScopedNotation base
   run_test Tests.extractionCommandAttributes base
   run_test Tests.extractionCommandExports base
+  run_test Tests.extractionDirectAliases base
   run_test Tests.extractionGeneratedDeclarations base
   run_test Tests.extractionGeneratedDependencies base
   run_test Tests.extractionInferredTacticDependencies base

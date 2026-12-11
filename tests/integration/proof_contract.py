@@ -4134,18 +4134,34 @@ end Other"""
                         documents = result["documents"]
                         picked = documents[name]["content"]
                         after = documents["afterRemoval"]["content"]
-                        self.assert_importable(picked + "\n", "example : key = true := picked\n", "WithRule")
+                        self.assert_importable(picked + "\n", case["consumer"], "WithRule")
                         self.assert_importable(after + "\n", "example : True := afterRemoval\n", "WithoutRule")
                         self.assertEqual(picked, case["expected"]["documents"][name]["content"])
                         self.assertIn("\ndisableRule\n", after)
                         self.assertNotIn("def spare", after)
+
+    def test_extraction_replays_aliases_added_directly_by_custom_commands(self):
+        cases = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())["additional_cases"]
+        case, = (row for row in cases if row["name"] == "extract an alias added directly by a custom command")
+        source = case["args"]["content"]
+        name = case["document"]
+        consumer = case["consumer"]
+        with core_gateway(imports="import Lean") as base:
+            for tool in ("extract_decls", "extract_theorems"):
+                for ignore_imports in (True, False):
+                    with self.subTest(tool=tool, ignore_imports=ignore_imports):
+                        result = self.run_tool(base, tool, source, ignore_imports=ignore_imports)
+                        self.assertEqual(result["lean_messages"]["errors"], [], result)
+                        content = result["documents"][name]["content"]
+                        self.assert_importable(content + "\n", consumer, "InstalledAlias")
+                        self.assertEqual(content, case["expected"]["documents"][name]["content"])
 
     def test_extraction_replays_aliases_exported_by_custom_commands(self):
         cases = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())["additional_cases"]
         case, = (row for row in cases if row["name"] == "extract an alias exported by a custom command")
         source = case["args"]["content"]
         name = case["document"]
-        consumer = 'example : True := picked\nexample : payload = 7 := rfl\n'
+        consumer = case["consumer"]
         with core_gateway(imports="import Lean") as base:
             for tool in ("extract_decls", "extract_theorems"):
                 for ignore_imports in (True, False):
@@ -4162,7 +4178,7 @@ end Other"""
                  if row["name"] == "extract a theorem using scoped notation activated by a command elaborator")
         source = case["args"]["content"]
         name = case["document"]
-        consumer = "example : (7 : Nat) = 7 := extracted\n"
+        consumer = case["consumer"]
         with core_gateway(imports="import Lean") as base:
             for tool in ("extract_decls", "extract_theorems"):
                 for ignore_imports in (True, False):
@@ -4857,10 +4873,12 @@ theorem keep : True := by bad_hint
                         source = result["documents"][case["document"]]["content"] if "document" in case else result["content"]
                         if "consumer" in case:
                             source += "\n" + case["consumer"]
+                        followup = {"ignore_imports": args.get("ignore_imports", True)}
                         if "formal_statement" in case:
-                            checked = self.run_tool(base, "verify_proof", source, formal_statement=case["formal_statement"])
+                            checked = self.run_tool(base, "verify_proof", source,
+                                                    formal_statement=case["formal_statement"], **followup)
                         else:
-                            checked = self.run_tool(base, "check", source)
+                            checked = self.run_tool(base, "check", source, **followup)
                         self.assertIs(checked["okay"], True, checked)
                         self.assertEqual(checked["failed_declarations"], case.get("unfinished", []))
                         self.assertEqual(checked["lean_messages"]["errors"], [])
