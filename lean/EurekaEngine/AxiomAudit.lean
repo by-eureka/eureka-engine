@@ -79,6 +79,7 @@ private structure Traversal where
   seenAxioms : Std.HashSet Name := {}
   axioms : Array Name := #[]
   cacheable : Bool := true
+  includeRootAxiomType : Bool := false
 
 private abbrev Summaries := Std.HashMap Name (Array Name)
 
@@ -99,7 +100,8 @@ private def Traversal.step (state : Traversal) (env importEnv : Environment) (ro
   let local? := replayed?.orElse (fun _ => parent?)
   let deps : Dependencies := match cached? with
     | some axioms => { axioms := axioms }
-    | none => axiomDependencies (local?.elim env (·.env)) importEnv isRoot name
+    | none => axiomDependencies (local?.elim env (·.env)) importEnv
+        (isRoot && !state.includeRootAxiomType) name
   for axiomName in deps.axioms do
     unless state.seenAxioms.contains axiomName do
       state := { state with
@@ -123,8 +125,9 @@ def collectAxiomsExcept (env : Environment) (root : Name) (stopAt : Array Name) 
 
 private def runAudit (env importEnv : Environment) (root : Name) (stopAt : Array Name)
     (cancelTk? : Option IO.CancelToken) (summaries? : Option Summaries := none)
-    (replay? : Option (Name → IO (Option ProofReplay)) := none) : IO Traversal := do
-  let mut state : Traversal := { pending := [(root, none)] }
+    (replay? : Option (Name → IO (Option ProofReplay)) := none)
+    (includeRootAxiomType : Bool := false) : IO Traversal := do
+  let mut state : Traversal := { pending := [(root, none)], includeRootAxiomType }
   while !state.pending.isEmpty do
     checkCancellation cancelTk?
     let (name, parent?) := state.pending.head!
@@ -143,6 +146,18 @@ private def runAudit (env importEnv : Environment) (root : Name) (stopAt : Array
 def auditAxioms (env importEnv : Environment) (root : Name) (stopAt : Array Name)
     (cancelTk? : Option IO.CancelToken) : IO (Array Name) := do
   return (← runAudit env importEnv root stopAt cancelTk?).axioms
+
+/-- The printed axioms after restoring any required proof. The print command includes
+dependencies in the type of a root axiom. -/
+def auditPrintedAxioms (env : Environment) (root : Name) (replay : Name → IO (Option ProofReplay))
+    (cancelTk? : Option IO.CancelToken) : IO (Option (Array Name)) := do
+  let restored ← IO.mkRef false
+  let replay (name : Name) := do
+    let result ← replay name
+    if result.isSome then restored.set true
+    return result
+  let result ← runAudit env env root #[] cancelTk? (replay? := some replay) (includeRootAxiomType := true)
+  return if ← restored.get then some result.axioms else none
 
 /-- Request-local summaries for a batch of declarations with the same audit policy. -/
 structure AxiomAuditCache where
