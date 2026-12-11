@@ -590,7 +590,8 @@ axioms (permitted sorries). A declaration "has errors" when elaboration did not 
 constant, or the kernel rejected it (Lean then adds it as an axiom of itself). -/
 def reportDecls (p : Processed) (decls : Array Decl) (extraAllowedAxioms : Array String := #[])
     (skipNames : Array Name := #[]) (allowedNames : Array Name := #[])
-    (cancelTk? : Option IO.CancelToken := none) : IO (Array DeclReport) := do
+    (cancelTk? : Option IO.CancelToken := none)
+    (replay? : Option (Name → IO (Option ProofReplay)) := none) : IO (Array DeclReport) := do
   checkCancellation cancelTk?
   let auditedImports? ← if decls.isEmpty then pure none else legacyAxiomImports? p
   let mut out := #[]
@@ -612,7 +613,7 @@ def reportDecls (p : Processed) (decls : Array Decl) (extraAllowedAxioms : Array
     | some n =>
       let mut axioms := #[]
       unless permitted do
-        let (result, nextCache) ← auditCache.audit env n cancelTk?
+        let (result, nextCache) ← auditCache.audit env n cancelTk? replay?
         axioms := result
         auditCache := nextCache
       -- A non-axiom that is its own axiom was rejected by the kernel and added as an axiom.

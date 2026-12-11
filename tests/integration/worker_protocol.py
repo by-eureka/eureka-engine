@@ -647,6 +647,51 @@ class CompiledWorkerProtocol(unittest.TestCase):
                         self.assertEqual(result["failed_declarations"], [], result)
                         self.assertEqual((root / name).read_text(), "run\n")
 
+    def test_check_selection_elaborates_only_referenced_proofs_once(self):
+        with tempfile.TemporaryDirectory(prefix="eureka-check-dependencies-") as directory:
+            root = Path(directory)
+            for ignore_imports in (True, False):
+                for mutual in (True, False):
+                    with self.subTest(ignore_imports=ignore_imports, mutual=mutual):
+                        markers = {
+                            name: root / f"{ignore_imports}-{mutual}-{name}"
+                            for name in ("evaluation", "helper", "target", "unrelated")
+                        }
+
+                        def record(name):
+                            return (f"IO.FS.withFile {json.dumps(str(markers[name]))} "
+                                    'IO.FS.Mode.append (fun file => file.putStr "run\\n")')
+
+                        proofs = (
+                            "theorem helper : True := by\n"
+                            f"  run_tac liftM ({record('helper')})\n"
+                            "  trivial\n"
+                            "theorem target : True := by\n"
+                            f"  run_tac liftM ({record('target')})\n"
+                            "  exact helper\n"
+                            "theorem unrelated : True := by\n"
+                            f"  run_tac liftM ({record('unrelated')})\n"
+                            "  trivial\n"
+                        )
+                        if mutual:
+                            proofs = "mutual\n" + "".join(f"  {line}\n" for line in proofs.splitlines()) + "end\n"
+                        source = (
+                            f"import Lean\n#eval {record('evaluation')}\n{proofs}"
+                            "theorem secondTarget : True := helper\n"
+                        )
+                        request = {"id": "check", "tool": "check", "args": {
+                            "content": source, "names": ["target", "secondTarget"],
+                            "ignore_imports": ignore_imports,
+                        }}
+                        _, [reply] = self.exchange([], [request], imports="import Lean")
+                        result = reply["result"]
+                        self.assertIs(result["okay"], True, result)
+                        self.assertEqual(result["failed_declarations"], [], result)
+                        self.assertEqual(result["tool_messages"]["warnings"], [], result)
+                        for name in ("evaluation", "helper", "target"):
+                            self.assertEqual(markers[name].read_text(), "run\n", result)
+                        self.assertFalse(markers["unrelated"].exists(), result)
+
     def test_generated_declaration_names_round_trip_as_selectors(self):
         source = (
             'import Init\nmacro "emitClaim" : command => '

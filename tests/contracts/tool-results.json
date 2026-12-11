@@ -255,6 +255,36 @@
   "additional_cases": [
     {
       "tool": "check",
+      "name": "check validates a selected theorem through complete helpers",
+      "args": {
+        "content": "import Init\ntheorem first : True := trivial\ntheorem helper : True := first\ntheorem target : True := helper\ntheorem unrelated : False := by exact Nat.zero\n",
+        "names": ["target"]
+      },
+      "expected": {
+        "okay": true,
+        "failed_declarations": [],
+        "tool_messages": {
+          "warnings": []
+        }
+      }
+    },
+    {
+      "tool": "check",
+      "name": "check reports an assumption in a selected theorem's helper",
+      "args": {
+        "content": "import Init\naxiom extra : True\ntheorem helper : True := extra\ntheorem target : True := helper\n",
+        "indices": [-1]
+      },
+      "expected": {
+        "okay": true,
+        "failed_declarations": ["target"],
+        "tool_messages": {
+          "warnings": ["In 'target': Axiom 'extra' is not in the allowed set of standard axioms"]
+        }
+      }
+    },
+    {
+      "tool": "check",
       "name": "check reports every goal at a shared sorry",
       "args": {
         "content": "import Init\ntheorem repeated : True ∧ 1 = 1 := by\n  constructor\n  all_goals sorry\n",

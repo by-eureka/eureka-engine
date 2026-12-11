@@ -66,9 +66,16 @@ private def axiomDependencies (env importEnv : Environment) (root : Bool) (name 
   if let some value := constValue? info then next := value.getUsedConstants.toList ++ next
   return { next, cacheable }
 
+/-- A saved theorem elaboration and its auxiliary constants. Other declarations are read
+from the selected proof's environment. -/
+structure ProofReplay where
+  root : Name
+  env : Environment
+  auxiliaries : Std.HashSet Name
+
 private structure Traversal where
-  pending : List Name
-  visited : Std.HashSet Name := {}
+  pending : List (Name × Option ProofReplay)
+  visited : Std.HashSet (Name × Option Name) := {}
   seenAxioms : Std.HashSet Name := {}
   axioms : Array Name := #[]
   cacheable : Bool := true
@@ -76,31 +83,36 @@ private structure Traversal where
 private abbrev Summaries := Std.HashMap Name (Array Name)
 
 private def Traversal.step (state : Traversal) (env importEnv : Environment) (root : Name)
-    (stopAt : Array Name) (summaries? : Option Summaries) : Traversal := Id.run do
+    (stopAt : Array Name) (summaries? : Option Summaries)
+    (replayed? : Option ProofReplay := none) : Traversal := Id.run do
   let mut state := state
-  let name :: rest := state.pending | return state
+  let (name, parent?) :: rest := state.pending | return state
   state := { state with pending := rest }
   if name != root && stopAt.contains name then return state
-  if state.visited.contains name then
+  let key := (name, parent?.map (·.root))
+  if state.visited.contains key then
     -- A summary is safe to splice in everywhere only if its root is outside a cycle.
     return { state with cacheable := state.cacheable && name != root }
-  state := { state with visited := state.visited.insert name }
+  state := { state with visited := state.visited.insert key }
   let isRoot := name == root
-  let cached? := if isRoot then none else summaries?.bind (·[name]?)
+  let cached? := if isRoot || parent?.isSome then none else summaries?.bind (·[name]?)
+  let local? := replayed?.orElse (fun _ => parent?)
   let deps : Dependencies := match cached? with
     | some axioms => { axioms := axioms }
-    | none => axiomDependencies env importEnv isRoot name
+    | none => axiomDependencies (local?.elim env (·.env)) importEnv isRoot name
   for axiomName in deps.axioms do
     unless state.seenAxioms.contains axiomName do
       state := { state with
         seenAxioms := state.seenAxioms.insert axiomName
         axioms := state.axioms.push axiomName }
-  return { state with pending := deps.next ++ state.pending, cacheable := state.cacheable && deps.cacheable }
+  return { state with
+    pending := deps.next.map (fun dep => (dep, local?.filter (·.auxiliaries.contains dep))) ++ state.pending
+    cacheable := state.cacheable && deps.cacheable }
 
 /-- Collect axioms from local declarations and an imported proof environment. -/
 def collectAxiomsExceptWithImports (env importEnv : Environment) (root : Name)
     (stopAt : Array Name) : Array Name := Id.run do
-  let mut state : Traversal := { pending := [root] }
+  let mut state : Traversal := { pending := [(root, none)] }
   while !state.pending.isEmpty do
     state := state.step env importEnv root stopAt none
   return state.axioms
@@ -110,11 +122,20 @@ def collectAxiomsExcept (env : Environment) (root : Name) (stopAt : Array Name) 
   collectAxiomsExceptWithImports env env root stopAt
 
 private def runAudit (env importEnv : Environment) (root : Name) (stopAt : Array Name)
-    (cancelTk? : Option IO.CancelToken) (summaries? : Option Summaries := none) : IO Traversal := do
-  let mut state : Traversal := { pending := [root] }
+    (cancelTk? : Option IO.CancelToken) (summaries? : Option Summaries := none)
+    (replay? : Option (Name → IO (Option ProofReplay)) := none) : IO Traversal := do
+  let mut state : Traversal := { pending := [(root, none)] }
   while !state.pending.isEmpty do
     checkCancellation cancelTk?
-    state := state.step env importEnv root stopAt summaries?
+    let (name, parent?) := state.pending.head!
+    let replayed? ← match replay? with
+      | some replay =>
+        if parent?.isNone && (name == root || !(summaries?.any (·.contains name))) &&
+            !state.visited.contains (name, none) &&
+            (name == root || !stopAt.contains name) then replay name
+        else pure none
+      | none => pure none
+    state := state.step env importEnv root stopAt summaries? replayed?
   checkCancellation cancelTk?
   return state
 
@@ -138,11 +159,13 @@ def AxiomAuditCache.empty (auditedImports? : Option Environment) (stopAt : Array
 /-- Reuse the ordered axioms of already-audited proof dependencies. A root on a cycle,
 a missing dependency, or a root axiom's shortened traversal cannot supply a summary. -/
 def AxiomAuditCache.audit (cache : AxiomAuditCache) (env : Environment)
-    (root : Name) (cancelTk? : Option IO.CancelToken) : IO (Array Name × AxiomAuditCache) := do
+    (root : Name) (cancelTk? : Option IO.CancelToken)
+    (replay? : Option (Name → IO (Option ProofReplay)) := none) :
+    IO (Array Name × AxiomAuditCache) := do
   checkCancellation cancelTk?
   let summaries := if cache.env?.any (retainsAuditContext · env) then cache.summaries else {}
   let result ← runAudit env (cache.auditedImports?.getD env) root cache.stopAt cancelTk?
-    (if env.isExporting then none else some summaries)
+    (if env.isExporting then none else some summaries) replay?
   -- Limit retained data when proofs accumulate many distinct assumptions across the file.
   let summaries :=
     if !env.isExporting && result.cacheable && !cache.stopAt.contains root && result.axioms.size ≤ 64

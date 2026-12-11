@@ -107,7 +107,7 @@ For interactive compilation feedback without an API, try the [Lean 4 Web Playgro
     Messages from the Lean compiler with `errors`, `warnings`, and `infos` lists.
     Errors here indicate invalid Lean code (syntax errors, type errors, etc.); an empty `errors` list means the code compiles.
 
-    If the tool allows declaration selection and a `names`/`indices` selection is given, elaboration is skipped for the proofs of unselected declarations, so this field reflects only the selected declarations and is otherwise incomplete.
+    When you use `names` or `indices`, the response shows diagnostics from the selected proofs and other elaborated commands. Dependency proof findings appear in `tool_messages`.
 
 ??? "`tool_messages` · dict · Messages from check tool"
     Messages from the check tool with `errors`, `warnings`, and `infos` lists.
@@ -116,12 +116,12 @@ For interactive compilation feedback without an API, try the [Lean 4 Web Playgro
 
     Validation findings — uses of `sorry`, disallowed axioms, or unsafe definitions — are reported as warnings here. Use [`verify_proof`](verify_proof.md) to treat them as errors.
 
-    If the tool allows declaration selection and a `names`/`indices` selection is given, elaboration is skipped for the proofs of unselected declarations, so this field reflects only the selected declarations and is otherwise incomplete.
+    When you use `names` or `indices`, warnings for a selected declaration include findings from the proofs it depends on. Goal diagnostics use locations in the selected proofs.
 
 ??? "`failed_declarations` · list · Declaration names that failed validation"
     List of declaration names that have compilation or validation errors. A full-file check includes named declarations emitted by command macros. These are declarations that do not compile, use `sorry`, use disallowed axioms, etc. A name that conflicts with an imported or earlier declaration is reported here. Use the location in `lean_messages.errors` to find the rejected declaration. A file-level validation finding (e.g. use of `open private`) marks every declaration in the file as failed.
 
-    If the tool allows declaration selection and a `names`/`indices` selection is given, elaboration is skipped for the proofs of unselected declarations, so this field reflects only the selected declarations and is otherwise incomplete.
+    When you use `names` or `indices`, a selected declaration also fails if a proof it depends on is incomplete or uses a disallowed axiom. The checker skips unrelated theorem bodies.
 
 ??? "`timings` · dict · Execution timing breakdown"
     Timing information in milliseconds for various stages of processing.
