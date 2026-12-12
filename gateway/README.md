@@ -92,6 +92,17 @@ default to `examples/simple` and `pool-packages-tapis` under that root. Use
 Lean release for the bundled Comparator and `lean-4.33.0` for the standalone one.
 `COMPARATOR_TIMEOUT` controls the maximum runtime in seconds.
 
+For a checkout prepared with the [stable Harness setup](https://github.com/by-eureka/eureka/tree/main#quick-start),
+set these paths in `gateway.env` before starting the gateway.
+
+```sh
+COMPARATOR_ROOT="$HOME/eureka-stable"
+COMPARATOR_PACKAGES="$COMPARATOR_ROOT/lean-packages-stable"
+```
+
+If you set `COMPARATOR_TEMPLATE` or `COMPARATOR_ENVIRONMENT` explicitly, match them to
+the toolchain in that checkout's `examples/simple/lean-toolchain`.
+
 ## Worker protocol
 
 With `ignore_imports=false`, the worker starts a disposable process using the Lean runtime resolved at warm startup. It loads the submitted files’ headers before elaborating their bodies. A missing module appears in the Lean diagnostics. The process exits when the request finishes, reaches its deadline, or loses its parent. The deadline covers initialization, including runtime discovery when the strict worker is launched directly. Its reply uses a private temporary file so subprocess output streams cannot delay the result. Requests using the default import policy use the preloaded environment. If the submitted imports differ in order or modifiers, the worker returns the configured header with the processed source.
