@@ -163,7 +163,8 @@ def extractProofStates : Tool := fun base args cancelTk? => do
   let t0 ← tryIO nowMs
   let content ← Args.str args "content"
   let common ← CommonArgs.parse args
-  let p ← runProcess base (common.toConfig cancelTk?) content common.timeoutSeconds
+  let cfg := { common.toConfig cancelTk? with captureTacticSnapshots := true }
+  let p ← runProcess base cfg content common.timeoutSeconds
   tryLeanIO common.timeoutSeconds do
     let fm := p.inputCtx.fileMap
     let ends := lineEnds p.content

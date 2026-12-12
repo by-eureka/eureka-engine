@@ -85,7 +85,7 @@ Look at `proof_states` for line 2 to see the goal `n + 0 = n`. Lines 4 and 5 eac
 ## Output Fields
 
 ??? "`proof_states` · list · Per-line proof states"
-    List of `{line, proof_state}` objects, one per line that has a tactic proof state, in file order. `line` is the 1-based line number in `content`. `proof_state` is the pretty-printed goal state at the end of that line. Comment and blank lines can share the same pending goal and report its text at different line numbers. Lean 4.33's incremental editor can show the enclosing goal on an indented blank line after a completed nested proof.
+    List of `{line, proof_state}` objects, one per line that has a tactic proof state, in file order. `line` is the 1-based line number in `content`. `proof_state` is the pretty-printed goal state at the end of that line. Comment and blank lines can share the same pending goal and report its text at different line numbers. After a nested proof closes, nearby blank and comment lines can show the enclosing goal. The worker uses the tactic spans produced by its Lean version's incremental elaborator.
 
     The combined proof-state text, including repeated states, is capped at 10,000,000 characters. When the cap is reached, proof states for the remaining lines are omitted, `truncated` is set to `true`, and a warning is added to `tool_messages`.
 

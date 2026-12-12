@@ -158,6 +158,8 @@ structure ProcessConfig where
   captureReaderEnv : Bool := false
   /-- Record the universe names in scope when each declaration is elaborated. -/
   captureDeclarationUniverses : Bool := false
+  /-- Keep the editor's incremental tactic spans in the elaborated info trees. -/
+  captureTacticSnapshots : Bool := false
 
 /-- The options Mathlib conventionally uses (`mathlib_options=true`). -/
 def mathlibPreset (opts : Options) : Options :=
@@ -337,14 +339,20 @@ private def waitForSnapshots (finished : Task Unit)
   IO.wait finished
 
 /-- Finish asynchronously elaborated proof bodies before recording the command's results. -/
-private def completeCommand (state : Command.State) (cancelTk? : Option IO.CancelToken) :
+private def completeCommand (state : Command.State) (ctx : Command.Context) :
     IO Command.State := do
   let mut state := state
-  if !state.snapshotTasks.isEmpty then
-    let snapshots : Lean.Language.SnapshotTree := .mk { diagnostics := .empty } state.snapshotTasks
+  let mut tasks := state.snapshotTasks
+  if let some snap := ctx.snap? then
+    -- Incremental elaborators move diagnostics onto their command snapshot.
+    -- Keep only the command messages that have not already been reported there.
+    state := { state with messages := { state.messages with reported := {} } }
+    tasks := tasks.push <| Language.SnapshotTask.finished none (Language.toSnapshotTree snap.new.result!.get)
+  if !tasks.isEmpty then
+    let snapshots : Lean.Language.SnapshotTree := .mk { diagnostics := .empty } tasks
     let finished ← snapshots.waitAll
-    waitForSnapshots finished state.snapshotTasks cancelTk?
-    checkCancellation cancelTk?
+    waitForSnapshots finished tasks ctx.cancelTk?
+    checkCancellation ctx.cancelTk?
     let messages := snapshots.getAll.foldl (fun messages snapshot =>
       -- Reported messages were inherited from the parent command or snapshot.
       snapshot.diagnostics.msgLog.toArray.foldl (fun log msg => log.add msg) messages) state.messages
@@ -356,9 +364,12 @@ private def completeCommand (state : Command.State) (cancelTk? : Option IO.Cance
 private def runElabCommand (ctx : Command.Context) (state : Command.State)
     (action : Command.CommandElabM α) : IO (Except Exception (α × Command.State)) := do
   checkCancellation ctx.cancelTk?
-  match ← (action.run ctx |>.run state).toIO' with
+  let result ← (action.run ctx |>.run state).toIO'
+  -- Commands without incremental elaboration can leave this promise unresolved.
+  if let some snap := ctx.snap? then snap.new.resolve default
+  match result with
   | .ok (value, state) =>
-    let state ← completeCommand state ctx.cancelTk?
+    let state ← completeCommand state ctx
     checkCancellation ctx.cancelTk?
     return .ok (value, state)
   | .error e =>
@@ -634,8 +645,12 @@ def process (base : BaseEnv) (cfg : ProcessConfig) (content : String) : IO Proce
     let mut trees : Array InfoTree := #[]
     let mut aborted? : Option String := none
     if let some action := commandAction? cfg.elaborate elabStx then
+      let snap? : Option (Language.SnapshotBundle Language.DynamicSnapshot) ←
+        if cfg.captureTacticSnapshots then
+          pure <| some { old? := none, new := ← IO.Promise.new }
+        else pure none
       let cmdCtx : Command.Context :=
-        { cmdPos, fileName := ictx.fileName, fileMap := ictx.fileMap, snap? := none, cancelTk? := cfg.cancelTk? }
+        { cmdPos, fileName := ictx.fileName, fileMap := ictx.fileMap, snap?, cancelTk? := cfg.cancelTk? }
       -- Older compilers append each command's trees to the incoming forest.
       let st0 := { st with messages := {}, infoState := { st.infoState with trees := {} } }
       match ← runElabCommand cmdCtx st0 action with
