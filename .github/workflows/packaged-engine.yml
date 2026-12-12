@@ -35,7 +35,7 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: by-eureka/image-builds
-          ref: ${{ (github.base_ref || github.ref_name) == 'dev' && 'f28b75b1c97541b91d18ab0aac315179e84e4748' || 'aa5534ae8fea57392c69f798c9748b435e266f25' }}
+          ref: ${{ (github.base_ref || github.ref_name) == 'dev' && 'f28b75b1c97541b91d18ab0aac315179e84e4748' || '91f3964b8fe80b784fe7f84ab592119be91f47e3' }}
           path: .ci/image-builds
           persist-credentials: false
       - name: Stage the proposed worker and catalog for the release build
@@ -66,7 +66,7 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: by-eureka/eureka
-          ref: dd533f6177699344038708f9e28ec9eaf019417b
+          ref: 9ab779b6a1ed12ce61f65c257551ea8c8fe92538
           path: .ci/controller
           persist-credentials: false
       - name: Check out the CI bubblewrap helper
@@ -74,7 +74,7 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: by-eureka/eureka-vscode
-          ref: d7033016b7eb1f34907e54e39ebb83396910f60e
+          ref: 4077366dc5346c4aeffc12aadcf84432b87a36c7
           path: .ci/extension
           persist-credentials: false
       - name: Check proof verdicts with the harness's bundled Comparator

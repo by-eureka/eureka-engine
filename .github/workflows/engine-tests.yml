@@ -88,7 +88,7 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: by-eureka/image-builds
-          ref: ${{ (github.base_ref || github.ref_name) == 'dev' && 'f28b75b1c97541b91d18ab0aac315179e84e4748' || 'f69ed67c22c90e606e33ea29822412bdb9677717' }}
+          ref: ${{ (github.base_ref || github.ref_name) == 'dev' && 'f28b75b1c97541b91d18ab0aac315179e84e4748' || '91f3964b8fe80b784fe7f84ab592119be91f47e3' }}
           path: .ci/image-builds
           persist-credentials: false
           sparse-checkout-cone-mode: false
@@ -97,7 +97,7 @@ jobs:
             /beam/smoke.py
             /tests/integration/lake_cache_retry.py
       - name: Import an artifact after retrying the Engine cache download
-        if: matrix.version == '4.35.0' && (github.base_ref || github.ref_name) == 'dev'
+        if: matrix.version == '4.35.0'
         run: |
           python3 .ci/image-builds/tests/integration/lake_cache_retry.py \
             --lean-version "${ELAN_TOOLCHAIN##*:v}" --prepare-script docker/prepare-project.py
