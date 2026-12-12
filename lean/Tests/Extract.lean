@@ -839,6 +839,9 @@ macro "hold" : tactic => `(tactic| skip)
 theorem mixed (n : Nat) : n = n ∧ True := by
   have localProof : True := by
     exact (by trivial)
+    -- α follows the completed nested proof
+  /- Additional notes before the enclosing tactic
+     can still carry the enclosing goal. -/
   constructor
   all_goals
     hold
@@ -868,7 +871,7 @@ theorem incomplete : True := by
   for ending in ["\n", "\r\n"] do
     let source := source.replace "\n" ending
     let result ← extractResult base extractProofStates source
-    let processed ← process base {} source
+    let processed ← process base { captureTacticSnapshots := true } source
     let fm := processed.inputCtx.fileMap
     let ends := lineEnds processed.content
     let mut expected := #[]
@@ -889,6 +892,18 @@ theorem incomplete : True := by
     let actual ← IO.ofExcept (result.getObjValAs? (Array Json) "proof_states")
     unless !actual.isEmpty && actual == expected do
       throw <| IO.userError s!"proof states differ from the editor lookup: {actual}"
+
+def proofStateSnapshotDiagnostics (base : BaseEnv) : IO Unit := do
+  for async in [false, true] do
+    let source := s!"import Init\nset_option Elab.async {async}\n" ++
+      "theorem unfinished : False := by\n  have h : True := by\n    trivial\n  skip\n" ++
+      "theorem admitted : True := by sorry\n#check admitted\n"
+    let expected ← (← process base {} source).leanMessages
+    let result ← extractResult base extractProofStates source
+    let actual ← IO.ofExcept (result.getObjValAs? Msgs "lean_messages")
+    unless expected.errors.size == 1 && expected.warnings.size == 1 && expected.infos.size == 1 &&
+        actual.errors == expected.errors && actual.warnings == expected.warnings && actual.infos == expected.infos do
+      throw <| IO.userError s!"proof state snapshots changed Lean diagnostics (Elab.async={async}): {result}"
 
 def proofStatesReuseRendering (base : BaseEnv) : IO Unit := IO.FS.withTempDir fun dir => do
   let rendered := dir / "rendered"

@@ -2157,26 +2157,29 @@ end Other"""
                     self.assertIs(result["truncated"], False)
                     self.assertEqual(result["proof_states"], expected)
 
+    def editor_goals(self, fixture, source):
+        fixture.write_bytes(source.encode("utf-8"))
+        workdir = ROOT / "lean"
+        prefix = subprocess.check_output(["lean", "--print-prefix"], cwd=workdir, text=True).strip()
+        lean = Path(prefix) / "bin/lean"
+        oracle = ROOT / "tests/integration/editor_goals.lean"
+        editor = subprocess.run([lean, "--run", oracle, lean, fixture], cwd=workdir,
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(editor.returncode, 0, editor.stdout + editor.stderr)
+        return json.loads(editor.stdout)
+
     def test_proof_states_match_the_language_server_at_line_ends(self):
         contract = json.loads((ROOT / "tests/contracts/tool-results.json").read_text())
         case, = (row for row in contract["additional_cases"]
                  if row["name"] == "read nested goals with asynchronous elaboration")
         header = "import Init\n"
         body = case["args"]["content"].removeprefix(header)
-        lean = ROOT / "lean"
-        oracle = ROOT / "tests/integration/editor_goals.lean"
-        compiler = Path(subprocess.check_output(["lean", "--print-prefix"], cwd=lean, text=True).strip())
-        server = compiler / "bin/lean"
         with tempfile.TemporaryDirectory() as tmp, core_gateway(reuse_worker=True) as base:
             fixture = Path(tmp) / "EditorGoals.lean"
             for line_break in ("\n", "\r\n"):
                 for ending in ("", "\n"):
                     expected_source = (header + body + ending).replace("\n", line_break)
-                    fixture.write_bytes(expected_source.encode("utf-8"))
-                    command = [str(server), "--run", str(oracle), str(server), str(fixture)]
-                    editor = subprocess.run(command, cwd=lean, capture_output=True, text=True, timeout=30)
-                    self.assertEqual(editor.returncode, 0, editor.stdout + editor.stderr)
-                    expected = json.loads(editor.stdout)
+                    expected = self.editor_goals(fixture, expected_source)
                     if not ending:
                         self.assertEqual(expected, case["expected"]["proof_states"])
                     for mode, imports, ignore_imports in (
@@ -2191,6 +2194,34 @@ end Other"""
                             self.assertTrue(any(case["leanError"] in message
                                                 for message in result["lean_messages"]["errors"]), result)
                             self.assertEqual(result["proof_states"], expected)
+
+    def test_proof_states_match_the_editor_after_completed_nested_proofs(self):
+        source = (
+            "import Init\n"
+            "theorem demo : True ∧ True := by\n"
+            "  constructor\n"
+            "  · have h : True := by\n"
+            "      trivial\n"
+            "      -- The outer goal is still pending. α\n"
+            "      \n"
+            "    /- A comment before the enclosing tactic\n"
+            "       that closes the proof. -/\n"
+            "    exact h\n"
+            "  · trivial\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp, core_gateway(reuse_worker=True) as base:
+            fixture = Path(tmp) / "EditorNestedGoals.lean"
+            for line_break in ("\n", "\r\n"):
+                content = source.replace("\n", line_break)
+                expected = self.editor_goals(fixture, content)
+                self.assertTrue(any(row["line"] == 6 for row in expected), expected)
+                for cached in (True, False):
+                    with self.subTest(line_break=repr(line_break), cached=cached):
+                        result = self.run_tool(base, "extract_proof_states", content, ignore_imports=cached)
+                        self.assertEqual(result["content"], content)
+                        self.assertEqual(result["lean_messages"]["errors"], [], result)
+                        self.assertIs(result["truncated"], False)
+                        self.assertEqual(result["proof_states"], expected)
 
     def test_bulk_selection_reports_only_the_selected_goals_and_errors(self):
         count = 80
