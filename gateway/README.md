@@ -58,32 +58,54 @@ wording: `{"user_error": "invalid args: content: String expected"}`,
 `{"user_error": "Unknown environment: X. Available environments: a, b"}`. Everything else is left
 to the worker. Successful responses are cached by sha256 of the tool and the canonical JSON of the
 arguments (without `timeout_seconds`); a hit is served with `info.cached_response = true`, a new
-`request_id` and zero timings. Fatal results are never cached.
+`request_id` and zero queue and execution times. The worker timings in the cached response describe
+the original execution. Fatal results are never cached.
 
 `info`: `request_id`, `environment`, `total_request_time_ms`, `queue_time_ms`,
 `execution_time_ms`, `cached_response`, `_executor_commit_sha` (the repo's HEAD, or null),
 `_executor_docker_image_id` (the environment's local image id, or null), `environment_pool_size`
 (the configured warm count).
 
+The worker's `timings.total_ms` includes formatting Lean diagnostics. The gateway reports queue,
+execution and request times separately in `info`.
+
 ## Comparator verification (extension)
 
-`verify_proof` accepts `use_comparator: true`. After the worker's elaborator-level check passes,
-the gateway judges the proof again with Lean FRO's [Comparator](https://github.com/leanprover/comparator)
-on the host (`gateway/comparator.py`): a fresh copy of the harness's problem template gets the
-statement as `Challenge.lean` and the candidate as `Solution.lean`, the prebuilt packages are
-linked in, and `lake env comparator config.json` runs as a transient systemd user unit (landrun
-sandboxes inside), as the harness does. The worker lists the statement's theorems and sorried
-definitions in a private `_formal_declarations` field, which the gateway removes. The verdict is
-returned as `comparator: {okay, verdict, report}`; a rejection or failure also sets `okay: false`
-and adds a `tool_messages` error, and `timings.comparator_ms` records the cost (tens of seconds).
-Comparator is only run for the environment whose toolchain matches the host's Comparator build
-(`COMPARATOR_ENVIRONMENT`, default `lean-4.33.0`); elsewhere the field says `unavailable`.
-Settings: `COMPARATOR_ROOT` (default `~/eureka`), `COMPARATOR_PACKAGES`, `COMPARATOR_TEMPLATE`,
-`COMPARATOR_TIMEOUT`.
+`verify_proof` accepts `use_comparator: true` to check the proof independently on the gateway
+host. The gateway copies the harness template, writes the statement and candidate into separate
+modules, and runs Comparator in a transient systemd user unit. Templates pinned to a Lean
+release from 4.35 onwards use `lake comparator --config config.json` with bubblewrap and a
+read-only mount of the prebuilt packages. Older templates use the standalone Comparator and
+lean4export with landrun. [Standalone Comparator](https://github.com/leanprover/comparator)
+
+The worker reports the statement's theorems and definition holes privately to the gateway.
+The API returns `comparator: {okay, verdict, report}` and `timings.comparator_ms` when Comparator
+runs. A rejection or execution failure sets `okay: false` and adds a tool error. Requests in
+other Engine environments return an `unavailable` Comparator verdict.
+Macro-scoped theorem and definition obligations require separate names for the challenge and
+solution. The bundled Comparator reports an `error` verdict for these obligations before starting
+the comparison.
+
+`COMPARATOR_ROOT` defaults to `~/eureka`, and `COMPARATOR_TEMPLATE` and `COMPARATOR_PACKAGES`
+default to `examples/simple` and `pool-packages-tapis` under that root. Use
+`COMPARATOR_ENVIRONMENT` to set the matching Engine environment. It defaults to the template's
+Lean release for the bundled Comparator and `lean-4.33.0` for the standalone one.
+`COMPARATOR_TIMEOUT` controls the maximum runtime in seconds.
+
+For a checkout prepared with the [stable Harness setup](https://github.com/by-eureka/eureka/tree/main#quick-start),
+set these paths in `gateway.env` before starting the gateway.
+
+```sh
+COMPARATOR_ROOT="$HOME/eureka-stable"
+COMPARATOR_PACKAGES="$COMPARATOR_ROOT/lean-packages-stable"
+```
+
+If you set `COMPARATOR_TEMPLATE` or `COMPARATOR_ENVIRONMENT` explicitly, match them to
+the toolchain in that checkout's `examples/simple/lean-toolchain`.
 
 ## Worker protocol
 
-With `ignore_imports=false`, the worker starts a disposable process in the same environment for that request. It loads the submitted files’ headers before elaborating their bodies. A missing module appears in the Lean diagnostics. The process exits when the request finishes, reaches its deadline, or loses its parent. Requests using the default import policy continue to use the preloaded environment.
+With `ignore_imports=false`, the worker starts a disposable process using the Lean runtime resolved at warm startup. It loads the submitted files’ headers before elaborating their bodies. A missing module appears in the Lean diagnostics. The process exits when the request finishes, reaches its deadline, or loses its parent. The deadline covers initialization, including runtime discovery when the strict worker is launched directly. Its reply uses a private temporary file so subprocess output streams cannot delay the result. Requests using the default import policy use the preloaded environment. If the submitted imports differ in order or modifiers, the worker returns the configured header with the processed source.
 
 A worker is a process reading request lines from stdin and writing response lines to stdout;
 stderr is log output, relayed to the gateway log with a `[eureka-<env>-<id>]` prefix. The docker
@@ -92,31 +114,44 @@ backend runs
 ```
 docker run --rm -i --init --network none --read-only --tmpfs /tmp:size=1g --memory 16g --memory-swap 16g
            --cpus 2 --pids-limit 512 --cap-drop ALL --security-opt no-new-privileges --user 1000:1000
-           --name eureka-<env>-<shortid> --label eureka-engine.worker=1 <image>
+           --name eureka-<env>-<shortid> --label eureka-engine.worker=1
+           --label "eureka-engine.checkout=<resolved checkout path>" <image>
 ```
 
 and the image's entrypoint is the worker; the subprocess backend runs `WORKER_COMMAND` with
 `EUREKA_ENVIRONMENT` set.
 
-1. The worker loads the header configured by `ENGINE_IMPORTS` or `--imports`, then prints `{"event": "ready", "environment": "...", "imports": [...], "import_ms": N}`. The header accepts Lean imports and comments. An invalid header or a missing module writes a diagnostic to stderr and exits before the worker reads any requests.
+`scripts/stop.sh` uses the checkout label to clean up workers left by that checkout. A clean
+gateway shutdown still reaps its own workers started before this label was introduced.
+
+1. The worker loads the header configured by `ENGINE_IMPORTS` or `--imports`, then prints `{"event": "ready", "environment": "...", "imports": [...], "import_ms": N}`. The header accepts Lean imports, `module`, `prelude`, and comments. Lean applies the configured module mode and import visibility when the worker reuses this environment. An invalid header or a missing module writes a diagnostic to stderr and exits before the worker reads any requests.
    Nothing is sent before that line; `WORKER_START_TIMEOUT` bounds the wait.
 2. Each request is one line: `{"id": "<uuid>", "tool": "check", "args": {...}}`. `args` is the
    request body minus `environment`, with `timeout_seconds` always present (the worker's
-   cooperative budget).
+   cooperative budget). The frontend checks the budget before and after commands. Diagnostic
+   formatting checks it between messages, and the worker checks it again after encoding the response.
+   A positive budget below one millisecond returns `LeanTimeout` before the worker dispatches the request.
+   A request ends with a newline. If stdin closes mid-line, the warm worker discards that request
+   and the strict-import child exits before Lean runtime discovery.
 3. The response is one line: `{"id": "<uuid>", "result": {...}}`, where `result` is the response
-   body or a fatal envelope. Lines may be tens of megabytes.
+   body or a fatal envelope. The ready and response lines must end in a newline within 64 MiB.
+   The warm worker also requires the newline in the strict-import child's private reply.
 
 What the gateway does when things go wrong:
 
 | Event | Response | Worker |
 |---|---|---|
-| no response within `timeout_seconds` + grace | `{"error": "lean worker timeout after Ns", "error_type": "LeanTimeout"}` | `docker kill` |
+| request transfer and response exceed `timeout_seconds` + grace | `{"error": "lean worker timeout after Ns", "error_type": "LeanTimeout"}` | `docker kill` |
 | exit 137 or `.State.OOMKilled` | `{"error": "signal: killed (memory limit exceeded)", "error_type": "LeanResourceExceeded"}` | gone; not retried |
 | any other exit, or a line that is not `{"id": <ours>, "result": {...}}` | retried on a fresh worker, then `{"error": "All executors failed after N attempt(s)"}` | killed, never reused |
 | no worker ready within `QUEUE_TIMEOUT` (600 s) | `{"error": "No executor became available for <env> within Ns"}` | |
 
+When stdout closes, the gateway waits up to one second for an exit code, within the remaining
+startup or request budget. If the process is still running, the gateway retires it and retries.
+
 After every request the worker is recycled (`RECYCLE_WORKERS=always`): killed, and a fresh one
-started in the background so the warm count is restored. Each environment keeps
+started in the background so the warm count is restored. With `RECYCLE_WORKERS=never`, the warm
+worker reuses one deadline watcher and releases each request's deadline before replying. Each environment keeps
 `max(warm, queued requests)` workers idle or starting, up to `MAX_WORKERS_PER_ENV`; requests
 queue FIFO when all workers are busy.
 

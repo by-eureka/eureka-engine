@@ -2,9 +2,13 @@ name: Engine tests
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, dev]
 permissions:
   contents: read
+
+concurrency:
+  group: engine-tests-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   gateway:
@@ -34,16 +38,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: [pinned, '4.21.0', '4.22.0', '4.23.0', '4.24.0', '4.25.1', '4.26.0', '4.35.0']
+        # TauCeti ships with the 4.36.0 release candidate.
+        version: [pinned, '4.21.0', '4.22.0', '4.23.0', '4.24.0', '4.25.1', '4.26.0', '4.35.0', '4.36.0-rc1']
         include:
           - version: pinned
             coverage: engine-lean-native-unit-coverage
+            plausible: b7eb3304aeae834b12dda98993a37f6a41f6f0bb
           - version: '4.21.0'
             coverage: engine-lean-native-unit-coverage-4.21.0
+            plausible: c4aa78186d388e50a436e8362b947bae125a2933
           - version: '4.23.0'
             coverage: engine-lean-native-unit-coverage-4.23.0
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # Coverage jobs also run the compiled HTTP proof and recovery suites.
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
@@ -80,13 +88,19 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: by-eureka/image-builds
-          ref: f69ed67c22c90e606e33ea29822412bdb9677717
+          ref: ${{ (github.base_ref || github.ref_name) == 'dev' && 'f28b75b1c97541b91d18ab0aac315179e84e4748' || '91f3964b8fe80b784fe7f84ab592119be91f47e3' }}
           path: .ci/image-builds
           persist-credentials: false
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /scripts/smoke.py
             /beam/smoke.py
+            /tests/integration/lake_cache_retry.py
+      - name: Import an artifact after retrying the Engine cache download
+        if: matrix.version == '4.35.0'
+        run: |
+          python3 .ci/image-builds/tests/integration/lake_cache_retry.py \
+            --lean-version "${ELAN_TOOLCHAIN##*:v}" --prepare-script docker/prepare-project.py
       - name: Exercise the release client against this worker
         working-directory: lean
         run: |
@@ -95,58 +109,126 @@ jobs:
           verify_engine([".lake/build/bin/engine-worker", "--name", "core", "--imports", "import Init"],
                         "import Init", "core", 120)
           PYTHON
-      - name: Run the native Lean unit suite
+      - name: Build the native test driver
         working-directory: lean
-        run: lake test
-      - name: Measure native unit coverage across the worker
+        run: timeout --verbose --kill-after=15s 300s lake build unitTests
+      - name: Run native worker and transformation tests
+        working-directory: lean
+        run: timeout --verbose --kill-after=15s 300s lake env .lake/build/bin/unitTests --suite engine
+      - name: Run native verification and disproof tests
+        working-directory: lean
+        run: timeout --verbose --kill-after=15s 300s lake env .lake/build/bin/unitTests --suite proof-checks
+      - name: Measure native unit and compiled worker coverage
+        id: native_coverage
         if: matrix.coverage != ''
         env:
           CC: clang-18
           LLVM_COV: llvm-cov-18
           LLVM_PROFDATA: llvm-profdata-18
-        run: python3 tests/native_coverage.py "$RUNNER_TEMP/lean-native-unit.json" --lcov "$RUNNER_TEMP/lean-native-unit.lcov"
+          TEST_VERSION: ${{ matrix.version }}
+        run: |
+          http=()
+          if [ "$TEST_VERSION" = pinned ]; then
+            http=(--http-report "$RUNNER_TEMP/lean-native-http.json" --http-lcov "$RUNNER_TEMP/lean-native-http.lcov")
+          fi
+          python3 tests/native_coverage.py "$RUNNER_TEMP/lean-native-unit.json" \
+            --lcov "$RUNNER_TEMP/lean-native-unit.lcov" \
+            --protocol-report "$RUNNER_TEMP/lean-native-protocol.json" \
+            --protocol-lcov "$RUNNER_TEMP/lean-native-protocol.lcov" "${http[@]}"
       - name: Check pinned worker coverage
         if: matrix.version == 'pinned'
         run: |
           report="$RUNNER_TEMP/lean-native-unit.json"
-          jq -e '.data[0].totals | .functions.percent >= 51 and .branches.percent >= 42 and .lines.percent >= 48' "$report"
+          jq -e '.data[0].totals |
+            .functions.percent >= 52.5 and .branches.percent >= 48.5 and .lines.percent >= 54' "$report"
           jq -e '.data[0].files | INDEX(.filename | split("/") | last) |
             .["Merge.c"].summary as $merge | .["Disprove.c"].summary as $disprove |
-            .["Extract.c"].summary as $extract | .["Lemmas.c"].summary as $lemmas |
+            .["Extract.c"].summary as $extract | .["ProofStates.c"].summary as $proofStates |
+            .["Lemmas.c"].summary as $lemmas |
             .["EurekaEngine.c"].summary as $dispatch | .["Transform.c"].summary as $transform |
             .["Repair.c"].summary as $repair | .["Verify.c"].summary as $verify |
             .["Check.c"].summary as $check | .["Worker.c"].summary as $worker |
-            $check.lines.percent >= 39 and $check.branches.percent >= 31 and
-            $worker.lines.percent >= 67 and $worker.branches.percent >= 64 and
-            $verify.lines.percent >= 43 and $verify.branches.percent >= 37 and
-            $repair.lines.percent >= 45 and $repair.branches.percent >= 40 and
-            $transform.lines.percent >= 52 and $transform.branches.percent >= 47.5 and
-            $dispatch.lines.percent >= 85 and $dispatch.branches.percent >= 55 and
-            $lemmas.lines.percent >= 44 and $lemmas.branches.percent >= 37 and
-            $extract.lines.percent >= 57 and $extract.branches.percent >= 49 and
-            $merge.lines.percent >= 57 and $merge.branches.percent >= 52 and
-            $disprove.lines.percent >= 36 and $disprove.branches.percent >= 30' "$report"
+            .["Frontend.c"].summary as $frontend | .["Decls.c"].summary as $decls |
+            .["AxiomAudit.c"].summary as $axiomAudit |
+            .["ElaboratedDecls.c"].summary as $elaborated |
+            .["Compat.c"].summary as $compat | .["Util.c"].summary as $util |
+            .["StrictProcess.c"].summary as $strict | .["Deadline.c"].summary as $deadline |
+            $check.lines.percent >= 52.75 and $check.branches.percent >= 46.75 and
+            $worker.lines.percent >= 71.5 and $worker.branches.percent >= 67 and
+            $verify.lines.percent >= 57 and $verify.branches.percent >= 53 and
+            $repair.lines.percent >= 54.1 and $repair.branches.percent >= 50.5 and
+            $transform.lines.percent >= 53 and $transform.branches.percent >= 48.75 and
+            $dispatch.lines.percent >= 85 and $dispatch.branches.percent >= 58 and
+            $lemmas.lines.percent >= 52.5 and $lemmas.branches.percent >= 46.75 and
+            $extract.lines.percent >= 66.5 and $extract.branches.percent >= 59 and
+            $proofStates.lines.percent >= 49 and $proofStates.branches.percent >= 45 and
+            $merge.lines.percent >= 60.5 and $merge.branches.percent >= 56 and
+            $disprove.lines.percent >= 51.25 and $disprove.branches.percent >= 47.25 and
+            $frontend.lines.percent >= 57.5 and $frontend.branches.percent >= 51.5 and
+            $decls.lines.percent >= 62 and $decls.branches.percent >= 57.25 and
+            $axiomAudit.lines.percent >= 60 and $axiomAudit.branches.percent >= 58.5 and
+            $elaborated.lines.percent >= 61.5 and $elaborated.branches.percent >= 57.5 and
+            $compat.lines.percent >= 55 and $compat.branches.percent >= 66 and
+            $util.lines.percent >= 53 and $util.branches.percent >= 55 and
+            $strict.lines.percent >= 49.5 and $strict.branches.percent >= 43.5 and
+            $deadline.lines.percent >= 48.5 and $deadline.branches.percent >= 45' "$report"
+      - name: Check pinned worker protocol coverage
+        if: matrix.version == 'pinned'
+        run: |
+          jq -e '.data[0].files | INDEX(.filename | split("/") | last) |
+            .["Main.c"].summary as $main | .["StrictProcess.c"].summary as $strict |
+            .["Deadline.c"].summary as $deadline |
+            $main.lines.percent >= 50 and $main.branches.percent >= 46 and
+            $strict.lines.percent >= 43.5 and $strict.branches.percent >= 37 and
+            $deadline.lines.percent >= 45.75 and $deadline.branches.percent >= 42.25' "$RUNNER_TEMP/lean-native-protocol.json"
+      - name: Check pinned HTTP worker coverage
+        if: matrix.version == 'pinned'
+        run: |
+          jq -e '.data[0] |
+            (.totals | .lines.percent >= 50 and .branches.percent >= 45) and
+            (.files | INDEX(.filename | split("/") | last) |
+              .["Repair.c"].summary as $repair | .["Transform.c"].summary as $transform |
+              .["Verify.c"].summary as $verify |
+              $repair.lines.percent >= 50 and $repair.branches.percent >= 45 and
+              $transform.lines.percent >= 46 and $transform.branches.percent >= 41 and
+              $verify.lines.percent >= 49 and $verify.branches.percent >= 44)' "$RUNNER_TEMP/lean-native-http.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: matrix.coverage != ''
+        if: ${{ !cancelled() && steps.native_coverage.outcome == 'success' }}
         with:
           name: ${{ matrix.coverage }}
           path: |
             ${{ runner.temp }}/lean-native-unit.json
             ${{ runner.temp }}/lean-native-unit.lcov
           if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ !cancelled() && steps.native_coverage.outcome == 'success' }}
+        with:
+          name: engine-lean-native-protocol-coverage-${{ matrix.version }}
+          path: |
+            ${{ runner.temp }}/lean-native-protocol.json
+            ${{ runner.temp }}/lean-native-protocol.lcov
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ !cancelled() && matrix.version == 'pinned' && steps.native_coverage.outcome == 'success' }}
+        with:
+          name: engine-lean-native-http-coverage
+          path: |
+            ${{ runner.temp }}/lean-native-http.json
+            ${{ runner.temp }}/lean-native-http.lcov
+          if-no-files-found: error
       - name: Verify the worker protocol and HTTP proof results
-        if: ${{ !cancelled() && steps.worker.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.worker.outcome == 'success' && (matrix.version != 'pinned' || steps.native_coverage.outcome != 'success') }}
         run: python3 -m unittest tests.integration.worker_protocol tests.integration.proof_contract tests.integration.pool_recovery -v
-      - name: Check out the pinned runtime's Plausible library
-        if: matrix.version == 'pinned'
+      - name: Check out the runtime's Plausible library
+        if: matrix.plausible != ''
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: leanprover-community/plausible
-          ref: b7eb3304aeae834b12dda98993a37f6a41f6f0bb
+          ref: ${{ matrix.plausible }}
           path: .ci/plausible
           persist-credentials: false
-      - name: Verify a real Plausible counterexample through HTTP
-        if: matrix.version == 'pinned'
+      - name: Verify Plausible witnesses and setup diagnostics through HTTP
+        if: matrix.plausible != ''
         run: |
           (cd .ci/plausible && lake build Plausible)
           PLAUSIBLE_DIR=.ci/plausible python3 -m unittest -v tests.integration.plausible

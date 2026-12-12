@@ -211,7 +211,7 @@
         ]
       },
       "contains": "lemma answer.sorried_1",
-      "unfinished": ["Demo.answer"],
+      "unfinished": ["Demo.answer.sorried_1", "Demo.answer"],
       "consumer": "example (n : Nat) : Demo.Values.next n = n + 1 := @Demo.answer.sorried_1 n\nexample : ¬False := Demo.answer.sorried"
     },
     "disprove": {
@@ -253,6 +253,1508 @@
     }
   },
   "additional_cases": [
+    {
+      "tool": "check",
+      "name": "check validates a selected theorem through complete helpers",
+      "args": {
+        "content": "import Init\ntheorem first : True := trivial\ntheorem helper : True := first\ntheorem target : True := helper\ntheorem unrelated : False := by exact Nat.zero\n",
+        "names": ["target"]
+      },
+      "expected": {
+        "okay": true,
+        "failed_declarations": [],
+        "tool_messages": {
+          "warnings": []
+        }
+      }
+    },
+    {
+      "tool": "check",
+      "name": "check reports an assumption in a selected theorem's helper",
+      "args": {
+        "content": "import Init\naxiom extra : True\ntheorem helper : True := extra\ntheorem target : True := helper\n",
+        "indices": [-1]
+      },
+      "expected": {
+        "okay": true,
+        "failed_declarations": ["target"],
+        "tool_messages": {
+          "warnings": ["In 'target': Axiom 'extra' is not in the allowed set of standard axioms"]
+        }
+      }
+    },
+    {
+      "tool": "check",
+      "name": "check reports every goal at a shared sorry",
+      "args": {
+        "content": "import Init\ntheorem repeated : True ∧ 1 = 1 := by\n  constructor\n  all_goals sorry\n",
+        "names": ["repeated"]
+      },
+      "expected": {
+        "okay": true,
+        "failed_declarations": ["repeated"],
+        "tool_messages": {
+          "infos": ["-:4:12: info: unsolved goals at sorry:\ncase left\n⊢ True\n\ncase right\n⊢ 1 = 1"]
+        }
+      }
+    },
+    {
+      "tool": "check",
+      "name": "check resolves a selected proof's nested where helper",
+      "args": {
+        "content": "import Init\ntheorem enclosing (n : Nat) : n = n := by exact True.intro\nwhere innerProof := Eq.refl n\ntheorem target : (1 : Nat) = 1 := enclosing.innerProof 1\n",
+        "names": ["target"]
+      },
+      "expected": {
+        "okay": true,
+        "failed_declarations": [],
+        "tool_messages": {
+          "warnings": []
+        }
+      }
+    },
+    {
+      "tool": "check",
+      "name": "check resolves a selected proof's nested where assumption",
+      "args": {
+        "content": "import Init\naxiom extra : True\ntheorem enclosing : True := innerProof\nwhere innerProof : True := extra\ntheorem target : True := enclosing.innerProof\n",
+        "indices": [-1]
+      },
+      "expected": {
+        "okay": true,
+        "failed_declarations": ["target"],
+        "tool_messages": {
+          "warnings": ["In 'target': Axiom 'extra' is not in the allowed set of standard axioms"]
+        }
+      }
+    },
+    {
+      "tool": "merge",
+      "name": "merge complete proofs from the same command macro",
+      "args": {
+        "documents": [
+          "import Init\nnamespace GeneratedMerge\nmacro \"pair_for \" a:ident b:ident \" from \" p:term \" and \" q:term : command =>\n  `(section\n    theorem $a : True := $p\n    theorem $b : 0 = 0 := $q\n  end)\npair_for left right from sorry and rfl\nend GeneratedMerge\n",
+          "import Init\nnamespace GeneratedMerge\nmacro \"pair_for \" a:ident b:ident \" from \" p:term \" and \" q:term : command =>\n  `(section\n    theorem $a : True := $p\n    theorem $b : 0 = 0 := $q\n  end)\npair_for left right from True.intro and rfl\nend GeneratedMerge\n"
+        ]
+      },
+      "contains": "pair_for left right from True.intro and rfl",
+      "consumer": "example : True ∧ 0 = 0 := ⟨GeneratedMerge.left, GeneratedMerge.right⟩"
+    },
+    {
+      "tool": "verify_proof",
+      "name": "permit one hygienic proof by its public name",
+      "args": {
+        "formal_statement": "import Init\ntheorem required : True := by sorry\n",
+        "permitted_sorries": [
+          "helperProof._generated_1"
+        ],
+        "content": "import Init\nopen Lean\nmacro \"emitPair\" : command => do\n  let a ← withFreshMacroScope `(command| theorem helperProof : True := sorry)\n  let b ← withFreshMacroScope `(command| theorem helperProof : True := trivial)\n  return ⟨mkNullNode #[a, b]⟩\ntheorem helperProof : True := trivial\nemitPair\ntheorem required : True := trivial\n"
+      },
+      "expected": {
+        "okay": true,
+        "failed_declarations": []
+      }
+    },
+    {
+      "tool": "verify_proof",
+      "name": "verify reformatted generated types, constructors, and projections",
+      "args": {
+        "formal_statement": "import Init\nopen Lean\nmacro \"emitData \" claim:ident : command => do\n  let ctor := mkIdent `one\n  let field := mkIdent `number\n  let label ← `(command| inductive Label where | $ctor:ident : Label)\n  let record ← `(command| structure Record where $field:ident : Nat)\n  let proof ← `(command| theorem $claim (r : Record) :\n    (Label.one : Label) = Label.one ∧ Record.number r = Record.number r := by sorry)\n  return ⟨mkNullNode #[label, record, proof]⟩\nemitData answer\n",
+        "content": "import Init\nopen Lean\nmacro \"emitData \" claim:ident : command => do\n  let ctor := mkIdent `one\n  let field := mkIdent `number\n  let label ← `(command| inductive Label where | $ctor:ident : Label)\n  let record ← `(command| structure Record where $field:ident : Nat)\n  let proof ← `(command| theorem $claim (r : Record) :\n    (Label.one : Label) = Label.one ∧ Record.number r = Record.number r := ⟨rfl, rfl⟩)\n  return ⟨mkNullNode #[label, record, proof]⟩\nemitData    answer\n",
+        "use_def_eq": false
+      },
+      "expected": {
+        "okay": true,
+        "failed_declarations": []
+      }
+    },
+    {
+      "tool": "verify_proof",
+      "name": "verify a reformatted invocation with hygienic declarations",
+      "args": {
+        "formal_statement": "import Init\nopen Lean\nmacro \"emitClaim \" claim:ident : command => do\n  let value ← `(command| def witness : Nat := 2)\n  let helper ← `(command| theorem helperProof : witness = 2 := by sorry)\n  let result ← `(command| theorem $claim : witness = 2 := by sorry)\n  return ⟨mkNullNode #[value, helper, result]⟩\nemitClaim answer\n",
+        "content": "import Init\nopen Lean\nmacro \"emitClaim \" claim:ident : command => do\n  let value ← `(command| def witness : Nat := 2)\n  let helper ← `(command| theorem helperProof : witness = 2 := rfl)\n  let result ← `(command| theorem $claim : witness = 2 := rfl)\n  return ⟨mkNullNode #[value, helper, result]⟩\nemitClaim    answer\n",
+        "use_def_eq": false
+      },
+      "expected": {
+        "okay": true,
+        "failed_declarations": []
+      }
+    },
+    {
+      "tool": "extract_theorems",
+      "name": "extract a theorem emitted by a command macro",
+      "args": {
+        "content": "import Init\nopen Lean\nmacro \"makeClaim \" result:ident : command => do\n  let localValue := mkIdent `witness\n  let a ← `(command| def $localValue : Nat := 2)\n  let b ← `(command| theorem $result : $localValue = 2 := rfl)\n  return ⟨mkNullNode #[a, b]⟩\nnamespace Claims\ndef unused : Nat := 3\nmakeClaim proven\ntheorem trailing : True := trivial\nend Claims\n"
+      },
+      "expected": {
+        "documents": {
+          "Claims.proven": {
+            "kind": "theorem",
+            "signature": "theorem proven : witness = 2",
+            "line_pos": 10,
+            "end_line_pos": 10,
+            "is_sorry": false,
+            "local_type_dependencies": [
+              "Claims.witness"
+            ]
+          }
+        }
+      },
+      "document": "Claims.proven",
+      "consumer": "example : Claims.witness = 2 := Claims.proven"
+    },
+    {
+      "tool": "extract_decls",
+      "name": "resolve hygienic dependencies to the matching document keys",
+      "args": {
+        "content": "import Init\nopen Lean\nmacro \"emitClaim \" claim:ident : command => do\n  let a ← `(command| def witness : Nat := 2)\n  let b ← `(command| theorem $claim : witness = 2 := rfl)\n  return ⟨mkNullNode #[a, b]⟩\nemitClaim first\nemitClaim second\ndef witness : Nat := 7\n"
+      },
+      "expected": {
+        "documents": {
+          "first": {
+            "local_type_dependencies": ["witness._generated_1"],
+            "local_value_dependencies": ["witness._generated_1"],
+            "local_syntactic_dependencies": ["witness._generated_1"]
+          },
+          "second": {
+            "local_type_dependencies": ["witness._generated_2"],
+            "local_value_dependencies": ["witness._generated_2"],
+            "local_syntactic_dependencies": ["witness._generated_2"]
+          },
+          "witness": {
+            "kind": "def"
+          },
+          "witness._generated_1": {
+            "local_syntactic_dependencies": []
+          },
+          "witness._generated_2": {
+            "local_syntactic_dependencies": []
+          }
+        }
+      },
+      "document": "second",
+      "consumer": "example : True := by have h := second; exact trivial"
+    },
+    {
+      "tool": "have2lemma",
+      "name": "lift a proof with an included section variable",
+      "args": {
+        "content": "section\nvariable (n : Nat)\ninclude n\ntheorem answer : n = n := by\n  have h : n = n := rfl\n  exact h\nend\n",
+        "include_have_body": true,
+        "include_whole_context": false,
+        "reconstruct_callsite": true
+      },
+      "expected": {"lemma_names": ["answer.h"]},
+      "contains": "have h : n = n := answer.h n",
+      "consumer": "example : 4 = 4 := answer.h 4\nexample : 4 = 4 := answer 4"
+    },
+    {
+      "tool": "have2lemma",
+      "name": "lift a signature after local notation becomes ambiguous",
+      "args": {
+        "content": "class Counter where\n  count : Nat\nsection\nlocal notation \"counter\" => Counter\nvariable [counter]\nlocal notation \"counter\" => Unit\ntheorem answer : Counter.count = Counter.count := by\n  have h : Counter.count = Counter.count := rfl\n  exact h\nend\n",
+        "include_have_body": true,
+        "include_whole_context": false,
+        "reconstruct_callsite": true
+      },
+      "expected": {"lemma_names": ["answer.h"]},
+      "contains": "theorem answer.h",
+      "consumer": "example : @Counter.count ⟨4⟩ = @Counter.count ⟨4⟩ := @answer.h ⟨4⟩"
+    },
+    {
+      "tool": "have2lemma",
+      "name": "lift a proof whose quoted binder shadows notation",
+      "args": {
+        "content": "local notation \"widget\" => true\nlocal notation \"answer.h\" => false\ntheorem answer («widget» : Nat) : «widget» = «widget» := by\n  have h : «widget» = «widget» := rfl\n  exact h\n",
+        "include_have_body": true,
+        "reconstruct_callsite": true
+      },
+      "expected": {"lemma_names": ["answer.h"]},
+      "contains": "answer.«h» «widget»",
+      "consumer": "example (n : Nat) : n = n := answer.«h» n\nexample (n : Nat) : n = n := answer n"
+    },
+    {
+      "tool": "sorry2lemma",
+      "name": "reconstruct a hole under quoted Lean names",
+      "args": {
+        "content": "namespace «where»\ntheorem «by» («match» : Nat) : «match» = «match» ∧ True := ⟨sorry, trivial⟩\nend «where»\n",
+        "extract_errors": false,
+        "reconstruct_callsite": true
+      },
+      "expected": {"lemma_names": ["where.by.sorried"]},
+      "contains": "sorried «match»",
+      "unfinished": ["where.by.sorried", "where.by"],
+      "consumer": "example (n : Nat) : n = n := «where».«by».sorried n\nexample (n : Nat) : n = n ∧ True := «where».«by» n"
+    },
+    {
+      "tool": "merge",
+      "name": "keep comment delimiters in an alternate proof",
+      "args": {
+        "documents": [
+          "import Init\ntheorem commentAnswer : True := True.intro\n",
+          "import Init\ntheorem commentAnswer : True := by\n  let closeMarker := \"-/\"\n  let openMarker := \"/-\"\n  /- note α -/\n  trivial\ndef alternateTrail : Nat := 7\n"
+        ],
+        "include_alts_as_comments": true
+      },
+      "expected": {
+        "lean_messages": {"errors": []},
+        "tool_messages": {"errors": []}
+      },
+      "contains": "--   let closeMarker := \"-/\"\n--   let openMarker := \"/-\"\n--   /- note α -/",
+      "consumer": "example : True := commentAnswer\nexample : alternateTrail = 7 := rfl"
+    },
+    {
+      "tool": "merge",
+      "name": "merge an unfolded theorem into the original challenge",
+      "args": {
+        "documents": [
+          "import Init\ntheorem first : ¬False := sorry",
+          "import Init\ntheorem alternate : False → False := id"
+        ]
+      },
+      "contains": "theorem first : Not False",
+      "expected": {
+        "tool_messages": {
+          "infos": ["merging `alternate` into `first` (document 2)"]
+        }
+      },
+      "consumer": "example : ¬False := first"
+    },
+    {
+      "tool": "merge",
+      "name": "merge conflicting declarations without changing macro captures",
+      "args": {
+        "documents": [
+          "import Init\ndef seed : Nat := 5\nmacro \"firstSeed\" : term => `(seed)\n",
+          "import Init\ndef seed : Nat := 7\nmacro \"secondSeed\" : term => `(seed)\ndef immediate : Nat := secondSeed\n"
+        ]
+      },
+      "contains": "def immediate : Nat := secondSeed",
+      "consumer": "example : firstSeed = 5 := rfl\nexample : secondSeed = 7 := rfl\nexample : immediate = 7 := rfl"
+    },
+    {
+      "tool": "merge",
+      "name": "merge duplicate proofs while preserving a simp registration",
+      "args": {
+        "documents": [
+          "import Init\ntheorem swap_for_merge (a b : Nat) : a + b = b + a := Nat.add_comm a b\n",
+          "import Init\n@[simp] theorem swap_for_merge (a b : Nat) : a + b = b + a := Nat.add_comm a b\ntheorem uses_simp (a b : Nat) : a + b = b + a ∧ True := by simp\n"
+        ]
+      },
+      "contains": "attribute [simp] _root_.swap_for_merge",
+      "consumer": "example (a b : Nat) : a + b = b + a ∧ True := by simp"
+    },
+    {
+      "tool": "merge",
+      "name": "merge convertible proofs while preserving the original simp rewrite",
+      "args": {
+        "documents": [
+          "import Init\ndef mergeNode (x : Nat) : Nat := x\ndef mergeLeft (x : Nat) : Nat := x\ndef mergeRight (x : Nat) : Nat := x\ntheorem merge_rule (x : Nat) : mergeNode x = mergeLeft x := rfl\n",
+          "import Init\ndef mergeNode (x : Nat) : Nat := x\ndef mergeLeft (x : Nat) : Nat := x\ndef mergeRight (x : Nat) : Nat := x\n@[simp] theorem merge_rule (x : Nat) : mergeNode x = mergeRight x := rfl\nexample (x : Nat) : mergeNode x = x := by\n  conv => lhs; simp\n  guard_target =ₛ mergeRight x = x\n  rfl\n"
+        ]
+      },
+      "contains": "attribute [simp]",
+      "consumer": "example (x : Nat) : mergeNode x = x := by\n  conv => lhs; simp\n  guard_target =ₛ mergeRight x = x\n  rfl"
+    },
+    {
+      "tool": "merge",
+      "name": "merge an explicit simp alias without changing its rewrite",
+      "args": {
+        "documents": [
+          "import Init\ndef atSource (x : Nat) : Nat := x\ndef toLeft (x : Nat) : Nat := x\ndef toRight (x : Nat) : Nat := x\ntheorem leftRule (x : Nat) : atSource x = toLeft x := rfl\n",
+          "import Init\ndef atSource (x : Nat) : Nat := x\ndef toLeft (x : Nat) : Nat := x\ndef toRight (x : Nat) : Nat := x\ntheorem rightRule (x : Nat) : atSource x = toRight x := rfl\ntheorem rightWitness (x : Nat) : atSource x = x ∧ True := by\n  refine ⟨?_, trivial⟩\n  conv => lhs; simp only [rightRule]\n  guard_target =ₛ toRight x = x\n  rfl\n"
+        ]
+      },
+      "expected": {
+        "tool_messages": {
+          "infos": ["merging `rightRule` into `leftRule` (document 2)"]
+        }
+      },
+      "consumer": "example (x : Nat) : atSource x = x ∧ True := rightWitness x"
+    },
+    {
+      "tool": "merge",
+      "name": "merge documents without shadowing open names",
+      "args": {
+        "documents": [
+          "import Init\ndef seed : Nat := 5\n",
+          "import Init\nnamespace Extra\ndef seed : Nat := 7\nend Extra\nopen Extra in\nmacro \"otherSeed\" : term => `(seed)\nopen Extra in\ndef immediate : Nat := seed\n"
+        ]
+      },
+      "consumer": "example : seed = 5 := rfl\nexample : otherSeed = 7 := rfl\nexample : immediate = 7 := rfl"
+    },
+    {
+      "tool": "merge",
+      "name": "merge declarations across renamed Lean universes",
+      "args": {
+        "documents": [
+          "import Init\ndef copy.{u} {α : Type u} (x : α) : α := x\ntheorem identity.{u} {α : Type u} (x : α) : copy x = x := sorry",
+          "import Init\ndef copy.{v} {α : Type v} (x : α) : α := x\ntheorem complete.{v} {α : Type v} (x : α) : copy x = x := rfl\ntheorem usesComplete.{v} {α : Type v} (x : α) : copy x = x ∧ True := ⟨complete.{v} x, trivial⟩"
+        ]
+      },
+      "contains": "theorem identity.{u}",
+      "expected": {
+        "tool_messages": {
+          "infos": ["merging `complete` into `identity` (document 2)"]
+        }
+      },
+      "consumer": "universe w\nexample {α : Type w} (x : α) : copy x = x := identity.{w} x\nexample {α : Type w} (x : α) : copy x = x ∧ True := usesComplete.{w} x"
+    },
+    {
+      "tool": "normalize",
+      "name": "flatten an independent namespace beside local Lean settings",
+      "args": {
+        "content": "import Init\nnotation (priority := low) \"LOCALLEVEL\" => (2 : Nat)\nclass Gauge where\n  level : Nat\ninstance (priority := low) outer : Gauge := ⟨2⟩\nnamespace Scoped\nsection Local\nlocal notation (priority := high) \"LOCALLEVEL\" => (7 : Nat)\nlocal instance inner : Gauge := ⟨9⟩\ndef chosen := LOCALLEVEL + Gauge.level\nend Local\ndef ambient := LOCALLEVEL + Gauge.level\nend Scoped\nnamespace Independent\ndef witness := 11\nend Independent\n"
+      },
+      "expected": {
+        "normalize_stats": {
+          "remove_sections": 2
+        }
+      },
+      "contains": "def Independent.witness := 11",
+      "consumer": "example : Scoped.chosen = 16 ∧ Scoped.ambient = 4 ∧ Independent.witness = 11 := ⟨rfl, rfl, rfl⟩"
+    },
+    {
+      "tool": "simplify_theorems",
+      "name": "simplify the selected written proof of a generated theorem",
+      "args": {
+        "content": "import Init\nnamespace MacroSimplify\nmacro \"proof_for \" n:ident \" from \" p:term : command =>\n  `(theorem $n : True := $p)\nproof_for first from by\n  have spare : True := True.intro\n  exact True.intro\nproof_for second from by\n  have unused : True := trivial\n  exact True.intro\nend MacroSimplify\n",
+        "indices": [
+          -1
+        ],
+        "simplifications": [
+          "remove_unused_haves"
+        ]
+      },
+      "expected": {
+        "simplification_stats": {
+          "remove_unused_haves": 1
+        }
+      },
+      "contains": "proof_for second from by\n  exact True.intro",
+      "formal_statement": "import Init\nnamespace MacroSimplify\nmacro \"proof_for \" n:ident \" from \" p:term : command =>\n  `(theorem $n : True := $p)\nproof_for first from by\n  have spare : True := True.intro\n  exact True.intro\nproof_for second from by\n  have unused : True := trivial\n  exact True.intro\nend MacroSimplify\n",
+      "consumer": "example : True ∧ True := ⟨MacroSimplify.first, MacroSimplify.second⟩"
+    },
+    {
+      "tool": "simplify_theorems",
+      "name": "keep comments while applying simp hints",
+      "args": {
+        "content": "import Init\ntheorem hintProof (n : Nat) : n + 0 = n := by\n  simp only [Nat.mul_one /- keep α, -/\n    , Nat.add_zero]\n",
+        "simplifications": ["apply_linter_hints"]
+      },
+      "contains": "/- keep α, -/",
+      "consumer": "example : (7 : Nat) + 0 = 7 := hintProof 7"
+    },
+    {
+      "tool": "extract_decls",
+      "name": "extract dependencies through a shadowed name",
+      "args": {
+        "content": "import Init\ndef count : Nat := 17\ntheorem localCount (count : Nat) : count = count := rfl\ntheorem globalCount (count : Nat) : count + _root_.count = count + 17 := rfl\n"
+      },
+      "expected": {
+        "documents": {
+          "localCount": {
+            "local_syntactic_dependencies": [],
+            "external_syntactic_dependencies": ["Nat", "rfl"]
+          },
+          "globalCount": {
+            "local_syntactic_dependencies": ["count"]
+          }
+        }
+      },
+      "document": "localCount",
+      "consumer": "example : (3 : Nat) = 3 := localCount 3"
+    },
+    {
+      "tool": "theorem2sorry",
+      "name": "erase a proof written as a command macro argument",
+      "args": {
+        "content": "import Init\nmacro \"emitClaim \" claim:ident \" := \" proof:term : command =>\n  `(command| theorem $claim : True := $proof)\nnamespace Claims\nemitClaim exampleClaim := True.intro\ntheorem nearby : True := exampleClaim\nend Claims\n",
+        "indices": [
+          -2
+        ]
+      },
+      "contains": "emitClaim exampleClaim := sorry",
+      "consumer": "example : True := Claims.exampleClaim\nexample : True := Claims.nearby",
+      "unfinished": [
+        "Claims.exampleClaim",
+        "Claims.nearby"
+      ]
+    },
+    {
+      "tool": "theorem2sorry",
+      "name": "erase a body while preserving inferred where helpers",
+      "args": {
+        "content": "import Init\nnamespace Erasure\ndef task (n : _) := identity (Nat.succ n)\nwhere identity value := value\nend Erasure\n",
+        "names": ["Erasure.task"],
+        "theorems_only": false
+      },
+      "contains": "where identity (value : Nat) : Nat := value",
+      "consumer": "example : Nat → Nat := Erasure.task\nexample : Erasure.task.identity 7 = 7 := rfl",
+      "unfinished": ["Erasure.task"]
+    },
+    {
+      "tool": "theorem2sorry",
+      "name": "erase a definition while retaining dependent section parameters",
+      "args": {
+        "content": "import Init\nnamespace SectionErasure\nsection\nvariable {n : Nat} (index : Fin (n + 1))\ndef read : Nat := index.val\nend\nend SectionErasure\n",
+        "names": ["SectionErasure.read"],
+        "theorems_only": false
+      },
+      "contains": "let _ := index",
+      "consumer": "example : (n : Nat) → Fin (n + 1) → Nat := @SectionErasure.read\nexample (index : Fin 3) : Nat := SectionErasure.read (n := 2) index",
+      "unfinished": ["SectionErasure.read"]
+    },
+    {
+      "tool": "theorem2sorry",
+      "name": "erase a definition while preserving universe parameter order",
+      "args": {
+        "content": "import Init\nnamespace UniverseErasure\nuniverse u v w\nvariable (seed : PUnit.{u + 1})\ndef answer := (fun (_ : Type (w + 1)) => helper seed PUnit.unit.{v + 1}) (Type w)\nwhere helper a b := (a, b)\nend UniverseErasure\n",
+        "names": ["UniverseErasure.answer"],
+        "theorems_only": false
+      },
+      "contains": "let _ := Sort w",
+      "consumer": "example : PUnit.{3} → PUnit.{3} × PUnit.{4} := UniverseErasure.answer.{2, 3, 5}\nexample : PUnit.{3} → PUnit.{4} → PUnit.{3} × PUnit.{4} := UniverseErasure.answer.helper.{2, 3, 5}",
+      "unfinished": ["UniverseErasure.answer"]
+    },
+    {
+      "tool": "theorem2sorry",
+      "name": "erase a theorem while retaining a command-local universe",
+      "args": {
+        "content": "import Init\nnamespace UniverseProof\nset_option Elab.async false in\nuniverse u in\ntheorem witness : True := by\n  let _ := Type u\n  exact True.intro\nend UniverseProof\n",
+        "names": ["UniverseProof.witness"]
+      },
+      "contains": "let _ := Sort u",
+      "consumer": "example : True := UniverseProof.witness.{2}",
+      "unfinished": ["UniverseProof.witness"]
+    },
+    {
+      "tool": "theorem2sorry",
+      "name": "erase an inferred result with integer numerals",
+      "args": {
+        "content": "import Init\ndef answer := (show (1 : Int) - 2 ≠ 0 from by decide)\n",
+        "theorems_only": false
+      },
+      "contains": "def answer : (1 : Int) - (2 : Int) ≠ (0 : Int) := sorry",
+      "unfinished": ["answer"],
+      "consumer": "example : (1 : Int) - 2 ≠ 0 := answer"
+    },
+    {
+      "tool": "have2sorry",
+      "name": "erase an inferred local proof with integer numerals",
+      "args": {
+        "content": "import Init\ntheorem answer : (1 : Int) - 2 ≠ 0 := by\n  have h := (show (1 : Int) - 2 ≠ 0 from by decide)\n  have ready : True := trivial\n  exact (fun (_ : True) => h) ready\n"
+      },
+      "contains": "have h : (1 : Int) - (2 : Int) ≠ (0 : Int) := sorry",
+      "unfinished": ["answer"],
+      "consumer": "example : (1 : Int) - 2 ≠ 0 := answer"
+    },
+    {
+      "tool": "normalize",
+      "name": "expand scoped notation with integer numerals",
+      "args": {
+        "content": "import Init\nnamespace Literals\nscoped notation \"✦\" => ((1 : Int) - 2)\nend Literals\nopen scoped Literals\ndef answer := ✦\n",
+        "normalizations": ["expand_scoped_notations", "expand_decl_names", "remove_opens"]
+      },
+      "expected": {"normalize_stats": {"expand_scoped_notations": 1, "remove_opens": 1}},
+      "consumer": "example : answer = (-1 : Int) := rfl"
+    },
+    {
+      "tool": "normalize",
+      "name": "expand several scoped notations in one Lean declaration",
+      "args": {
+        "content": "import Init\nnamespace Increment\nscoped prefix:max \"◇ \" => Nat.succ\nend Increment\nopen scoped Increment\ntheorem expanded : [(◇ 0), ◇ 2, ◇ (◇ 4)] = ([1, 3, 6] : List Nat) := rfl\n",
+        "normalizations": ["expand_scoped_notations", "expand_decl_names", "remove_opens"]
+      },
+      "expected": {"normalize_stats": {"expand_scoped_notations": 3, "remove_opens": 1}},
+      "formal_statement": "import Init\ntheorem expanded : ([1, 3, 6] : List Nat) = [1, 3, 6] := by sorry\n",
+      "consumer": "example : ([1, 3, 6] : List Nat) = [1, 3, 6] := expanded"
+    },
+    {
+      "tool": "disprove",
+      "name": "negated goal with integer numerals",
+      "args": {
+        "content": "import Init\ntheorem answer : (1 : Int) - 2 = 0 := sorry\n",
+        "terminal_tactics": ["decide"]
+      },
+      "expected": {
+        "disproved_theorems": ["answer"],
+        "disproof_outcomes": {"answer": "negation_proved"},
+        "negated": {"answer": "¬(1 : Int) - (2 : Int) = (0 : Int)"},
+        "results": {"answer": "Disprove: goal is false! Proof of negation by decide."}
+      }
+    },
+    {
+      "tool": "disprove",
+      "name": "prove a negation with a terminal tactic sequence",
+      "args": {
+        "content": "import Init\ntheorem conjecture : ∀ n : Nat, n ≠ n := sorry\n",
+        "terminal_tactics": [
+          "intro h\nexact",
+          "intro h\nsorry",
+          "intro h -- assume the universal claim α\nexact h 0 rfl -- choose zero"
+        ]
+      },
+      "expected": {
+        "disproved_theorems": ["conjecture"],
+        "disproof_outcomes": {"conjecture": "negation_proved"},
+        "negated": {"conjecture": "¬∀ (n : Nat), n ≠ n"},
+        "results": {"conjecture": "Disprove: goal is false! Proof of negation by intro h -- assume the universal claim α\nexact h 0 rfl -- choose zero."}
+      },
+      "unfinished": ["conjecture"],
+      "consumer": "example : ¬ (∀ n : Nat, n ≠ n) := by\n  intro h -- assume the universal claim α\n  exact h 0 rfl -- choose zero"
+    },
+    {
+      "tool": "extract_theorems",
+      "name": "extracted type with integer numerals",
+      "args": {
+        "content": "import Init\ntheorem answer : (1 : Int) - 2 ≠ 0 := by decide\n"
+      },
+      "expected": {
+        "documents": {
+          "answer": {"type": "(1 : Int) - (2 : Int) ≠ (0 : Int)"}
+        }
+      },
+      "document": "answer",
+      "consumer": "example : (1 : Int) - 2 ≠ 0 := answer"
+    },
+    {
+      "tool": "have2lemma",
+      "name": "lift a proof that uses implicit arguments outside its statement",
+      "args": {
+        "content": "import Init\ntheorem answer {α : Type} [inh : Inhabited α] : ∀ k : Nat, k = k := by\n  have h : ∀ k : Nat, k = k := by\n    let keep := @Inhabited.default α inh\n    intro k\n    rfl\n  exact h\n",
+        "include_have_body": true,
+        "include_whole_context": false,
+        "reconstruct_callsite": true
+      },
+      "expected": {
+        "lemma_names": ["answer.h"]
+      },
+      "contains": "have h : ∀ k : Nat, k = k := @answer.h α inh",
+      "consumer": "example : 7 = 7 := @answer.h Nat inferInstance 7"
+    },
+    {
+      "tool": "have2lemma",
+      "name": "lift a tactic that needs an inferred local instance",
+      "args": {
+        "content": "import Init\ninductive Flavor where | vanilla\ntheorem answer [Inhabited Flavor] (_unused : Bool) : True := by\n  have h : True := by\n    guard_expr (default : Flavor) = (default : Flavor)\n    exact True.intro\n  exact h\n",
+        "include_have_body": true,
+        "include_whole_context": false,
+        "reconstruct_callsite": true
+      },
+      "expected": {
+        "lemma_names": ["answer.h"]
+      },
+      "consumer": "example : Inhabited Flavor → True := @answer.h"
+    },
+    {
+      "tool": "have2lemma",
+      "name": "lift a tactic that mentions a declaration-local universe",
+      "args": {
+        "content": "import Init\ntheorem answer.{u} : Nonempty (Type u) := by\n  let T := Type u\n  have h : True := by\n    guard_expr Type u = Type u\n    exact True.intro\n  cases h\n  exact ⟨PUnit.{u+1}⟩\n",
+        "include_have_body": true,
+        "include_whole_context": false,
+        "reconstruct_callsite": true
+      },
+      "expected": {
+        "lemma_names": ["answer.h"]
+      },
+      "consumer": "example : True := answer.h\nexample : Nonempty Type := answer.{0}"
+    },
+    {
+      "tool": "repair_proofs",
+      "name": "repair an implicit binder under a command-local option",
+      "args": {
+        "content": "import Init\nset_option autoImplicit false\nnamespace Demo\nset_option autoImplicit false in\nopen Nat in\nset_option autoImplicit /- keep α -/ false in\ntheorem identityEq (a : α) : a = a := rfl\nset_option autoImplicit false in\ntheorem ordinary : True := trivial\nend Demo\n",
+        "names": ["Demo.identityEq"],
+        "repairs": ["enable_autoImplicit"]
+      },
+      "formal_statement": "import Init\nset_option autoImplicit false\nnamespace Demo\nset_option autoImplicit false in\nopen Nat in\nset_option autoImplicit /- keep α -/ true in\ntheorem identityEq (a : α) : a = a := sorry\nset_option autoImplicit false in\ntheorem ordinary : True := trivial\nend Demo\n",
+      "expected": {"okay": true, "repair_stats": {"enable_autoImplicit": 1}},
+      "contains": "set_option autoImplicit /- keep α -/ true in",
+      "consumer": "example : (7 : Nat) = 7 := Demo.identityEq 7\nexample : True := Demo.ordinary"
+    },
+    {
+      "tool": "repair_proofs",
+      "name": "repair two selected examples across a multiline edit",
+      "args": {
+        "content": "import Init\nexample : True := sorry\nexample : True := sorry\n",
+        "theorems_only": false,
+        "indices": [0, 1],
+        "repairs": ["apply_terminal_tactics"],
+        "terminal_tactics": ["exact (\n  True.intro)"]
+      },
+      "expected": {
+        "okay": true,
+        "content": "import Init\nexample : True := by (\nexact (\n  True.intro)\n)\nexample : True := by (\nexact (\n  True.intro)\n)\n",
+        "repair_stats": {
+          "apply_terminal_tactics": 2
+        }
+      }
+    },
+    {
+      "tool": "repair_proofs",
+      "name": "repair nested tactic and function argument holes",
+      "args": {
+        "content": "import Init\ntheorem answer : True ∧ True := by\n  constructor\n  · sorry\n    done\n  · exact id sorry\n",
+        "repairs": ["apply_terminal_tactics"],
+        "terminal_tactics": ["first\n| exact True.intro\n| trivial"]
+      },
+      "expected": {
+        "okay": true,
+        "repair_stats": {"apply_terminal_tactics": 2}
+      },
+      "contains": "· exact id (by (\nfirst"
+    },
+    {
+      "tool": "repair_proofs",
+      "name": "repair a generated proof whose name extends a complete sibling",
+      "args": {
+        "content": "import Init\nmacro \"paired \" a:ident b:ident \" from \" p:term \" and \" q:term : command =>\n  `(section\n    theorem $a : True := $p\n    theorem $b : True := $q\n  end)\npaired finished finished.pending from True.intro and (by skip)\n",
+        "names": [
+          "finished.pending"
+        ],
+        "repairs": [
+          "insert_sorries",
+          "apply_terminal_tactics"
+        ],
+        "terminal_tactics": [
+          "trivial"
+        ]
+      },
+      "expected": {
+        "okay": true,
+        "repair_stats": {
+          "insert_sorries": 1,
+          "apply_terminal_tactics": 1
+        }
+      },
+      "contains": "paired finished finished.pending from True.intro and (by skip; trivial)",
+      "formal_statement": "import Init\nmacro \"paired \" a:ident b:ident \" from \" p:term \" and \" q:term : command =>\n  `(section\n    theorem $a : True := $p\n    theorem $b : True := $q\n  end)\npaired finished finished.pending from True.intro and sorry\n",
+      "consumer": "example : True ∧ True := ⟨finished, finished.pending⟩"
+    },
+    {
+      "tool": "repair_proofs",
+      "name": "close different open goals with different terminal tactics",
+      "args": {
+        "content": "import Init\ntheorem pairing (n : Nat) : True ∧ n = n := by\n  constructor\n  skip -- keep this comment\n",
+        "repairs": ["apply_terminal_tactics"],
+        "terminal_tactics": ["skip", "exact True.intro", "rfl"]
+      },
+      "formal_statement": "import Init\ntheorem pairing (n : Nat) : True ∧ n = n := sorry\n",
+      "expected": {
+        "okay": true,
+        "repair_stats": {"apply_terminal_tactics": 1}
+      },
+      "contains": "skip -- keep this comment\n  all_goals",
+      "consumer": "example : (7 : Nat) = 7 := (pairing 7).2"
+    },
+    {
+      "tool": "repair_proofs",
+      "name": "close an open named tactic branch",
+      "args": {
+        "content": "import Init\ntheorem answer : (1 : Nat) = 1 ∧ (2 : Nat) = 2 := by\n  constructor\n  case left =>\n    skip -- keep this proof note\n  case right => rfl\n",
+        "repairs": ["apply_terminal_tactics"],
+        "terminal_tactics": ["rfl"]
+      },
+      "formal_statement": "import Init\ntheorem answer : (1 : Nat) = 1 ∧ (2 : Nat) = 2 := sorry\n",
+      "expected": {"okay": true, "repair_stats": {"apply_terminal_tactics": 1}},
+      "contains": "case left =>\n    skip -- keep this proof note\n    rfl\n  case right => rfl",
+      "consumer": "example : (1 : Nat) = 1 := answer.1"
+    },
+    {
+      "tool": "repair_proofs",
+      "name": "repair nested open tactic blocks at a shared boundary",
+      "args": {
+        "content": "import Init\ntheorem nesting (n : Nat) : (True ∧ n = n) ∧ n + 0 = n := by\n  constructor\n  · constructor\n    · skip -- keep the inner proof note\n",
+        "repairs": ["insert_sorries", "apply_terminal_tactics"],
+        "terminal_tactics": ["exact True.intro", "rfl"]
+      },
+      "expected": {"okay": true, "repair_stats": {"insert_sorries": 3, "apply_terminal_tactics": 3}},
+      "contains": "skip -- keep the inner proof note\n      exact True.intro",
+      "formal_statement": "import Init\ntheorem nesting (n : Nat) : (True ∧ n = n) ∧ n + 0 = n := sorry\n",
+      "consumer": "example (n : Nat) : n = n := (nesting n).1.2\nexample (n : Nat) : n + 0 = n := (nesting n).2"
+    },
+    {
+      "tool": "repair_proofs",
+      "name": "replace native_decide in a written macro proof",
+      "args": {
+        "content": "import Init\nnamespace KernelRepair\nmacro \"claim \" name:ident \" from \" proof:term : command =>\n  `(theorem $name : 2 + 2 = 4 := $proof)\nclaim answer from (by native_decide)\nend KernelRepair\n",
+        "names": ["KernelRepair.answer"],
+        "repairs": ["replace_unsafe_tactics"]
+      },
+      "formal_statement": "import Init\nnamespace KernelRepair\ntheorem answer : 2 + 2 = 4 := sorry\nend KernelRepair\n",
+      "expected": {"okay": true, "repair_stats": {"replace_unsafe_tactics": 1}},
+      "contains": "claim answer from (by decide +kernel)",
+      "consumer": "example : 2 + 2 = 4 := KernelRepair.answer"
+    },
+    {
+      "tool": "repair_proofs",
+      "name": "repair a definition with an unresolved decidability instance",
+      "args": {
+        "content": "import Init\ndef answer : Nat := if (by sorry) then 2 else sorry\n",
+        "theorems_only": false,
+        "repairs": ["apply_terminal_tactics"],
+        "terminal_tactics": ["exact True", "exact 3"]
+      },
+      "formal_statement": "import Init\ndef answer : Nat := sorry\n",
+      "expected": {
+        "okay": true,
+        "repair_stats": {"apply_terminal_tactics": 2}
+      },
+      "contains": "if (by exact True) then 2 else (by exact 3)",
+      "consumer": "example : answer = 2 := rfl"
+    },
+    {
+      "tool": "extract_theorems",
+      "name": "keep namespaces from a proof-local open",
+      "args": {
+        "content": "import Init\ndef Library.seed := 7\ndef Library.Nested.entry := 8\ndef unused := 9\ntheorem keep : True := open Library in by\n  open scoped Nested in trivial\n"
+      },
+      "expected": {
+        "documents": {
+          "keep": {
+            "kind": "theorem",
+            "local_type_dependencies": [],
+            "local_value_dependencies": []
+          }
+        }
+      },
+      "document": "keep",
+      "consumer": "example : True := keep\nexample : Library.Nested.entry = 8 := rfl"
+    },
+    {
+      "tool": "extract_theorems",
+      "name": "extract a proof with declarations named by term-local opens",
+      "args": {
+        "content": "import Init\ndef extractionScopeSeed := 7\nnamespace OpenFixture.Inner\ndef selected := extractionScopeSeed\ndef renamed := 8\ndef hidden := 9\ndef unrelated := 10\nend OpenFixture.Inner\ntheorem OpenFixture.replayOpen : True :=\n  open Inner (selected) in\n  open Inner renaming renamed -> nickname in\n  open Inner hiding hidden in\n  by trivial\n"
+      },
+      "expected": {
+        "documents": {
+          "OpenFixture.replayOpen": {
+            "kind": "theorem",
+            "local_type_dependencies": [],
+            "local_value_dependencies": []
+          }
+        }
+      },
+      "document": "OpenFixture.replayOpen",
+      "consumer": "example : True := OpenFixture.replayOpen\nexample : OpenFixture.Inner.selected = 7 := rfl\nexample : OpenFixture.Inner.renamed = 8 := rfl\nexample : OpenFixture.Inner.hidden = 9 := rfl"
+    },
+    {
+      "tool": "extract_theorems",
+      "name": "extract a declaration in a namespace opened by a macro",
+      "args": {
+        "content": "import Init\nmacro \"enter \" name:ident : command => `(namespace $name)\nmacro \"leave \" name:ident : command => `(end $name)\nmacro \"activateNat\" : command => `(open Nat)\nmacro \"activateNumbers\" : command => `(activateNat)\nmacro \"emit \" n:ident : command => `(def $n := 19)\nenter Trial.Inner\nopen Nat in def spare := succ 1\nemit unused\ntheorem inside : True := trivial\nleave Trial.Inner\ntheorem outside : True := trivial\nactivateNumbers\ntheorem withOpen : succ 0 = 1 := rfl\n"
+      },
+      "expected": {
+        "documents": {
+          "Trial.Inner.inside": {"kind": "theorem", "local_type_dependencies": [], "local_value_dependencies": []},
+          "outside": {"kind": "theorem"},
+          "withOpen": {"kind": "theorem"}
+        }
+      },
+      "document": "Trial.Inner.inside",
+      "consumer": "example : True := Trial.Inner.inside"
+    },
+    {
+      "tool": "extract_decls",
+      "name": "extract a theorem after a compound namespace switch",
+      "args": {
+        "content": "import Init\nopen Lean\nmacro \"leave \" n:ident : command => `(command| end $n)\nmacro \"enter \" n:ident : command => `(command| namespace $n)\nmacro \"switchNS \" old:ident \" => \" new:ident : command => do\n  let close ← `(command| leave $old)\n  let opening ← `(command| enter $new)\n  return ⟨mkNullNode #[close, opening]⟩\nmacro \"activateNumbers\" : command => do\n  let a ← `(command| open Bool)\n  let b ← `(command| open Nat)\n  return ⟨mkNullNode #[a, b]⟩\nmacro \"emitBoth \" one:ident two:ident : command => do\n  let first ← `(command| def $one : Nat := 1)\n  let second ← `(command| def $two : Nat := 2)\n  return ⟨mkNullNode #[first, second]⟩\nnamespace Outer\nemitBoth unusedOne unusedTwo\ntheorem other : True := trivial\nswitchNS Outer => Next\nactivateNumbers\ntheorem carried : succ 0 = 1 := rfl\nend Next\n"
+      },
+      "expected": {"documents": {"Next.carried": {"kind": "theorem"}}},
+      "document": "Next.carried",
+      "consumer": "example : Nat.succ 0 = 1 := Next.carried"
+    },
+    {
+      "tool": "extract_theorems",
+      "name": "extract a theorem with a variable introduced by a compound macro",
+      "args": {
+        "content": "import Init\nopen Lean\nmacro \"setupVar \" localName:ident : command => do\n  let binder ← `(command| variable ($localName : Nat))\n  let option ← `(command| set_option autoImplicit false)\n  return ⟨mkNullNode #[binder, option]⟩\nsection\nsetupVar k\ntheorem keepsBinder : k = k := rfl\nend\n"
+      },
+      "expected": {"documents": {"keepsBinder": {"kind": "theorem"}}},
+      "document": "keepsBinder",
+      "consumer": "example (k : Nat) : k = k := keepsBinder k"
+    },
+    {
+      "tool": "extract_theorems",
+      "name": "extract a theorem using notation activated by a compound macro",
+      "args": {
+        "content": "import Init\nopen Lean\nnamespace Words\nscoped notation \"aTruth\" => True\nend Words\nmacro \"openWords\" : command => `(command| open scoped Words)\nmacro \"activateWords \" marker:ident : command => do\n  let opening ← `(command| openWords)\n  let definition ← `(command| def $marker : Nat := 2)\n  return ⟨mkNullNode #[mkNullNode #[opening], definition]⟩\nactivateWords tag\ntheorem marked : aTruth := trivial\n"
+      },
+      "expected": {"documents": {"marked": {"kind": "theorem"}}},
+      "document": "marked",
+      "consumer": "example : True := marked"
+    },
+    {
+      "tool": "extract_decls",
+      "name": "extract a theorem using a simp rule installed directly by a command elaborator",
+      "args": {
+        "content": "import Lean\nopen Lean Elab Command Meta\n\ndef key : Bool := true\ntheorem key_true : key = true := rfl\n\nelab \"enableRule\" : command =>\n  liftTermElabM do addSimpTheorem simpExtension `key_true true false .global 1000\n\nenableRule\n\ntheorem picked : key = true := by simp\n",
+        "ignore_imports": false
+      },
+      "document": "picked",
+      "consumer": "example : key = true := picked\n",
+      "expected": {
+        "documents": {
+          "picked": {
+            "kind": "theorem",
+            "content": "import Lean\n\nopen Lean Elab Command Meta\n\ndef key : Bool := true\n\ntheorem key_true : key = true := rfl\n\nelab \"enableRule\" : command =>\n  liftTermElabM do addSimpTheorem simpExtension `key_true true false .global 1000\n\nenableRule\n\ntheorem picked : key = true := by simp"
+          }
+        }
+      }
+    },
+    {
+      "tool": "extract_decls",
+      "name": "extract a theorem using a rule installed directly into an imported simp set",
+      "args": {
+        "content": "import Lean\nopen Lean Elab Command Meta\n\ndef key : Bool := true\ntheorem key_true : key = true := rfl\n\nelab \"enableRule\" : command =>\n  liftTermElabM do\n    let some rules ← getSimpExtension? `seval | throwError \"missing simp set\"\n    addSimpTheorem rules `key_true true false .global 1000\n\nenableRule\n\ntheorem picked : key = true := by simp only [seval]\n",
+        "ignore_imports": false
+      },
+      "document": "picked",
+      "consumer": "example : key = true := picked\n",
+      "expected": {
+        "documents": {
+          "picked": {
+            "kind": "theorem",
+            "content": "import Lean\n\nopen Lean Elab Command Meta\n\ndef key : Bool := true\n\ntheorem key_true : key = true := rfl\n\nelab \"enableRule\" : command =>\n  liftTermElabM do\n    let some rules ← getSimpExtension? `seval | throwError \"missing simp set\"\n    addSimpTheorem rules `key_true true false .global 1000\n\nenableRule\n\ntheorem picked : key = true := by simp only [seval]"
+          }
+        }
+      }
+    },
+    {
+      "tool": "extract_decls",
+      "name": "extract a theorem with a local override of an existing simp rule",
+      "args": {
+        "content": "import Lean\nopen Lean Elab Command Meta\n\ndef key : Nat := 0\ndef chosen : Nat := 0\ndef fallback : Nat := 0\ninductive P (n : Nat) : Prop where\n  | intro : P n\ntheorem accept (n : Nat) : P n := P.intro\n\n@[simp 1000] theorem key_chosen : key = chosen := rfl\n@[simp 2000] theorem key_fallback : key = fallback := rfl\n\nelab \"promoteRule\" : command =>\n  liftTermElabM do addSimpTheorem simpExtension `key_chosen false false .local 1000\n\nsection\npromoteRule\ntheorem picked : P key := by\n  simp\n  guard_target = P chosen\n  exact accept _\nend\n",
+        "ignore_imports": false
+      },
+      "document": "picked",
+      "consumer": "example : P key := picked\nexample : P key := by\n  simp\n  guard_target = P fallback\n  exact accept _\n",
+      "expected": {
+        "documents": {
+          "picked": {
+            "kind": "theorem",
+            "content": "import Lean\n\nopen Lean Elab Command Meta\n\ndef key : Nat := 0\n\ndef chosen : Nat := 0\n\ndef fallback : Nat := 0\n\ninductive P (n : Nat) : Prop where\n  | intro : P n\n\ntheorem accept (n : Nat) : P n := P.intro\n\n@[simp 1000] theorem key_chosen : key = chosen := rfl\n\n@[simp 2000] theorem key_fallback : key = fallback := rfl\n\nelab \"promoteRule\" : command =>\n  liftTermElabM do addSimpTheorem simpExtension `key_chosen false false .local 1000\n\nsection\n\npromoteRule\n\ntheorem picked : P key := by\n  simp\n  guard_target = P chosen\n  exact accept _\n\nend"
+          }
+        }
+      }
+    },
+    {
+      "tool": "extract_decls",
+      "name": "extract a theorem using a simp rule registered by a custom command",
+      "args": {
+        "content": "import Lean\ndef key : Bool := true\ntheorem key_true : key = true := rfl\ndef spare : Nat := 12\nelab \"enableRule\" : command => do\n  Lean.Elab.Command.elabCommand (← `(command| attribute [simp] key_true))\nset_option pp.universes true in\nenableRule\ntheorem picked : key = true := by simp\n",
+        "ignore_imports": false
+      },
+      "document": "picked",
+      "consumer": "example : key = true := picked\n",
+      "expected": {
+        "documents": {
+          "picked": {
+            "kind": "theorem",
+            "content": "import Lean\n\ndef key : Bool := true\n\ntheorem key_true : key = true := rfl\n\nelab \"enableRule\" : command => do\n  Lean.Elab.Command.elabCommand (← `(command| attribute [simp] key_true))\n\nset_option pp.universes true in\nenableRule\n\ntheorem picked : key = true := by simp"
+          }
+        }
+      }
+    },
+    {
+      "tool": "extract_decls",
+      "name": "extract an alias added directly by a custom command",
+      "args": {
+        "content": "import Lean\nopen Lean\ndef Source.number : Nat := 7\ndef spare : Nat := 18\nelab \"numberAlias\" : command =>\n  modifyEnv fun env => Lean.addAlias env `aliasValue `Source.number\nnumberAlias\nnumberAlias\ntheorem picked : True := trivial\n",
+        "ignore_imports": false
+      },
+      "document": "picked",
+      "consumer": "example : True := picked\nexample : (aliasValue : Nat) = 7 := rfl\n",
+      "expected": {
+        "documents": {
+          "picked": {
+            "kind": "theorem",
+            "content": "import Lean\n\nopen Lean\n\ndef Source.number : Nat := 7\n\nelab \"numberAlias\" : command =>\n  modifyEnv fun env => Lean.addAlias env `aliasValue `Source.number\n\nnumberAlias\n\ntheorem picked : True := trivial"
+          }
+        }
+      }
+    },
+    {
+      "tool": "extract_decls",
+      "name": "extract an alias exported by a custom command",
+      "args": {
+        "content": "import Lean\nnamespace Source\ndef payload : Nat := 7\ndef spare : Nat := 18\nend Source\nelab \"expose\" : command => do\n  let name := Lean.mkIdent `payload\n  Lean.Elab.Command.elabCommand (← `(command| export Source ($name)))\nexpose\ntheorem picked : True := trivial\n",
+        "ignore_imports": false
+      },
+      "document": "picked",
+      "consumer": "example : True := picked\nexample : payload = 7 := rfl\n",
+      "expected": {
+        "documents": {
+          "picked": {
+            "kind": "theorem",
+            "content": "import Lean\n\nnamespace Source\n\ndef payload : Nat := 7\n\nend Source\n\nelab \"expose\" : command => do\n  let name := Lean.mkIdent `payload\n  Lean.Elab.Command.elabCommand (← `(command| export Source ($name)))\n\nexpose\n\ntheorem picked : True := trivial"
+          }
+        }
+      }
+    },
+    {
+      "tool": "extract_decls",
+      "name": "extract a theorem using scoped notation activated by a command elaborator",
+      "args": {
+        "content": "import Lean\nopen Lean Elab Command\nnotation (priority := low) \"SCORE\" => (2 : Nat)\nnamespace Bonus\nscoped notation (priority := high) \"SCORE\" => (7 : Nat)\nend Bonus\nelab \"activateBonus\" : command => Lean.activateScoped `Bonus\ndef unrelated : Nat := 9\nactivateBonus\ntheorem extracted : SCORE = SCORE := rfl\n",
+        "ignore_imports": false
+      },
+      "document": "extracted",
+      "consumer": "example : (7 : Nat) = 7 := extracted\n",
+      "expected": {
+        "documents": {
+          "extracted": {
+            "kind": "theorem",
+            "content": "import Lean\n\nopen Lean Elab Command\n\nnotation (priority := low) \"SCORE\" => (2 : Nat)\n\nnamespace Bonus\n\nscoped notation (priority := high) \"SCORE\" => (7 : Nat)\n\nend Bonus\n\nelab \"activateBonus\" : command => Lean.activateScoped `Bonus\n\nactivateBonus\n\ntheorem extracted : SCORE = SCORE := rfl"
+          }
+        }
+      }
+    },
+    {
+      "tool": "extract_theorems",
+      "name": "extract a theorem in a namespace named with a quoted keyword",
+      "args": {
+        "content": "import Init\nnamespace «if».Nested\ntheorem answer : True := trivial\nend «if».Nested\n"
+      },
+      "expected": {"documents": {"if.Nested.answer": {"kind": "theorem"}}},
+      "document": "if.Nested.answer",
+      "consumer": "example : True := «if».Nested.answer"
+    },
+    {
+      "tool": "merge",
+      "name": "merge declarations in a namespace named with a quoted keyword",
+      "args": {
+        "documents": [
+          "import Init\nnamespace «if».Nested\ndef val : Nat := 1\nend «if».Nested\n",
+          "import Init\nnamespace «if».Nested\ndef val : Nat := 2\ntheorem result : val = 2 := rfl\nend «if».Nested\n"
+        ]
+      },
+      "expected": {},
+      "contains": "end «if»",
+      "consumer": "example : «if».Nested.val = 1 := rfl\nexample : «if».Nested.val_1 = 2 := «if».Nested.result"
+    },
+    {
+      "tool": "extract_decls",
+      "name": "select an anonymous instance by its generated name",
+      "args": {
+        "content": "import Init\nnamespace Demo\ninstance : Inhabited (Option Nat) := ⟨some 11⟩\nend Demo\n",
+        "names": ["Demo.instInhabitedOptionNat"]
+      },
+      "expected": {
+        "documents": {
+          "Demo.instInhabitedOptionNat": {
+            "kind": "instance",
+            "line_pos": 3,
+            "end_line_pos": 3,
+            "type": "Inhabited (Option Nat)",
+            "content": "",
+            "local_type_dependencies": [],
+            "local_value_dependencies": []
+          }
+        }
+      },
+      "document": "Demo.instInhabitedOptionNat"
+    },
+    {
+      "tool": "sorry2lemma",
+      "name": "lifting around a local where declaration",
+      "args": {
+        "content": "import Init\nset_option autoImplicit false\ndef answer : Nat := by\n  have safe : True := sorry\n  have linked : val = val := sorry\n  exact val\nwhere\n  val : Nat := 7\n",
+        "theorems_only": false,
+        "reconstruct_callsite": true
+      },
+      "expected": {
+        "lemma_names": ["answer.sorried"],
+        "tool_messages": {
+          "warnings": ["kept the goal for 'answer.sorried_1' in place: its statement depends on local declaration 'answer.val'"]
+        }
+      },
+      "contains": "have linked : val = val := sorry",
+      "consumer": "example : answer = 7 := rfl",
+      "unfinished": ["answer.sorried", "answer"]
+    },
+    {
+      "tool": "have2lemma",
+      "name": "lift a proof without capturing a name in the lemma namespace",
+      "args": {
+        "content": "import Init\nnamespace Outer\ntheorem witness : True := trivial\nnamespace answer\ndef witness : Nat := 7\nend answer\ntheorem answer : True := by\n  have h : True := by exact witness\n  exact h\nend Outer\n",
+        "include_have_body": true,
+        "reconstruct_callsite": true
+      },
+      "expected": {"lemma_names": ["Outer.answer.h"]},
+      "consumer": "example : True := Outer.answer.h\nexample : Outer.answer.witness = 7 := rfl"
+    },
+    {
+      "tool": "have2lemma",
+      "name": "lift selected mutual proofs with separate global references",
+      "args": {
+        "content": "import Init\nnamespace Evidence\ntheorem witness : 1 = 1 := rfl\nnamespace left\ntheorem witness : 2 = 2 := rfl\nend left\nmutual\n  theorem left : 1 = 1 := by\n    have answer : 1 = 1 := witness\n    exact answer\n  theorem untouched : True := trivial\n  theorem right (b : Bool) : b = b := by\n    have answer : b = b := rfl\n    exact answer\nend\nmutual\n  theorem tail : 1 = 1 := by\n    have answer : 1 = 1 := witness\n    exact answer\n  theorem complete : True := trivial\nend\nend Evidence\n",
+        "names": ["Evidence.tail", "Evidence.right", "Evidence.left"],
+        "include_have_body": true,
+        "include_whole_context": false,
+        "reconstruct_callsite": true,
+        "ignore_imports": false
+      },
+      "expected": {"lemma_names": ["Evidence.left.answer", "Evidence.right.answer", "Evidence.tail.answer"]},
+      "contains": ":= _root_.Evidence.witness",
+      "consumer": "example : 1 = 1 := Evidence.left.answer\nexample (b : Bool) : b = b := Evidence.right.answer b\nexample : 1 = 1 := Evidence.tail.answer\nexample : True := Evidence.untouched\nexample : True := Evidence.complete"
+    },
+    {
+      "tool": "sorry2lemma",
+      "name": "lift a hole without changing its proposition in the lemma namespace",
+      "args": {
+        "content": "import Init\ndef selected : Prop := True\nnamespace answer\ndef selected : Prop := False\nend answer\ntheorem answer : selected := by\n  exact (sorry : selected)\n",
+        "reconstruct_callsite": true
+      },
+      "expected": {"lemma_names": ["answer.sorried"]},
+      "consumer": "example : selected := answer.sorried\nexample : ¬answer.selected := id",
+      "unfinished": ["answer.sorried", "answer"]
+    },
+    {
+      "tool": "have2lemma",
+      "name": "lift a proof without replacing its instance in the lemma namespace",
+      "args": {
+        "content": "import Init\nclass Flavor where\n  score : Nat\ninstance (priority := low) ambient : Flavor := ⟨0⟩\nnamespace answer\nscoped instance (priority := high) boosted : Flavor := ⟨1⟩\nend answer\ntheorem answer : Flavor.score = 0 := by\n  have h : Flavor.score = 0 := by rfl\n  exact h\n",
+        "include_have_body": true,
+        "reconstruct_callsite": true
+      },
+      "expected": {"lemma_names": ["answer.h"]},
+      "consumer": "example : Flavor.score = 0 := answer.h\nopen scoped answer in\nexample : Flavor.score = 1 := rfl"
+    },
+    {
+      "tool": "have2lemma",
+      "name": "a shared have elaborated with different local types",
+      "args": {
+        "content": "import Init\ntheorem answer : (∀ x : Nat, x = x) ∧ (∀ x : Bool, x = x) := by\n  constructor <;> intro x\n  all_goals\n    have h : x = x := by rfl\n    exact h",
+        "include_have_body": true,
+        "include_whole_context": false,
+        "reconstruct_callsite": true
+      },
+      "expected": {
+        "lemma_names": ["answer.h", "answer.h_1"]
+      },
+      "consumer": "example : (2 : Nat) = 2 := answer.h 2\nexample : true = true := answer.h_1 true\nexample : (∀ x : Nat, x = x) ∧ (∀ x : Bool, x = x) := answer"
+    },
+    {
+      "tool": "have2lemma",
+      "name": "lifting a proof inside a term-local open",
+      "args": {
+        "content": "import Init\nnamespace Hidden\ntheorem ready : True := trivial\nend Hidden\ntheorem answer : True := open Hidden in by\n  have useful : True := ready\n  exact useful\ntheorem outside : True := by\n  fail_if_success exact ready\n  trivial\n",
+        "include_have_body": true,
+        "reconstruct_callsite": true
+      },
+      "expected": {
+        "lemma_names": ["answer.useful"]
+      },
+      "contains": "theorem answer.useful : True := ready",
+      "consumer": "example : True := answer.useful\nexample : True := answer\nexample : True := outside"
+    },
+    {
+      "tool": "have2lemma",
+      "name": "lift a proof under a local tactic option",
+      "args": {
+        "content": "import Init\ntheorem answer : ∀ n : Nat, n = n :=\n  set_option tactic.hygienic false in by\n    have h : ∀ n : Nat, n = n := by\n      intro\n      exact Eq.refl n\n    exact h\n\ntheorem outside : ∀ n : Nat, n = n := by\n  intro\n  fail_if_success exact Eq.refl n\n  rfl\n",
+        "include_have_body": true,
+        "include_whole_context": false,
+        "reconstruct_callsite": true
+      },
+      "expected": {
+        "lemma_names": ["answer.h"]
+      },
+      "contains": "set_option tactic.hygienic false in\ntheorem answer.h",
+      "consumer": "example : 4 = 4 ∧ 5 = 5 ∧ 6 = 6 := ⟨answer.h 4, answer 5, outside 6⟩"
+    },
+    {
+      "tool": "have2lemma",
+      "name": "lift a copied tactic that reads an otherwise unused local",
+      "args": {
+        "content": "import Init\ntheorem answer (n : Nat) (unused : Bool) : True := by\n  have h : True := by\n    guard_hyp n : Nat\n    clear n\n    exact True.intro\n  exact h\n",
+        "include_have_body": true,
+        "include_whole_context": false,
+        "reconstruct_callsite": true
+      },
+      "expected": {
+        "lemma_names": ["answer.h"]
+      },
+      "consumer": "example : Nat → True := @answer.h\nexample : True := answer 5 true"
+    },
+    {
+      "tool": "extract_theorems",
+      "name": "extraction with a command-local open",
+      "args": {
+        "content": "import Init\ndef Library.seed := 7\nnamespace Demo\ndef support : True := True.intro\nopen Library in theorem answer : True := by\n  have h : True := support\n  exact h\nend Demo\n"
+      },
+      "expected": {
+        "documents": {
+          "Demo.answer": {
+            "kind": "theorem",
+            "signature": "theorem answer : True",
+            "line_pos": 5,
+            "end_line_pos": 7,
+            "local_type_dependencies": [],
+            "local_value_dependencies": ["Demo.support"]
+          }
+        }
+      },
+      "document": "Demo.answer",
+      "consumer": "example : True := Demo.answer\nexample : Library.seed = 7 := rfl"
+    },
+    {
+      "tool": "disprove",
+      "name": "disproof with local notation",
+      "args": {
+        "content": "namespace Scoped\nprivate theorem witness : ¬ (0 < 0) := Nat.lt_irrefl 0\nlocal notation \"proofHere\" => witness\ntheorem claim : 0 < 0 := sorry\nend Scoped\ntheorem outside : 0 < 0 := sorry\n",
+        "names": ["Scoped.claim", "outside"],
+        "terminal_tactics": ["exact proofHere"]
+      },
+      "expected": {
+        "disproved_theorems": ["Scoped.claim"],
+        "negated": {
+          "Scoped.claim": "¬0 < 0",
+          "outside": "¬0 < 0"
+        },
+        "results": {
+          "Scoped.claim": "Disprove: goal is false! Proof of negation by exact proofHere.",
+          "outside": "Disprove: failed to prove negation."
+        },
+        "disproof_outcomes": {
+          "Scoped.claim": "negation_proved",
+          "outside": "inconclusive"
+        }
+      }
+    },
+    {
+      "tool": "disprove",
+      "name": "disproof preserves individual scopes in mutual and generated declarations",
+      "args": {
+        "content": "import Init\n\nnamespace Evidence\nscoped syntax \"refute_local\" : tactic\nmacro_rules | `(tactic| refute_local) => `(tactic| exact id)\nend Evidence\n\nopen scoped Evidence in\nmutual\n  theorem localFirst : False := sorry\n  theorem localSecond : False := sorry\nend\nmutual\n  theorem ambientFirst : False := sorry\n  theorem ambientSecond : False := sorry\nend\n\nopen Lean\nmacro (name := emit_scoped_pair) \"emit_scoped_pair \" first:ident second:ident : command => do\n  let scopedClaim ← `(command| open scoped Evidence in theorem $first : False := sorry)\n  let plainClaim ← `(command| theorem $second : False := sorry)\n  return ⟨mkNullNode #[scopedClaim, plainClaim]⟩\nemit_scoped_pair generatedLocal generatedAmbient\n",
+        "names": [
+          "generatedAmbient",
+          "localSecond",
+          "ambientFirst",
+          "localFirst",
+          "generatedLocal"
+        ],
+        "terminal_tactics": [
+          "refute_local"
+        ]
+      },
+      "expected": {
+        "disproved_theorems": [
+          "localFirst",
+          "localSecond",
+          "generatedLocal"
+        ],
+        "negated": {
+          "localFirst": "¬False",
+          "localSecond": "¬False",
+          "ambientFirst": "¬False",
+          "generatedLocal": "¬False",
+          "generatedAmbient": "¬False"
+        },
+        "results": {
+          "localFirst": "Disprove: goal is false! Proof of negation by refute_local.",
+          "localSecond": "Disprove: goal is false! Proof of negation by refute_local.",
+          "ambientFirst": "Disprove: failed to prove negation.",
+          "generatedLocal": "Disprove: goal is false! Proof of negation by refute_local.",
+          "generatedAmbient": "Disprove: failed to prove negation."
+        },
+        "disproof_outcomes": {
+          "localFirst": "negation_proved",
+          "localSecond": "negation_proved",
+          "ambientFirst": "inconclusive",
+          "generatedLocal": "negation_proved",
+          "generatedAmbient": "inconclusive"
+        }
+      }
+    },
+    {
+      "tool": "disprove",
+      "name": "disproof uses the public name of a hygienic theorem",
+      "args": {
+        "content": "import Init\nmacro \"emit_claim\" : command => `(theorem hidden : False := sorry)\nemit_claim\nemit_claim\n",
+        "names": [
+          "hidden._generated_1"
+        ],
+        "terminal_tactics": [
+          "exact id"
+        ]
+      },
+      "expected": {
+        "disproved_theorems": [
+          "hidden._generated_1"
+        ],
+        "disproof_outcomes": {
+          "hidden._generated_1": "negation_proved"
+        },
+        "results": {
+          "hidden._generated_1": "Disprove: goal is false! Proof of negation by exact id."
+        },
+        "negated": {
+          "hidden._generated_1": "¬False"
+        }
+      }
+    },
+    {
+      "tool": "disprove",
+      "name": "disproof selects one theorem emitted by a command macro",
+      "args": {
+        "content": "import Init\nnamespace Evidence\nscoped syntax \"refute_here\" : tactic\nmacro_rules | `(tactic| refute_here) => `(tactic| exact id)\nend Evidence\nopen Lean\nmacro (name := verdict_macro) \"claims \" first:ident second:ident value:ident : command => do\n  let support ← `(command| syntax \"claimSupportWord\" : term)\n  let scopedClaim ← `(command| open scoped Evidence in theorem $first : False := sorry)\n  let otherClaim ← `(command| theorem $second : False := sorry)\n  let definition ← `(command| def $value : Nat := 42)\n  return ⟨mkNullNode #[support, scopedClaim, otherClaim, definition]⟩\nnamespace Trials\nclaims disputed sibling dataValue\nend Trials\ntheorem outside : False := sorry\n",
+        "indices": [0, -4],
+        "theorems_only": false,
+        "terminal_tactics": ["refute_here"]
+      },
+      "expected": {
+        "disproved_theorems": ["Trials.disputed"],
+        "disproof_outcomes": {
+          "Trials.disputed": "negation_proved"
+        },
+        "negated": {
+          "Trials.disputed": "¬False"
+        },
+        "results": {
+          "Trials.disputed": "Disprove: goal is false! Proof of negation by refute_here."
+        }
+      }
+    },
+    {
+      "tool": "disprove",
+      "name": "disproof audits the declared negation and the tactic proof",
+      "args": {
+        "content": "import Init\naxiom premise : Nat\ndef unfinished : Nat := sorry\ndef honest : Nat := 0\nabbrev impossible (_ : Nat) : Prop := False\ntheorem conditional : impossible premise := sorry\ntheorem incomplete : impossible unfinished := sorry\ntheorem independent : impossible honest := sorry\n",
+        "terminal_tactics": ["exact @id False"]
+      },
+      "expected": {
+        "disproved_theorems": ["independent"],
+        "disproof_outcomes": {
+          "conditional": "inconclusive",
+          "incomplete": "inconclusive",
+          "independent": "negation_proved"
+        },
+        "results": {
+          "conditional": "Disprove: failed to prove negation.",
+          "incomplete": "Disprove: failed to prove negation.",
+          "independent": "Disprove: goal is false! Proof of negation by exact @id False."
+        },
+        "negated": {
+          "conditional": "¬impossible premise",
+          "incomplete": "¬impossible unfinished",
+          "independent": "¬impossible honest"
+        }
+      }
+    },
+    {
+      "tool": "disprove",
+      "name": "disproof with proof-only and section universes",
+      "args": {
+        "content": "import Init\nsection\nuniverse v\ntheorem answer.{u} : False := by\n  let T := Type u\n  sorry\nend\ntheorem outside : False := sorry\n",
+        "terminal_tactics": ["exact (by let T := Type (max u v); exact id)"]
+      },
+      "expected": {
+        "disproved_theorems": ["answer"],
+        "disproof_outcomes": {"answer": "negation_proved", "outside": "inconclusive"},
+        "negated": {"answer": "¬False", "outside": "¬False"},
+        "results": {
+          "answer": "Disprove: goal is false! Proof of negation by exact (by let T := Type (max u v); exact id).",
+          "outside": "Disprove: failed to prove negation."
+        }
+      }
+    },
+    {
+      "tool": "disprove",
+      "name": "disproof keeps universes local to the selected command",
+      "args": {
+        "content": "import Init\nuniverse u in\nuniverse v in\ntheorem target : False := sorry\ntheorem outside : False := sorry\n",
+        "ignore_imports": false,
+        "terminal_tactics": ["exact (by let T := Type (max u v); exact id)"]
+      },
+      "expected": {
+        "disproved_theorems": ["target"],
+        "disproof_outcomes": {"target": "negation_proved", "outside": "inconclusive"},
+        "negated": {"target": "¬False", "outside": "¬False"},
+        "results": {
+          "target": "Disprove: goal is false! Proof of negation by exact (by let T := Type (max u v); exact id).",
+          "outside": "Disprove: failed to prove negation."
+        }
+      }
+    },
+    {
+      "tool": "disprove",
+      "name": "disproof keeps universes emitted by command macros",
+      "args": {
+        "content": "import Lean\nopen Lean Elab Command\nmacro \"pairUniverses \" u:ident v:ident : command => do\n  let first ← `(command| universe $u)\n  let second ← `(command| universe $v)\n  return ⟨mkNullNode #[first, second]⟩\nmacro \"scopedClaims \" u:ident v:ident a:ident b:ident : command => do\n  let start ← `(command| section)\n  let levels ← `(command| pairUniverses $u $v)\n  let inside ← `(command| theorem $a : False := sorry)\n  let close ← `(command| end)\n  let outside ← `(command| theorem $b : False := sorry)\n  return ⟨mkNullNode #[start, levels, inside, close, outside]⟩\npairUniverses u v in\ntheorem wrapped : False := sorry\nscopedClaims u v generated sibling\n@[command_elab Lean.Parser.Command.declaration]\ndef passthroughDecl : CommandElab := fun stx => elabDeclaration stx\nuniverse u v in\ntheorem customized : False := sorry\ntheorem outside : False := sorry\n",
+        "ignore_imports": false,
+        "terminal_tactics": ["exact (by let T := Type (max u v); exact id)"]
+      },
+      "expected": {
+        "disproved_theorems": ["wrapped", "generated", "customized"],
+        "disproof_outcomes": {
+          "wrapped": "negation_proved",
+          "generated": "negation_proved",
+          "sibling": "inconclusive",
+          "customized": "negation_proved",
+          "outside": "inconclusive"
+        },
+        "negated": {
+          "wrapped": "¬False", "generated": "¬False", "sibling": "¬False",
+          "customized": "¬False", "outside": "¬False"
+        },
+        "results": {
+          "wrapped": "Disprove: goal is false! Proof of negation by exact (by let T := Type (max u v); exact id).",
+          "generated": "Disprove: goal is false! Proof of negation by exact (by let T := Type (max u v); exact id).",
+          "customized": "Disprove: goal is false! Proof of negation by exact (by let T := Type (max u v); exact id).",
+          "sibling": "Disprove: failed to prove negation.",
+          "outside": "Disprove: failed to prove negation."
+        }
+      }
+    },
+    {
+      "tool": "disprove",
+      "name": "print a disproof goal with its scoped instance",
+      "args": {
+        "content": "import Init\nclass Rating where\n  amount : Nat\ninstance (priority := low) ambient : Rating := ⟨0⟩\nnamespace Scores\nscoped instance (priority := high) boosted : Rating := ⟨1⟩\nscoped notation \"RESULT\" => true\nend Scores\ntheorem ordinary : Rating.amount = 0 := rfl\nopen scoped Scores\ntheorem wrong : Rating.amount = 0 := sorry\ntheorem wrongNotation : RESULT = false := sorry\n",
+        "terminal_tactics": ["decide"]
+      },
+      "expected": {
+        "disproved_theorems": ["wrong", "wrongNotation"],
+        "disproof_outcomes": {"wrong": "negation_proved", "wrongNotation": "negation_proved", "ordinary": "inconclusive"},
+        "negated": {
+          "wrong": "¬Rating.amount (self := Scores.boosted) = 0",
+          "wrongNotation": "¬true = false",
+          "ordinary": "¬Rating.amount = 0"
+        },
+        "results": {
+          "wrong": "Disprove: goal is false! Proof of negation by decide.",
+          "wrongNotation": "Disprove: goal is false! Proof of negation by decide.",
+          "ordinary": "Disprove: failed to prove negation."
+        }
+      }
+    },
+    {
+      "tool": "disprove",
+      "name": "kernel-checked disproof fallback",
+      "args": {
+        "content": "import Lean\nopen Lean Elab Tactic\nelab \"illTypedAssignment\" : tactic => do\n  let goal ← getMainGoal\n  goal.assign (mkConst ``True.intro)\n  replaceMainGoal []\ntheorem certain : True := trivial\ntheorem impossible : (0 : Nat) < 0 := sorry\n",
+        "ignore_imports": false,
+        "global_options": { "debug.skipKernelTC": true },
+        "terminal_tactics": ["illTypedAssignment", "decide"]
+      },
+      "expected": {
+        "disproved_theorems": ["impossible"],
+        "negated": {
+          "certain": "¬True",
+          "impossible": "¬0 < 0"
+        },
+        "results": {
+          "certain": "Disprove: failed to prove negation.",
+          "impossible": "Disprove: goal is false! Proof of negation by decide."
+        },
+        "disproof_outcomes": {
+          "certain": "inconclusive",
+          "impossible": "negation_proved"
+        }
+      }
+    },
+    {
+      "tool": "verify_proof",
+      "name": "symbolic answer through a definition",
+      "args": {
+        "formal_statement": "import Init\ndef answer : Nat := sorry\ndef namedAnswer : Nat := answer\ntheorem claim : namedAnswer = 0 := sorry\n",
+        "content": "import Init\ndef answer : Nat := 0\ndef namedAnswer : Nat := answer\ntheorem claim : answer = 0 := rfl\n",
+        "use_comparator": true,
+        "verify_negation": true
+      },
+      "expected": {
+        "okay": true,
+        "failed_declarations": [],
+        "comparator": {
+          "verdict": "unavailable"
+        },
+        "negation": {
+          "okay": false
+        }
+      }
+    },
+    {
+      "tool": "verify_proof",
+      "name": "verification skips a permitted macro-generated proof",
+      "args": {
+        "formal_statement": "import Init\nnamespace Tasks\ntheorem pending : True := sorry\ntheorem finished : True := sorry\nend Tasks\n",
+        "content": "import Init\nopen Lean\nmacro \"emitProofPair\" : command => do\n  let pending := mkIdent `pending\n  let finished := mkIdent `finished\n  let a ← `(command| theorem $pending : True := by exact Nat.zero)\n  let b ← `(command| theorem $finished : True := $pending)\n  return ⟨mkNullNode #[a, b]⟩\nnamespace Tasks\nemitProofPair\nend Tasks\n",
+        "permitted_sorries": [
+          "Tasks.pending"
+        ]
+      },
+      "expected": {
+        "okay": true,
+        "failed_declarations": []
+      }
+    },
+    {
+      "tool": "have2lemma",
+      "name": "reconstruct lifted calls under an anonymous match pattern",
+      "args": {
+        "content": "import Init\ntheorem matched (n : Nat) : True :=\n  match n with\n  | 0 =>\n    have h : True := trivial\n    h\n  | _ + 1 =>\n    have h : True := trivial\n    h\n",
+        "include_have_body": true,
+        "include_whole_context": true,
+        "reconstruct_callsite": true
+      },
+      "expected": {
+        "lemma_names": ["matched.h", "matched.h_1"]
+      },
+      "contains": "by expose_names; exact matched.h_1",
+      "formal_statement": "import Init\ntheorem matched (n : Nat) : True := sorry\n",
+      "consumer": "example (n : Nat) : True := matched n"
+    },
+    {
+      "tool": "have2lemma",
+      "name": "copy a macro tactic that renames an unnamed hypothesis",
+      "args": {
+        "content": "import Init\nopen Lean\nmacro \"captureOuter \" proof:ident : tactic => do\n  let binder ← `(binderIdent| $proof:ident)\n  `(tactic| rename_i $binder _)\ntheorem answer (P Q : Prop) : P → Q → P := by\n  intro\n  intro\n  have h : P := by\n    captureOuter hp\n    exact hp\n  exact h\n",
+        "include_have_body": true,
+        "include_whole_context": false,
+        "reconstruct_callsite": true
+      },
+      "expected": {
+        "lemma_names": ["answer.h"]
+      },
+      "contains": "captureOuter hp",
+      "formal_statement": "import Init\ntheorem answer (P Q : Prop) : P → Q → P := sorry\n",
+      "consumer": "example (P Q : Prop) : P → Q → P := answer P Q"
+    },
+    {
+      "tool": "sorry2lemma",
+      "name": "pass an unnamed hypothesis to a lifted obligation",
+      "args": {
+        "content": "import Init\ntheorem answer (P : Prop) : P → P := by\n  intro\n  sorry\n",
+        "reconstruct_callsite": true,
+        "extract_errors": false
+      },
+      "expected": {
+        "lemma_names": ["answer.sorried"]
+      },
+      "contains": "by expose_names; exact answer.sorried",
+      "consumer": "example (P : Prop) (h : P) : P := answer.sorried P h",
+      "unfinished": ["answer.sorried", "answer"]
+    },
+    {
+      "tool": "have2lemma",
+      "name": "integer numerals in a lifted proof",
+      "args": {
+        "content": "import Init\ntheorem answer : (3 : Int) + 4 = 7 := by\n  have h : (3 : Int) + 4 = 7 := by decide\n  exact h",
+        "include_have_body": true,
+        "include_whole_context": false,
+        "reconstruct_callsite": true
+      },
+      "expected": {
+        "lemma_names": ["answer.h"]
+      },
+      "consumer": "example : (3 : Int) + 4 = 7 := answer.h\nexample : (3 : Int) + 4 = 7 := answer"
+    },
     {
       "tool": "have2lemma",
       "name": "explicit and section universes in a lifted proof",
@@ -303,6 +1805,443 @@
       ]
     },
     {
+      "tool": "normalize",
+      "name": "flatten a section with a noncomputable definition",
+      "args": {
+        "content": "import Init\nnamespace Settings\nnoncomputable section\ndef pick : Nat := Classical.choice (show Nonempty Nat from ⟨7⟩)\nend\nend Settings\n",
+        "normalizations": [
+          "remove_sections"
+        ]
+      },
+      "expected": {
+        "normalize_stats": {
+          "remove_sections": 4
+        }
+      },
+      "consumer": "example : Nat := Settings.pick"
+    },
+    {
+      "tool": "have2sorry",
+      "name": "preserve a partially inferred type when erasing a proof",
+      "args": {
+        "content": "import Init\nnamespace InferredHave\ntheorem answer (n : Nat) : n = n := by\n  have h : _ /- keep -/ ∧ True := ⟨Eq.refl n, True.intro⟩\n  exact h.1\nend InferredHave\n"
+      },
+      "contains": "have h : (n = n) /- keep -/ ∧ True := sorry",
+      "consumer": "example (n : Nat) : n = n := InferredHave.answer n",
+      "unfinished": ["InferredHave.answer"],
+      "repair": {
+        "terminal_tactics": ["constructor <;> trivial"],
+        "applied": 1
+      }
+    },
+    {
+      "tool": "have2sorry",
+      "name": "preserve different inferred binding types in a mutual proof block",
+      "args": {
+        "content": "import Init\nnamespace IndexedHave\nmutual\ntheorem sameNat (n : Nat) : n = n := by\n  have value := Nat.succ n\n  clear value\n  have claim := Eq.refl n\n  exact claim\ntheorem sameBool (b : Bool) : b = b :=\n  have claim := Eq.refl b\n  claim\nend\nend IndexedHave\n"
+      },
+      "expected": {
+        "content": "import Init\nnamespace IndexedHave\nmutual\ntheorem sameNat (n : Nat) : n = n := by\n  have value : Nat := sorry\n  clear value\n  have claim : n = n := sorry\n  exact claim\ntheorem sameBool (b : Bool) : b = b :=\n  have claim : b = b := sorry\n  claim\nend\nend IndexedHave\n"
+      },
+      "consumer": "example (n : Nat) (b : Bool) : n = n ∧ b = b := ⟨IndexedHave.sameNat n, IndexedHave.sameBool b⟩",
+      "unfinished": ["IndexedHave.sameNat", "IndexedHave.sameBool"],
+      "repair": {
+        "terminal_tactics": ["first | rfl | exact 0"],
+        "applied": 3
+      }
+    },
+    {
+      "tool": "have2lemma",
+      "name": "lift a written have from a generated theorem",
+      "args": {
+        "content": "import Init\nnamespace MacroLift\nmacro \"claim \" name:ident arg:ident \" from \" proof:term : command =>\n  `(theorem $name ($arg : Nat) : $arg = $arg := $proof)\nclaim chosen n from by\n  have localProof : n = n := rfl\n  exact localProof\nclaim sibling n from (by rfl)\nend MacroLift\n",
+        "names": [
+          "MacroLift.chosen"
+        ],
+        "include_have_body": true,
+        "reconstruct_callsite": true
+      },
+      "expected": {
+        "lemma_names": [
+          "MacroLift.chosen.localProof"
+        ]
+      },
+      "contains": "have localProof : n = n := _root_.MacroLift.chosen.localProof n",
+      "consumer": "example (n : Nat) : n = n := MacroLift.chosen.localProof n"
+    },
+    {
+      "tool": "have2lemma",
+      "name": "keep a macro proof that depends on an earlier declaration from the same invocation",
+      "args": {
+        "content": "import Init\nmacro \"emitClaims \" first:ident second:ident \" from \" proof:term : command =>\n  `(section\n    theorem $first : True := True.intro\n    theorem $second : True := $proof\n  end)\nemitClaims earlier later from (by\n  have linked : True := earlier\n  exact linked)\ntheorem plain : True := by\n  have usual : True := True.intro\n  exact usual\n",
+        "include_have_body": true,
+        "reconstruct_callsite": true
+      },
+      "expected": {
+        "lemma_names": [
+          "plain.usual"
+        ]
+      },
+      "contains": "emitClaims earlier later from (by\n  have linked : True := earlier\n  exact linked)",
+      "consumer": "example : True ∧ True := ⟨later, plain.usual⟩"
+    },
+    {
+      "tool": "sorry2lemma",
+      "name": "lift a written placeholder from a generated theorem",
+      "args": {
+        "content": "import Init\nnamespace MacroLift\nmacro \"claim \" name:ident arg:ident \" from \" proof:term : command =>\n  `(theorem $name ($arg : Nat) : $arg = $arg := $proof)\nclaim chosen n from by\n  have localProof : n = n := sorry\n  exact localProof\nclaim sibling n from (by rfl)\nend MacroLift\n",
+        "indices": [
+          -2
+        ],
+        "extract_errors": false,
+        "reconstruct_callsite": true
+      },
+      "expected": {
+        "lemma_names": [
+          "MacroLift.chosen.sorried"
+        ]
+      },
+      "contains": "have localProof : n = n := (_root_.MacroLift.chosen.sorried n)",
+      "consumer": "example (n : Nat) : n = n := MacroLift.chosen.sorried n",
+      "unfinished": [
+        "MacroLift.chosen.sorried",
+        "MacroLift.chosen"
+      ]
+    },
+    {
+      "tool": "repair_proofs",
+      "name": "insert and complete a placeholder in a generated theorem's written proof",
+      "args": {
+        "content": "import Init\nmacro \"prove \" name:ident \" from \" p:term : command =>\n  `(theorem $name : True := $p)\nprove chosen from (by skip)\nprove spare from (by trivial)\n",
+        "names": [
+          "chosen"
+        ],
+        "repairs": [
+          "insert_sorries",
+          "apply_terminal_tactics"
+        ],
+        "terminal_tactics": [
+          "trivial"
+        ]
+      },
+      "expected": {
+        "okay": true,
+        "repair_stats": {
+          "insert_sorries": 1,
+          "apply_terminal_tactics": 1
+        }
+      },
+      "contains": "prove chosen from (by skip; trivial)\nprove spare from (by trivial)",
+      "formal_statement": "import Init\nmacro \"prove \" name:ident \" from \" p:term : command =>\n  `(theorem $name : True := $p)\nprove chosen from sorry\nprove spare from (by trivial)\n",
+      "consumer": "example : True ∧ True := ⟨chosen, spare⟩"
+    },
+    {
+      "tool": "repair_proofs",
+      "name": "remove an extra tactic from a generated theorem's written proof",
+      "args": {
+        "content": "import Init\nmacro \"prove \" name:ident \" from \" p:term : command =>\n  `(theorem $name : True := $p)\nprove chosen from (by trivial; exact True.intro)\nprove spare from (by trivial)\n",
+        "indices": [
+          -2
+        ],
+        "repairs": [
+          "remove_extraneous_tactics"
+        ]
+      },
+      "expected": {
+        "okay": true,
+        "repair_stats": {
+          "remove_extraneous_tactics": 1
+        }
+      },
+      "contains": "prove chosen from (by trivial)\nprove spare from (by trivial)",
+      "formal_statement": "import Init\nmacro \"prove \" name:ident \" from \" p:term : command =>\n  `(theorem $name : True := $p)\nprove chosen from (by trivial)\nprove spare from (by trivial)\n",
+      "consumer": "example : True ∧ True := ⟨chosen, spare⟩"
+    },
+    {
+      "tool": "repair_proofs",
+      "name": "repair multiple holes with a multiline CRLF tactic",
+      "args": {
+        "content": "import Init\ntheorem repaired : True ∧ True := ⟨sorry, sorry⟩\n-- Preserve the comment on the next theorem.\ntheorem following : True := sorry\n",
+        "repairs": [
+          "apply_terminal_tactics"
+        ],
+        "terminal_tactics": [
+          "skip\r\ntrivial"
+        ]
+      },
+      "expected": {
+        "okay": true,
+        "repair_stats": {
+          "apply_terminal_tactics": 3
+        }
+      },
+      "contains": "import Init\ntheorem repaired : True ∧ True := ⟨by (\nskip\ntrivial\n), by (\nskip\ntrivial\n)⟩\n-- Preserve the comment on the next theorem.\ntheorem following : True := by (\nskip\ntrivial\n)\n",
+      "formal_statement": "import Init\ntheorem repaired : True ∧ True := ⟨sorry, sorry⟩\n-- Preserve the comment on the next theorem.\ntheorem following : True := sorry\n",
+      "consumer": "example : True ∧ True ∧ True := ⟨repaired.1, repaired.2, following⟩"
+    },
+    {
+      "tool": "repair_proofs",
+      "name": "count one source edit for a tactic repeated across closed goals",
+      "args": {
+        "content": "import Init\ntheorem both : True ∧ True := by\n  constructor\n  all_goals\n    trivial -- keep the proof note\n    exact True.intro\n",
+        "repairs": [
+          "remove_extraneous_tactics"
+        ]
+      },
+      "expected": {
+        "okay": true,
+        "repair_stats": {
+          "remove_extraneous_tactics": 1
+        }
+      },
+      "contains": "  all_goals\n    trivial -- keep the proof note\n",
+      "formal_statement": "import Init\ntheorem both : True ∧ True := sorry\n",
+      "consumer": "example : True ∧ True := both"
+    },
+    {
+      "tool": "have2sorry",
+      "name": "erase a written have in a generated theorem",
+      "args": {
+        "content": "import Init\nnamespace MacroHaves\nmacro \"prove_claim \" name:ident arg:ident \" from \" proof:term : command =>\n  `(theorem $name ($arg : Nat) : $arg = $arg := $proof)\nprove_claim answer n from by\n  have localProof : _ := Eq.refl n\n  exact localProof\nend MacroHaves\n",
+        "names": [
+          "MacroHaves.answer"
+        ]
+      },
+      "contains": "have localProof : (n = n) := sorry",
+      "consumer": "example (n : Nat) : n = n := MacroHaves.answer n",
+      "unfinished": [
+        "MacroHaves.answer"
+      ],
+      "repair": {
+        "terminal_tactics": ["rfl"],
+        "applied": 1
+      }
+    },
+    {
+      "tool": "extract_proof_states",
+      "name": "read nested goals with asynchronous elaboration",
+      "args": {
+        "content": "import Init\nset_option Elab.async true\nmacro \"hold\" : tactic => `(tactic| skip)\ntheorem constructed (P Q : Prop) (p : P) (q : Q) : P ∧ Q := by\n  have copied : P := by\n    exact p\n  constructor\n  · hold -- 😀\n    exact copied\n  · exact q\n-- trailing comment\n\ntheorem unfinished : False := by\n  have inner : True := by\n    trivial\n  skip"
+      },
+      "leanError": "unsolved goals",
+      "expected": {
+        "truncated": false,
+        "proof_states": [
+          {"line": 4, "proof_state": "P Q : Prop\np : P\nq : Q\n⊢ P ∧ Q"},
+          {"line": 5, "proof_state": "P Q : Prop\np : P\nq : Q\n⊢ P"},
+          {"line": 6, "proof_state": "no goals"},
+          {"line": 7, "proof_state": "case left\nP Q : Prop\np : P\nq : Q\ncopied : P\n⊢ P\ncase right\nP Q : Prop\np : P\nq : Q\ncopied : P\n⊢ Q"},
+          {"line": 8, "proof_state": "case left\nP Q : Prop\np : P\nq : Q\ncopied : P\n⊢ P"},
+          {"line": 9, "proof_state": "no goals"},
+          {"line": 10, "proof_state": "no goals"},
+          {"line": 11, "proof_state": "no goals"},
+          {"line": 12, "proof_state": "no goals"},
+          {"line": 13, "proof_state": "⊢ False"},
+          {"line": 14, "proof_state": "⊢ True"},
+          {"line": 15, "proof_state": "no goals"},
+          {"line": 16, "proof_state": "inner : True\n⊢ False"}
+        ]
+      }
+    },
+    {
+      "tool": "extract_proof_states",
+      "name": "keep proof states across comments and blank lines",
+      "args": {
+        "content": "import Init\ndef RenderTarget (_ : Nat) : Prop := True\ntheorem draft : RenderTarget 0 := by\n  all_goals\n    -- Keep the goal before the nested tactic.\n    change RenderTarget 1\n\n\n  exact True.intro\n",
+        "ignore_imports": false
+      },
+      "expected": {
+        "truncated": false,
+        "proof_states": [
+          {"line": 3, "proof_state": "⊢ RenderTarget 0"},
+          {"line": 4, "proof_state": "⊢ RenderTarget 0"},
+          {"line": 5, "proof_state": "⊢ RenderTarget 0"},
+          {"line": 6, "proof_state": "⊢ RenderTarget 1"},
+          {"line": 7, "proof_state": "⊢ RenderTarget 1"},
+          {"line": 8, "proof_state": "⊢ RenderTarget 1"},
+          {"line": 9, "proof_state": "no goals"},
+          {"line": 10, "proof_state": "no goals"}
+        ]
+      }
+    },
+    {
+      "tool": "extract_proof_states",
+      "name": "show the outer goal on the final empty line",
+      "args": {
+        "content": "import Init\ntheorem pending (n : Nat) : n = n := by\n  have h : True := by\n    trivial\n",
+        "ignore_imports": false
+      },
+      "leanError": "unsolved goals",
+      "expected": {
+        "content": "import Init\ntheorem pending (n : Nat) : n = n := by\n  have h : True := by\n    trivial\n",
+        "truncated": false,
+        "proof_states": [
+          {"line": 2, "proof_state": "n : Nat\n⊢ n = n"},
+          {"line": 3, "proof_state": "n : Nat\n⊢ True"},
+          {"line": 4, "proof_state": "no goals"},
+          {"line": 5, "proof_state": "n : Nat\nh : True\n⊢ n = n"}
+        ]
+      }
+    },
+    {
+      "tool": "extract_proof_states",
+      "name": "keep proof-state source without a final newline",
+      "args": {
+        "content": "import Init\ntheorem pending (n : Nat) : n = n := by\n  have h : True := by\n    trivial",
+        "ignore_imports": false
+      },
+      "leanError": "unsolved goals",
+      "expected": {
+        "content": "import Init\ntheorem pending (n : Nat) : n = n := by\n  have h : True := by\n    trivial",
+        "truncated": false,
+        "proof_states": [
+          {"line": 2, "proof_state": "n : Nat\n⊢ n = n"},
+          {"line": 3, "proof_state": "n : Nat\n⊢ True"},
+          {"line": 4, "proof_state": "no goals"}
+        ]
+      }
+    },
+    {
+      "tool": "extract_proof_states",
+      "name": "map a proof below a replaced header with nested block comments",
+      "args": {
+        "content": "/- File license\n   /- nested note -/\n-/\nimport Init.Data.Nat.Basic\n\ntheorem pending (n : Nat) : n = n := by\n  have h : True := by\n    trivial\n"
+      },
+      "leanError": "unsolved goals",
+      "editorLines": [6, 7, 8, 9],
+      "editorDiagnostic": {"line": 6, "column": 37},
+      "expected": {
+        "truncated": false,
+        "source_map": {"input": {"line": 6, "column": 0}, "content": {"line": 2, "column": 0}},
+        "proof_states": [
+          {"line": 2, "proof_state": "n : Nat\n⊢ n = n"},
+          {"line": 3, "proof_state": "n : Nat\n⊢ True"},
+          {"line": 4, "proof_state": "no goals"},
+          {"line": 5, "proof_state": "n : Nat\nh : True\n⊢ n = n"}
+        ]
+      }
+    },
+    {
+      "tool": "extract_proof_states",
+      "name": "map a proof that begins on the same line as the replaced import",
+      "args": {
+        "content": "/- 𝛼 -/ import Init.Data.Nat.Basic theorem pending (n : Nat) : n = n := by\n  have h : True := by\n    trivial\n"
+      },
+      "leanError": "unsolved goals",
+      "editorLines": [1, 2, 3, 4],
+      "editorDiagnostic": {"line": 1, "column": 72},
+      "expected": {
+        "truncated": false,
+        "source_map": {"input": {"line": 1, "column": 35}, "content": {"line": 2, "column": 0}},
+        "proof_states": [
+          {"line": 2, "proof_state": "n : Nat\n⊢ n = n"},
+          {"line": 3, "proof_state": "n : Nat\n⊢ True"},
+          {"line": 4, "proof_state": "no goals"},
+          {"line": 5, "proof_state": "n : Nat\nh : True\n⊢ n = n"}
+        ]
+      }
+    },
+    {
+      "tool": "extract_proof_states",
+      "name": "show all goal states through the final tactic comment",
+      "args": {
+        "content": "import Init\ntheorem answer (n : Nat) : n = n ∧ True := by\n  constructor\n  all_goals\n    skip\n    first | rfl | trivial -- both goals close\ndef next := 7\n"
+      },
+      "expected": {
+        "truncated": false,
+        "proof_states": [
+          {
+            "line": 2,
+            "proof_state": "n : Nat\n⊢ n = n ∧ True"
+          },
+          {
+            "line": 3,
+            "proof_state": "case left\nn : Nat\n⊢ n = n\ncase right\nn : Nat\n⊢ True"
+          },
+          {
+            "line": 4,
+            "proof_state": "case left\nn : Nat\n⊢ n = n\ncase right\nn : Nat\n⊢ True"
+          },
+          {
+            "line": 5,
+            "proof_state": "case left\nn : Nat\n⊢ n = n\ncase right\nn : Nat\n⊢ True"
+          },
+          {
+            "line": 6,
+            "proof_state": "no goals"
+          }
+        ]
+      }
+    },
+    {
+      "tool": "sorry2lemma",
+      "name": "reconstruct a lifted proof used as a function argument",
+      "args": {
+        "content": "import Init\nnamespace TermArgument\ntheorem answer (n : Nat) : n = n ∧ n = n :=\n  And.intro sorry (Eq.refl n)\nend TermArgument\n",
+        "reconstruct_callsite": true,
+        "extract_errors": false
+      },
+      "expected": {
+        "lemma_names": ["TermArgument.answer.sorried"]
+      },
+      "consumer": "example (n : Nat) : n = n := TermArgument.answer.sorried n\nexample (n : Nat) : n = n ∧ n = n := TermArgument.answer n",
+      "unfinished": ["TermArgument.answer.sorried", "TermArgument.answer"]
+    },
+    {
+      "tool": "sorry2lemma",
+      "name": "reuse a lifted lemma across different binder styles",
+      "args": {
+        "content": "import Init\ntheorem answer : (∀ {a : Nat}, a = a) ∧ (∀ a : Nat, a = a) := by\n  constructor\n  · sorry\n  · intro x\n    sorry\n",
+        "reconstruct_callsite": true,
+        "merge_duplicates": true,
+        "include_whole_context": false,
+        "extract_errors": false
+      },
+      "expected": {
+        "lemma_names": ["answer.sorried"]
+      },
+      "consumer": "example : (7 : Nat) = 7 := @answer.sorried 7\nexample : (7 : Nat) = 7 := answer.2 7",
+      "unfinished": ["answer.sorried", "answer"]
+    },
+    {
+      "tool": "sorry2lemma",
+      "name": "reuse a lifted hole with a universe in a retained let",
+      "args": {
+        "content": "import Init\ntheorem answer.{u} : (True ∧ True) ∧ Nonempty (Type u) := by\n  constructor\n  · constructor\n    · let T := Type u\n      exact sorry\n    · exact sorry\n  · exact ⟨PUnit.{u+1}⟩\n",
+        "include_whole_context": true,
+        "reconstruct_callsite": true,
+        "merge_duplicates": true,
+        "extract_errors": false
+      },
+      "expected": {
+        "lemma_names": ["answer.sorried"]
+      },
+      "contains": "exact (@answer.sorried.{u})",
+      "consumer": "example : True := answer.sorried.{1}\nexample : (True ∧ True) ∧ Nonempty Type := answer.{0}",
+      "unfinished": ["answer.sorried", "answer"]
+    },
+    {
+      "tool": "simplify_theorems",
+      "name": "simplify an anonymous instance by its reported name",
+      "args": {
+        "content": "import Init\nnamespace SelectionDemo\nclass Weight where\n  value : Nat\nnamespace Left\ninstance : Weight := by\n  have spare : True := trivial\n  exact ⟨7⟩\nend Left\nnamespace Right\ninstance : Weight := by\n  have spare : True := trivial\n  exact ⟨9⟩\nend Right\nend SelectionDemo\n",
+        "names": [
+          "SelectionDemo.Left.instWeight"
+        ],
+        "theorems_only": false,
+        "simplifications": [
+          "remove_unused_haves"
+        ]
+      },
+      "expected": {
+        "simplification_stats": {
+          "remove_unused_haves": 1
+        }
+      },
+      "contains": "namespace Left\ninstance : Weight := by\n  exact ⟨7⟩\nend Left",
+      "consumer": "example : @SelectionDemo.Weight.value SelectionDemo.Left.instWeight = 7 ∧ @SelectionDemo.Weight.value SelectionDemo.Right.instWeight = 9 := ⟨rfl, rfl⟩"
+    },
+    {
       "tool": "simplify_theorems",
       "name": "proof alternatives and definition values",
       "args": {
@@ -322,6 +2261,57 @@
       "consumer": "example : Demo.answer = 7 ∧ Demo.clean = 5 := ⟨rfl, rfl⟩\nexample : True := choice"
     },
     {
+      "tool": "simplify_theorems",
+      "name": "simplification preserves proof assumptions",
+      "args": {
+        "content": "import Init\naxiom extra : True\ntheorem target : True := by\n  first\n  | have h : True := True.intro\n    exact h\n  | exact extra\ntheorem dependent : True := target\ntheorem spare : True := by\n  have unused : Nat := 3\n  exact True.intro\n",
+        "names": ["target", "spare"],
+        "simplifications": ["remove_unused_haves"]
+      },
+      "expected": {
+        "content": "import Init\naxiom extra : True\ntheorem target : True := by\n  first\n  | have h : True := True.intro\n    exact h\n  | exact extra\ntheorem dependent : True := target\ntheorem spare : True := by\n  exact True.intro\n",
+        "simplification_stats": {
+          "remove_unused_haves": 1
+        }
+      },
+      "formal_statement": "import Init\ntheorem target : True := by sorry\ntheorem dependent : True := by sorry\ntheorem spare : True := by sorry\n",
+      "consumer": "example : True ∧ True := ⟨dependent, spare⟩"
+    },
+    {
+      "tool": "simplify_theorems",
+      "name": "nested inline tactic and its comment",
+      "args": {
+        "content": "import Init\ntheorem nested : True := by { skip /- keep this note -/; focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus focus exact True.intro }\n",
+        "simplifications": ["remove_unused_tactics"]
+      },
+      "expected": {
+        "simplification_stats": {
+          "remove_unused_tactics": 1
+        }
+      },
+      "contains": "theorem nested : True := by { /- keep this note -/ focus ",
+      "consumer": "example : True := nested"
+    },
+    {
+      "tool": "simplify_theorems",
+      "name": "simplify unused tactics without changing proof layout",
+      "args": {
+        "content": "import Init\ntheorem pair : True ∧ True := by\n  constructor\n  · skip   \n    skip   \n    skip -- keep α with its proof\n    exact True.intro\n  · have spare : Nat := 7  \n    exact True.intro\n",
+        "ignore_imports": false,
+        "simplifications": [
+          "remove_unused_tactics"
+        ]
+      },
+      "expected": {
+        "content": "import Init\ntheorem pair : True ∧ True := by\n  constructor\n  ·\n    -- keep α with its proof\n    exact True.intro\n  ·\n    exact True.intro\n",
+        "simplification_stats": {
+          "remove_unused_tactics": 4
+        }
+      },
+      "formal_statement": "import Init\ntheorem pair : True ∧ True := by sorry\n",
+      "consumer": "example : True := pair.2"
+    },
+    {
       "tool": "normalize",
       "name": "command-local scoped notation",
       "args": {
@@ -339,6 +2329,60 @@
     },
     {
       "tool": "normalize",
+      "name": "expand names without capturing local Lean syntax",
+      "args": {
+        "content": "import Init\nnamespace Values\ndef gift : Nat × Nat := (7, 9)\nend Values\nsection\nopen Values (gift)\nlocal notation \"Values.gift\" => (42, 44)\ndef direct := gift\nend\nopen Values renaming gift → reward\ndef projected (Values : Nat) := reward.snd\n",
+        "normalizations": ["expand_decl_names", "expand_scoped_notations", "remove_opens"]
+      },
+      "expected": {"normalize_stats": {"expand_decl_names": 2, "remove_opens": 2}},
+      "contains": "def direct := Values.«gift»",
+      "consumer": "example : direct.1 = 7 ∧ projected 0 = 9 := ⟨rfl, rfl⟩"
+    },
+    {
+      "tool": "normalize",
+      "name": "keep a namespace with declarations produced by a macro",
+      "args": {
+        "content": "import Init\nmacro \"asWritten \" inner:command : command => pure inner\nnamespace Generated\nasWritten def value : Nat := 7\nasWritten theorem witness : True := trivial\nend Generated\nnamespace Independent\ndef value : Nat := 3\nend Independent\n",
+        "normalizations": ["remove_sections"]
+      },
+      "expected": {"normalize_stats": {"remove_sections": 2}},
+      "contains": "def Independent.value : Nat := 3",
+      "consumer": "example : Generated.value = 7 ∧ Independent.value = 3 := ⟨rfl, rfl⟩\nexample : True := Generated.witness"
+    },
+    {
+      "tool": "normalize",
+      "name": "remove an obsolete diagnostic while preserving the normalized declaration",
+      "args": {
+        "content": "import Init\nopen MissingNormalizeNamespace\nnamespace Ω\ndef present := 7\nend Ω\n",
+        "normalizations": ["remove_sections", "remove_opens"]
+      },
+      "expected": {"normalize_stats": {"remove_sections": 2, "remove_opens": 1}},
+      "contains": "def Ω.present := 7",
+      "consumer": "example : Ω.present = 7 := rfl"
+    },
+    {
+      "tool": "normalize",
+      "name": "normalize independent scopes while keeping opens used by quotations",
+      "args": {
+        "content": "import Init\nnamespace Values\ndef value : Nat := 5\nend Values\nsection Expired\nopen List\ndef count : Nat := List.length [0]\nend Expired\nsection Captured\nopen Values\nmacro \"standaloneRead\" : term => `(value)\nend Captured\nopen Nat in\nopen Values in\nmacro \"commandRead\" : term => `(value)\nnamespace Independent\nopen Nat\ndef keep := Nat.succ 6\nend Independent\n",
+        "normalizations": [
+          "expand_decl_names",
+          "expand_scoped_notations",
+          "remove_sections",
+          "remove_opens"
+        ]
+      },
+      "expected": {
+        "normalize_stats": {
+          "remove_sections": 6,
+          "remove_opens": 2
+        }
+      },
+      "contains": "def Independent.keep := Nat.succ 6",
+      "consumer": "example : standaloneRead = 5 := rfl\nexample : commandRead = 5 := rfl\nexample : Independent.keep = 7 := rfl\nexample : count = 1 := rfl"
+    },
+    {
+      "tool": "normalize",
       "name": "namespace-local notation",
       "args": {
         "content": "import Init\nnotation (priority := low) \"SCORE\" => (2 : Nat)\nnamespace Ratings\nopen Nat (succ)\nscoped notation (priority := high) \"SCORE\" => (succ 6)\nend Ratings\nnamespace Trial.Inner\nopen scoped Ratings\ndef chosen := SCORE\nend Inner\ndef afterInner := SCORE\nend Trial\nnamespace Disposable\ndef ambient := SCORE\nend Disposable"
@@ -349,6 +2393,91 @@
         }
       },
       "consumer": "example : Trial.Inner.chosen = 7 ∧ Trial.afterInner = 2 ∧ Disposable.ambient = 2 := ⟨rfl,rfl,rfl⟩\nexample : SCORE = 2 := rfl"
+    },
+    {
+      "tool": "sorry2lemma",
+      "name": "lift two goals from one repeated term hole",
+      "args": {
+        "content": "import Init\ntheorem answer : True ∧ (1 : Nat) = 1 := by\n  constructor <;> exact (sorry)\n",
+        "include_whole_context": false,
+        "reconstruct_callsite": true,
+        "extract_errors": false
+      },
+      "expected": {
+        "lemma_names": ["answer.sorried", "answer.sorried_1"]
+      },
+      "consumer": "example : True := answer.sorried\nexample : (1 : Nat) = 1 := answer.sorried_1",
+      "unfinished": ["answer.sorried", "answer.sorried_1", "answer"]
+    },
+    {
+      "tool": "rename",
+      "name": "move a declaration referenced by an export into another namespace",
+      "args": {
+        "content": "import Init\nnamespace Values\ndef old : Nat := 7\ndef retained : Nat := 8\nend Values\nnamespace Publication\nexport Values (old retained) -- keep this export comment\nend Publication\n",
+        "declarations": {
+          "Values.old": "Destination.renamed"
+        }
+      },
+      "contains": "export _root_.Destination (renamed)",
+      "consumer": "example : Publication.renamed = 7 := rfl\nexample : Publication.retained = 8 := rfl"
+    },
+    {
+      "tool": "rename",
+      "name": "move an opened declaration into another namespace",
+      "args": {
+        "content": "import Init\nnamespace Fixture.Values\ndef moved : Nat := 7\ndef retained : Nat := 11\ndef extra : Nat := 13\nend Fixture.Values\ndef Fixture.termRead : Nat :=\n  open Values (moved /- keep α -/ retained) in\n  open Values renaming extra -> chosen in\n  by exact moved + retained + chosen\n",
+        "declarations": { "Fixture.Values.moved": "Destination.fresh" }
+      },
+      "contains": "/- keep α -/",
+      "consumer": "example : Fixture.termRead = 31 := rfl\nexample : Destination.fresh = 7 := rfl"
+    },
+    {
+      "tool": "rename",
+      "name": "rename a declaration under local Lean notation",
+      "args": {
+        "content": "import Init\nnamespace Fixture\nsection\nlocal notation \"widget\" => (42 : Nat)\ndef old := 7\ndef read := old\nend\nsection\nlocal notation \"_root_.Fixture.widget\" => (99 : Nat)\ndef rooted := _root_.Fixture.old\nend\nend Fixture\n",
+        "declarations": {"Fixture.old": "Fixture.widget"}
+      },
+      "contains": "def «widget» := 7",
+      "consumer": "example : Fixture.read = 7 := rfl\nexample : Fixture.rooted = 7 := rfl"
+    },
+    {
+      "tool": "rename",
+      "name": "rename a declaration named by a command macro",
+      "args": {
+        "content": "import Init\nmacro \"emitClaim \" claim:ident : command =>\n  `(command| theorem $claim : True := trivial)\nnamespace Claims\nemitClaim α\ntheorem dependent : True := α\nend Claims\n",
+        "declarations": {
+          "Claims.α": "Claims.renamed"
+        }
+      },
+      "contains": "emitClaim renamed",
+      "consumer": "example : True := Claims.renamed\nexample : True := Claims.dependent"
+    },
+    {
+      "tool": "rename",
+      "name": "rename a declaration referenced by exported aliases",
+      "args": {
+        "content": "import Init\nnamespace Values\ndef original : Nat × Nat := (7, 8)\nend Values\nnamespace Public\nexport Values (original)\nend Public\nnamespace Forwarded\nexport Public (original)\nend Forwarded\nnamespace original\nexport Values (original)\nend original\ndef readExport (Values : Nat) := Public.original.snd -- preserve this comment\ndef readForwarded := Forwarded.original.fst + original.original.snd\nopen Public renaming original -> chosen in\ndef readLocal := chosen.fst\n",
+        "declarations": {
+          "Values.original": "Values.renamed"
+        }
+      },
+      "contains": "export Public (renamed)",
+      "consumer": "example : readExport 0 = 8 := rfl\nexample : readForwarded = 15 := rfl\nexample : readLocal = 7 := rfl\nexample : Public.renamed = Forwarded.renamed := rfl"
+    },
+    {
+      "tool": "rename",
+      "name": "swap declarations captured by a Lean macro",
+      "args": {
+        "content": "import Init\nnamespace Values\ndef old : Nat := 5\ndef newValue : Nat := 7\ndef pair : Nat × Nat := (11, 13)\nend Values\nmacro \"quotedSum\" x:term : term =>\n  `(Values.old + ($x) + Values.old + Values.newValue + Values.pair.fst)\nopen Values in\nmacro \"localIdentity\" : term => `(fun old : Nat => old)\nmacro \"originalSpelling\" : term => `(\"Values.old\")\ndef immediate : Nat := quotedSum 3\n",
+        "declarations": {
+          "Values.old": "Values.newValue",
+          "Values.newValue": "Values.old",
+          "Values.pair": "Values.coordinates"
+        }
+      },
+      "contains": "def immediate : Nat := quotedSum 3",
+      "consumer": "example : (quotedSum 3) = 31 := rfl\nexample : localIdentity 9 = 9 := rfl\nexample : originalSpelling = \"Values.old\" := rfl\nexample : immediate = 31 := rfl"
     }
   ]
 }

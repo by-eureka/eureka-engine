@@ -1,6 +1,6 @@
 # extract_proof_states
 
-Extract the tactic proof state at the end of each line of the given Lean code, as shown in a Lean editor's goal panel. Lines with no tactic proof state are omitted.
+Extract the tactic proof state at the end of each line of the given Lean code, as shown in a Lean editor's goal panel. A line can report several goals when a tactic runs on multiple branches. Trailing whitespace and comments can carry the last tactic's state. A final newline creates an empty line where the outer proof may still have goals. Lines with no tactic proof state are omitted.
 
 ## HTTP API
 
@@ -19,7 +19,7 @@ Look at `proof_states` for line 2 to see the goal `n + 0 = n`. Lines 4 and 5 eac
 ??? "View JSON fields from this run"
     ```json
     {
-      "content": "import Mathlib\ntheorem foo (n : Nat) : n + 0 = n := by\n  induction n with\n  | zero => rfl\n  | succ k ih => simp\n",
+      "content": "import Mathlib\ntheorem foo (n : Nat) : n + 0 = n := by\n  induction n with\n  | zero => rfl\n  | succ k ih => simp",
       "lean_messages": {
         "errors": [],
         "infos": [],
@@ -85,15 +85,18 @@ Look at `proof_states` for line 2 to see the goal `n + 0 = n`. Lines 4 and 5 eac
 ## Output Fields
 
 ??? "`proof_states` · list · Per-line proof states"
-    List of `{line, proof_state}` objects, one per line that has a tactic proof state, in file order. `line` is the 1-based line number in `content`. `proof_state` is the pretty-printed goal state at the end of that line — what an editor's goal panel shows with the cursor there.
+    List of `{line, proof_state}` objects, one per line that has a tactic proof state, in file order. `line` is the 1-based line number in `content`. `proof_state` is the pretty-printed goal state at the end of that line. Comment and blank lines can share the same pending goal and report its text at different line numbers. After a nested proof closes, nearby blank and comment lines can show the enclosing goal. The worker uses the tactic spans produced by its Lean version's incremental elaborator.
 
-    The total size of this field is capped at 10,000,000 characters. When the cap is reached, proof states for the remaining lines are omitted, `truncated` is set to `true`, and a warning is added to `tool_messages`.
+    The combined proof-state text, including repeated states, is capped at 10,000,000 characters. When the cap is reached, proof states for the remaining lines are omitted, `truncated` is set to `true`, and a warning is added to `tool_messages`.
 
 ??? "`truncated` · bool · True if proof states were omitted due to the size cap"
     Returns `true` if `proof_states` hit the 10,000,000-character cap and states for the remaining lines were omitted. A warning in `tool_messages` reports the line where truncation occurred.
 
 ??? "`content` · string · Processed Lean code"
-    The Lean code that was actually processed. May differ from input if `ignore_imports=true` caused header injection.
+    The Lean code used to look up proof states. Engine preserves LF and CRLF line endings, including a final newline when present. With `ignore_imports=true`, Engine may substitute the header.
+
+??? "`source_map` · dict · optional · Body coordinates after import substitution"
+    Present when the default header replaced the input header. The same Lean body starts at `input` in the request and at `content` in the processed result. Each position has a 1-based `line` and a 0-based `column` counted in Unicode characters. Positions before the body in the processed header cannot be mapped to the input.
 
 ??? "`lean_messages` · dict · Messages from Lean compiler"
     Messages from the Lean compiler with `errors`, `warnings`, and `infos` lists.

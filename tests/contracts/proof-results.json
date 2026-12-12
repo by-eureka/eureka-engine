@@ -1,10 +1,421 @@
 [
+  {
+    "name": "unfinished proof reports only the remaining goal",
+    "tool": "check",
+    "args": {
+      "content": "import Init\ntheorem missing : True ∧ 1 = 1 := by\n  constructor\n  · exact True.intro\n",
+      "ignore_imports": false
+    },
+    "okay": false,
+    "failed_declarations": ["missing"],
+    "tool_infos": ["-:2:34: info: unsolved goals at error:\ncase right\n⊢ 1 = 1"]
+  },
+  {
+    "name": "verification accepts a definitionally equal structure default",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "import Init\nstructure Settings where\n  count : Nat := 1\ntheorem initial : ({} : Settings).count = 1 := by sorry\n",
+      "content": "import Init\nstructure Settings where\n  count : Nat := 0 + 1\ntheorem initial : ({} : Settings).count = 1 := rfl\n"
+    },
+    "okay": true,
+    "failed_declarations": [],
+    "tool_errors": []
+  },
+  {
+    "name": "verification accepts filling a placeholder in a structure default",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "import Init\nstructure Settings where\n  count : Nat\n  next : Nat := (by sorry)\ntheorem keeps (s : Settings) : s.count = s.count := by sorry\n",
+      "content": "import Init\nstructure Settings where\n  count : Nat\n  next : Nat := count + 1\ntheorem keeps (s : Settings) : s.count = s.count := rfl\n"
+    },
+    "okay": true,
+    "failed_declarations": [],
+    "tool_errors": []
+  },
+  {
+    "name": "verification rejects a changed structure default",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "import Init\nstructure Settings where\n  count : Nat := 1\ntheorem keeps (s : Settings) : s.count = s.count := by sorry\n",
+      "content": "import Init\nstructure Settings where\n  count : Nat := 2\ntheorem keeps (s : Settings) : s.count = s.count := rfl\n"
+    },
+    "okay": false,
+    "failed_declarations": ["Settings"],
+    "tool_errors": ["Definition 'Settings' does not match expected signature: default value for field 'count' has changed"]
+  },
+  {
+    "name": "verification compares defaults with the same field inputs",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "import Init\nstructure Settings where\n  count : Nat\n  value : Nat := 0\ntheorem keeps (n : Nat) : ({count := n} : Settings).value = 0 := by sorry\n",
+      "content": "import Init\nstructure Settings where\n  count : Nat\n  value : Nat := count * 0\ntheorem keeps (n : Nat) : ({count := n} : Settings).value = 0 := rfl\n"
+    },
+    "okay": true,
+    "failed_declarations": [],
+    "tool_errors": []
+  },
+  {
+    "name": "verification rejects switching the field used by a default",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "import Init\nstructure Settings where\n  left : Nat\n  right : Nat\n  value : Nat := left\ntheorem keeps (s : Settings) : s.value = s.value := by sorry\n",
+      "content": "import Init\nstructure Settings where\n  left : Nat\n  right : Nat\n  value : Nat := right\ntheorem keeps (s : Settings) : s.value = s.value := rfl\n"
+    },
+    "okay": false,
+    "failed_declarations": ["Settings"],
+    "tool_errors": ["Definition 'Settings' does not match expected signature: default value for field 'value' has changed"]
+  },
+  {
+    "name": "verification rejects a changed default on an inherited field",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "import Init\nstructure Parent where\n  count : Nat := 1\nstructure Child extends Parent where\n  count := 3\ntheorem keeps (s : Child) : s.count = s.count := by sorry\n",
+      "content": "import Init\nstructure Parent where\n  count : Nat := 1\nstructure Child extends Parent where\n  count := 4\ntheorem keeps (s : Child) : s.count = s.count := rfl\n"
+    },
+    "okay": false,
+    "failed_declarations": ["Child"],
+    "tool_errors": ["Definition 'Child' does not match expected signature: default value for field 'count' has changed"]
+  },
+  {
+    "name": "verification rejects a changed structure field tactic",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "import Init\nstructure Settings where\n  count : Nat := by exact 1\ntheorem keeps (s : Settings) : s.count = s.count := by sorry\n",
+      "content": "import Init\nstructure Settings where\n  count : Nat := by exact 2\ntheorem keeps (s : Settings) : s.count = s.count := rfl\n"
+    },
+    "okay": false,
+    "failed_declarations": ["Settings"],
+    "tool_errors": ["Definition 'Settings' does not match expected signature: default tactic for field 'count' has changed"]
+  },
+  {
+    "name": "verification accepts reordered macro-generated structures and their proofs",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "import Init\nopen Lean\nnamespace Boxes\nmacro \"emitBox \" claim:ident \" carrying \" t:term \" with \" proof:term : command => do\n  let t ← if claim.getId == `claim1 then `(term| Fin 2) else pure t\n  let field := mkIdent `payload\n  let data ← `(command| structure Box where\n    $field:ident : $t)\n  let claimDecl ← `(command| theorem $claim (x : Box) : Box.payload x = Box.payload x := $proof)\n  return ⟨mkNullNode #[data, claimDecl]⟩\nemitBox claim0 carrying (Fin 1) with (by sorry)\nemitBox claim1 carrying (Fin 2) with (by sorry)\nemitBox claim2 carrying (Fin 3) with (by sorry)\nemitBox claim3 carrying (Fin 4) with (by sorry)\nend Boxes\n",
+      "content": "import Init\nopen Lean\nnamespace Boxes\nmacro \"emitBox \" claim:ident \" carrying \" t:term \" with \" proof:term : command => do\n  let t ← if claim.getId == `claim1 then `(term| Fin 2) else pure t\n  let field := mkIdent `payload\n  let data ← `(command| structure Box where\n    $field:ident : $t)\n  let claimDecl ← `(command| theorem $claim (x : Box) : Box.payload x = Box.payload x := $proof)\n  return ⟨mkNullNode #[data, claimDecl]⟩\nemitBox claim3 carrying (Fin 4) with rfl\nemitBox claim2 carrying (Fin 3) with rfl\nemitBox claim1 carrying (Fin 2) with rfl\nemitBox claim0 carrying (Fin 1) with rfl\nend Boxes\n",
+      "use_def_eq": false
+    },
+    "okay": true,
+    "failed_declarations": []
+  },
+  {
+    "name": "verification rejects a changed field in reordered macro-generated structures",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "import Init\nopen Lean\nnamespace Boxes\nmacro \"emitBox \" claim:ident \" carrying \" t:term \" with \" proof:term : command => do\n  let t ← if claim.getId == `claim1 then `(term| Fin 2) else pure t\n  let field := mkIdent `payload\n  let data ← `(command| structure Box where\n    $field:ident : $t)\n  let claimDecl ← `(command| theorem $claim (x : Box) : Box.payload x = Box.payload x := $proof)\n  return ⟨mkNullNode #[data, claimDecl]⟩\nemitBox claim0 carrying (Fin 1) with (by sorry)\nemitBox claim1 carrying (Fin 2) with (by sorry)\nemitBox claim2 carrying (Fin 3) with (by sorry)\nemitBox claim3 carrying (Fin 4) with (by sorry)\nend Boxes\n",
+      "content": "import Init\nopen Lean\nnamespace Boxes\nmacro \"emitBox \" claim:ident \" carrying \" t:term \" with \" proof:term : command => do\n  let t ← if claim.getId == `claim1 then `(term| Fin 9) else pure t\n  let field := mkIdent `payload\n  let data ← `(command| structure Box where\n    $field:ident : $t)\n  let claimDecl ← `(command| theorem $claim (x : Box) : Box.payload x = Box.payload x := $proof)\n  return ⟨mkNullNode #[data, claimDecl]⟩\nemitBox claim3 carrying (Fin 4) with rfl\nemitBox claim2 carrying (Fin 3) with rfl\nemitBox claim1 carrying (Fin 2) with rfl\nemitBox claim0 carrying (Fin 1) with rfl\nend Boxes\n",
+      "use_def_eq": false
+    },
+    "okay": false,
+    "failed_declarations": [
+      "Boxes.Box._generated_2",
+      "Boxes.claim1"
+    ]
+  },
+  {
+    "name": "verification keeps repaired macro invocations with distinct identifier spellings",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "import Init\nnamespace Groups\nmacro \"answer \" label:ident \" withValue \" value:term : command =>\n  `(opaque hidden : Nat := $value)\nanswer α withValue (by sorry)\nanswer «α» withValue (by exact 4)\nanswer α withValue (by exact 8)\nend Groups\n",
+      "content": "import Init\nnamespace Groups\nmacro \"answer \" label:ident \" withValue \" value:term : command =>\n  `(opaque hidden : Nat := $value)\nanswer «α» withValue 4\nanswer α withValue 1\nanswer α withValue 8\nend Groups\n"
+    },
+    "okay": true,
+    "failed_declarations": []
+  },
+  {
+    "name": "verification rejects a changed fixed value in a reordered generated group",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "import Init\nnamespace Groups\nmacro \"answer \" label:ident \" withValue \" value:term : command =>\n  `(opaque hidden : Nat := $value)\nanswer α withValue (by sorry)\nanswer «α» withValue (by exact 4)\nanswer α withValue (by exact 8)\nend Groups\n",
+      "content": "import Init\nnamespace Groups\nmacro \"answer \" label:ident \" withValue \" value:term : command =>\n  `(opaque hidden : Nat := $value)\nanswer «α» withValue 4\nanswer α withValue 1\nanswer α withValue 2\nend Groups\n"
+    },
+    "okay": false,
+    "failed_declarations": [
+      "Groups.hidden._generated_2"
+    ],
+    "tool_errors": [
+      "Definition 'Groups.hidden._generated_2' does not match expected signature: expected value 8, got 2"
+    ]
+  },
+  {
+    "name": "verification matches repeated generated theorems after written proof repairs",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "import Init\nnamespace GeneratedRepair\nmacro \"emitHidden \" proof:term : command =>\n  `(theorem hidden : True := $proof)\nemitHidden (by sorry)\nemitHidden (by sorry)\nend GeneratedRepair\n",
+      "content": "import Init\nnamespace GeneratedRepair\nmacro \"emitHidden \" proof:term : command =>\n  `(theorem hidden : True := $proof)\nemitHidden True.intro\nemitHidden (by trivial)\nend GeneratedRepair\n"
+    },
+    "okay": true,
+    "failed_declarations": []
+  },
+  {
+    "name": "verification matches repeated generated opaque definitions after filling their values",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "import Init\nnamespace GeneratedAnswer\nmacro \"emitAnswer \" value:term : command =>\n  `(opaque hidden : Nat := $value)\nemitAnswer (by sorry)\nemitAnswer (by sorry)\nend GeneratedAnswer\n",
+      "content": "import Init\nnamespace GeneratedAnswer\nmacro \"emitAnswer \" value:term : command =>\n  `(opaque hidden : Nat := $value)\nemitAnswer 0\nemitAnswer (by exact 1)\nend GeneratedAnswer\n"
+    },
+    "okay": true,
+    "failed_declarations": []
+  },
+  {
+    "name": "verification reports stable selectors for unfinished generated proofs",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "import Init\nnamespace VerifyFixture\nmacro \"emitHidden \" proof:term : command =>\n  `(theorem hidden : True := $proof)\ntheorem hidden : True := trivial\nemitHidden (by sorry)\nemitHidden (by sorry)\nend VerifyFixture\n",
+      "content": "import Init\nnamespace VerifyFixture\nmacro \"emitHidden \" proof:term : command =>\n  `(theorem hidden : True := $proof)\ntheorem hidden : True := trivial\nemitHidden (by sorry)\nemitHidden (by sorry)\nend VerifyFixture\n"
+    },
+    "okay": false,
+    "failed_declarations": [
+      "VerifyFixture.hidden._generated_1",
+      "VerifyFixture.hidden._generated_2"
+    ],
+    "tool_errors": [
+      "Declaration 'VerifyFixture.hidden._generated_1' is incomplete (uses 'sorry' or has errors)",
+      "Declaration 'VerifyFixture.hidden._generated_2' is incomplete (uses 'sorry' or has errors)"
+    ]
+  },
+  {
+    "name": "unfinished generated theorem in a mixed mutual block fails verification",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "import Init\ntheorem Claims.middle : True := by sorry\n",
+      "content": "import Init\nmacro \"emitClaim \" claim:ident \" from \" proof:term : command =>\n  `(theorem $claim : True := $proof)\nnamespace Claims\nmutual\ntheorem first : True := trivial\nemitClaim middle from (by sorry)\ntheorem last : True := trivial\nend\nend Claims\n"
+    },
+    "okay": false,
+    "failed_declarations": [
+      "Claims.middle"
+    ],
+    "tool_errors": [
+      "Declaration 'Claims.middle' is incomplete (uses 'sorry' or has errors)"
+    ]
+  },
+  {
+    "name": "reject the unpermitted hygienic proof from another invocation",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "import Init\ntheorem required : True := by sorry\n",
+      "permitted_sorries": [
+        "helperProof._generated_1"
+      ],
+      "content": "import Init\nopen Lean\nmacro \"emitHelper \" claim:ident \" := \" proof:term : command => do\n  let helper ← `(command| theorem helperProof : True := $proof)\n  let result ← `(command| theorem $claim : True := trivial)\n  return ⟨mkNullNode #[helper, result]⟩\ntheorem helperProof : True := trivial\nemitHelper first := sorry\nemitHelper second := sorry\ntheorem required : True := trivial\n"
+    },
+    "okay": false,
+    "failed_declarations": [
+      "helperProof._generated_2"
+    ],
+    "tool_errors": [
+      "Declaration 'helperProof._generated_2' is incomplete (uses 'sorry' or has errors)"
+    ]
+  },
   { "name": "complete proof", "tool": "check", "args": {"content": "theorem demo : 1 + 1 = 2 := by decide"}, "okay": true, "failed_declarations": [] },
   { "name": "null optional timeout", "tool": "check", "args": {"content": "theorem default_timeout_proof : True := by trivial", "timeout_seconds": null}, "okay": true, "failed_declarations": [] },
   { "name": "incomplete declaration", "tool": "check", "args": {"content": "theorem demo : 1 + 1 = 2 := by sorry"}, "okay": true, "failed_declarations": ["demo"] },
   { "name": "type error", "tool": "check", "args": {"content": "theorem demo : 1 + 1 = 3 := by decide"}, "okay": false },
+  { "name": "declaration collides with an import", "tool": "check", "args": {"content": "import Init\ntheorem Nat.add_comm : False := by decide"}, "okay": false, "failed_declarations": ["Nat.add_comm"] },
+  {
+    "name": "selected check includes macro-generated theorems in index order",
+    "tool": "check",
+    "args": {
+      "content": "import Init\nopen Lean\nmacro \"emitClaims\" : command => do\n  let good := mkIdent `good\n  let broken := mkIdent `broken\n  let pending := mkIdent `good.pending\n  let a ← `(command| theorem $good : True := trivial)\n  let b ← `(command| theorem $broken : False := by exact True.intro)\n  let c ← `(command| theorem $pending : False := by sorry)\n  return ⟨mkNullNode #[a, b, c]⟩\nnamespace Claims\ndef count : Nat := 0\nemitClaims\ntheorem later : False := by exact True.intro\nend Claims\n",
+      "indices": [
+        0
+      ]
+    },
+    "okay": true,
+    "failed_declarations": []
+  },
+  {
+    "name": "selected check reports only the named macro-generated proof error",
+    "tool": "check",
+    "args": {
+      "content": "import Init\nopen Lean\nmacro \"emitClaims\" : command => do\n  let good := mkIdent `good\n  let broken := mkIdent `broken\n  let pending := mkIdent `good.pending\n  let a ← `(command| theorem $good : True := trivial)\n  let b ← `(command| theorem $broken : False := by exact True.intro)\n  let c ← `(command| theorem $pending : False := by sorry)\n  return ⟨mkNullNode #[a, b, c]⟩\nnamespace Claims\ndef count : Nat := 0\nemitClaims\ntheorem later : False := by exact True.intro\nend Claims\n",
+      "names": [
+        "Claims.broken"
+      ]
+    },
+    "okay": false,
+    "failed_declarations": [
+      "Claims.broken"
+    ]
+  },
+  {
+    "name": "selected check preserves an authored sorry in a generated proof",
+    "tool": "check",
+    "args": {
+      "content": "import Init\nopen Lean\nmacro \"emitClaims\" : command => do\n  let good := mkIdent `good\n  let broken := mkIdent `broken\n  let pending := mkIdent `good.pending\n  let a ← `(command| theorem $good : True := trivial)\n  let b ← `(command| theorem $broken : False := by exact True.intro)\n  let c ← `(command| theorem $pending : False := by sorry)\n  return ⟨mkNullNode #[a, b, c]⟩\nnamespace Claims\ndef count : Nat := 0\nemitClaims\ntheorem later : False := by exact True.intro\nend Claims\n",
+      "indices": [
+        -2
+      ]
+    },
+    "okay": true,
+    "failed_declarations": [
+      "Claims.good.pending"
+    ]
+  },
+  {
+    "name": "selected mutual proof keeps its error after a custom command",
+    "tool": "check",
+    "args": {
+      "content": "import Init\nmacro \"asOne\" first:command _second:command : command => pure first\nasOne #check Nat #check Int\nmutual\n  theorem unselected : True := by exact Nat.zero\n  theorem bad : False := by exact True.intro\nend\n",
+      "names": ["bad"]
+    },
+    "okay": false,
+    "failed_declarations": ["bad"]
+  },
   { "name": "verified against original", "tool": "verify_proof", "args": {"formal_statement": "theorem demo : 1 + 1 = 2 := sorry", "content": "theorem demo : 1 + 1 = 2 := by decide"}, "okay": true },
+  { "name": "renamed structure field fails verification", "tool": "verify_proof", "args": {"formal_statement": "structure Point where\n  x : Nat", "content": "structure Point where\n  y : Nat"}, "okay": false, "failed_declarations": ["Point"], "tool_errors": ["Definition 'Point' does not match expected signature: expected fields [x], got [y]"] },
   { "name": "optional Comparator unavailable", "tool": "verify_proof", "args": {"formal_statement": "theorem demo : 1 + 1 = 2 := sorry", "content": "theorem demo : 1 + 1 = 2 := by decide", "use_comparator": true}, "okay": true, "comparator_verdict": "unavailable" },
   { "name": "placeholder fails verification", "tool": "verify_proof", "args": {"formal_statement": "theorem demo : 1 + 1 = 2 := sorry", "content": "theorem demo : 1 + 1 = 2 := sorry"}, "okay": false },
-  { "name": "changed statement fails verification", "tool": "verify_proof", "args": {"formal_statement": "theorem demo : 1 + 1 = 2 := sorry", "content": "theorem demo : True := by trivial"}, "okay": false }
+  { "name": "changed statement fails verification", "tool": "verify_proof", "args": {"formal_statement": "theorem demo : 1 + 1 = 2 := sorry", "content": "theorem demo : True := by trivial"}, "okay": false },
+  {
+    "name": "omitted macro-generated theorem fails verification",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "import Init\nmacro (name := active_claim_macro) \"claim \" n:ident \" : \" t:term \" := \" p:term : command => `(command| theorem $n : $t := $p)\nnamespace Tasks\nclaim Trial.result : True := sorry\nend Tasks\n",
+      "content": "import Init\ntheorem unrelated : True := trivial\n"
+    },
+    "okay": false,
+    "failed_declarations": ["Tasks.Trial.result"],
+    "tool_errors": ["Missing required declaration 'Tasks.Trial.result'"]
+  },
+  {
+    "name": "unfinished macro-generated proof fails verification",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "import Init\nmacro \"claim \" n:ident \" : \" t:term \" := \" p:term : command => `(command| theorem $n : $t := $p)\nclaim result : True := sorry\n",
+      "content": "import Init\nmacro \"claim \" n:ident \" : \" t:term \" := \" p:term : command => `(command| theorem $n : $t := $p)\nclaim result : True := sorry\n"
+    },
+    "okay": false,
+    "failed_declarations": ["result"],
+    "tool_errors": ["Declaration 'result' is incomplete (uses 'sorry' or has errors)"]
+  },
+  {
+    "name": "generated theorem verifies without the parser helper",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "import Init\nopen Lean\nmacro \"setupProof \" n:ident : command => do\n  let token ← `(command| syntax \"demoProofWord\" : term)\n  let proof ← `(command| theorem $n : True := trivial)\n  return ⟨mkNullNode #[token, proof]⟩\nsetupProof present\n",
+      "content": "import Init\ntheorem present : True := trivial\n"
+    },
+    "okay": true,
+    "failed_declarations": []
+  },
+  {
+    "name": "negation of a macro-generated theorem verifies",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "import Init\nmacro \"claim \" n:ident \" : \" t:term \" := \" p:term : command => `(command| theorem $n : $t := $p)\nclaim refutable : False := sorry\n",
+      "content": "import Init\ntheorem refutable : ¬ False := id\n",
+      "verify_negation": true
+    },
+    "okay": false,
+    "failed_declarations": ["refutable"],
+    "negation": {"okay": true, "failed_declarations": [], "tool_messages": {"errors": [], "warnings": [], "infos": []}}
+  },
+  {
+    "name": "negation requires a named theorem",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "def witness : Nat := 0",
+      "content": "def witness : Nat := 0",
+      "verify_negation": true
+    },
+    "okay": true,
+    "failed_declarations": [],
+    "negation": {
+      "okay": false,
+      "failed_declarations": [],
+      "tool_messages": {
+        "errors": ["Cannot verify a negation without a named theorem in formal_statement"],
+        "warnings": [],
+        "infos": []
+      }
+    }
+  },
+  {
+    "name": "private proof fails public verification",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "theorem published : True := sorry",
+      "content": "private theorem published : True := True.intro"
+    },
+    "okay": false,
+    "failed_declarations": ["published"],
+    "tool_errors": ["Visibility mismatch for 'published': candidate declaration is private but expected public"]
+  },
+  {
+    "name": "disproof quantifies an aliased answer",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "def answer : Nat := sorry\nabbrev aliasedAnswer := answer\ntheorem demo : aliasedAnswer < aliasedAnswer := sorry",
+      "content": "theorem demo : ∀ n : Nat, ¬ n < n := Nat.lt_irrefl",
+      "verify_negation": true
+    },
+    "okay": false,
+    "failed_declarations": ["answer", "aliasedAnswer", "demo"],
+    "negation": {"okay": true, "failed_declarations": [], "tool_messages": {"errors": [], "warnings": [], "infos": []}}
+  },
+  {
+    "name": "disproof cannot specialize a polymorphic answer",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "def answer.{u} : Type u := sorry\ntheorem claim.{u} : Nonempty answer.{u} := sorry",
+      "content": "def answer.{u} : Type u := PEmpty.{u+1}\ntheorem claim.{u} : ¬ Nonempty answer.{u} := fun ⟨x⟩ => PEmpty.elim x",
+      "verify_negation": true
+    },
+    "okay": false,
+    "failed_declarations": ["claim"],
+    "negation": {
+      "okay": false,
+      "failed_declarations": ["claim"],
+      "tool_messages": {
+        "errors": ["Cannot verify the negation of 'claim': its type depends on universe-polymorphic answer 'answer'"],
+        "warnings": [],
+        "infos": []
+      }
+    }
+  },
+  {
+    "name": "disproof cannot specialize an answer in an inductive constructor",
+    "tool": "verify_proof",
+    "args": {
+      "formal_statement": "def answer : Type := sorry\ninductive Box : Type where | wrap : answer → Box\ntheorem claim : Nonempty Box := sorry",
+      "content": "def answer : Type := Empty\ninductive Box : Type where | wrap : answer → Box\ntheorem claim : ¬ Nonempty Box := fun ⟨.wrap x⟩ => Empty.elim x",
+      "verify_negation": true
+    },
+    "okay": false,
+    "failed_declarations": ["claim"],
+    "negation": {
+      "okay": false,
+      "failed_declarations": ["claim"],
+      "tool_messages": {
+        "errors": ["Cannot verify the negation of 'claim': its type depends on unquantified answer 'answer'"],
+        "warnings": [],
+        "infos": []
+      }
+    }
+  },
+  {
+    "name": "full-file check reports unfinished macro-generated theorems",
+    "tool": "check",
+    "args": {
+      "content": "import Init\nopen Lean\nmacro (name := claim_lemma) \"claims \" first:ident second:ident \" with \" witness:term : command => do\n  let support ← `(command| syntax \"checkClaimWord\" : term)\n  let pending ← `(command| theorem $first : True := $witness)\n  let complete ← `(command| theorem $second : True := trivial)\n  return ⟨mkNullNode #[support, pending, complete]⟩\nnamespace Claims\nclaims pending complete with (by sorry)\ntheorem inherited : True := pending\nend Claims\n"
+    },
+    "okay": true,
+    "failed_declarations": [
+      "Claims.pending",
+      "Claims.inherited"
+    ]
+  },
+  {
+    "name": "full-file check reports errors in a macro-generated proof",
+    "tool": "check",
+    "args": {
+      "content": "import Init\nopen Lean\nmacro (name := claim_lemma) \"claims \" first:ident second:ident \" with \" witness:term : command => do\n  let support ← `(command| syntax \"checkClaimWord\" : term)\n  let pending ← `(command| theorem $first : True := $witness)\n  let complete ← `(command| theorem $second : True := trivial)\n  return ⟨mkNullNode #[support, pending, complete]⟩\nnamespace Claims\nclaims pending complete with (by exact Nat.zero)\ntheorem inherited : True := pending\nend Claims\n"
+    },
+    "okay": false,
+    "failed_declarations": [
+      "Claims.pending",
+      "Claims.inherited"
+    ]
+  }
 ]

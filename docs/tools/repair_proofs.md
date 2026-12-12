@@ -4,13 +4,17 @@ Attempt to repair broken theorem proofs. Available repairs:
 
 - `insert_sorries` — append `sorry` to proofs that end with goals still open
 - `remove_extraneous_tactics` — truncate trailing tactics after the proof closes
-- `apply_terminal_tactics` — try terminal tactics at each `sorry` and at each block left with goals open
+- `apply_terminal_tactics` — try terminal tactics at each `sorry` and at each block left with goals open, including `case`, `next`, `cases`, `induction`, and tactic `match` branches
 - `replace_unsafe_tactics` — replace `native_decide` with `decide +kernel`
 - `remove_unknown_options` — strip `set_option` commands referencing an unknown option
 - `enable_autoImplicit` — set `autoImplicit true` when a command needs auto-implicit binders
 - `relax_defeq_transparency` — set `backward.isDefEq.respectTransparency false` when a command fails due to improper reducibility/transparency settings for implicit arguments (Lean ≥ 4.29 only)
 
 If `repairs` is omitted, all of the above run. Pass an explicit list to limit which apply. See "Available Repairs" below for details on each pass.
+
+Terminal tactics can repair proof sites written in a command macro invocation. When the site also supplies an unselected declaration or changing it changes a generated statement, the site stays in place. Generated declarations with separate proof arguments can be repaired independently, even when one name is a prefix of another.
+
+When `names` or `indices` select declarations, an unknown option inside an unselected declaration stays in place. The worker can still remove file-level options and wrappers that cover a selected declaration. Errors in unselected code can keep `okay` false.
 
 **Note on malformed commands:** Lean's parser silently discards source it cannot parse as a command (e.g., a stray `#fake_command`). Such text is dropped during the initial parse and never reaches `repair_proofs`. The reprinted output will not contain it. This is a property of Lean's parser, not `repair_proofs`.
 
@@ -26,7 +30,7 @@ curl --fail-with-body -sS "$AXLE_API_URL/api/v1/repair_proofs" \
 
 ## Example Response
 
-The first `rfl` closes the goal. Engine removes the remaining tactics and returns `okay: true`. The applied repair appears in `repair_stats.remove_extraneous_tactics`.
+The first `rfl` closes the goal. Engine removes the remaining tactics and returns `okay: true`. The applied repair appears in `repair_stats.remove_extraneous_tactics`. Select the generated theorem by name or index when the proof is written as a command macro argument. Arguments shared by multiple declarations stay in place.
 
 ??? "View JSON fields from this run"
     ```json
@@ -71,10 +75,10 @@ The first `rfl` closes the goal. Engine removes the remaining tactics and return
     Optional list of theorem names to process. If not specified, all theorems are processed.
     Performs a best-effort name resolution (e.g. `bar` resolves to `Foo.bar`) when no declaration
     matches the given name. When multiple declarations match, returns an error message listing the candidates.
-    When `theorems_only` is `false`, these select over all declarations (not just theorems).
+    When `theorems_only` is `false`, these select over all declarations (not just theorems). Use the name returned by `extract_decls` to select an anonymous instance.
 
 ??? "`indices` · list · Theorem indices to process"
-    Optional list of theorem indices to process (0-based). Supports negative indices:
+    Optional list of theorem indices to process (0-based). Indices refer to the declaration order in the submitted source, even when earlier edits move a declaration. Supports negative indices:
     `-1` is the last theorem, `-2` is second-to-last, etc.
     If not specified, all theorems are processed.
     When `theorems_only` is `false`, these select over all declarations (not just theorems).
@@ -86,7 +90,7 @@ The first `rfl` closes the goal. Engine removes the remaining tactics and return
     If not specified, all repairs are applied. See below for available repairs.
 
 ??? "`terminal_tactics` · list · default: `['grind']` · Tactics to try for closing goals"
-    Used when `apply_terminal_tactics` repair is applied. Tactics tried in order; stops on first success. Defaults to `grind`.
+    The `apply_terminal_tactics` repair tries these tactics in order and stops at the first success. Multiline tactics accept LF and CRLF. The edited source keeps the input file’s line endings. Defaults to `grind`.
 
 ??? "`mathlib_options` · bool · default: `False` · Enable Mathlib options"
     If true, enables conventional Mathlib options. This toggle sets `linter.mathlibStandardSet` to true, `autoImplicit` to false, `relaxedAutoImplicit` to false, and `pp.unicode.fun` to true. It also runs the `#lint` environment linters and reports their findings in `lean_messages`.
@@ -135,13 +139,15 @@ The first `rfl` closes the goal. Engine removes the remaining tactics and return
 ??? "`repair_stats` · dict · Count of each repair type applied"
     Maps repair names to counts (e.g., `{"apply_terminal_tactics": 2}`).
 
+    For `remove_extraneous_tactics`, each applied source edit counts once, even if several goals report the same redundant tactic. The repair keeps tactics that another goal uses.
+
 ??? "`okay` · bool · True if all repairs succeed and the repaired code compiles"
     `True` when all repairs succeed and the repaired code compiles; `False` otherwise. A failed repair is when a repair is detected as necessary but no successful change could fix it — e.g. a `sorry` that no terminal tactic could prove, or a `native_decide` that can't be safely replaced. Failed repairs are reported in `tool_messages.errors`.
 
 ## Available Repairs
 
 ??? "`remove_unknown_options`"
-    Strips `set_option` references with an option name Lean doesn't recognize. Bare `set_option` commands are dropped entirely; `set_option ... in <inner>` gets unwrapped to just `<inner>` so the inner declaration / tactic / term is preserved.
+    Strips `set_option` references with an option name Lean doesn't recognize. Bare `set_option` commands are dropped entirely; `set_option ... in <inner>` gets unwrapped to just `<inner>` so the inner declaration / tactic / term is preserved. The worker rechecks the source after each batch to remove unknown options that were hidden inside another wrapper.
 
     **Bare command — dropped:**
     ```lean
@@ -173,10 +179,10 @@ The first `rfl` closes the goal. Engine removes the remaining tactics and return
     ```
 
 ??? "`enable_autoImplicit`"
-    When a command fails because it relies on auto-implicit binders but `autoImplicit` is disabled in the current scope, this repair prepends `set_option autoImplicit true in` to the command so it elaborates. Note that `autoImplicit` is already on by default, so this only affects code that explicitly turns it off.
+    When a command fails because it relies on auto-implicit binders but `autoImplicit` is disabled in the current scope, this repair sets the innermost command-local `autoImplicit` option to `true` or adds `set_option autoImplicit true in` if the command has no such wrapper. Note that `autoImplicit` is already on by default, so this only affects code that explicitly turns it off.
 
 ??? "`relax_defeq_transparency`"
-    Lean 4.29's `backward.isDefEq.respectTransparency` (default `true`) keeps `isDefEq` from unfolding reducible/instance definitions when unifying implicit arguments, breaking proofs that relied on it. Mathlib turns it off per-theorem. Similarly, this repair prepends `set_option backward.isDefEq.respectTransparency false in` when the fix gets the proof further (all errors resolved, or the first error appears later in the source). On environments without the option, the repair is a no-op.
+    Lean 4.29's `backward.isDefEq.respectTransparency` (default `true`) keeps `isDefEq` from unfolding reducible/instance definitions when unifying implicit arguments, breaking proofs that relied on it. Mathlib turns it off per-theorem. This repair updates the innermost command-local setting or adds `set_option backward.isDefEq.respectTransparency false in` when the fix gets the proof further (all errors resolved, or the first error appears later in the source). On environments without the option, the repair is a no-op.
 
     **Before:**
     ```lean
@@ -199,7 +205,7 @@ The first `rfl` closes the goal. Engine removes the remaining tactics and return
 
 ??? "`insert_sorries`"
     When a proof runs out of tactics with goals still open, this repair appends a `sorry` so the
-    file compiles. `all_goals sorry` is used when more than one goal is left.
+    file compiles. `all_goals sorry` is used when more than one goal is left. A theorem emitted by a command macro can be selected when its tactic block is written in the invocation. Proof arguments shared by declarations stay in place.
 
     **Before:**
     ```lean
@@ -240,10 +246,10 @@ The first `rfl` closes the goal. Engine removes the remaining tactics and return
     theorem empty_proof : True ∧ True := by sorry
     ```
 
-    A block aborted by a failing tactic is left unchanged.
+    Nested blocks that end at the same position each get a placeholder at their own indentation. A block aborted by a failing tactic is left unchanged.
 
 ??? "`remove_extraneous_tactics`"
-    When a proof is already complete but has extra tactics afterward, this repair removes the extraneous tactics.
+    When a proof is already complete but has extra tactics afterward, this repair removes the extraneous tactics. Comments on retained tactics stay in place. Comments on the same line as a removed tactic are removed with it.
 
     **Before:**
     ```lean
@@ -260,7 +266,7 @@ The first `rfl` closes the goal. Engine removes the remaining tactics and return
     ```
 
 ??? "`apply_terminal_tactics`"
-    Tries terminal tactics wherever a proof is unfinished: in place of a `sorry`, and at the end of a tactic block that ran out of tactics with goals still open.
+    Tries terminal tactics wherever a proof is unfinished: in place of a `sorry`, and at the end of a tactic block that ran out of tactics with goals still open. Each open block gets its own repair. If the last tactic ends in a nested block, the repair continues the enclosing sequence on a new line at its original indentation. In multiline blocks, the added tactic follows comments attached to the preceding tactic. Multiline scripts and tactic sequences run together at each hole or open goal. When a site needs different scripts, the repair tries the candidates in order for each goal until one closes it. A proof inserted into a larger term stays inside the original hole. A hole can still be repaired if Lean finished elaborating it before reporting an error in the enclosing declaration.
 
     In `theorem foo : 1 = 1 := by sorry`, the proof is incomplete. This repair attempts to apply terminal tactics to complete the proof. The tactics to try can be customized via the `terminal_tactics` parameter (default: `["grind"]`).
 

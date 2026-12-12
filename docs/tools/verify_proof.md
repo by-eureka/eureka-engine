@@ -1,6 +1,6 @@
 # verify_proof
 
-Validate a candidate Lean theorem and check that it conforms to the given formal statement.
+Validate a candidate Lean theorem and check that it conforms to the given formal statement. Structure declarations preserve field defaults, including inherited values and the syntax of default tactics. A default value left with a `sorry` can be filled. With `use_def_eq=true`, Lean can verify equivalent default value expressions by reduction.
 
 ## HTTP API
 
@@ -64,11 +64,15 @@ theorem question (n : Nat) : n = 2 + 1 ↔ n = answer := by grind [answer]
 
 1. Definitions that are sorried out in the formal statement can take on any value in the candidate and still pass verification.
 
-2. These definitions will also not be unfolded during reduction if the `use_def_eq` option is toggled. This ensures that the definition does not unfold to `sorry` in the formal statement, in which case the problem statement and solution statement will not match.
+2. With `use_def_eq=true`, the verifier keeps answer definitions abstract when comparing signatures and fixed definition bodies. This applies through aliases and at every universe instantiation. For example, if `namedAnswer` is defined as `answer`, the signatures `namedAnswer = 0` and `answer = 0` agree symbolically. The verifier compares both signatures before using the submitted value of `answer`.
 
 3. To disprove such a problem, set `verify_negation`. The disproof must show that no answer satisfies the theorem: the negated theorem universally quantifies over the sorried definitions. See the `verify_negation` parameter for details.
 
 Note that `verify_proof` does not perform any checks on the form of `answer`. This is important because it is easy to find an "answer" that trivially satisfies the theorem statement. The main challenge is in finding a "closed-form solution" to the question statement. But what counts as a "closed-form solution" is ambiguous and perhaps a philosophical question that cannot be answered in Lean, so we do not address it here. This is a common point of discussion among the community, and we recommend visiting the [Lean Zulip](https://leanprover.zulipchat.com) for more information on this point.
+
+## Structure and Class Declarations
+
+Preserve the names and order of fields in structures and classes declared in the formal statement. Named parent projections, such as `Child.toParent`, must also keep their names and types. Public projections must remain public in the candidate.
 
 ## See Also
 
@@ -115,6 +119,7 @@ See the corresponding [Github issue](https://github.com/AxiomMath/axiom-lean-eng
     Use this when your proof relies on helper lemmas you haven't proven yet.
     Theorems listed here won't trigger proof-related errors, so errors and disallowed axioms inside
     them go unnoticed. Their statements are still checked.
+    This includes theorems emitted by command macros. For a hygienic theorem, use its document key from `extract_theorems`.
 
     ```python
     result = await axle.verify_proof(
@@ -168,20 +173,21 @@ See the corresponding [Github issue](https://github.com/AxiomMath/axiom-lean-eng
 ??? "`verify_negation` · bool · default: `False` · Also check whether `content` proves the negation of the statement"
     When `true`, AXLE additionally checks whether `content` proves the *negation* of
     `formal_statement` (i.e. disproves it) and reports the result in the `negation`
-    field. `negation.okay` is `true` when `content` is a valid proof of the negation.
+    field. `negation.okay` is `true` when `content` is a valid proof of the negation. If `formal_statement` has no named theorem, `negation.okay` is `false` and the response explains why.
 
     For ["find the answer" problems](#find-the-answer-problems), the sorried `def`s in
     `formal_statement` represent answers the statement claims exist. The negation
     universally quantifies over them: for `def answer : T := sorry` and
     `theorem main : P answer`, the disproof must prove `theorem main : ∀ answer : T, ¬ P answer`.
     The quantifiers follow declaration order. If one answer has type `Fin (bound + 1)` and `bound` is an earlier answer, the disproof quantifies over `bound` first.
-    The disproof does not need to declare the sorried defs; they are skipped in the
-    negation check (the main verification still requires them).
+    The verifier expands local transparent definitions that depend on quantified answers in the theorem statement and in answer types. For example, if `abbrev chosen := answer`, the disproof of `P chosen` proves `∀ answer : T, ¬ P answer`.
+
+    The disproof can omit the answer definitions and transparent definitions derived from them. It must preserve answer-independent definitions and any derived definitions it supplies.
 
     Limitations:
 
-    - A universe-polymorphic sorried def is not quantified over. It remains a constant in the negated type.
-    - A sorried def is quantified over when the theorem type or another required answer's type mentions it. If it is reachable only through the body of another local def, it remains a constant in the negated type.
+    - Negation verification fails if the negated type still depends on an answer. This includes universe-polymorphic answers and answers that remain in constructor types.
+    - The verifier leaves fixed opaque definitions folded.
     - When `formal_statement` contains several theorems, each is negated independently. This may be logically inconsistent but is out of the scope of `verify_proof`.
 
 ??? "`allow_statement_axioms` · bool · default: `False` · Allow `content` to use axioms declared in `formal_statement`"
@@ -212,7 +218,7 @@ See the corresponding [Github issue](https://github.com/AxiomMath/axiom-lean-eng
     rejected. Has no effect before Lean 4.29.0.
 
 ??? "`use_comparator` · bool · default: `False` · Also judge the proof with Lean FRO's Comparator (Eureka extension)"
-    If `true`, after the elaborator-level verification the proof is judged again by [Comparator](https://github.com/leanprover/comparator), the Lean FRO's gold-standard proof judge: the formal statement and the candidate are built in landrun sandboxes, both environments are exported and the candidate is replayed through the Lean kernel, so a proof that fools the elaborator with metaprogramming cannot pass. The verdict is returned in the `comparator` field; a rejection sets `okay` to `false`.
+    If `true`, after the elaborator-level verification the proof is judged again by [Comparator](https://github.com/leanprover/comparator), the Lean FRO's gold-standard proof judge: the formal statement and the candidate are built in sandboxes, both environments are exported and the candidate is replayed through the Lean kernel, so a proof that fools the elaborator with metaprogramming cannot pass. The verdict is returned in the `comparator` field; a rejection sets `okay` to `false`. The Comparator bundled with Lean 4.35 and later also checks statements that have named `def` holes without theorems. The gateway uses the template's Mathlib import and preserves the submitted Lean bodies.
 
     Comparator runs on the gateway host and takes tens of seconds to minutes. It is only available for the environment whose toolchain matches the host's Comparator build (`lean-4.33.0` on by-eureka.org); elsewhere the field reports `unavailable` and `okay` is left to the elaborator-level check. This option does not exist in AXLE.
 
@@ -235,6 +241,9 @@ See the corresponding [Github issue](https://github.com/AxiomMath/axiom-lean-eng
 
 ??? "`content` · string · Processed Lean code"
     The Lean code that was actually processed. May differ from input if `ignore_imports=true` caused header injection.
+
+??? "`source_map` · dict · optional · Body coordinates after import substitution"
+    Present when the default header replaced the input header. The same Lean body starts at `input` in the request and at `content` in the processed result. Each position has a 1-based `line` and a 0-based `column` counted in Unicode characters. Positions before the body in the processed header cannot be mapped to the input.
 
 ??? "`lean_messages` · dict · Messages from Lean compiler"
     Messages from the Lean compiler with `errors`, `warnings`, and `infos` lists.
@@ -270,12 +279,15 @@ See the corresponding [Github issue](https://github.com/AxiomMath/axiom-lean-eng
 
 ## Verification Error Messages
 
+Signature mismatches preserve the types of overloaded numerals in the expected and actual expressions.
+
 `tool_messages.errors` will match one of the following patterns:
 
 | Pattern | Meaning |
 |---------|---------|
 | `Missing required declaration '{name}'` | A symbol in `formal_statement` is missing from `content` |
 | `Kind mismatch for '{name}': candidate has {X} but expected {Y}` | Mismatch between definition kinds (e.g., `theorem` vs `def`) |
+| `Visibility mismatch for '{name}': candidate declaration is private but expected public` | A public declaration in the statement is private in the candidate and cannot be imported |
 | `Theorem '{name}' does not match expected signature: expected {X}, got {Y}` | Type of theorem has been changed |
 | `Definition '{name}' does not match expected signature: expected {X}, got {Y}` | Type or value of definition has been changed |
 | `Unsafe function '{name}' detected` | Use of an `unsafe` function |

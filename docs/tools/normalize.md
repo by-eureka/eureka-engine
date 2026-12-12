@@ -1,6 +1,6 @@
 # normalize
 
-Standardize Lean file formatting to prepare for other operations, especially `merge` operations. Use this tool to detect when a file is unusually structured, in which case other Axle operations may behave unexpectedly.
+Standardize Lean file formatting to prepare for other operations, especially `merge` operations. When section removal flattens a noncomputable section, Engine preserves noncomputability in the returned source. Use this tool to detect when a file is unusually structured, in which case other Axle operations may behave unexpectedly. When the execution budget expires during scoped notation expansion, Engine returns `LeanTimeout` and skips the remaining notations.
 
 ## HTTP API
 
@@ -45,7 +45,7 @@ The surrounding `section` and `end` are gone from `content`. The theorem `foo` r
     Options: remove_sections, remove_opens, expand_decl_names, expand_scoped_notations, remove_duplicates, split_open_in_commands, normalize_module_comments, normalize_doc_comments. Default: remove_sections, remove_duplicates, split_open_in_commands.
 
 ??? "`failsafe` · bool · default: `True` · Return original if normalization fails"
-    If true, returns the original content unchanged if normalization introduces errors. Defaults to true.
+    When true, return the original source if normalization introduces a new Lean error or changes a declaration that originally elaborated. Existing diagnostics may move with their source or disappear. The checks compare declaration names, types and definition values, including declarations emitted by custom commands. Defaults to true.
 
 ??? "`delab_options` · dict · Pretty-printer option overrides"
     A dictionary of Lean pretty-printer options (JSON format), applied on top of the options this tool pretty-prints with. Only `pp.*` options are accepted.
@@ -115,7 +115,7 @@ The surrounding `section` and `end` are gone from `content`. The theorem `foo` r
 ## Available Normalizations
 
 ??? "`remove_sections`"
-    Removes `section`, `namespace`, and `end` commands. A standalone `open` keeps its enclosing namespace block intact. Outside a namespace, it keeps its own section. This keeps name resolution, notation and instances local to the original block. Other blocks can still be flattened. Request `remove_opens` as well to flatten blocks that contain opens. Declaration names are fully qualified to preserve semantics. If a `noncomputable section` is removed, `noncomputable section` is re-inserted at the top of the file to preserve semantics.
+    Flattens independent `section` and `namespace` blocks and qualifies their declaration names. Keeps the original scope of local notation, attributes, instances, variables and options. A block that contains a declaration emitted by a custom command also keeps its scope. A standalone `open` keeps its enclosing namespace or section. Request `remove_opens` as well to flatten blocks that rely only on opens the tool can remove. If a `noncomputable section` is removed, `noncomputable section` is re-inserted at the top of the file.
 
     **Before:**
     ```lean
@@ -135,7 +135,7 @@ The surrounding `section` and `end` are gone from `content`. The theorem `foo` r
     ```
 
 ??? "`remove_opens`"
-    Removes `open` commands, both standalone commands and `open ... in` prefixes (including nested chains like `open A in open B in ...`). An `open` that sits behind a non-`open` command (e.g. `def foo := 1 in open A`) is kept unchanged, with a tool warning.
+    Removes `open` commands, both standalone commands and `open ... in` prefixes (including nested chains like `open A in open B in ...`). An open in scope for a Lean syntax quotation is kept so the quotation still resolves in its original context. An `open` that sits behind a non-`open` command (e.g. `def foo := 1 in open A`) is kept unchanged, with a tool warning.
 
     Removing `open` commands changes how names and notations resolve, so combine this with `expand_decl_names` and `expand_scoped_notations`; a tool warning is emitted when either is missing.
 
@@ -156,7 +156,7 @@ The surrounding `section` and `end` are gone from `content`. The theorem `foo` r
     ```
 
 ??? "`expand_decl_names`"
-    Fully qualifies declaration names by prepending all enclosing namespaces. Useful for making declarations unambiguous without relying on namespace context.
+    Fully qualifies term references, including aliases and projected fields. Names are quoted for the local parser scope and use `_root_` when a binder or nearer namespace would capture the qualification. Member names in `open` and `export` lists stay relative to their namespace. Parser category names in syntax and macro declarations are kept as written.
 
     **Before:**
     ```lean
@@ -175,7 +175,7 @@ The surrounding `section` and `end` are gone from `content`. The theorem `foo` r
     ```
 
 ??? "`expand_scoped_notations`"
-    Expands scoped notations (those brought in by `open`) into their underlying applications. This runs Lean's delaborator with notations disabled, so the expanded form uses function application. Combined with `expand_decl_names`, constant names in the output are fully qualified.
+    Expands scoped notations (those brought in by `open`) into their underlying applications. This runs Lean's delaborator with notations disabled, so the expanded form uses function application and keeps the types of overloaded numerals. Combined with `expand_decl_names`, constant names in the output are fully qualified.
 
     Note: inside an expanded notation, all nested notations are stripped — including globals like +. This expander can be over-aggressive for notations whose body contains other, non-scoped notations.
 

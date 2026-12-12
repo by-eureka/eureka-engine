@@ -1,6 +1,6 @@
 # have2sorry
 
-Replace `have` statements in proofs with `sorry`. Useful for creating problem templates from solutions while keeping the overall proof structure intact.
+Replace proofs of `have` statements with `sorry`. Write out inferred result and binder types and fill placeholders in annotations before erasing the proof. The replacement preserves overloaded numeral types. If a shared tactic site needs different annotations in different branches, the binding stays in place and a warning explains why. In a generated declaration, only bindings written in the command macro invocation can be erased. A binding shared with an unselected declaration stays in place.
 
 ## HTTP API
 
@@ -44,7 +44,7 @@ Read the two local `have` statements in `content`. Their proofs now use `sorry`,
     Optional list of theorem names to process. If not specified, all theorems are processed.
     Performs a best-effort name resolution (e.g. `bar` resolves to `Foo.bar`) when no declaration
     matches the given name. When multiple declarations match, returns an error message listing the candidates.
-    When `theorems_only` is `false`, these select over all declarations (not just theorems).
+    When `theorems_only` is `false`, these select over all declarations (not just theorems). Use the name returned by `extract_decls` to select an anonymous instance.
 
 ??? "`indices` · list · Theorem indices to process"
     Optional list of theorem indices to process (0-based). Supports negative indices:

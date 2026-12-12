@@ -1,6 +1,6 @@
 # extract_decls
 
-Split a file containing one or more declarations into smaller units, each containing a single declaration along with any required dependencies. This is the replacement for the deprecated [`extract_theorems`](extract_theorems.md) tool, and works for all declaration kinds (def, theorem, lemma, abbrev, instance, structure, etc.).
+Split a file containing one or more declarations into smaller units, each containing a single declaration along with any required dependencies. This is the replacement for the deprecated [`extract_theorems`](extract_theorems.md) tool, and works for all declaration kinds (def, theorem, lemma, abbrev, instance, structure, etc.). The returned source keeps custom commands that leave scoped notation active, run an attribute or export command, register a declaration alias, or change a rule directly in the default simp set or an imported named simp set. It includes declarations targeted by those commands.
 
 To build a dependency graph over a file without paying for the pretty-printed types, hashes, and self-contained declaration sources, two inputs trade completeness for speed. `dependencies_only=true` computes only each declaration's kind, position, and dependency lists. `elaborate=false` skips elaboration entirely and reports only the constants named in the source text.
 
@@ -150,17 +150,11 @@ There are two entries in `documents`. The entry for `bar` lists `foo` in `local_
 ??? "`content` · str · required · Lean source code"
     The Lean source code to be processed by this tool.
 
-??? "`names` · list · Theorem names to process"
-    Optional list of theorem names to process. If not specified, all theorems are processed.
-    Performs a best-effort name resolution (e.g. `bar` resolves to `Foo.bar`) when no declaration
-    matches the given name. When multiple declarations match, returns an error message listing the candidates.
-    When `theorems_only` is `false`, these select over all declarations (not just theorems).
+??? "`names` · list · Declaration names to extract"
+    Optional list of declaration names. Use a key from the response's `documents` field, including Lean's generated name for an anonymous instance. The tool looks for an exact match first, then tries qualified names ending in the requested name. An ambiguous name returns the matching candidates. Omit both `names` and `indices` to extract every declaration.
 
-??? "`indices` · list · Theorem indices to process"
-    Optional list of theorem indices to process (0-based). Supports negative indices:
-    `-1` is the last theorem, `-2` is second-to-last, etc.
-    If not specified, all theorems are processed.
-    When `theorems_only` is `false`, these select over all declarations (not just theorems).
+??? "`indices` · list · Declaration indices to extract"
+    Optional list of zero-based declaration indices in source order. Negative indices count from the end of the file, with `-1` selecting the last declaration. If you also supply `names`, the tool returns the union of both selections.
 
 ??? "`verbosity` · number · default: `0` · Pretty-printer verbosity level (0-2)"
     Preset buckets of pretty-printer options, addressing the ambiguity problem described under `delab_options`:
@@ -204,7 +198,7 @@ There are two entries in `documents`. The entry for `bar` lists `foo` in `local_
     When `true`, emits a `tool_messages` warning and these fields are empty and should not be used: `declaration`, `content`, `tokens`, `signature`, `type`, `type_hash`, `unfolded_type_hash`, `type_depth`, `term_depth`, `proof_length`, `tactic_counts`, `wall_ms`, `heartbeats`, `theorem_messages`, `declaration_messages`. `verbosity` and `delab_options` have no effect.
 
 ??? "`elaborate` · bool · default: `True` · Elaborate the file"
-    If `true` (default), the file is elaborated. Set to `false` to skip elaboration entirely and report only the constants named in each declaration's source text, resolved against the environment's imports. This is much faster but misses constants introduced by tactics, notation, and macro expansion.
+    If `true` (default), the file is elaborated. Set to `false` to skip elaboration entirely and report only the constants named in each declaration's source text, resolved against the environment's imports. Parse-only results cover written declarations. Elaboration also resolves constants introduced by tactics, notation, and macro expansion.
 
     When `false`, emits a `tool_messages` warning and populates only `kind`, `index`, `line_pos`, `end_line_pos`, `local_syntactic_dependencies`, and `external_syntactic_dependencies`; every other document field is empty. `lean_messages` holds only header and parse errors. `elaborate_proofs`, `dependencies_only`, `verbosity`, and `delab_options` have no effect.
 
@@ -238,27 +232,30 @@ There are two entries in `documents`. The entry for `bar` lists `foo` in `local_
 ??? "`content` · string · Processed Lean code"
     The Lean code that was actually processed. May differ from input if `ignore_imports=true` caused header injection.
 
+??? "`source_map` · dict · optional · Body coordinates after import substitution"
+    Present when the default header replaced the input header. The same Lean body starts at `input` in the request and at `content` in the processed result. Each position has a 1-based `line` and a 0-based `column` counted in Unicode characters. Positions before the body in the processed header cannot be mapped to the input.
+
 ??? "`lean_messages` · dict · Messages from Lean compiler"
     Messages from the Lean compiler with `errors`, `warnings`, and `infos` lists.
     Errors here indicate invalid Lean code (syntax errors, type errors, etc.); an empty `errors` list means the code compiles.
 
-    If the tool allows declaration selection and a `names`/`indices` selection is given, elaboration is skipped for the proofs of unselected declarations, so this field reflects only the selected declarations and is otherwise incomplete.
+    With `names` or `indices`, the response omits diagnostics from skipped proofs and proof diagnostics outside the final selection. Lean can still report errors in statements, definitions, and supporting commands.
 
 ??? "`tool_messages` · dict · Messages from extraction tool"
     Messages from the extraction tool with `errors`, `warnings`, and `infos` lists.
     Errors here indicate tool-specific issues (not Lean compilation errors).
 
-    If the tool allows declaration selection and a `names`/`indices` selection is given, elaboration is skipped for the proofs of unselected declarations, so this field reflects only the selected declarations and is otherwise incomplete.
+    With `names` or `indices`, the response omits diagnostics from skipped proofs and proof diagnostics outside the final selection. Lean can still report errors in statements, definitions, and supporting commands.
 
 ??? "`documents` · dict · Declaration names mapped to self-contained documents"
-    Dictionary mapping declaration names to self-contained Lean code documents. Each key is a declaration name, and the value is a self-contained breakdown of the declaration, including a content field containing that declaration plus all dependencies it needs (imports, definitions, etc.). For an anonymous `example`, use the returned `_example_<line>_<column>` key in `names`. Its line starts at 1 and its column at 0 in the processed source.
+    Dictionary mapping declaration names to self-contained Lean code documents. Each key is a declaration name, and the value is a self-contained breakdown of the declaration, including a content field containing that declaration plus all dependencies it needs (imports, definitions, etc.). The source includes declarations that introduce namespaces used by opens in commands, terms, and tactics. Declarations named by a term-local open list, hiding clause, or renaming clause are included even if the proof body never refers to them. The source also includes inferred instances used during elaboration, such as in a `guard_expr` tactic. The type and value dependency lists describe the elaborated declaration. If Lean rejects a declaration because its name is already in use, its document includes the source and diagnostic, an empty `type`, and null type hashes. For anonymous declarations, use the returned key in `names`. An anonymous instance can also be selected by `_instance_<line>_<column>`. Lines start at 1 and columns at 0 in the processed source. With elaboration, named declarations emitted by command macros appear under their resolved names. Generated names use their qualified spelling and a numbered suffix when needed. Their declaration and signature fields render the expanded declaration. Source positions and standalone content use the original macro invocation. Diagnostics shared by several declarations remain in lean_messages.
 
 ??? "`timings` · dict · Execution timing breakdown"
     Timing information in milliseconds for various stages of processing.
 
 ## Document Fields
 
-Each document in the `documents` dictionary contains:
+Each document in the `documents` dictionary contains the fields below. Local dependencies on hygienic declarations generated by command macros use the same keys as `documents`.
 
 !!! note "Field applicability"
     Not all fields are meaningful for all declaration kinds. For example, `proof_length` and `tactic_counts` are only relevant for theorems/lemmas with tactic proofs. For other declaration kinds (def, abbrev, structure, class, inductive, etc.), these fields may be empty or zero.
@@ -267,12 +264,12 @@ Each document in the `documents` dictionary contains:
     The kind of the declaration. For `extract_theorems`, this is always `"theorem"`. For `extract_decls`, possible values are: `theorem`, `def`, `abbrev`, `axiom`, `opaque`, `structure`, `class`, `class inductive`, `inductive`, `instance`, `example`, `unknown`.
 
 ??? "`declaration` · str · The declaration source code"
-    The raw source code of this declaration.
+    The written declaration source. For a declaration emitted by a command macro, this field shows the expanded declaration when Lean can format it. Use `content` to replay the original invocation and its scope.
 
 ??? "`content` · str · Standalone content including declaration and dependencies"
-    Save this source as a Lean file and compile it in the same environment. It includes the declaration, its local dependencies and their scope. Earlier attributes and notation can also bring supporting declarations into the file.
+    Save this source as a Lean file and compile it in the same environment. It includes the declaration, its local dependencies and their scope. This includes namespace and open changes made by command macros. Earlier attributes and notation can also bring supporting declarations into the file.
 
-    **Empty** when the request specifies `names` or `indices`. In that mode only the selected declarations are returned and the unselected ones are *not* elaborated (a large speedup), so their transitive dependencies can no longer be computed. A `tool_messages` warning is emitted; all other fields (`type`, dependency lists, `is_sorry`, etc.) are still populated. Call the tool without `names`/`indices` to get the self-contained `content`.
+    **Empty** when the request specifies `names` or `indices`. The response returns the selected declarations, skips unselected theorem proofs, and includes a `tool_messages` warning. Fields such as `type` and the immediate dependencies still describe the selected declarations. Omit both selectors to get self-contained `content`.
 
     Also empty when the request sets `elaborate_proofs=false`.
 
@@ -283,7 +280,7 @@ Each document in the `documents` dictionary contains:
     The declaration signature, e.g., `theorem foo (x : Nat) : x = x` or `def bar : Nat`.
 
 ??? "`type` · str · Pretty-printed type of the declaration"
-    The type of the declaration as pretty-printed by Lean.
+    Lean's pretty-printed type with annotations for non-default numeral types.
 
 ??? "`type_hash` · int | None · Hash of the canonical type expression"
     Hash of the type expression with term and universe binders compared by position. Renaming a bound variable preserves its hash. For comparisons with earlier Engine builds, re-extract polymorphic declarations to use the same universe naming convention.
@@ -305,7 +302,7 @@ Each document in the `documents` dictionary contains:
     Always `false` for theorems when `elaborate_proofs=false` — do not use it in that mode.
 
 ??? "`index` · int · 0-based index in original file"
-    Position of this declaration in the original file. Note: indices may not be contiguous (mutual definitions share indices).
+    Zero-based position of the enclosing command. Several declarations can share one index, including declarations emitted by a macro or written in a `mutual` block. Use a document key in `names` to select a specific declaration.
 
 ??? "`line_pos` · int · 1-based line number where declaration starts"
     Line number where the declaration begins.
@@ -346,12 +343,12 @@ Each document in the `documents` dictionary contains:
     Empty for theorems when `elaborate_proofs=false` — do not use it in that mode.
 
 ??? "`local_syntactic_dependencies` · list[str] · Local constants explicitly written in source"
-    Local constants that appear literally in source (not from notation/macro expansion).
+    Local constants referenced by identifiers written in the source. With elaboration enabled, Lean's resolution distinguishes global names from parameters and local variables. If a tactic resolves one identifier to different constants in separate goals, each resolved constant is included.
 
     Incomplete for theorems when `elaborate_proofs=false` — use with caution.
 
 ??? "`external_syntactic_dependencies` · list[str] · External constants explicitly written in source"
-    External constants that appear literally in source (not from notation/macro expansion).
+    External constants referenced by identifiers written in the source. With elaboration enabled, Lean's resolution distinguishes global names from parameters and local variables. If a tactic resolves one identifier to different constants in separate goals, each resolved constant is included.
 
     Incomplete for theorems when `elaborate_proofs=false` — use with caution.
 

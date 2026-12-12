@@ -1,6 +1,6 @@
 # merge
 
-Combine multiple Lean files into a single file.
+Combine multiple Lean files into a single file. Merged duplicates retain their `simp` registrations in their source scopes. Explicit `simp` arguments and standalone `attribute [simp]` declarations keep their original rewrite statements when merging convertible theorems. Declarations emitted by one command macro invocation stay together. Matching invocations merge when one retains all completed proofs. Proof completeness is evaluated per declaration, including when one name prefixes another.
 
 ## HTTP API
 
@@ -39,14 +39,12 @@ The returned `content` has one `import Mathlib` header followed by the theorems 
     Multiple Lean files to combine into a single file. Duplicate declarations are merged intelligently.
 
 ??? "`use_def_eq` · bool · default: `True` · Use definitional equality for deduplication"
-    When `true`, types are compared using equality after kernel reduction.
-
-    When `false`, types are compared at face value, which is faster but may rarely fail to merge semantically identical proofs.
+    Merge matches each declaration's universe parameters by position. When a later proof completes a theorem, the exported theorem keeps its first signature, including its universe parameter names. When `true`, merge compares types and definition values using equality after kernel reduction. When `false`, it compares the expressions structurally.
 
     Defaults to true.
 
 ??? "`include_alts_as_comments` · bool · default: `False` · Preserve alternate versions as comments"
-    When deduplicating, preserves all versions of a merged declaration as comments for reference. Defaults to false.
+    When deduplicating, preserves all versions of a merged declaration as comments for reference. Alternate text containing Lean block-comment delimiters is retained as line comments. Defaults to false.
 
 ??? "`reparse` · bool · default: `True` · Re-elaborate the transformed output"
     If `true` (default), the transformed content is re-elaborated. If `false`, re-elaboration is skipped. The resulting `lean_messages` is then returned empty.
@@ -65,10 +63,7 @@ The returned `content` has one `import Mathlib` header followed by the theorems 
     For pretty-printer overrides on the tools that pretty-print output, see `delab_options`.
 
 ??? "`ignore_imports` · bool · default: `True` · Ignore import mismatches"
-    Controls import statement handling:
-
-    - `true` (default): Ignore the imports in `content` and substitute the environment's default header. This uses the pre-built cached environment, so it is fast. The substituted code is returned in the `content` field.
-    - `false`: Process the imports in `content` exactly as written. This is significantly slower (the cached environment cannot be reused) and may produce inconsistent or incorrect results if a required dependency such as `Mathlib.Tactic` is missing. A warning is returned in these cases. See the troubleshooting page for more details.
+    Use the environment default for mismatched headers when `true` (default). With `false`, Lean checks each input with its own imports. The merged file includes the submitted directives in an order that respects each input. Strict inputs must agree on `module` and `prelude` and have compatible import order.
 
 ??? "`environment` · str · required · Lean environment or version"
     Choose the environment whose compiler and libraries match the project. Use the exact ID returned by `GET /v1/environments` on the gateway that will run the proof.
@@ -87,10 +82,7 @@ The returned `content` has one `import Mathlib` header followed by the theorems 
     If the request sets `reparse=false`, the transformed output is not re-elaborated and this field is returned empty.
 
 ??? "`tool_messages` · dict · Messages from merge tool"
-    Messages from the merge tool with `errors`, `warnings`, and `infos` lists.
-    Errors here indicate tool-specific issues (not Lean compilation errors).
-
-    If the tool allows declaration selection and a `names`/`indices` selection is given, elaboration is skipped for the proofs of unselected declarations, so this field reflects only the selected declarations and is otherwise incomplete.
+    Messages from the merge tool with `errors`, `warnings`, and `infos` lists. With `reparse=true`, `errors` also identifies clean declarations whose elaborated type or definition changes after combining strict imports. Read `warnings` for dependency cycles and `infos` for renames.
 
 ??? "`content` · string · All input files merged into a single Lean file"
     Duplicates and dependencies are resolved.
@@ -187,6 +179,7 @@ example : Measures.value_1 = 2 := Measures.second
 - **Alternate proofs.** The merge prefers a complete proof. Set `include_alts_as_comments=true` to keep the other proofs as comments. If all attempts are incomplete, the output includes the alternatives.
 - **Scope and order.** Namespaces, section variables and open declarations stay with the code that uses them. Each mutual block stays together. A later proof can move ahead of a declaration or a `#check` that needs it. Scope-local commands such as notation and attributes can constrain this order.
 - **Diagnostics.** With the default `reparse=true`, read `lean_messages.errors` to see whether Lean accepted the merged source. Read `tool_messages.warnings` for dependency cycles. To check for unfinished proofs, run `check` on the result and inspect `failed_declarations`.
+- **Project imports.** Set `ignore_imports=false` to keep each input’s project imports. A strict merge returns a request error if the headers disagree on `module`, `prelude`, or relative import order. When the combined header changes a clean declaration, the default re-elaboration identifies it in `tool_messages.errors`. Check both message lists before using the merged file.
 
 ## Related guides
 

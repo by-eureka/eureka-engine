@@ -19,6 +19,7 @@ import json
 import logging
 import os
 import queue
+import selectors
 import shlex
 import subprocess
 import threading
@@ -26,12 +27,15 @@ import time
 import uuid
 from collections import deque
 from dataclasses import dataclass
+from pathlib import Path
 
 from .config import Environment, Settings
 
 log = logging.getLogger("pool")
 MAX_LINE = 64 * 1024 * 1024  # responses can be tens of MB; larger ones are treated as invalid
-WORKER_LABEL = "eureka-engine.worker=1"  # marks our containers, so scripts/stop.sh kills only those
+EOF_EXIT_GRACE = 1.0  # let a worker's exit status arrive without waiting on a closed stream
+WORKER_LABEL = "eureka-engine.worker=1"
+WORKER_CHECKOUT_LABEL = f"eureka-engine.checkout={Path(__file__).resolve().parents[1]}"
 
 
 class WorkerStartError(Exception):
@@ -63,6 +67,7 @@ class Worker:
         self.proc: subprocess.Popen | None = None
         self.lines: queue.Queue[bytes | None] = queue.Queue()  # stdout lines; None once stdout closes
         self.ready: dict = {}
+        self._stdin_lock = threading.Lock()
         self.killed = False
 
     def command(self) -> list[str]:
@@ -75,23 +80,29 @@ class Worker:
                 "--cpus", s.worker_cpus, "--pids-limit", s.worker_pids_limit,
                 "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
                 "--user", s.worker_user, "--name", self.name, "--label", WORKER_LABEL,
-                *s.worker_docker_args, self.env.image]
+                *s.worker_docker_args, "--label", WORKER_CHECKOUT_LABEL, self.env.image]
 
     def start(self, timeout: float) -> None:
         """Run the process and wait for its ready line."""
-        self.proc = subprocess.Popen(self.command(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                     stderr=subprocess.PIPE,
-                                     env={**os.environ, "EUREKA_ENVIRONMENT": self.env.name})
+        deadline = time.monotonic() + timeout
+        with self._stdin_lock:
+            if self.killed:
+                raise WorkerStartError("stopped before starting")
+            self.proc = subprocess.Popen(self.command(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                         stderr=subprocess.PIPE,
+                                         env={**os.environ, "EUREKA_ENVIRONMENT": self.env.name})
         threading.Thread(target=self._read_stdout, name=f"{self.name}-stdout", daemon=True).start()
         threading.Thread(target=self._read_stderr, name=f"{self.name}-stderr", daemon=True).start()
         try:
-            line = self.lines.get(timeout=timeout)
+            line = self.lines.get(timeout=max(0, deadline - time.monotonic()))
         except queue.Empty:
             self.kill()
             raise WorkerStartError(f"no ready line within {timeout:.0f}s")
         if line is None:
-            code = self.wait_exit()
+            code = self.wait_exit(max(0, min(EOF_EXIT_GRACE, deadline - time.monotonic())))
             self.kill()
+            if code is None:
+                raise WorkerStartError("closed stdout before becoming ready")
             raise WorkerStartError(f"exited with code {code} before becoming ready")
         try:
             event = json.loads(line)
@@ -107,23 +118,48 @@ class Worker:
     def request(self, request_id: str, tool: str, args: dict, timeout: float) -> bytes | None:
         """Send one request and return the raw response line; None if the worker died first.
 
-        Raises TimeoutError once `timeout` seconds pass without a response."""
-        line = json.dumps({"id": request_id, "tool": tool, "args": args}, ensure_ascii=False).encode()
+        Raises TimeoutError when the transfer and response exceed `timeout` seconds."""
+        deadline = time.monotonic() + timeout
+        line = json.dumps({"id": request_id, "tool": tool, "args": args}, ensure_ascii=False)
+        pending = memoryview((line + "\n").encode())
+        with self._stdin_lock:
+            if self.killed:
+                return None
+            # Keep ownership of this fd if kill() closes the original stream.
+            stdin = os.dup(self.proc.stdin.fileno())
         try:
-            self.proc.stdin.write(line + b"\n")
-            self.proc.stdin.flush()
-        except (BrokenPipeError, OSError):
-            return None
+            os.set_blocking(stdin, False)
+            with selectors.DefaultSelector() as writer:
+                writer.register(stdin, selectors.EVENT_WRITE)
+                while pending:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0 or not writer.select(remaining):
+                        raise TimeoutError
+                    try:
+                        sent = os.write(stdin, pending)
+                    except BlockingIOError:
+                        continue
+                    except BrokenPipeError:
+                        return None
+                    pending = pending[sent:]
+        finally:
+            os.close(stdin)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError
         try:
-            return self.lines.get(timeout=timeout)
+            return self.lines.get(timeout=remaining)
         except queue.Empty:
             raise TimeoutError
 
     def kill(self) -> None:
         """Stop the worker for good. Safe to call more than once and from any thread."""
-        if self.killed or self.proc is None:
-            return
-        self.killed = True
+        with self._stdin_lock:
+            if self.killed:
+                return
+            self.killed = True
+            if self.proc is None:
+                return
         if self.settings.backend == "docker" and self.proc.poll() is None:
             # `docker run` is only the client; the container must be killed by name.
             subprocess.run(["docker", "kill", self.name], capture_output=True, timeout=60)
@@ -133,15 +169,15 @@ class Worker:
                 pass
         if self.proc.poll() is None:
             self.proc.kill()
-        self.wait_exit()
+        if self.wait_exit() is None:
+            log.error("%s: process did not exit", self.name)
         self.proc.stdin.close()
 
-    def wait_exit(self) -> int:
+    def wait_exit(self, timeout: float = 60) -> int | None:
         try:
-            return self.proc.wait(timeout=60)
+            return self.proc.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
-            log.error("%s: process did not exit", self.name)
-            return -1
+            return None
 
     def oom_killed(self) -> bool:
         """Whether the worker died of its memory limit; call once the process has exited."""
@@ -157,7 +193,7 @@ class Worker:
         with self.proc.stdout as stdout:
             while True:
                 line = stdout.readline(MAX_LINE)
-                if not line:
+                if not line.endswith(b"\n"):
                     break
                 self.lines.put(line.rstrip(b"\r\n"))
         self.lines.put(None)
@@ -355,25 +391,37 @@ class Pool:
                 self.total_wait_ms += waited
             request_id = str(uuid.uuid4())
             started = time.monotonic()
+            request_timeout = timeout + self.settings.timeout_grace
             try:
-                line = worker.request(request_id, tool, args, timeout + self.settings.timeout_grace)
+                line = worker.request(request_id, tool, args, request_timeout)
             except TimeoutError:
                 exec_ms += int((time.monotonic() - started) * 1000)
-                log.warning("%s: no response within %.0fs, killing", worker.name, timeout + self.settings.timeout_grace)
+                log.warning("%s: request did not finish within %.0fs, killing", worker.name,
+                            request_timeout)
                 pool.release(worker, reusable=False)
                 return Outcome({"error": f"lean worker timeout after {timeout:g}s",
                                 "error_type": "LeanTimeout"}, queue_ms, exec_ms)
-            exec_ms += int((time.monotonic() - started) * 1000)
+            except OSError as error:
+                exec_ms += int((time.monotonic() - started) * 1000)
+                log.warning("%s: worker I/O failed (attempt %d): %s", worker.name, attempts, error)
+                pool.release(worker, reusable=False)
+                continue
             if line is None:
-                code = worker.wait_exit()
-                oom = worker.oom_killed()
+                remaining = started + request_timeout - time.monotonic()
+                code = worker.wait_exit(max(0, min(EOF_EXIT_GRACE, remaining)))
+                oom = code is not None and worker.oom_killed()
+                exec_ms += int((time.monotonic() - started) * 1000)
                 pool.release(worker, reusable=False)
                 if oom:
                     log.warning("%s: killed by the memory limit", worker.name)
                     return Outcome({"error": "signal: killed (memory limit exceeded)",
                                     "error_type": "LeanResourceExceeded"}, queue_ms, exec_ms)
-                log.warning("%s: exited with code %s mid-request (attempt %d)", worker.name, code, attempts)
+                if code is None:
+                    log.warning("%s: closed stdout mid-request (attempt %d)", worker.name, attempts)
+                else:
+                    log.warning("%s: exited with code %s mid-request (attempt %d)", worker.name, code, attempts)
                 continue
+            exec_ms += int((time.monotonic() - started) * 1000)
             result = _parse_response(line, request_id)
             if result is None:
                 log.warning("%s: invalid response line (attempt %d): %r", worker.name, attempts, line[:200])

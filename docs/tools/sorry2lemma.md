@@ -1,6 +1,6 @@
 # sorry2lemma
 
-Lift propositional goals from `sorry` placeholders and error locations into standalone lemmas. In Core Lean, the extracted declaration uses the `theorem` keyword. A goal that asks for data, such as a value of type `Nat`, stays in place and produces a tool warning.
+Lift propositional goals from `sorry` placeholders and error locations into standalone lemmas. This includes unfinished goals reported inside a focused tactic branch. In Core Lean, the extracted declaration uses the `theorem` keyword. A goal that asks for data, such as a value of type `Nat`, stays in place and produces a tool warning. Each generated declaration inherits the `open … in` and `set_option … in` scopes and the local instance from the `classical` tactic at the original site. Generated lemmas declare their own section variables and instances, and reconstructed calls match those binders. When notation parses differently at the generated declaration, Engine prints the underlying type. Lifted statements preserve the types of overloaded numerals, such as `(3 : Int)`.
 
 ## HTTP API
 
@@ -70,7 +70,7 @@ This tool is partially powered by [`extract_goal`](https://leanprover-community.
     If `true`, lemmas include all context variables. If `false`, attempts to minimize the context. Defaults to true.
 
 ??? "`reconstruct_callsite` · bool · default: `False` · Replace sorry with lemma call"
-    If `true`, the original `sorry` is replaced with a call to the extracted lemma. Defaults to false.
+    If `true`, the original `sorry` is replaced with a call to the extracted lemma. The call passes retained local arguments, including implicit parameters and local instances. It also passes known universe arguments of the emitted lemma, including when several holes share that lemma. Names that coincide with keywords or local notation are quoted. Unnamed hypotheses are exposed locally with `expose_names`. Defaults to false.
 
 ??? "`merge_duplicates` · bool · default: `False` · Merge duplicate extracted lemmas (by definitional equality)"
     If `true`, extracted lemmas within the same parent that are definitionally equal — to each other, or to the `theorem`/`lemma` they were extracted from — are merged: duplicates collapse into a single lemma that all callsites reference, and a sorry whose goal is definitionally equal to its parent theorem/lemma is dropped rather than lifted into a restatement (e.g. a top-level `:= sorry` / `:= by sorry`). The parent-restatement check applies only to `theorem`/`lemma` parents, not `def`/`instance`/etc. Defaults to false.
@@ -151,10 +151,10 @@ This tool is partially powered by [`extract_goal`](https://leanprover-community.
     If the tool allows declaration selection and a `names`/`indices` selection is given, elaboration is skipped for the proofs of unselected declarations, so this field reflects only the selected declarations and is otherwise incomplete.
 
 ??? "`content` · string · Lean code with sorries/errors extracted as lemmas"
-    The code with `sorry` and error positions lifted to top-level lemmas with their goals as types.
+    The code with `sorry` and error positions lifted to top-level lemmas with their goals as types. Goals whose statements depend on a local `where` declaration or a member of the same `mutual` block stay in place and produce a warning.
 
 ??? "`lemma_names` · list · Names of newly created lemmas"
-    The qualified names of the generated obligations. For a placeholder in `Demo.answer`, the first available name is `Demo.answer.sorried`, then `Demo.answer.sorried_1`. With `merge_duplicates=true`, reused lemmas appear once.
+    The qualified names of the generated obligations. For a placeholder in `Demo.answer`, the first available name is `Demo.answer.sorried`, then `Demo.answer.sorried_1`. With `merge_duplicates=true`, reused lemmas appear once. Reconstructed calls explicitly supply retained arguments to reused lemmas, including when equivalent goals use different binder styles.
 
 ??? "`timings` · dict · Execution timing breakdown"
     Timing information in milliseconds for various stages of processing.
@@ -222,6 +222,8 @@ cat theorem.lean | axle sorry2lemma - --environment lean-4.35.0 | axle check - -
 
 The `sorry2lemma` tool extracts `sorry` placeholders and unsolved goals at error locations into standalone lemmas. This is useful for breaking down incomplete proofs into subgoals that can be tackled independently.
 
+A proof written as a command macro argument can be lifted by the generated theorem's name or index. Goals generated inside the macro or shared by multiple declarations stay in place.
+
 ### `extract_sorries` and `extract_errors`
 
 You can control which types of goals are extracted:
@@ -240,7 +242,9 @@ result = await axle.sorry2lemma(content, environment="lean-4.35.0", extract_sorr
 ### `include_whole_context`, `reconstruct_callsite`
 Refer to the [have2lemma documentation](have2lemma.md#demo) for a detailed description and examples of these fields. `sorry2lemma` handles them in mostly the same way.
 
-**Multiple goals:** When a single sorry applies to multiple goals (e.g., after `<;>`), the tool generates multiple lemmas and combines them with `first`:
+A placeholder can be a function argument, as in `And.intro sorry (Eq.refl n)`. With reconstruction enabled, the generated lemma call is grouped as one argument, such as `And.intro (answer.sorried n) (Eq.refl n)`.
+
+**Multiple goals:** When a tactic runs the same `sorry` on multiple goals, the tool lifts each goal and uses `first` to select a matching lemma at the shared site. This works for term holes such as `constructor <;> exact (sorry)` and tactic holes such as the one below.
 ```lean
 -- Input
 theorem multiple (n : Nat) : 1 = 1 ∧ 2 = 2 := by constructor <;> sorry

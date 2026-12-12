@@ -55,7 +55,9 @@ Run `python3 -m unittest discover -s tests/unit` for isolated unit tests. To ins
 
 Run `(cd lean && lake build && lake test)` for the worker and its native unit tests. The tests check request arguments, declaration selection, proof comparisons and tactic edits at UTF-8 byte offsets. CI uses the image build’s compatibility module for each compiler. It runs the native suite, the image release client and the HTTP contracts on the pinned compiler and the versions listed in the [Engine test matrix](.github/workflows/engine-tests.yml).
 
-The pinned job also builds the Plausible revision in the runtime catalog and checks that the HTTP response contains the counterexample witness. To repeat it with an existing checkout, run `lake build Plausible` there, then run `PLAUSIBLE_DIR=/path/to/plausible python3 -m unittest tests.integration.plausible` from the Engine repository.
+CI builds the native test driver with `lake build unitTests` so the workflow identifies a stalled build separately from a stalled test run. It runs `lake env .lake/build/bin/unitTests` in separate steps with `--suite engine` for worker and transformation tests and `--suite proof-checks` for verification and disproof tests. The driver logs each test as it starts and runs groups of tests in fresh processes to release their Lean environments between groups. Run `lake test` locally to run all cases.
+
+The pinned and Lean 4.21.0 jobs build the corresponding Plausible revisions from the runtime catalog. They exercise the witness response, declaration-local sample generators and failure to synthesize a testable instance over HTTP. To repeat the test, run `lake build Plausible` in the matching Plausible checkout, then run `PLAUSIBLE_DIR=/path/to/plausible python3 -m unittest tests.integration.plausible` from the Engine repository with the same toolchain used to build the worker.
 
 To measure native unit coverage after the build, use matching versions of Clang, llvm-cov and llvm-profdata.
 
@@ -63,12 +65,16 @@ To measure native unit coverage after the build, use matching versions of Clang,
 python3 tests/native_coverage.py lean-native-unit.json --lcov lean-native-unit.lcov
 ```
 
-The JSON summary measures functions, branches and lines in the **generated C** for every worker module, including modules with zero hits. Each C filename matches its Lean module. The measurement covers the native unit suite. HTTP tests run separately, and image-builds qualifies its vendored worker.
+The JSON summary measures functions, branches and lines in the **generated C** for every worker module, including modules with zero hits. Each C filename matches its Lean module. Add `--protocol-report lean-native-protocol.json --protocol-lcov lean-native-protocol.lcov` for the worker protocol and strict-import subprocesses. Add `--http-report lean-native-http.json --http-lcov lean-native-http.lcov` for the HTTP proof and pool recovery suites. CI publishes all three profiles for the pinned compiler. On Linux, continuous profiles retain hits from workers that exit directly or are stopped by the pool. Image-builds qualifies its vendored worker separately.
 
-To find a test gap, open the LCOV report at the module's `SF:` record. `FNDA:` gives the call count for each generated function and `DA:` gives the hit count for each line. CI publishes both files for the pinned compiler and one compiler per older compatibility module. Compare runs of the same compiler because Lean versions generate different C.
+To find a test gap, open the LCOV report at the module's `SF:` record. `FNDA:` gives the call count for each generated function and `DA:` gives the hit count for each line. CI also publishes the unit and protocol profiles for one compiler per older compatibility module. Compare runs of the same compiler because Lean versions generate different C.
 
 
 To check the [HTTP proof result cases](tests/contracts/proof-results.json), run `(cd lean && lake build)` and `python3 -m unittest tests.integration.proof_contract -v`. This starts a loopback gateway with a real Lean worker, private temporary state and the compiler's core library. It checks complete, incomplete, invalid and changed statements. To run a consumer against the same provider, use `python3 -m tests.integration.core_gateway COMMAND [ARGS...]`. The command receives `EUREKA_ENGINE_URL` and `EUREKA_ENGINE_ENVIRONMENT`.
+
+In a [shared tool result case](tests/contracts/tool-results.json), add a compilable `formal_statement` beside `args` when testing a repair of invalid source. The provider, Workbench and CLI verify the repaired source against that statement. If the case supplies a `consumer`, they append it to the source before verification. Follow-up checks use the import policy of the original request.
+
+For a `disprove` case, include `disproved_theorems`, `disproof_outcomes`, `results` and `negated` in `expected` so the Workbench can check the displayed verdict, message and goal for each theorem.
 
 The compiler matrix also runs the proof checks from the pinned image release client against each newly built worker. Update its commit in the [Engine workflow](.github/workflows/engine-tests.yml) when the [image qualification tests](https://github.com/by-eureka/image-builds/blob/main/scripts/smoke.py) change.
 

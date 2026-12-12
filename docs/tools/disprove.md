@@ -1,6 +1,6 @@
 # disprove
 
-Attempt to disprove theorems by proving the negation.
+Attempt to disprove theorems by proving their negations. Named theorems emitted by a command macro are included in elaboration order. Use the public names reported by `check` to select those theorems.
 
 ## HTTP API
 
@@ -14,7 +14,7 @@ curl --fail-with-body -sS "$AXLE_API_URL/api/v1/disprove" \
 
 ## Example Response
 
-Only `bold_claim` appears in `disproved_theorems`. The `results` entry for `solid_fact` says the tool failed to prove its negation. That outcome alone leaves its truth undecided by this check.
+Plausible reports a counterexample for `bold_claim`. The outcome for `solid_fact` is `inconclusive`.
 
 ??? "View JSON fields from this run"
     ```json
@@ -36,13 +36,17 @@ Only `bold_claim` appears in `disproved_theorems`. The `results` entry for `soli
         "solid_fact": "¬1 = 1"
       },
       "results": {
-        "bold_claim": "Disprove: goal is false! Proof of negation by plausible.\n\n===================\nFound a counter-example!\nissue: 2 = 3 does not hold\n(0 shrinks)\n-------------------",
+        "bold_claim": "Disprove: Plausible reported a counterexample.\n\n===================\nFound a counter-example!\nissue: 2 = 3 does not hold\n(0 shrinks)\n-------------------",
         "solid_fact": "Disprove: failed to prove negation."
       },
       "tool_messages": {
         "errors": [],
         "infos": [],
         "warnings": []
+      },
+      "disproof_outcomes": {
+        "bold_claim": "counterexample",
+        "solid_fact": "inconclusive"
       }
     }
     ```
@@ -69,7 +73,9 @@ This tool is partially powered by [Plausible](https://github.com/leanprover-comm
     When `theorems_only` is `false`, these select over all declarations (not just theorems).
 
 ??? "`terminal_tactics` · list · default: `['grind']` · Tactics to try when attempting to disprove"
-    Tactics tried in order to prove the negation. `grind` often works for false statements. Defaults to 'grind'.
+    Tactics tried in order to prove the negation. Each candidate can be a single tactic or a sequence separated by newlines or semicolons. `grind` often works for false statements. Defaults to 'grind'. A tactic can refer to the selected theorem's universe parameters and enclosing universe declarations, even when those names do not appear in the goal type.
+    If an attempt in the final environment is unsuccessful, the tool also tries the theorem's declaration scope. This makes local notation, open namespaces and local instances available.
+    A terminal tactic must produce a complete proof that Lean's kernel accepts. The proof and its negated statement may use only Lean's standard axioms. The tool continues to the next tactic if this check fails.
 
 ??? "`theorems_only` · bool · default: `True` · Process theorems/lemmas only"
     If `true` (default), only `theorem`/`lemma` declarations are processed. Set to `false` to process all declaration kinds (`def`/`instance`/`abbrev`/`opaque`/etc). When `false`, `names` and `indices` select over all declarations rather than just theorems.
@@ -134,6 +140,9 @@ This tool is partially powered by [Plausible](https://github.com/leanprover-comm
 ??? "`content` · string · Processed Lean code"
     The Lean code that was actually processed. May differ from input if `ignore_imports=true` caused header injection.
 
+??? "`source_map` · dict · optional · Body coordinates after import substitution"
+    Present when the default header replaced the input header. The same Lean body starts at `input` in the request and at `content` in the processed result. Each position has a 1-based `line` and a 0-based `column` counted in Unicode characters. Positions before the body in the processed header cannot be mapped to the input.
+
 ??? "`lean_messages` · dict · Messages from Lean compiler"
     Messages from the Lean compiler with `errors`, `warnings`, and `infos` lists.
     Errors here indicate invalid Lean code (syntax errors, type errors, etc.); an empty `errors` list means the code compiles.
@@ -147,13 +156,16 @@ This tool is partially powered by [Plausible](https://github.com/leanprover-comm
     If the tool allows declaration selection and a `names`/`indices` selection is given, elaboration is skipped for the proofs of unselected declarations, so this field reflects only the selected declarations and is otherwise incomplete.
 
 ??? "`results` · dict · Map from theorem name to disprove result"
-    Each theorem maps to a string indicating the outcome of the disprove attempt.
+    Each theorem maps to a string indicating the outcome of the disprove attempt. A theorem Lean rejects because its name is already in use is skipped. Look in `lean_messages.errors` for the diagnostic.
+
+??? "`disproof_outcomes` · dict · Evidence for each disproof attempt"
+    `negation_proved` means a terminal tactic proved the negation. `counterexample` means Plausible reported a witness. `inconclusive` means neither method produced a result, including when Plausible could not generate samples and no tactic proved the negation.
 
 ??? "`negated` · dict · Map from theorem name to negated goal"
-    Each theorem maps to the negated goal type that was attempted (the statement whose proof would disprove the theorem).
+    Each theorem maps to the negated goal type that was attempted. The printed goal uses notation available to a reader importing the source. Overloaded numerals retain their types, and instance arguments are shown when Lean cannot infer the same instance.
 
-??? "`disproved_theorems` · list · List of theorems that were disproved"
-    List of theorems that were disproved
+??? "`disproved_theorems` · list · List of theorem names with a proof or a counterexample report"
+    This list includes names with `negation_proved` and `counterexample` outcomes. Use `disproof_outcomes` when you need to distinguish them.
 
 ??? "`timings` · dict · Execution timing breakdown"
     Timing information in milliseconds for various stages of processing.

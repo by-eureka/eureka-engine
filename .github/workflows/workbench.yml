@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: by-eureka/eureka-web
-          ref: 6f36634204c3b30da9f9b9f218f13f4b1da5161f
+          ref: ${{ (github.base_ref || github.ref_name) == 'dev' && 'ccf4ec71636530d907f2741245dbc909bfc6487a' || 'e61d3056cfe21cbab424bb5023f5c3ae86891fc1' }}
           path: web
           persist-credentials: false
       - uses: ./web/.github/actions/engine-browser

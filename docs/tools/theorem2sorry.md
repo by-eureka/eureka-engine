@@ -1,6 +1,6 @@
 # theorem2sorry
 
-Strip proofs from theorems, replacing them with `sorry`.
+Strip proofs from theorems, replacing them with `sorry`. Proofs passed directly as command macro arguments can be erased when the generated statement is explicit. Re-elaboration checks the statements emitted by each edited invocation. Write out parameter and result types inferred from the erased body, preserving the types of overloaded numerals. The replacement retains universe parameters used by the erased body and keeps their original order. For definitions, the replacement also retains section parameters used by the erased body. Attached `where` helpers keep their bodies and receive any inferred signature annotations they need.
 
 ## HTTP API
 
@@ -53,7 +53,7 @@ The returned `content` replaces the proof of `left_as_exercise` with `sorry` and
     Optional list of theorem names to process. If not specified, all theorems are processed.
     Performs a best-effort name resolution (e.g. `bar` resolves to `Foo.bar`) when no declaration
     matches the given name. When multiple declarations match, returns an error message listing the candidates.
-    When `theorems_only` is `false`, these select over all declarations (not just theorems).
+    When `theorems_only` is `false`, these select over all declarations (not just theorems). Use the name returned by `extract_decls` to select an anonymous instance.
 
 ??? "`indices` · list · Theorem indices to process"
     Optional list of theorem indices to process (0-based). Supports negative indices:

@@ -65,11 +65,13 @@ For interactive compilation feedback without an API, try the [Lean 4 Web Playgro
     Optional list of theorem names to process. If not specified, all theorems are processed.
     Performs a best-effort name resolution (e.g. `bar` resolves to `Foo.bar`) when no declaration
     matches the given name. When multiple declarations match, returns an error message listing the candidates.
-    When `theorems_only` is `false`, these select over all declarations (not just theorems).
+    This includes named declarations emitted by Lean command macros.
+    When `theorems_only` is `false`, these select over all declarations (not just theorems). Use the name returned by `extract_decls` to select an anonymous instance.
 
 ??? "`indices` · list · Theorem indices to process"
     Optional list of theorem indices to process (0-based). Supports negative indices:
     `-1` is the last theorem, `-2` is second-to-last, etc.
+    Declarations emitted by command macros count at the point of expansion, in the order Lean elaborates them.
     If not specified, all theorems are processed.
     When `theorems_only` is `false`, these select over all declarations (not just theorems).
 
@@ -91,30 +93,35 @@ For interactive compilation feedback without an API, try the [Lean 4 Web Playgro
 ## Output Fields
 
 ??? "`okay` · bool · True if the Lean code compiles"
-    Returns `true` if the code compiles without errors. Warnings don't affect this value.
+    Returns `true` if the code compiles without errors. Warnings don't affect this value. An error in a selected proof also makes `okay` false when the tool skips another member of its `mutual` block.
 
     This only reflects compilation. It does **not** mean the code is a complete, valid proof: a declaration that uses `sorry`, disallowed axioms, or unsafe definitions still compiles and leaves `okay` as `true`. Those findings are reported in `tool_messages.warnings` (with the offending names in `failed_declarations`). If you need to know whether the input is a real proof, also check that `failed_declarations` is empty, or better yet, use [`verify_proof`](verify_proof.md).
 
 ??? "`content` · string · Processed Lean code"
     The Lean code that was actually processed. May differ from input if `ignore_imports=true` caused header injection.
 
+??? "`source_map` · dict · optional · Body coordinates after import substitution"
+    Present when the default header replaced the input header. The same Lean body starts at `input` in the request and at `content` in the processed result. Each position has a 1-based `line` and a 0-based `column` counted in Unicode characters. Positions before the body in the processed header cannot be mapped to the input.
+
 ??? "`lean_messages` · dict · Messages from Lean compiler"
     Messages from the Lean compiler with `errors`, `warnings`, and `infos` lists.
     Errors here indicate invalid Lean code (syntax errors, type errors, etc.); an empty `errors` list means the code compiles.
 
-    If the tool allows declaration selection and a `names`/`indices` selection is given, elaboration is skipped for the proofs of unselected declarations, so this field reflects only the selected declarations and is otherwise incomplete.
+    When you use `names` or `indices`, the response shows diagnostics from the selected proofs and other elaborated commands. Dependency proof findings appear in `tool_messages`.
 
 ??? "`tool_messages` · dict · Messages from check tool"
     Messages from the check tool with `errors`, `warnings`, and `infos` lists.
 
+    When a tactic runs on several goals at the same source location, `infos` reports the distinct goal states together. When a proof ends with open goals, the diagnostic reports the goals that remain at the end of the proof.
+
     Validation findings — uses of `sorry`, disallowed axioms, or unsafe definitions — are reported as warnings here. Use [`verify_proof`](verify_proof.md) to treat them as errors.
 
-    If the tool allows declaration selection and a `names`/`indices` selection is given, elaboration is skipped for the proofs of unselected declarations, so this field reflects only the selected declarations and is otherwise incomplete.
+    When you use `names` or `indices`, warnings for a selected declaration include findings from the proofs it depends on. Goal diagnostics use locations in the selected proofs.
 
 ??? "`failed_declarations` · list · Declaration names that failed validation"
-    List of declaration names that have compilation or validation errors. These are declarations that do not compile, use `sorry`, use disallowed axioms, etc. A file-level validation finding (e.g. use of `open private`) marks every declaration in the file as failed.
+    List of declaration names that have compilation or validation errors. A full-file check includes named declarations emitted by command macros. These are declarations that do not compile, use `sorry`, use disallowed axioms, etc. A name that conflicts with an imported or earlier declaration is reported here. Use the location in `lean_messages.errors` to find the rejected declaration. A file-level validation finding (e.g. use of `open private`) marks every declaration in the file as failed.
 
-    If the tool allows declaration selection and a `names`/`indices` selection is given, elaboration is skipped for the proofs of unselected declarations, so this field reflects only the selected declarations and is otherwise incomplete.
+    When you use `names` or `indices`, a selected declaration also fails if a proof it depends on is incomplete or uses a disallowed axiom. The checker skips unrelated theorem bodies.
 
 ??? "`timings` · dict · Execution timing breakdown"
     Timing information in milliseconds for various stages of processing.

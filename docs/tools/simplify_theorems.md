@@ -1,6 +1,6 @@
 # simplify_theorems
 
-Simplify theorem proofs by removing unnecessary tactics and cleaning up code. Each accepted edit preserves the types of the affected declarations and the values of named definitions, including later callers in the file. Existing Lean errors can remain in the output.
+Simplify theorem proofs by removing unnecessary tactics and cleaning up code. Each accepted edit preserves the types of affected declarations, the values of named definitions, and the completeness of finished proofs, including later callers in the file. Proofs can keep or shed existing nonstandard axiom dependencies. Existing Lean errors can remain in the output. A generated theorem can be selected by name or index to simplify a proof written in its command macro invocation. Shared or generated proof syntax stays in place.
 
 ## HTTP API
 
@@ -51,10 +51,10 @@ The proof of `foo` becomes `by rfl`. In `simplification_stats`, `remove_unused_t
     Optional list of theorem names to process. If not specified, all theorems are processed.
     Performs a best-effort name resolution (e.g. `bar` resolves to `Foo.bar`) when no declaration
     matches the given name. When multiple declarations match, returns an error message listing the candidates.
-    When `theorems_only` is `false`, these select over all declarations (not just theorems).
+    When `theorems_only` is `false`, these select over all declarations (not just theorems). Use the name returned by `extract_decls` to select an anonymous instance.
 
 ??? "`indices` · list · Theorem indices to process"
-    Optional list of theorem indices to process (0-based). Supports negative indices:
+    Optional list of theorem indices to process (0-based). Indices refer to the declaration order in the submitted source, even when earlier edits move a declaration. Supports negative indices:
     `-1` is the last theorem, `-2` is second-to-last, etc.
     If not specified, all theorems are processed.
     When `theorems_only` is `false`, these select over all declarations (not just theorems).
@@ -118,7 +118,7 @@ The proof of `foo` becomes `by rfl`. In `simplification_stats`, `remove_unused_t
 ??? "`remove_unused_tactics`"
     Removes tactics that don't contribute to the proof.
 
-    In `theorem foo : 1 = 1 := by rfl <;> rfl`, the second `rfl` is useless and should be removed.
+    Both `by rfl <;> rfl` and `by skip; rfl` can simplify to `by rfl`. Removing a standalone tactic also removes its empty line. A comment on that line keeps the proof's indentation. For example, `by skip /- note -/; rfl` becomes `by /- note -/ rfl`.
 
 ??? "`remove_unused_haves`"
     Removes unused `have` statements.
@@ -145,9 +145,9 @@ The proof of `foo` becomes `by rfl`. In `simplification_stats`, `remove_unused_t
     In `theorem foo (a : Nat) : a + 0 = a := by simp?`, the `simp?` reports `Try this: simp only [add_zero]`, and so is replaced by that.
 
 ??? "`apply_linter_hints`"
-    Applies the fix that linter warnings carry.
+    Removes unused arguments reported by Lean's simp argument linter. The simplifier keeps comments around the argument and its comma, including in multiline lists.
 
-    In `theorem foo (a : Nat) : a + 0 = a := by simp [Nat.mul_one]`, the `Nat.mul_one` argument is unused, and the linter's hint drops it, leaving `simp`.
+    In `theorem foo (a : Nat) : a + 0 = a := by simp [Nat.mul_one]`, the linter reports `Nat.mul_one` as unused and the simplifier removes it from the list.
 
 <!-- Not functional
 #### `simplify_have_exact`

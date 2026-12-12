@@ -1,6 +1,6 @@
 # rename
 
-Rename declarations in Lean code.
+Rename declarations and their references in Lean code. Rename can edit a declaration name written as an argument to a command macro. Declarations that share an argument require the same edit at that position. Uses of qualified export aliases follow the renamed declaration and keep any field projections. Rename updates explicit `open` member and hiding lists. An `open … renaming …` clause keeps its chosen aliases when a declaration moves into another namespace. Names that match keywords or notation at the edit site are quoted. Hygienic term and tactic quotations retain their local bindings when captured declarations are renamed.
 
 ## HTTP API
 
@@ -40,7 +40,7 @@ Read `content` to see both changes. The declaration is now named `bar`, and the 
 
 ??? "`declarations` · dict · required · Map from old declaration names to new names"
     A dictionary mapping original declaration names to their new names (JSON format).
-    All references to renamed declarations are updated throughout the code.
+    All references to renamed declarations are updated throughout the code. Moving a declaration updates its export to the destination namespace and retains other members under their original export.
 
     CLI supports `key=val,key=val` format or `--declarations-file mapping.json`.
 

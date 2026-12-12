@@ -15,22 +15,38 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 ENVIRONMENT = "core-contract"
+MODULE_HEADER = "module"
+MODULE_PROBE = "theorem ready : True := trivial\n"
+
+
+def worker_binary():
+    """Select the same compiled worker for the protocol and HTTP fixtures."""
+    return Path(os.environ.get("EUREKA_TEST_WORKER", ROOT / "lean/.lake/build/bin/engine-worker")).resolve()
 
 
 @contextmanager
 def core_gateway(*, supabase_url=None, publishable_key=None, service_key_file=None, worker_prefix=(),
-                 imports="import Init", lean_path=None, anon_rate_limit=None):
-    worker = ROOT / "lean/.lake/build/bin/engine-worker"
+                 imports="import Init", lean_path=None, anon_rate_limit=None, reuse_worker=False,
+                 timeout_grace=None, worker_start_timeout=None):
+    worker = worker_binary()
     if not worker.is_file():
-        raise RuntimeError("Build the Engine worker first: (cd lean && lake build)")
+        raise RuntimeError(f"Engine worker missing at {worker}. Build with: (cd lean && lake build)")
     toolchain = os.environ.get("ELAN_TOOLCHAIN") or (ROOT / "lean/lean-toolchain").read_text().strip()
     row = {"name": ENVIRONMENT, "lean_toolchain": toolchain, "imports": imports,
            "description": "Core proof contract", "warm": 0}
     sysroot = subprocess.check_output(["lean", "--print-prefix"], cwd=ROOT / "lean", text=True).strip()
     settings = dict(WORKER_BACKEND="subprocess", LEAN_SYSROOT=sysroot, ENGINE_IMPORTS=imports,
                     WORKER_COMMAND=shlex.join([*worker_prefix, str(worker), "--name", "{env}"]))
+    if profile := os.environ.get("LLVM_PROFILE_FILE"):
+        settings["LLVM_PROFILE_FILE"] = profile
     if anon_rate_limit is not None:
         settings["ANON_RATE_LIMIT"] = str(anon_rate_limit)
+    if reuse_worker:
+        settings["RECYCLE_WORKERS"] = "never"
+    if timeout_grace is not None:
+        settings["TIMEOUT_GRACE_SECONDS"] = str(timeout_grace)
+    if worker_start_timeout is not None:
+        settings["WORKER_START_TIMEOUT"] = str(worker_start_timeout)
     if lean_path is not None:
         settings["LEAN_PATH"] = str(lean_path)
     if supabase_url is not None:
@@ -82,8 +98,8 @@ def gateway_process(environment, settings):
 if __name__ == "__main__":
     if len(sys.argv) < 2:
         sys.exit(__doc__)
-    # Each consumer runs the full tool catalog through several clients on one loopback IP.
-    with core_gateway(anon_rate_limit=300) as url:
+    # Allow the catalog and independent checks of returned source in one request window.
+    with core_gateway(anon_rate_limit=600) as url:
         result = subprocess.run(sys.argv[1:], env={**os.environ, "EUREKA_ENGINE_URL": url,
                                                    "EUREKA_ENGINE_ENVIRONMENT": ENVIRONMENT})
     sys.exit(result.returncode)
